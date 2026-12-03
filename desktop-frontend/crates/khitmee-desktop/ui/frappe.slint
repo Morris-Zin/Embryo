@@ -3,6 +3,8 @@ import { Design, FrappeTokens, Theme } from "theme.slint";
 import { ActionHitTarget } from "design-system.slint";
 import { DeskButton, DeskFilterBar, DeskIndicatorPill, DeskListHeader, DeskListRow, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
 import { DeskTreeRowPaint } from "generated/desk_live.slint";
+import { DeskCheck } from "generated/desk_controls.slint";
+import { Select } from "design-system.slint";
 export { FrappeTokens }
 
 // Generic original-Frappe desk/list/form primitives. Doctype identity, labels,
@@ -42,6 +44,13 @@ export struct FrappeFilterField {
     operator-icon: image,
     is-check: bool,
     checked: bool,
+    choices: [string],
+    selected-index: int,
+}
+
+export struct FrappeNamedField {
+    key: string,
+    label: string,
 }
 
 export struct FrappeListRow {
@@ -235,6 +244,7 @@ component FrappeInput inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder-text;
     in property <string> accessible-name;
+    in property <string> field-key;
     in property <bool> enabled: true;
     in property <bool> read-only: false;
     in property <string> text-font-family: "Inter";
@@ -266,6 +276,7 @@ component FrappeInput inherits Rectangle {
         @testable in-out property <bool> test-keyboard-focused: self.has-focus;
         accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
         accessible-placeholder-text: root.placeholder-text;
+        accessible-description: root.field-key;
         accessible-value: root.text;
         accessible-enabled: root.enabled;
         edited => { root.edited(self.text); }
@@ -505,12 +516,19 @@ export component FrappeListView inherits Rectangle {
     changed window-size => { root.visible-rows(root.window-first, root.window-size); }
     in property <[FrappeListCell]> cells;
     in property <[FrappeFilterField]> filters;
+    in property <[FrappeNamedField]> applied-filters;
+    in property <[FrappeNamedField]> filter-choices;
+    in property <[string]> filter-labels;
+    in property <[FrappeNamedField]> sort-fields;
     in-out property <string> filter-text;
     in-out property <length> scroll-y;
     in property <bool> show-load-more: false;
     in property <bool> show-add: true;
     in property <int> active-filter-count: 0;
     in property <length> table-top: 100px;
+    property <int> filters-per-row: max(1, floor((root.width - 303px) / 158px));
+    property <length> filter-wrap-height: max(0, ceil(root.filters.length / root.filters-per-row) - 1) * 36px;
+    property <length> grid-top: root.table-top + root.filter-wrap-height;
     in property <string> active-view: "list";
     in property <string> sort-label: "Created On";
     in property <bool> sort-ascending: false;
@@ -653,6 +671,8 @@ export component FrappeListView inherits Rectangle {
     callback nav-selected(int);
     callback filter-edited(string);
     callback filter-field-edited(string, string);
+    callback clear-filters();
+    callback change-sort(string);
     callback sort-column(int);
     callback open-row(string);
     callback select-row(string);
@@ -690,7 +710,7 @@ export component FrappeListView inherits Rectangle {
             width: 350px;
             height: 32px;
             active-view: root.active-view;
-            view-selected(view) => { root.view-selected(view); }
+            view-selected(view) => { if view != root.active-view { root.view-selected(view); } }
         }
         if !root.compact-head: Rectangle { horizontal-stretch: 1; }
         FrappeButton {
@@ -705,7 +725,16 @@ export component FrappeListView inherits Rectangle {
             width: 28px;
             height: 28px;
             variant: "ghost";
-            accessible-name: "More list actions";
+            text: "⋯";
+            accessible-name: "Menu";
+            clicked => { list-menu.show(); }
+            list-menu := PopupWindow {
+                x: parent.width - self.width;
+                y: parent.height;
+                width: 144px;
+                height: 32px;
+                FrappeButton { text: "Refresh"; clicked => { root.refresh-clicked(); } }
+            }
         }
         FrappeButton {
             visible: root.show-add;
@@ -722,33 +751,41 @@ export component FrappeListView inherits Rectangle {
         x: 16px;
         y: root.compact-head ? 60px : 52px;
         width: root.width - 32px;
-        height: 36px;
+        height: 36px + root.filter-wrap-height;
         dark: Theme.dark;
 
-        filter-scroll := Flickable {
+        Rectangle {
             x: 0px;
             y: 2px;
             width: max(160px, parent.width - 270px);
-            height: 32px;
-            content-width: max(self.width, root.filters.length * 158px);
-            content-height: 32px;
-            interactive: root.filters.length * 158px > self.width;
+            height: 32px + root.filter-wrap-height;
 
             for filter[index] in root.filters: Rectangle {
-                x: index * 158px;
-                y: 0px;
+                x: mod(index, root.filters-per-row) * 158px;
+                y: floor(index / root.filters-per-row) * 36px;
                 width: 150px;
                 height: 28px;
 
-                if !filter.is-check: FrappeInput {
+                if !filter.is-check && filter.choices.length == 0: FrappeInput {
                     x: 0px;
                     y: 0px;
                     width: 150px;
                     height: 28px;
                     filled: true;
                     placeholder-text: filter.label;
+                    field-key: filter.key;
                     text: filter.value;
-                    edited(value) => { root.filter-field-edited(filter.key, value); }
+                    accepted(value) => { root.filter-field-edited(filter.key, value); }
+                }
+                if filter.choices.length > 0: Select {
+                    width: 150px;
+                    height: 28px;
+                    model: filter.choices;
+                    selected-index: filter.selected-index;
+                    placeholder-text: filter.label;
+                    accessible-name: filter.label;
+                    accessible-description: filter.key;
+                    selected(value) => { root.filter-field-edited(filter.key, value == "All" ? "" : value); }
                 }
                 if !filter.is-check && filter.has-operator: Rectangle {
                     x: 117px;
@@ -759,38 +796,16 @@ export component FrappeListView inherits Rectangle {
                     border-radius: 8px;
                     Image { x: 9px; y: 6px; width: 16px; height: 16px; source: filter.operator-icon; }
                 }
-                if filter.is-check: Rectangle {
+                if filter.is-check: DeskCheck {
                     x: 0px;
                     y: 0px;
                     width: 150px;
                     height: 28px;
-                    ActionHitTarget {
-                        width: parent.width; height: parent.height;
-                        accessible-role: checkbox;
-                        label: filter.label;
-                        accessible-checked: filter.checked;
-                        activated => { root.filter-field-edited(filter.key, filter.checked ? "" : "1"); }
-                    }
-                    Rectangle {
-                        x: 2px; y: 7px; width: 14px; height: 14px;
-                        border-radius: 3px;
-                        border-width: 1px;
-                        border-color: FrappeTokens.checkbox-border;
-                        background: filter.checked ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
-                        Text { x: 0px; y: -1px; width: 14px; height: 14px; text: filter.checked ? "x" : ""; color: white; font-family: "Inter"; font-size: Theme.font-size-11; horizontal-alignment: center; vertical-alignment: center; }
-                    }
-                    Text {
-                        x: 23px;
-                        y: 0px;
-                        width: 124px;
-                        height: 28px;
-                        text: filter.label;
-                        color: FrappeTokens.text;
-                        font-family: "Inter";
-                        font-size: Theme.font-size-12;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
+                    dark: Theme.dark;
+                    checked: filter.checked;
+                    text: filter.label;
+                    accessible-description: filter.key;
+                    toggled(value) => { root.filter-field-edited(filter.key, value ? "1" : ""); }
                 }
             }
         }
@@ -801,7 +816,61 @@ export component FrappeListView inherits Rectangle {
             width: 72px;
             height: 28px;
             text: "Filter";
-            accessible-name: "Open filters";
+            accessible-name: "Filter";
+            clicked => { filter-popover.show(); }
+            filter-popover := PopupWindow {
+                x: parent.width - self.width;
+                y: parent.height + 4px;
+                width: 405px;
+                height: 46px + min(6, root.applied-filters.length) * 32px;
+                close-policy: close-on-click-outside;
+                Rectangle {
+                    background: FrappeTokens.surface;
+                    border-color: FrappeTokens.border;
+                    border-width: 1px;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 4px;
+                        if root.applied-filters.length > 0: Flickable {
+                            height: min(6, root.applied-filters.length) * 32px;
+                            content-height: root.applied-filters.length * 32px;
+                            for filter[index] in root.applied-filters: HorizontalLayout {
+                                y: index * 32px;
+                                width: parent.width;
+                                height: 30px;
+                                Text { text: filter.label; color: FrappeTokens.text; vertical-alignment: center; overflow: elide; }
+                                FrappeButton {
+                                    width: 28px;
+                                    text: "×";
+                                    accessible-name: "Remove filter " + filter.label;
+                                    clicked => { root.filter-field-edited(filter.key, ""); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            field-picker := Select {
+                                width: 138px;
+                                height: 28px;
+                                model: root.filter-labels;
+                                selected-index: 0;
+                                accessible-name: "Filter field";
+                            }
+                            value-input := FrappeInput { height: 28px; placeholder-text: "Value"; }
+                            FrappeButton {
+                                width: 84px;
+                                text: "Add Filter";
+                                enabled: field-picker.selected-index >= 0 && value-input.text != "";
+                                clicked => {
+                                    root.filter-field-edited(root.filter-choices[field-picker.selected-index].key, value-input.text);
+                                    value-input.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if root.active-filter-count > 0: DeskIndicatorPill {
             x: filter-button.x + 52px;
@@ -822,34 +891,50 @@ export component FrappeListView inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        Rectangle {
-            x: parent.width - 172px;
+        FrappeButton {
+            x: parent.width - 178px;
             y: 2px;
-            width: 172px;
-            height: 28px;
-            border-radius: 7px;
-            border-width: 1px;
-            border-color: FrappeTokens.border;
-            background: FrappeTokens.surface;
-            accessible-role: button;
-            accessible-label: "Sort order";
-            Text {
-                x: 10px;
-                width: parent.width - 20px;
-                height: parent.height;
-                text: "Sort: " + root.sort-label + (root.sort-ascending ? " asc" : " desc");
-                color: FrappeTokens.text;
-                font-family: "Inter";
-                font-size: Theme.font-size-12;
-                vertical-alignment: center;
-                overflow: elide;
+            width: 28px;
+            text: "×";
+            accessible-name: "Clear all filters";
+            clicked => { root.clear-filters(); }
+        }
+        FrappeButton {
+            x: parent.width - 144px;
+            y: 2px;
+            width: 112px;
+            text: root.sort-label;
+            clicked => { sort-popover.show(); }
+            sort-popover := PopupWindow {
+                x: parent.width - self.width;
+                y: parent.height + 4px;
+                width: 176px;
+                height: min(root.sort-fields.length, 8) * 28px;
+                close-policy: close-on-click;
+                Flickable {
+                    content-height: root.sort-fields.length * 28px;
+                    for field[index] in root.sort-fields: FrappeButton {
+                        y: index * 28px;
+                        width: parent.width;
+                        text: field.label;
+                        clicked => { root.change-sort(field.key); }
+                    }
+                }
             }
+        }
+        FrappeButton {
+            x: parent.width - 28px;
+            y: 2px;
+            width: 28px;
+            text: root.sort-ascending ? "↑" : "↓";
+            accessible-name: root.sort-ascending ? "ascending" : "descending";
+            clicked => { root.change-sort(""); }
         }
     }
 
     if root.error-message != "": Rectangle {
         x: 16px;
-        y: root.table-top - 10px;
+        y: root.grid-top - 10px;
         width: root.content-width;
         height: 28px;
         border-radius: 7px;
@@ -869,7 +954,7 @@ export component FrappeListView inherits Rectangle {
 
     list-header := DeskListHeader {
         x: 16px;
-        y: root.table-top;
+        y: root.grid-top;
         width: root.content-width;
         height: 30px;
         dark: Theme.dark;
@@ -877,7 +962,7 @@ export component FrappeListView inherits Rectangle {
     }
     Rectangle {
         x: 31px;
-        y: root.table-top + 8px;
+        y: root.grid-top + 8px;
         width: 14px;
         height: 14px;
         border-radius: 3px;
@@ -900,7 +985,7 @@ export component FrappeListView inherits Rectangle {
     }
     for column[index] in root.columns: column-header := Rectangle {
         x: 16px + root.column-x(index);
-        y: root.table-top;
+        y: root.grid-top;
         width: root.width-at(index);
         height: 30px;
         column-sort := ActionHitTarget {
@@ -926,7 +1011,7 @@ export component FrappeListView inherits Rectangle {
     }
     Rectangle {
         x: 16px + root.content-width - root.right-rail-width;
-        y: root.table-top;
+        y: root.grid-top;
         width: root.right-rail-width;
         height: 30px;
         background: list-header.fill;
@@ -935,7 +1020,7 @@ export component FrappeListView inherits Rectangle {
     }
     Text {
         x: 16px + root.content-width - root.right-rail-width + 10px;
-        y: root.table-top + 4px;
+        y: root.grid-top + 4px;
         width: root.right-rail-width - 20px;
         height: 20px;
         text: root.count-text;
@@ -949,9 +1034,9 @@ export component FrappeListView inherits Rectangle {
     list-scroll := Flickable {
         content-y <=> root.scroll-y;
         x: 16px;
-        y: root.table-top + 30px;
+        y: root.grid-top + 30px;
         width: root.content-width;
-        height: max(90px, root.height - root.table-top - 30px - 42px);
+        height: max(90px, root.height - root.grid-top - 30px - 42px);
         content-width: max(self.width, root.natural-row-width);
         content-height: max(self.height, root.row-count * 41px);
         interactive: true;
@@ -1048,9 +1133,9 @@ export component FrappeListView inherits Rectangle {
 
     if root.loading: Rectangle {
         x: 16px;
-        y: root.table-top + 30px;
+        y: root.grid-top + 30px;
         width: root.content-width;
-        height: max(90px, root.height - root.table-top - 30px - 42px);
+        height: max(90px, root.height - root.grid-top - 30px - 42px);
         background: FrappeTokens.surface;
         for i in 6: Rectangle {
             x: 0px;
@@ -1068,7 +1153,7 @@ export component FrappeListView inherits Rectangle {
 
     if !root.loading && root.error-message == "" && root.row-count == 0: Rectangle {
         x: 16px;
-        y: root.table-top + 74px;
+        y: root.grid-top + 74px;
         width: root.content-width;
         height: 220px;
         Rectangle {
@@ -1145,6 +1230,8 @@ export component FrappeTreeView inherits Rectangle {
     in property <string> desk-path;
     in property <string> add-label;
     in property <string> company;
+    in-out property <string> search;
+    in-out property <bool> include-disabled;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
     in property <[FrappeTreeNode]> nodes;
@@ -1160,6 +1247,9 @@ export component FrappeTreeView inherits Rectangle {
     callback add-clicked();
     callback refresh-clicked();
     callback expand-collapse-clicked();
+    callback search-edited();
+    callback include-disabled-changed();
+    callback view-selected(string);
 
     background: FrappeTokens.surface;
     clip: true;
@@ -1195,6 +1285,20 @@ export component FrappeTreeView inherits Rectangle {
         }
         Rectangle { horizontal-stretch: 1; }
         FrappeButton {
+            width: 66px;
+            text: "View";
+            clicked => { tree-views.show(); }
+            tree-views := PopupWindow {
+                y: parent.height;
+                width: 130px;
+                height: 62px;
+                VerticalLayout {
+                    FrappeButton { text: "List View"; clicked => { root.view-selected("list"); } }
+                    FrappeButton { text: "Report View"; clicked => { root.view-selected("report"); } }
+                }
+            }
+        }
+        FrappeButton {
             width: 28px;
             height: 28px;
             leading-icon: @image-url("icons/refresh-cw.svg");
@@ -1206,7 +1310,16 @@ export component FrappeTreeView inherits Rectangle {
             width: 28px;
             height: 28px;
             variant: "ghost";
-            accessible-name: "More tree actions";
+            text: "⋯";
+            accessible-name: "Menu";
+            clicked => { tree-menu.show(); }
+            tree-menu := PopupWindow {
+                x: parent.width - self.width;
+                y: parent.height;
+                width: 150px;
+                height: 32px;
+                FrappeButton { text: "Refresh"; clicked => { root.refresh-clicked(); } }
+            }
         }
         FrappeButton {
             width: root.add-action-width;
@@ -1232,7 +1345,10 @@ export component FrappeTreeView inherits Rectangle {
             height: 28px;
             filled: true;
             placeholder-text: "ID";
-            accessible-name: "Tree ID filter";
+            accessible-name: "Tree Search";
+            field-key: "tree_search";
+            text <=> root.search;
+            edited => { root.search-edited(); }
         }
         if root.company != "": FrappeInput {
             x: root.tree-filter-width + 10px;
@@ -1244,17 +1360,21 @@ export component FrappeTreeView inherits Rectangle {
             read-only: true;
             show-dropdown: true;
             accessible-name: "Company";
+            field-key: "company";
         }
-        Rectangle {
+        DeskCheck {
             x: (root.tree-filter-width + 10px) * (root.company == "" ? 1 : 2);
             y: 2px;
             width: 210px;
             height: 28px;
-            accessible-role: checkbox;
-            accessible-label: "Show all including disabled";
-            accessible-enabled: true;
-            Rectangle { x: 2px; y: 7px; width: 14px; height: 14px; border-radius: 3px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
-            Text { x: 24px; width: 184px; height: 28px; text: "Show all (including disabled)"; color: FrappeTokens.text; font-family: "Inter"; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide; }
+            dark: Theme.dark;
+            text: "Show all (including disabled)";
+            accessible-description: "include_disabled";
+            checked: root.include-disabled;
+            toggled(value) => {
+                root.include-disabled = value;
+                root.include-disabled-changed();
+            }
         }
         FrappeButton {
             x: parent.width - 156px;
@@ -1297,7 +1417,11 @@ export component FrappeTreeView inherits Rectangle {
                 width: parent.width; height: parent.height;
                 accessible-role: list-item;
                 label: node.title;
-                activated => { root.open-node(node.value); }
+                accessible-description: node.is-root ? "Tree root" : "";
+                activated => {
+                    if node.expandable && !node.is-root { root.toggle-node(node.value); }
+                    else if !node.is-root { root.open-node(node.value); }
+                }
             }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: -9px; width: 1px; height: 41px; background: FrappeTokens.border; }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: 16px; width: 14px; height: 1px; background: FrappeTokens.border; }

@@ -890,14 +890,21 @@ pub(crate) fn frappe_form_js_hidden_fields(
         {
             hidden.insert("company".to_owned());
         }
-        for (args, _) in frappe_js_call_arguments(js, "frm.toggle_display") {
+        for args in super::list::frappe_form_visibility_calls(js, document) {
             let parts = frappe_js_split_top_level_commas(&args);
             if parts.len() < 2 { continue }
-            let fieldname = parts[0].trim().trim_matches('"').trim_matches('\'');
-            if fieldname.is_empty() { continue }
             let expression = frappe_form_js_expression(&parts[1], boot);
-            if frappe_eval_js_subset(&expression, document, &locals).is_some_and(|value| !frappe_js_truthy(&value)) {
-                hidden.insert(fieldname.to_owned());
+            if let Some(visible) = frappe_eval_js_subset(&expression, document, &locals) {
+                let targets = parts[0].trim().trim_start_matches('[').trim_end_matches(']');
+                for target in frappe_js_split_top_level_commas(targets) {
+                    let fieldname = target.trim().trim_matches('"').trim_matches('\'');
+                    if fieldname.is_empty() { continue }
+                    if frappe_js_truthy(&visible) {
+                        hidden.remove(fieldname);
+                    } else {
+                        hidden.insert(fieldname.to_owned());
+                    }
+                }
             }
         }
     }
@@ -913,8 +920,8 @@ pub(crate) fn frappe_form_js_read_only_fields(meta: &serde_json::Value, boot: Op
             let parts = frappe_js_split_top_level_commas(&args);
             if parts.len() < 2 { continue }
             let expression = frappe_form_js_expression(&parts[1], boot);
-            let enabled = frappe_eval_js_subset(&expression, document, &locals).is_some_and(|value| frappe_js_truthy(&value));
-            if enabled { continue }
+            let Some(enabled) = frappe_eval_js_subset(&expression, document, &locals) else { continue };
+            if frappe_js_truthy(&enabled) { continue }
             let target = parts[0].trim();
             if target.starts_with('[') {
                 if let Ok(field_re) = regex::Regex::new(r#"["']([^"']+)["']"#) {
@@ -1743,7 +1750,16 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else {
                 name
             };
-            let (metadata, stale_metadata) = super::route_cache::load_metadata(&client, &target, metadata)
+            let metadata_result = if name.is_empty() && metadata.is_none() {
+                khitmee_erp::views::retry_when_busy(|| client.post_method(
+                    "frappe.desk.form.load.getdoctype",
+                    &serde_json::json!({"doctype": target, "with_parent": 1}),
+                )).map(|metadata| (metadata, false))
+                    .or_else(|_| super::route_cache::load_metadata(&client, &target, None))
+            } else {
+                super::route_cache::load_metadata(&client, &target, metadata)
+            };
+            let (metadata, stale_metadata) = metadata_result
                 .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("Could not load {target} metadata."))?;

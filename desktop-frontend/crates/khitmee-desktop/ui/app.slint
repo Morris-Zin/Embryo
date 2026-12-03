@@ -9,6 +9,7 @@ import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, P
 import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView } from "frappe_form.slint";
+import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
@@ -147,8 +148,16 @@ export component AppWindow inherits Window {
     in property <[FrappeListRow]> frappe-list-rows: [];
     in property <[FrappeListCell]> frappe-list-cells: [];
     in property <[FrappeTreeNode]> frappe-tree-nodes: [];
+    in property <[FrappeTreeNode]> frappe-tree-visible-nodes: [];
+    in property <[FrappeTreeNode]> frappe-tree-search-nodes: [];
+    in-out property <string> frappe-tree-search;
+    in-out property <bool> frappe-tree-include-disabled;
     in property <string> frappe-tree-company: "";
     in property <[FrappeFilterField]> frappe-filter-fields: [];
+    in property <[FrappeNamedField]> frappe-applied-filters: [];
+    in property <[FrappeNamedField]> frappe-list-filter-choices: [];
+    in property <[string]> frappe-list-filter-labels: [];
+    in property <[FrappeNamedField]> frappe-list-sort-fields: [];
     in property <[FrappeFormTab]> frappe-form-tabs: [];
     in property <[FrappeDashboardGroup]> frappe-dashboard-groups: [];
     in property <[FrappeDashboardLink]> frappe-dashboard-links: [];
@@ -237,6 +246,11 @@ export component AppWindow inherits Window {
     in property <bool> report-skip-total-row: false;
     in property <int> report-sort-column-index: -1;
     in property <bool> report-sort-ascending: true;
+    in property <bool> report-builder-ascending;
+    in property <bool> report-builder-has-more;
+    in property <string> report-filter-choice-key;
+    in property <[string]> report-filter-choices;
+    in property <int> report-builder-page-size: 20;
     in property <[ReportFilterItem]> report-filters: [];
     in property <[ReportSummaryCard]> report-summary-cards: [];
     in property <[ReportGridColumn]> report-columns: [];
@@ -382,6 +396,10 @@ export component AppWindow inherits Window {
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
     callback frappe-tree-expand-collapse();
+    callback frappe-clear-filters();
+    callback frappe-change-sort(string);
+    callback frappe-tree-search-edited();
+    callback frappe-tree-include-disabled-changed();
     callback frappe-load-more();
     callback frappe-page-size-selected(int);
     callback frappe-back-to-list();
@@ -450,6 +468,9 @@ export component AppWindow inherits Window {
     callback report-filter-toggled(string, bool);
     callback report-filter-select-clicked(string);
     callback report-sort-column(int);
+    callback report-builder-page-changed(int);
+    callback report-builder-load-more();
+    callback report-filter-link-chosen(string, string);
     callback report-cell-link-clicked(string, string);
     callback report-visible-rows(int, int);
     in property <int> report-row-count: 0;
@@ -719,6 +740,10 @@ export component AppWindow inherits Window {
         row-count: root.frappe-list-row-count;
         visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;
+        applied-filters: root.frappe-applied-filters;
+        filter-choices: root.frappe-list-filter-choices;
+        filter-labels: root.frappe-list-filter-labels;
+        sort-fields: root.frappe-list-sort-fields;
         filter-text <=> root.frappe-filter-text;
         show-load-more: root.frappe-show-load-more;
         show-add: root.frappe-show-add;
@@ -736,6 +761,8 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
+        clear-filters => { root.frappe-clear-filters(); }
+        change-sort(field) => { root.frappe-change-sort(field); }
         sort-column(index) => { root.frappe-sort-column(index); }
         open-row(name) => { root.frappe-open-row(name); }
         select-row(name) => { root.frappe-select-row(name); }
@@ -764,7 +791,12 @@ export component AppWindow inherits Window {
         company: root.frappe-tree-company;
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
-        nodes: root.frappe-tree-nodes;
+        nodes: root.frappe-tree-visible-nodes;
+        search <=> root.frappe-tree-search;
+        include-disabled <=> root.frappe-tree-include-disabled;
+        search-edited => { root.frappe-tree-search-edited(); }
+        include-disabled-changed => { root.frappe-tree-include-disabled-changed(); }
+        view-selected(view) => { root.frappe-view-selected(view); }
         loading: root.frappe-tree-loading;
         error-message: root.frappe-tree-error-message;
         nav-selected(index) => { root.frappe-nav-selected(index); }
@@ -969,9 +1001,16 @@ export component AppWindow inherits Window {
         skip-total-row: root.report-skip-total-row;
         sort-column-index: root.report-sort-column-index;
         sort-ascending: root.report-sort-ascending;
+        builder-ascending: root.report-builder-ascending;
+        builder-page-size: root.report-builder-page-size;
+        builder-has-more: root.report-builder-has-more;
+        builder-page-changed(size) => { root.report-builder-page-changed(size); }
+        builder-load-more => { root.report-builder-load-more(); }
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         filters: root.report-filters;
+        filter-choice-key: root.report-filter-choice-key;
+        filter-choices: root.report-filter-choices;
         summary-cards: root.report-summary-cards;
         columns: root.report-columns;
         rows: root.report-rows;
@@ -991,6 +1030,7 @@ export component AppWindow inherits Window {
         filter-accepted(k, v) => { root.report-filter-accepted(k, v); }
         filter-toggled(k, c) => { root.report-filter-toggled(k, c); }
         filter-select-clicked(k) => { root.report-filter-select-clicked(k); }
+        filter-link-chosen(k, v) => { root.report-filter-link-chosen(k, v); }
         sort-column(idx) => { root.report-sort-column(idx); }
         cell-link-clicked(dt, name) => { root.report-cell-link-clicked(dt, name); }
     }

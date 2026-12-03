@@ -116,7 +116,9 @@ class HeadlessDriver(NativeDriver):
         launch = launch_environment(route)
         self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
         standalone = canonical_route(route) in {"/app/desktop", "/app/modules", "/app/user-profile"}
-        if launch["screen"] in {"frappe-tree", "frappe-report"}:
+        if launch.get("new_route"):
+            env.pop("KHITMEE_INITIAL_SCREEN", None)
+        elif launch["screen"] in {"frappe-tree", "frappe-report"}:
             # The native router opens the canonical path directly, even on tapes
             # without a captured Desk boot response to resolve the sidebar shell.
             route = canonical_route(route)

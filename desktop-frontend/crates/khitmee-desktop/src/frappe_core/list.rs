@@ -284,7 +284,7 @@ impl<'a> FrappeJsEvaluator<'a> {
                     return match identifier.as_str() {
                         "cint" | "flt" => Some(serde_json::json!(frappe_js_number(&first))),
                         "__" | "frappe.utils.escape_html" | "String" => Some(first),
-                        "frm.is_new" => Some(serde_json::Value::Bool(false)),
+                        "frm.is_new" => Some(serde_json::Value::Bool(frappe_truthy(self.doc.get("__islocal")))),
                         _ => None,
                     };
                 }
@@ -301,9 +301,6 @@ impl<'a> FrappeJsEvaluator<'a> {
                             .strip_prefix("frm.doc.")
                             .or_else(|| identifier.strip_prefix("doc."))
                             .unwrap_or(&identifier);
-                        if path == "__islocal" {
-                            return Some(serde_json::Value::Bool(false));
-                        }
                         // JavaScript resolves missing document members to undefined,
                         // which is falsy; aborting evaluation would invert negated
                         // existence checks such as `!frm.doc.parent_field`.
@@ -502,14 +499,30 @@ pub(crate) fn frappe_scan_custom_actions(
     output: &mut Vec<String>,
     intros: &mut Vec<String>,
 ) {
+    frappe_scan_form_script(region, functions, doc, depth, output, intros, None);
+}
+
+fn frappe_scan_form_script(
+    region: &str,
+    functions: &std::collections::HashMap<String, String>,
+    doc: &serde_json::Value,
+    depth: usize,
+    output: &mut Vec<String>,
+    intros: &mut Vec<String>,
+    mut visibility: Option<&mut Vec<String>>,
+) -> bool {
     if depth > 4 {
-        return;
+        return false;
     }
     let bytes = region.as_bytes();
     let mut position = 0usize;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
     while position < bytes.len() {
+        if !region.is_char_boundary(position) {
+            position += 1;
+            continue;
+        }
         let byte = bytes[position];
         if let Some(active_quote) = quote {
             if escaped {
@@ -522,7 +535,15 @@ pub(crate) fn frappe_scan_custom_actions(
             position += 1;
             continue;
         }
-        if matches!(byte, b'\'' | b'"') {
+        if region[position..].starts_with("//") {
+            position = region[position..].find('\n').map_or(bytes.len(), |offset| position + offset + 1);
+            continue;
+        }
+        if let Some(comment) = region[position..].strip_prefix("/*") {
+            position = comment.find("*/").map_or(bytes.len(), |offset| position + offset + 4);
+            continue;
+        }
+        if matches!(byte, b'\'' | b'"' | b'`') {
             quote = Some(byte);
             position += 1;
             continue;
@@ -546,7 +567,9 @@ pub(crate) fn frappe_scan_custom_actions(
                     .map(|value| frappe_js_truthy(&value))
                     .unwrap_or(false);
                 if truthy && !branch_taken {
-                    frappe_scan_custom_actions(&body, functions, doc, depth + 1, output, intros);
+                    if frappe_scan_form_script(&body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut()) {
+                        return true;
+                    }
                     branch_taken = true;
                 }
                 let mut after = frappe_js_skip_space(region, chain_end);
@@ -558,7 +581,9 @@ pub(crate) fn frappe_scan_custom_actions(
                 if bytes.get(after).copied() == Some(b'{') {
                     if let Some((else_body, else_end)) = frappe_js_balanced_block(region, after, '{', '}') {
                         if !branch_taken {
-                            frappe_scan_custom_actions(&else_body, functions, doc, depth + 1, output, intros);
+                            if frappe_scan_form_script(&else_body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut()) {
+                                return true;
+                            }
                         }
                         chain_end = else_end;
                     }
@@ -577,6 +602,19 @@ pub(crate) fn frappe_scan_custom_actions(
             position += 4;
             continue;
         }
+        if let Some(calls) = visibility.as_deref_mut() {
+            if frappe_js_starts_keyword(region, position, "return") {
+                return true;
+            }
+            if region[position..].starts_with("frm.toggle_display(") {
+                let open = position + "frm.toggle_display".len();
+                if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
+                    calls.push(arguments);
+                    position = end;
+                    continue;
+                }
+            }
+        }
         if region[position..].starts_with("frm.trigger") {
             if let Some(open_offset) = region[position..].find('(') {
                 let open = position + open_offset;
@@ -585,7 +623,7 @@ pub(crate) fn frappe_scan_custom_actions(
                         .trim()
                         .trim_matches(|character| character == '\'' || character == '"');
                     if let Some(body) = functions.get(name) {
-                        frappe_scan_custom_actions(body, functions, doc, depth + 1, output, intros);
+                        frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
                     }
                     position = end;
                     continue;
@@ -599,7 +637,7 @@ pub(crate) fn frappe_scan_custom_actions(
                 .unwrap_or(start);
             if end > start {
                 if let Some(body) = functions.get(&region[start..end]) {
-                    frappe_scan_custom_actions(body, functions, doc, depth + 1, output, intros);
+                    frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
                 }
             }
         } else if region[position..].starts_with("frm.disable_save") {
@@ -659,6 +697,18 @@ pub(crate) fn frappe_scan_custom_actions(
         }
         position += 1;
     }
+    false
+}
+
+pub(crate) fn frappe_form_visibility_calls(js: &str, document: &serde_json::Value) -> Vec<String> {
+    let functions = frappe_js_function_bodies(js);
+    let mut calls = Vec::new();
+    for handler in ["setup", "onload", "refresh", "onload_post_render"] {
+        if let Some(body) = functions.get(handler) {
+            frappe_scan_form_script(body, &functions, document, 0, &mut Vec::new(), &mut Vec::new(), Some(&mut calls));
+        }
+    }
+    calls
 }
 
 pub(crate) fn frappe_custom_action_labels(meta: &serde_json::Value, document: &serde_json::Value) -> Vec<String> {
@@ -1010,7 +1060,7 @@ pub(crate) fn frappe_list_scalar_text_with_type(
 }
 
 
-fn frappe_field_label(meta: &serde_json::Value, fieldname: &str) -> String {
+pub(crate) fn frappe_field_label(meta: &serde_json::Value, fieldname: &str) -> String {
     match fieldname {
         "creation" => return "Created On".to_owned(),
         "modified" => return "Last Updated On".to_owned(),
@@ -1339,17 +1389,48 @@ fn list_query_filters(
             || !row[1].as_str().is_some_and(|key| edits.contains_key(key))
     });
     let base_count = filters.len();
-    for (key, _, kind) in frappe_filter_definition(meta) {
-        let Some(value) = edits.get(&key).map(|value| value.trim()).filter(|value| !value.is_empty()) else {
+    let mut edits = edits.iter().collect::<Vec<_>>();
+    edits.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    for (key, value) in edits {
+        let value = value.trim();
+        if value.is_empty() {
             continue;
-        };
-        if kind == "Check" {
-            filters.push(serde_json::json!([doctype, key, "=", if value == "1" { 1 } else { 0 }]));
-        } else {
-            filters.push(serde_json::json!([doctype, key, "like", format!("%{value}%")]));
         }
+        let Some(kind) = (if key == "name" { Some("Data") } else {
+            frappe_fields(meta).iter().find(|field| field["fieldname"].as_str() == Some(key))
+                .and_then(|field| field["fieldtype"].as_str())
+        }) else { continue };
+        let (op, value) = match kind {
+            "Check" => ("=", serde_json::json!(i32::from(value == "1"))),
+            "Select" | "Link" | "Dynamic Link" | "Date" | "Datetime" | "Time" |
+            "Int" | "Long Int" | "Float" | "Currency" | "Percent" => ("=", serde_json::json!(value)),
+            _ => ("like", serde_json::json!(format!("%{value}%"))),
+        };
+        filters.push(serde_json::json!([doctype, key, op, value]));
     }
     (filters, base_count)
+}
+
+pub(crate) fn clear_list_filters(app: &AppWindow, state: &mut PilotState) {
+    state.frappe_filters.clear();
+    state.frappe_list_saved_filters = Some(Vec::new());
+    state.frappe_list_route_filters = None;
+    state.frappe_limit = state.frappe_page_size;
+    app.set_frappe_list_scroll_y(0.0);
+    save_list_preferences(app, state, true);
+    refresh_frappe_list(app, state);
+}
+
+pub(crate) fn change_list_sort(app: &AppWindow, state: &mut PilotState, field: &str) {
+    if field.is_empty() || state.frappe_sort_field == field {
+        state.frappe_sort_ascending = !state.frappe_sort_ascending;
+    } else {
+        state.frappe_sort_field = field.to_owned();
+    }
+    state.frappe_limit = state.frappe_page_size;
+    app.set_frappe_list_scroll_y(0.0);
+    save_list_preferences(app, state, false);
+    refresh_frappe_list(app, state);
 }
 
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
@@ -1374,6 +1455,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let expanded = state.frappe_tree_expanded.clone();
     let height = app.window().size().to_logical(app.window().scale_factor()).height;
+    let include_disabled = app.get_frappe_tree_include_disabled();
     let request = ListRequest {
         doctype: doctype.clone(),
         default_page_size: if height > 1180.0 { 100 } else { 20 },
@@ -1437,7 +1519,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
             let boot = super::boot::route_boot(&client, boot);
             let data = if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
-                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded))
+                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded, include_disabled))
             } else {
                 BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
             };
@@ -1848,7 +1930,7 @@ fn apply_frappe_list(
     list: std::sync::Arc<LoadedList>,
 ) {
     list.preferences.apply(state, doctype);
-    let LoadedList { definition, values, base_filter_count, total_count, .. } = list.as_ref();
+    let LoadedList { definition, values, base_filter_count, total_count, list_js, .. } = list.as_ref();
     state.frappe_list_fields = definition.iter().map(|(name, ..)| name.clone()).collect();
     let columns = definition
         .iter()
@@ -1860,6 +1942,36 @@ fn apply_frappe_list(
         .collect::<Vec<_>>();
     let active_filter_count = *base_filter_count + state.frappe_filters.values().filter(|value| !value.trim().is_empty()).count();
     app.set_frappe_active_filter_count(active_filter_count as i32);
+    let (current_filters, _) = list_query_filters(
+        doctype, &meta, list_js,
+        state.frappe_list_route_filters.as_ref().or(state.frappe_list_saved_filters.as_ref()),
+        &state.frappe_filters,
+    );
+    app.set_frappe_applied_filters(slint_model(current_filters.iter().filter_map(|row| {
+        let field = row[1].as_str()?;
+        Some(crate::FrappeNamedField {
+            key: field.into(),
+            label: format!("{} {} {}", frappe_field_label(&meta, field), frappe_scalar_text(row.get(2), false), frappe_scalar_text(row.get(3), false)).into(),
+        })
+    }).collect()));
+    let mut available = vec![crate::FrappeNamedField { key: "name".into(), label: "ID".into() }];
+    available.extend(frappe_fields(&meta).iter().filter_map(|field| {
+        let key = field["fieldname"].as_str()?;
+        let kind = field["fieldtype"].as_str()?;
+        if frappe_boolish(field.get("hidden")) || !super::form::frappe_field_supported(kind)
+            || matches!(kind, "Table" | "Table MultiSelect" | "HTML" | "Button" | "Heading" | "Image") {
+            return None;
+        }
+        Some(crate::FrappeNamedField { key: key.into(), label: frappe_field_label(&meta, key).into() })
+    }));
+    let mut sort_fields = ["creation", "modified", "name"].into_iter()
+        .map(|key| crate::FrappeNamedField { key: key.into(), label: frappe_field_label(&meta, key).into() })
+        .collect::<Vec<_>>();
+    sort_fields.extend(definition.iter().filter(|(key, ..)| !matches!(key.as_str(), "_status" | "creation" | "modified" | "name"))
+        .map(|(key, label, ..)| crate::FrappeNamedField { key: key.as_str().into(), label: label.as_str().into() }));
+    app.set_frappe_list_filter_choices(slint_model(available.clone()));
+    app.set_frappe_list_filter_labels(slint_model(available.into_iter().map(|field| field.label).collect()));
+    app.set_frappe_list_sort_fields(slint_model(sort_fields));
     let total_count = total_count.unwrap_or(values.len() as i64);
     let total_text = if total_count > 1000 { "1,000+".to_owned() } else { total_count.to_string() };
     app.set_frappe_count_text(format!("{} of {}", values.len(), total_text).into());
@@ -1879,22 +1991,37 @@ fn apply_frappe_list(
                 filter_y += 44.0;
             }
             filter_bottom = filter_bottom.max(filter_y + 28.0);
+            let saved_value = current_filters.iter().find(|row| row[1].as_str() == Some(key))
+                .filter(|row| row[2].as_str().is_some_and(|op| matches!(op, "=" | "like")))
+                .map(|row| {
+                    let value = frappe_scalar_text(row.get(3), false);
+                    if row[2].as_str() == Some("like") { value.trim_matches('%').to_owned() } else { value }
+                })
+                .unwrap_or_default();
+            let value = state.frappe_filters.get(key).cloned().unwrap_or(saved_value);
+            let choices = if fieldtype == "Select" {
+                std::iter::once("All").chain(frappe_fields(&meta).iter()
+                    .find(|field| field["fieldname"].as_str() == Some(key))
+                    .and_then(|field| field["options"].as_str())
+                    .unwrap_or_default().lines().map(str::trim).filter(|v| !v.is_empty()))
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let selected_index = choices.iter().position(|choice| *choice == value).map_or(-1, |i| i as i32);
             let field = FrappeFilterField {
                 key: key.clone().into(),
                 label: label.clone().into(),
                 x: filter_x,
                 y: filter_y,
                 width: 150.0,
-                value: state
-                    .frappe_filters
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_default()
-                    .into(),
+                checked: fieldtype == "Check" && value == "1",
+                value: value.into(),
+                selected_index,
+                choices: slint_model(choices.into_iter().map(SharedString::from).collect()),
                 has_operator: matches!(fieldtype.as_str(), "Data" | "Read Only" | "Small Text" | "Text"),
                 operator_icon: frappe_icon_image(state, "frappe", Some("equal-approximately")),
                 is_check: fieldtype == "Check",
-                checked: fieldtype == "Check" && state.frappe_filters.get(key).is_some_and(|value| value == "1"),
             };
             filter_x += 150.0;
             field
