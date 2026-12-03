@@ -372,51 +372,32 @@ def _git_stdout(repo: Path, args: list[str]) -> str:
     return guard._run_git(repo, args).stdout.decode("utf-8", errors="replace").strip()
 
 
-def _commit_parents(repo: Path, commit_sha: str) -> list[str]:
-    text = _git_stdout(repo, ["show", "-s", "--format=%P", commit_sha])
-    return [part for part in text.split() if part]
-
-
-def _commit_tree(repo: Path, commit_sha: str) -> str:
-    return _git_stdout(repo, ["rev-parse", "--verify", f"{commit_sha}^{{tree}}"])
-
-
-def _merge_commits_in_range(repo: Path, base_sha: str, head_sha: str) -> list[str]:
-    text = _git_stdout(repo, ["rev-list", "--topo-order", "--reverse", "--merges", f"{base_sha}..{head_sha}"])
-    return [line.strip() for line in text.splitlines() if line.strip()]
+def _resolve_commit_pair(repo: Path, base: str, head: str) -> tuple[str, str]:
+    # The coordinator may load this module with a guard from an older snapshot.
+    resolve_pair = getattr(guard, "_git_resolve_commit_pair", None)
+    if resolve_pair is None:
+        return guard.git_rev_parse(repo, base), guard.git_rev_parse(repo, head)
+    return resolve_pair(repo, base, head)
 
 
 def _verify_integration_merges(repo: Path, scope_anchor_sha: str, head_sha: str) -> list[str]:
     """Verify merges and return newly integrated second-parent tips."""
 
+    merges = _git_stdout(repo, [
+        "rev-list", "--topo-order", "--reverse", "--merges", "--format=%T %P",
+        "--no-commit-header", f"{scope_anchor_sha}..{head_sha}", "--",
+    ])
     integrated: list[str] = []
-    for merge_sha in _merge_commits_in_range(repo, scope_anchor_sha, head_sha):
-        parents = _commit_parents(repo, merge_sha)
+    for row in merges.splitlines():
+        tree, *parents = row.split()
         if len(parents) != 2:
             raise StackProofError("ambiguous attribution: replay required")
         clean_tree = guard.git_merge_tree(repo, parents[0], parents[1])
-        if clean_tree != _commit_tree(repo, merge_sha):
+        if clean_tree != tree:
             raise StackProofError("ambiguous attribution: replay required")
         if not guard.git_is_ancestor(repo, parents[1], parents[0]):
             integrated.append(parents[1])
     return integrated
-
-
-def _single_integration_tip(repo: Path, integrated: list[str]) -> str | None:
-    unique = list(dict.fromkeys(integrated))
-    if not unique:
-        return None
-    tips = [
-        candidate
-        for candidate in unique
-        if not any(
-            candidate != other and guard.git_is_ancestor(repo, candidate, other)
-            for other in unique
-        )
-    ]
-    if len(tips) != 1:
-        raise StackProofError("ambiguous attribution: replay required")
-    return tips[0]
 
 
 def _full_tree_state(repo: Path, tree_ish: str) -> dict[str, tuple[str, str, str]]:
@@ -435,17 +416,28 @@ def _diff_side(mode: str, oid: str) -> tuple[str | None, str | None]:
 def _first_parent_touched_paths(repo: Path, anchor: str, head: str) -> set[str]:
     if anchor != head and not guard.git_is_ancestor(repo, anchor, head):
         raise StackProofError("ambiguous attribution: replay required")
-    text = _git_stdout(repo, ["rev-list", "--first-parent", "--reverse", f"{anchor}..{head}"])
-    touched: set[str] = set()
-    for commit_sha in [line.strip() for line in text.splitlines() if line.strip()]:
-        parents = _commit_parents(repo, commit_sha)
+    text = _git_stdout(repo, ["rev-list", "--first-parent", "--parents", "--reverse", f"{anchor}..{head}"])
+    has_non_merge = False
+    for row in text.splitlines():
+        _, *parents = row.split()
         if len(parents) == 2:
             continue
         if len(parents) != 1:
             raise StackProofError("ambiguous attribution: replay required")
-        for entry in guard.git_diff_tree_entries(repo, parents[0], commit_sha):
-            touched.add(entry.path)
-    return touched
+        has_non_merge = True
+    if not has_non_merge:
+        return set()
+    paths = guard._run_git(
+        repo, [
+            "-c", "log.follow=false", "log", "--first-parent", "--no-merges", "--format=", "--no-renames",
+            "--name-only", "-r", "-z",
+            "--no-notes", "--no-decorate", "--no-show-signature", f"{anchor}..{head}", "--",
+        ],
+    ).stdout
+    return {
+        guard._normalize_posix_path(path.decode("utf-8", "surrogateescape"))
+        for path in paths.split(b"\0") if path
+    }
 
 
 def compute_scoped_changes(
@@ -465,8 +457,7 @@ def compute_scoped_changes(
     ambiguous (caller must replay B's commits on the pin).
     """
 
-    anchor = guard.git_rev_parse(repo, scope_anchor_sha)
-    head = guard.git_rev_parse(repo, head_sha)
+    anchor, head = _resolve_commit_pair(repo, scope_anchor_sha, head_sha)
     integrated = _verify_integration_merges(repo, anchor, head)
 
     if parent_head_sha is not None:
@@ -479,9 +470,8 @@ def compute_scoped_changes(
         if integrated:
             raise StackProofError("ambiguous attribution: replay required")
 
-    reference_tip = parent_head if parent_head is not None else _single_integration_tip(repo, integrated)
-    reference_state = _full_tree_state(repo, reference_tip) if reference_tip is not None else None
-    head_state = _full_tree_state(repo, head)
+    reference_state = _full_tree_state(repo, parent_head) if parent_head is not None else None
+    head_state = _full_tree_state(repo, head) if reference_state is not None else {}
     own_checkpoint = expected_checkpoint_path(run_id)
     first_parent_touched: set[str] | None = None
 
@@ -607,8 +597,7 @@ def scope_anchor_for_base(
     be a single-parent replay commit rather than an unattributed merge.
     """
     if repo is not None:
-        base_sha = guard.git_rev_parse(repo, base_sha)
-        head_sha = guard.git_rev_parse(repo, head_sha)
+        base_sha, head_sha = _resolve_commit_pair(repo, base_sha, head_sha)
     if contract.parent is None:
         if repo is not None:
             return guard.git_merge_base(repo, base_sha, head_sha)
@@ -648,8 +637,7 @@ def build_stack_proof(
     parent: ParentLanding | None,
     tree_hash_algorithm: str = "stack-v1",
 ) -> StackProof:
-    resolved_base = guard.git_rev_parse(repo, base_sha)
-    resolved_head = guard.git_rev_parse(repo, head_sha)
+    resolved_base, resolved_head = _resolve_commit_pair(repo, base_sha, head_sha)
     scope_anchor_sha = scope_anchor_for_base(
         contract,
         base_ref=base_ref,

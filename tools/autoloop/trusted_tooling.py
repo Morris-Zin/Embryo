@@ -99,12 +99,20 @@ def materialize_tooling(
     if config_blob is None:
         raise GuardError(f"run base {base} is missing trusted {CONFIG_PATH}")
     config = _decode_config(config_blob)
-    core = {entry.path for entry in git_ls_tree(repo, base, CORE_PATHS)}
-    repository_layout = all(path in core for path in CORE_PATHS)
+    legacy_entries = {}
+    if "verification" not in config:
+        legacy_entries = {entry.path: entry for entry in git_ls_tree(repo, base, (CONFIG_PATH, ".autoloop/rules", "tools"))}
+    repository_layout = all(path in legacy_entries for path in CORE_PATHS)
     profile = check_profile(config, legacy_layout=repository_layout)
     driver_paths = (profile.driver,) if profile.driver is not None else ()
     tooling_paths = tuple(dict.fromkeys((CONFIG_PATH, ".autoloop/rules", *profile.tooling_paths, *driver_paths)))
-    entries = {entry.path: entry for entry in git_ls_tree(repo, base, tooling_paths)}
+    if legacy_entries:
+        entries = {
+            path: entry for path, entry in legacy_entries.items()
+            if any(path == prefix or path.startswith(prefix + "/") for prefix in tooling_paths)
+        }
+    else:
+        entries = {entry.path: entry for entry in git_ls_tree(repo, base, tooling_paths)}
     uses_repository_core = all(path in entries for path in CORE_PATHS)
     blobs = git_read_tree_blobs(repo, base, tree_entries=list(entries.values()))
     policy = [
