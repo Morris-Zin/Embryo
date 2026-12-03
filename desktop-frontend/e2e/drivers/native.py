@@ -760,7 +760,7 @@ class NativeDriver:
 
     def add_filter(self, field, value):
         # Desk opens the popover and applies a standard filter by fieldname.
-        self.click(self.find("Filter", "Button"))
+        self.click(self.find(r"Filter(?: \d+)?", "Button"))
         self.press("Escape")
         self.set_filter(field, value)
 
