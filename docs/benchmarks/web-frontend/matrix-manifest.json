@@ -1,0 +1,207 @@
+{
+  "schemaVersion": 1,
+  "archiveManifestSha256": "ac791a70ac20bf9bf1179a62b8ac63060b69211ef51cf0d681d813c49cac1730",
+  "gate": {
+    "path": "gate.json",
+    "sha256": "93aa04be00a0be3cfe6bd6ea69de349424f3f57fcbb847b7a3d5040749432327"
+  },
+  "comparator": {
+    "repoPath": "perf-suite/browser/compare_benchmarks.mjs",
+    "commit": "233ae697b4f0c538d8b1e8c01cab52437a27708a",
+    "sha256": "d1d6309eeb01e8b2e0db97126ce606c58bc9da43f5c16fde77db38479fd921c1"
+  },
+  "matrices": {
+    "prototype": {
+      "originalComparison": {
+        "archivePath": "matrix/comparison.json",
+        "sha256": "6cc2fc9bacdcf92bde681e1e2e8d2c6f9daebfd7fb1bed9e6c3ecc5d07b68be7"
+      },
+      "comparatorValuesSha256": "f3ecec8d450f083641680de8b207bce0a78ab92e3a745b7d46f44ac589511ed9",
+      "counts": {
+        "cells": 52,
+        "latencyPassed": 0,
+        "latencyChecks": 72,
+        "heapPassed": 4,
+        "heapChecks": 4
+      },
+      "inputs": {
+        "baseline": {
+          "path": "matrices/prototype/baseline.json",
+          "sha256": "c2b5d5ba9f1045131f4dfca1aee95412ee36d89c4750d4fe1b5e0c31ab58efe7",
+          "gitCommit": "26f6ae36069607d047dd6b6e465dd6983a19d3a7",
+          "fixtureAssetsSha256": "e3f4e72be55f096381152d0324071b85f550a2a020ec7597499a258699d3da79",
+          "originalAggregate": {
+            "archivePath": "matrix/baseline.json",
+            "sha256": "f71f0f5b30ce11abb08100b634b267815b0d5d4e2ed9e69584779b3f6f300b77"
+          },
+          "originalArms": [
+            {
+              "pair": 1,
+              "position": 1,
+              "archivePath": "matrix/baseline-pair-1.json",
+              "sha256": "86f9cfc756a414666984ee972fb678c637a388d9479d6fd772eebd3d91122cfe"
+            },
+            {
+              "pair": 2,
+              "position": 2,
+              "archivePath": "matrix/baseline-pair-2.json",
+              "sha256": "937902f958b37be5c6459e7204ac69b411bb53a8e64366edd8ec8f599c21aa8b"
+            }
+          ]
+        },
+        "candidate": {
+          "path": "matrices/prototype/candidate.json",
+          "sha256": "89c884a670b2af934845d40b032a940e64719d3c63e46c005cce76504292f719",
+          "gitCommit": "04ee218497884def8d05290b525c34c1b1f91cbb",
+          "fixtureAssetsSha256": "c9bd3fe6db94f688763486ac07fdeeb7845982749e81802f2acb3114f79916ed",
+          "originalAggregate": {
+            "archivePath": "matrix/candidate.json",
+            "sha256": "24f8509fa31d0b093c37e58d96dabf032eae157169de7637ce9ca93dad0c0833"
+          },
+          "originalArms": [
+            {
+              "pair": 1,
+              "position": 2,
+              "archivePath": "matrix/candidate-pair-1.json",
+              "sha256": "50f0b45e24bc57ea7cb0e7573e4816bf19db6426b44576556f4bc7a3f8ca21ea"
+            },
+            {
+              "pair": 2,
+              "position": 1,
+              "archivePath": "matrix/candidate-pair-2.json",
+              "sha256": "6a27cb6ca769896c27dbd2cabaca9ac31ba60e7ec2b1c15654c4639f39f2e292"
+            }
+          ]
+        }
+      }
+    },
+    "verified-core": {
+      "originalComparison": {
+        "archivePath": "matrix/core/comparison.json",
+        "sha256": "4cbb30f1e1cdced1180164ac3dfbf546d65aa222fa1a0bbfe279d4ddcaea4800"
+      },
+      "comparatorValuesSha256": "7ea0e2001aed9e0a5a102fd0c9d353a58a52da0cf11d2b8e809885962518315e",
+      "counts": {
+        "cells": 52,
+        "latencyPassed": 1,
+        "latencyChecks": 72,
+        "heapPassed": 4,
+        "heapChecks": 4
+      },
+      "inputs": {
+        "baseline": {
+          "path": "matrices/verified-core/baseline.json",
+          "sha256": "41995d194a6c62634435518a4fdc9079ab1d54c3459cb5500455c8e401adbb9e",
+          "gitCommit": "26f6ae36069607d047dd6b6e465dd6983a19d3a7",
+          "fixtureAssetsSha256": "e3f4e72be55f096381152d0324071b85f550a2a020ec7597499a258699d3da79",
+          "originalAggregate": {
+            "archivePath": "matrix/core/baseline.json",
+            "sha256": "c058f386841d4d7be2ed505bd2664cdae761455b189dc0aea0d49d47987f83f3"
+          },
+          "originalArms": [
+            {
+              "pair": 1,
+              "position": 1,
+              "archivePath": "matrix/core/baseline-pair-1.json",
+              "sha256": "3eda73ce0a84bc87cd291ac4fd89c985f7b448087b03368510dff6c397b7cfc9"
+            },
+            {
+              "pair": 2,
+              "position": 2,
+              "archivePath": "matrix/core/baseline-pair-2.json",
+              "sha256": "24fa74f8959247fe8cf526c6ad881478649e376ffe13f510524f8d3c789d6501"
+            }
+          ]
+        },
+        "candidate": {
+          "path": "matrices/verified-core/candidate.json",
+          "sha256": "842c5e8a0308362cd49da592e8383710fe3af08f9616b5ec9b8b662d7fae503b",
+          "gitCommit": "de31d00c754fa755cb891a6f8069463b541a4721",
+          "fixtureAssetsSha256": "1608dcf22a5d93b220130df5fd61e1ef1ca44070226ed44e72ba6acb5a75965f",
+          "originalAggregate": {
+            "archivePath": "matrix/core/candidate.json",
+            "sha256": "a8b4a35b81871d14537dcbfeef3a63a169adf15cf779b2cc14976db8f3228c1a"
+          },
+          "originalArms": [
+            {
+              "pair": 1,
+              "position": 2,
+              "archivePath": "matrix/core/candidate-pair-1.json",
+              "sha256": "7ee26090d9faaa480eef9ae4fe2f502eb65fd0074a66b5670d00ca3306ec56aa"
+            },
+            {
+              "pair": 2,
+              "position": 1,
+              "archivePath": "matrix/core/candidate-pair-2.json",
+              "sha256": "3294f44bd1c9acb247a25d0a035ebc828eac7dbf7b14ecf17d9e48d071428e02"
+            }
+          ]
+        }
+      }
+    },
+    "merged-release": {
+      "originalComparison": {
+        "archivePath": "matrix/merged/comparison.json",
+        "sha256": "86c9dfc3933e4ba2605823acab1e5ecd2f8e85d88eed58277c6f664271582469"
+      },
+      "comparatorValuesSha256": "7e7ebf24a123442b41b69ddea46e2e87cc8d90d567b0d0072d18fcaec389a6ef",
+      "counts": {
+        "cells": 52,
+        "latencyPassed": 0,
+        "latencyChecks": 72,
+        "heapPassed": 4,
+        "heapChecks": 4
+      },
+      "inputs": {
+        "baseline": {
+          "path": "matrices/merged-release/baseline.json",
+          "sha256": "1c364a88c7b97c7e71cde3459188c600a4c57fe64242de4343515b1957030c07",
+          "gitCommit": "26f6ae36069607d047dd6b6e465dd6983a19d3a7",
+          "fixtureAssetsSha256": "e3f4e72be55f096381152d0324071b85f550a2a020ec7597499a258699d3da79",
+          "originalAggregate": {
+            "archivePath": "matrix/merged/baseline.json",
+            "sha256": "9c9d0100da03cdb44a028eb12d659aa24ca1c3747a89bf42bb12d6b218f04986"
+          },
+          "originalArms": [
+            {
+              "pair": 1,
+              "position": 1,
+              "archivePath": "matrix/merged/baseline-pair-1.json",
+              "sha256": "f18c7ca56cb8698b1ea68aeeb9d895862870ad2bdc52123bfa56f7dbfb4f26cf"
+            },
+            {
+              "pair": 2,
+              "position": 2,
+              "archivePath": "matrix/merged/baseline-pair-2.json",
+              "sha256": "08543de9509d2b4e76c0b68a3804d6ff6aa679cb29be172caf882cdc315d1216"
+            }
+          ]
+        },
+        "candidate": {
+          "path": "matrices/merged-release/candidate.json",
+          "sha256": "9dfe611f2ef58e920664c407c48c0f6e84b14d01b0104afb9946207164bcde10",
+          "gitCommit": "5a57299ef0a9b43728cbc5bbe04c205676038a9c",
+          "fixtureAssetsSha256": "cc9e7be9286bffa4d7f095d71dbfb119301e5ac9e166ad6f5cb76611d7c66d5c",
+          "originalAggregate": {
+            "archivePath": "matrix/merged/candidate.json",
+            "sha256": "4a6d3fb7fde2f0fc64fe9c3f74beecb436611fd833d9bf03c83d2ed99b3adc42"
+          },
+          "originalArms": [
+            {
+              "pair": 1,
+              "position": 2,
+              "archivePath": "matrix/merged/candidate-pair-1.json",
+              "sha256": "88063d4a5f0bb61882d6fc5850db432caeb6b91c9796b7f5e764551e3af4cd50"
+            },
+            {
+              "pair": 2,
+              "position": 1,
+              "archivePath": "matrix/merged/candidate-pair-2.json",
+              "sha256": "0c04fc6b6d1150bc85868e2599313bd02458ed6fde8c414d5b424b301c192180"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
