@@ -1500,6 +1500,60 @@ class SeasonalStaticContractTests(unittest.TestCase):
         self.assertIn("thresholds[`http_reqs{endpoint_class:${endpointClass}}`] = ['count>=0']", scenario)
         self.assertIn("'p(95)', 'count'", scenario)
 
+    def test_detail_terminal_survives_a_failing_export_fallback(self):
+        node = shutil.which("node") or shutil.which("node.exe")
+        if not node:
+            self.skipTest("node is unavailable")
+        runtime = (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8")
+        start = runtime.index("function enqueueExplicitExport")
+        end = runtime.index("function extractExportLogName", start)
+        script = runtime[start:end] + r"""
+let trace;
+let mode;
+const execution = { scenario: { name: 'baseline-invoice-detail', iterationInTest: 2 } };
+const errors = { add: () => trace.push('detail_error') };
+const errorRate = { add: () => trace.push('detail_error_rate') };
+const seasonalDetailFallbacks = { add: () => trace.push('fallback_count') };
+const seasonalDetailFirstRowsDuration = { add: () => {} };
+const reportFilters = () => ({});
+const managerTags = () => ({});
+const windowEventFields = () => ({});
+const canonicalHash = () => 'combined';
+const logSeasonalEvent = (event) => trace.push(event.event);
+const executeReportCall = (_session, _report, filters) => ({ response: filters.invoice_page, durationMs: 120 });
+const validReportRows = (page) => page === 2 && mode !== 'detail_success'
+    ? { ok: false, rows: [], reason: 'second detail page failed' }
+    : { ok: true, rows: [{ sales_invoice: String(page) }], digest: 'page-' + page };
+const messageBody = (response) => response || {};
+const responseOk = (response) => Boolean(response && response.status === 200);
+function postMethod() {
+    trace.push('fallback_request');
+    if (mode === 'fallback_throw') throw new Error('fallback interrupted');
+    return mode === 'fallback_denied' ? { status: 403 } : { status: 200, export_log_name: 'job' };
+}
+const cases = {};
+for (mode of ['detail_success', 'fallback_success', 'fallback_denied', 'fallback_throw']) {
+    trace = [];
+    const result = performDetailReport({ user: 'reader' }, {
+        settings: { detailReportName: 'profit', detailPageCount: 2, detailTimeoutSeconds: 30 },
+    }, { phase: 'baseline', name: 'baseline' });
+    cases[mode] = { result, trace };
+}
+console.log(JSON.stringify(cases));
+"""
+        outcome = subprocess.run([node, "--input-type=module", "-"], input=script, text=True, capture_output=True)
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        cases = json.loads(outcome.stdout)
+        self.assertEqual(cases["detail_success"], {"result": True, "trace": ["manager_detail"]})
+        failure_trace = ["detail_error", "detail_error_rate", "manager_detail_reject", "fallback_request"]
+        self.assertEqual(cases["fallback_success"], {
+            "result": False, "trace": [*failure_trace, "fallback_count", "detail_fallback_export"],
+        })
+        for mode in ("fallback_denied", "fallback_throw"):
+            self.assertEqual(cases[mode], {
+                "result": False, "trace": [*failure_trace, "detail_fallback_export_reject"],
+            })
+
     def test_constant_arrival_scenarios_use_canonical_k6_option_casing(self):
         scenario_dir = ROOT / "scenarios"
         bad_key = re.compile(r"(?:^|[{\s])(preAllocatedVus|maxVus|timeunit|time_unit|gracefulstop|graceful_stop|starttime|start_time|maxduration|max_duration)\s*:")

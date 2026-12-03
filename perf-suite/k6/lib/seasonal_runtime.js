@@ -1726,12 +1726,18 @@ export function performSummaryReport(session, plan, phase, groupBy, iterationInd
 }
 
 function enqueueExplicitExport(session, plan, phase, reason) {
-  const response = postMethod(
-    session,
-    plan.settings.exportEnqueueMethod,
-    { filters: reportFilters('Invoice', false, plan) },
-    { timeout: '30s', tags: { name: 'seasonal_detail_export_fallback', endpoint: 'seasonal_detail_export_fallback' } }
-  );
+  let response;
+  let requestError = '';
+  try {
+    response = postMethod(
+      session,
+      plan.settings.exportEnqueueMethod,
+      { filters: reportFilters('Invoice', false, plan) },
+      { timeout: '30s', tags: { name: 'seasonal_detail_export_fallback', endpoint: 'seasonal_detail_export_fallback' } }
+    );
+  } catch (err) {
+    requestError = err && err.message ? err.message : String(err);
+  }
   const message = messageBody(response);
   const exportLogName = message.export_log_name || message.name || '';
   const ok = responseOk(response) && Boolean(exportLogName);
@@ -1743,7 +1749,7 @@ function enqueueExplicitExport(session, plan, phase, reason) {
     phase: phase.phase,
     segment: phase.name,
     export_log_name: exportLogName,
-    reason: ok ? reason : `HTTP ${response ? response.status : 'no response'} or missing export_log_name`,
+    reason: ok ? reason : requestError || `HTTP ${response ? response.status : 'no response'} or missing export_log_name`,
   });
   return { ok, exportLogName };
 }
@@ -1802,8 +1808,9 @@ export function performDetailReport(session, plan, phase) {
   if (!ok) {
     errors.add(1, managerTags(phase.phase, { endpoint_class: 'manager_detail' }));
     errorRate.add(1, managerTags(phase.phase, { endpoint_class: 'manager_detail' }));
-    enqueueExplicitExport(session, plan, phase, failureReason || 'detail page failed');
   }
+  // A graceful stop can interrupt the fallback request. Record the primary
+  // detail result before attempting that separate diagnostic export.
   logSeasonalEvent({
     event: ok ? 'manager_detail' : 'manager_detail_reject',
     phase: phase.phase,
@@ -1829,6 +1836,9 @@ export function performDetailReport(session, plan, phase) {
     fallback_used: !ok,
     reason: failureReason,
   });
+  if (!ok) {
+    enqueueExplicitExport(session, plan, phase, failureReason || 'detail page failed');
+  }
   return ok;
 }
 
