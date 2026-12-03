@@ -557,9 +557,14 @@ class NativeDriver:
 
     def form_control(self, name, role, *, needs_value=False, require_enabled=False, name_pattern=None):
         def body():
-            handles = self.mcp.data(
-                "find_elements_by_id", windowHandle=self.window, elementsId="FrappeFormView::body-scroll",
-            ).get("elementHandles", [])
+            handles = []
+            # Current Desk forms expose body-scroll; earlier builds named it form-scroll.
+            for element_id in ("FrappeFormView::body-scroll", "FrappeFormView::form-scroll"):
+                handles = self.mcp.data(
+                    "find_elements_by_id", windowHandle=self.window, elementsId=element_id,
+                ).get("elementHandles", [])
+                if handles:
+                    break
             if handles:
                 try:
                     return self.mcp.data("get_element_properties", elementHandle=handles[0])
