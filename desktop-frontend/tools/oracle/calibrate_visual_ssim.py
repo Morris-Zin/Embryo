@@ -111,11 +111,24 @@ def measure_cells(cells):
 	raise RuntimeError("no tested blur separated equivalent scenes from every mutation")
 
 
+def write_canary_crops(work: Path, output: Path) -> None:
+	"""Pin a common crop around the list control and first rows."""
+	output.mkdir(parents=True, exist_ok=True)
+	prefix = "list-1366x768-light"
+	box = (16, 64, 240, 224)
+	with Image.open(work / f"{prefix}-0-native.png") as native:
+		native.crop(box).convert("RGB").save(output / "slint.png")
+	for variant, index in [("equivalent", 0), *zip(MUTATIONS, range(len(SAMPLES), len(SAMPLES) + len(MUTATIONS)), strict=True)]:
+		with Image.open(work / f"{prefix}-{index}-web.png") as web:
+			web.crop(box).convert("RGB").save(output / f"{variant}-edge.png")
+
+
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--viewer", type=Path, required=True, help="absolute path to Slint 1.19.1 viewer")
 	parser.add_argument("--out", type=Path, default=CALIBRATION_PATH)
 	parser.add_argument("--keep-work", type=Path)
+	parser.add_argument("--reference-crops", type=Path, help="write the offline law canary crops here")
 	args = parser.parse_args()
 	previous = json.loads(CALIBRATION_PATH.read_text(encoding="utf-8"))["method"]
 	invoice = previous["latestSalesInvoice"]
@@ -130,6 +143,8 @@ def main() -> int:
 		work = (args.keep_work or Path(temp)).resolve()
 		cells, edge = capture(work, args.viewer.resolve(), routes)
 		sigma, sweep, equivalent, mutations = measure_cells(cells)
+		if args.reference_crops:
+			write_canary_crops(work, args.reference_crops)
 		entries = {}
 		for (route, size, theme), (natives, webs) in cells.items():
 			scores = equivalent[(route, size, theme)]

@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-visual-swapped-columns",
+  "description": "The first two columns exchange their headers and row data.",
+  "law_ids": [
+    "desktop.visual_ssim"
+  ],
+  "world": "desktop.reference.swapped-columns"
+}

@@ -4,11 +4,31 @@ The desktop pack uses the installed Microsoft Edge Playwright channel and the
 Windows Slint executable built in the reviewed checkout. Install the dependencies in
 `perf-suite/browser` and Python's Pillow, NumPy and SciPy before a live run.
 
-`calibrate_visual_ssim.py` captures two authenticated Edge screenshots per
-route, viewport and theme. It verifies the General Ledger's applied filters
-and records the measured SSIM and fixed margin. `capture_pair.py` captures the
-matching native client area and Edge viewport. Native launches use isolated
-profiles and only stop the process they launched.
+`calibrate_visual_ssim.py` renders three samples per route shape, viewport and
+theme using the same box geometry, generated Desk palette and Inter font in
+Slint 1.19.1 (software backend) and Edge. The fixture uses generated
+`DeskPaint` for its native surfaces. It needs no Desk session. The calibration
+uses the first positive blur sigma in the sweep that keeps equivalent scenes
+above the reference quality floor and rejects every mutation in every cell.
+Each threshold is the lowest equivalent score in its cell minus 0.005.
+
+The score uses the lowest result over overlapping 32px tiles at 16px intervals.
+Each tile takes the lower of its mean blurred 7x7 SSIM and the colour similarity
+derived from the tile's largest mean signed RGB channel difference. The report
+keeps the old whole-image SSIM, exact changed-pixel grid, diff image and worst
+scoring tile boxes in content coordinates. A single missing or misplaced
+control can therefore fail even on a mostly empty viewport.
+
+To reproduce the committed calibration and canaries on Windows, pass the Slint
+1.19.1 viewer executable and a scratch directory for the full captures:
+
+```powershell
+python desktop-frontend/tools/oracle/calibrate_visual_ssim.py --viewer $viewer --keep-work $scratch --reference-crops tools/verify/packs/desktop/calibration/reference_crops
+```
+
+`capture_pair.py` captures the matching native client area and Edge viewport
+for live comparisons. Native launches use isolated profiles and only stop the
+process they launched.
 
 `live_probe.py` provides navigation, performance and idle evidence. Navigation
 replays each ordered sequence in one native session and one Edge context.
@@ -62,8 +82,7 @@ when Hypothesis replays the same example. Relative-age text can still change
 images, and live edits can change the captured values. The data fixture
 exercises rendering and row order. Saved settings need their own probe.
 
-The bench currently displays **Invalid expression set in filter account** on
-ERPNext Home. All four Home visual cells remain uncalibrated and fail closed.
-Cold Home data timing requires a healthy render. Direct Home captures and the
+Cold Home data timing requires a healthy render. When ERPNext Home displays
+**Invalid expression set in filter account**, direct Home captures and the
 idle probe acknowledge that exact dialog to observe the remaining Home shell.
-Their Edge evidence records the acknowledgment.
+The Edge evidence records the acknowledgment.

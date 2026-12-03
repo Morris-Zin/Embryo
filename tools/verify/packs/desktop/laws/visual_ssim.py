@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from urllib.parse import quote
@@ -32,8 +33,7 @@ REQUIRED_CLASSES = frozenset({
 
 
 def _threshold(ctx: LawContext, route: str, width: int, height: int, theme: str) -> float:
-	# Offline fixture worlds may carry their own deterministic calibration. Live worlds
-	# deliberately do not: they must use the committed web-vs-web noise-floor evidence.
+	# Legacy synthetic fixtures carry their own test-only threshold.
 	override = getattr(ctx.world, "visual_threshold", None)
 	if callable(override):
 		return float(override(route, width, height, theme))
@@ -42,6 +42,10 @@ def _threshold(ctx: LawContext, route: str, width: int, height: int, theme: str)
 
 
 def visual_ssim(ctx: LawContext) -> None:
+	reference = getattr(ctx.world, "visual_reference_request", None)
+	if reference is not None:
+		_check_capture(ctx, ctx.draw(st.just(reference)), calibration=VisualCalibration.load(), offline=True)
+		return
 	if callable(getattr(ctx.world, "visual_threshold", None)):
 		_check_capture(ctx, ctx.draw(strategies.capture_cases()))
 		return
@@ -70,7 +74,9 @@ def visual_ssim(ctx: LawContext) -> None:
 	ctx.check(not mismatches, "\n".join(mismatches))
 
 
-def _check_capture(ctx: LawContext, request: CaptureRequest, *, calibration: VisualCalibration | None = None) -> None:
+def _check_capture(
+	ctx: LawContext, request: CaptureRequest, *, calibration: VisualCalibration | None = None, offline: bool = False,
+) -> None:
 	expected_route = format_route(request.route)
 	threshold = (calibration.threshold(expected_route, request.width, request.height, request.theme)
 		if calibration else _threshold(ctx, expected_route, request.width, request.height, request.theme))
@@ -85,21 +91,34 @@ def _check_capture(ctx: LawContext, request: CaptureRequest, *, calibration: Vis
 	ctx.cover(f"theme:{request.theme}")
 
 	blur_sigma = calibration.blur_sigma if calibration is not None else 1.5
+	evidence_dir = Path(pair.native.screenshot_path).parent / "comparison" if calibration and not offline else None
 	comparison = compare_images(
 		pair.web.screenshot_path,
 		pair.native.screenshot_path,
 		reference_region=pair.web.content_region,
 		native_region=pair.native.content_region,
 		blur_sigma=blur_sigma,
-		evidence_dir=Path(pair.native.screenshot_path).parent / "comparison" if calibration else None,
+		cross_renderer=calibration is not None,
+		use_oracle_tool=not offline,
+		evidence_dir=evidence_dir,
 	)
+	score = comparison.cross_renderer_score if calibration is not None else comparison.mean_ssim
+	if score is None:
+		raise RuntimeError("missing calibrated cross-renderer score")
+	if evidence_dir is not None:
+		verdict = {
+			"route": expected_route, "width": request.width, "height": request.height, "theme": request.theme,
+			"oldMeanSsim": comparison.old_mean_ssim, "score": score, "threshold": threshold,
+			"regions": comparison.failing_regions, "passed": score >= threshold,
+		}
+		(evidence_dir / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
 	detail = (
-		f"mean SSIM {comparison.mean_ssim:.6f} < calibrated threshold {threshold:.6f} "
+		f"{'cross-renderer score' if calibration else 'mean SSIM'} {score:.6f} < threshold {threshold:.6f} "
 		f"for {expected_route} {request.width}x{request.height} {request.theme}; "
 		f"exact changed pixels={comparison.failed_pixel_ratio:.6f}; "
 		f"regions: {', '.join(comparison.failing_regions) or 'none reported'}"
 	)
-	ctx.check(comparison.mean_ssim >= threshold, detail)
+	ctx.check(score >= threshold, detail)
 
 
 def register(registry: Registry) -> None:
@@ -111,5 +130,5 @@ def register(registry: Registry) -> None:
 		required_classes=REQUIRED_CLASSES,
 		needs_bench=True,
 		live=True,
-		description="native content-region screenshots meet per-route blurred SSIM thresholds calibrated from web-vs-web noise",
+		description="native content-region screenshots meet local SSIM and colour thresholds calibrated from equivalent Slint and Edge scenes",
 	)(visual_ssim)
