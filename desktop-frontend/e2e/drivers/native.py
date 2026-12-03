@@ -113,7 +113,7 @@ def stale_element(error):
 ACRONYMS = {
     "api": "API", "bom": "BOM", "crm": "CRM", "gl": "GL", "gst": "GST",
     "hr": "HR", "irs": "IRS", "otp": "OTP", "pos": "POS", "uom": "UOM",
-    "vat": "VAT",
+    "todo": "ToDo", "vat": "VAT",
 }
 
 WORKSPACE_SLUGS = {
@@ -154,7 +154,7 @@ def launch_environment(route):
 
     slug = parts[0]
     if len(parts) == 1 and slug in WORKSPACE_SLUGS:
-        return env
+        return {**env, "route": canonical_route(route)}
     doctype = humanize_slug(slug)
     env["doctype"] = doctype
     if len(parts) >= 3 and parts[1] == "view":
@@ -278,6 +278,9 @@ class NativeDriver:
             "KHITMEE_INITIAL_SCREEN": launch["screen"], "SLINT_MCP_PORT": str(port),
             "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
         }
+        route = launch.get("route")
+        if route:
+            env.pop("KHITMEE_INITIAL_SCREEN", None)
         if launch["doctype"]:
             env["KHITMEE_FRAPPE_DOCTYPE"] = launch["doctype"]
         if launch["document"]:
@@ -286,7 +289,7 @@ class NativeDriver:
             env["KHITMEE_REPORT_NAME"] = launch["report"]
         try:
             self.process = subprocess.Popen(
-                [str(self.executable)], env=env, cwd=self.executable.parent,
+                [str(self.executable), *([route] if route else [])], env=env, cwd=self.executable.parent,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except OSError as error:
@@ -606,6 +609,11 @@ class NativeDriver:
         if scope == "create_connection":
             self.click_form_control("Create " + label, "Button")
             return
+        if label == "Close Error":
+            close = next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+            if close:
+                self.click(close)
+            return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
@@ -663,6 +671,11 @@ class NativeDriver:
         return numeric_value(self.form_control(name, "Text", needs_value=True)["accessibleValue"])
 
     def focus_field(self, field):
+        print_fields = {"print_format": "Print Format", "pdf_page_size": "Paper Size", "print_font": "Font"}
+        if field in print_fields:
+            self.click(self.find(re.escape(print_fields[field]), "ComboBox"))
+            self.press("Escape")
+            return
         names = [re.escape(field), re.escape(field_label(field))]
         self.click(self.find("|".join(names), "TextInput"))
 
@@ -696,7 +709,15 @@ class NativeDriver:
         self.click(rows[index])
 
     def move_kanban_card(self, card, column):
-        raise ActionError(f"Native Kanban card movement is not exposed for {card} to {column}")
+        if card != self.context.get("kanban_open_card"):
+            raise ActionError("Kanban movement requires the disposable fixture card")
+        source = self.find(re.escape(card), "Button")
+        lane = self.find(re.escape(column), "GroupBox")
+        origin, size = lane["absolutePosition"], lane["size"]
+        self.mcp.call("drag_element", elementHandle=source["handle"], target={
+            "x": origin["x"] + size["width"] / 2,
+            "y": origin["y"] + min(56, size["height"] / 2),
+        })
 
     def click_action(self, action_name):
         if action_name == "Delete comment":

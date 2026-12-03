@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { ActionHitTarget, Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
+import { DeskDropdownMenu, DeskModal } from "generated/desk_chrome.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
 // Centralized visual tokens for Dashboard, Kanban, Calendar, and Print Preview views.
@@ -103,6 +104,66 @@ export struct FrappeCalendarCell {
 
 // ------------------------------------------------ chrome shared by the views
 
+export component ViewErrorDialog inherits Rectangle {
+    in property <string> message;
+    callback closed();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.closed(); } }
+
+    DeskModal {
+        x: (parent.width - self.width) / 2;
+        y: 28px;
+        width: min(575px, parent.width - 32px);
+        height: detail.preferred-height + 80px;
+        dark: Theme.dark;
+        accessible-role: groupbox;
+        accessible-label: "Error";
+        TouchArea { }
+
+        Rectangle {
+            x: 16px;
+            y: 20px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.danger;
+        }
+        Text {
+            x: 32px;
+            y: 0px;
+            height: 48px;
+            text: "Error";
+            color: Theme.text;
+            font-family: Theme.font-family;
+            vertical-alignment: center;
+            font-size: Theme.font-size-16;
+            font-weight: Theme.font-weight-semibold;
+        }
+        IconButton {
+            x: parent.width - 40px;
+            y: 8px;
+            accessible-name: "Close Error";
+            icon: @image-url("icons/x.svg");
+            clicked => { root.closed(); }
+        }
+        Rectangle {
+            y: 47px;
+            height: 1px;
+            background: Theme.border;
+        }
+        detail := Text {
+            x: 16px;
+            y: 64px;
+            width: parent.width - 32px;
+            text: root.message;
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-14;
+        }
+    }
+}
+
 component ViewLabel inherits Text {
     color: Theme.text;
     font-family: Theme.font-family;
@@ -173,11 +234,8 @@ component MenuButton inherits Rectangle {
         width: max(root.width, root.menu-width);
         height: max(1, min(root.items.length, 10)) * 30px + Theme.spacing-2;
         close-policy: close-on-click;
-        Rectangle {
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            border-radius: Theme.radius-lg;
+        DeskDropdownMenu {
+            dark: Theme.dark;
             clip: true;
             Flickable {
                 content-height: root.items.length * 30px + Theme.spacing-2;
@@ -641,6 +699,7 @@ export component FrappeDashboardView inherits Rectangle {
     callback view-selected(string);
     callback refresh-clicked();
     callback card-clicked(string);
+    callback dashboard-menu-picked(int);
     callback chart-option-selected(string, bool, string);
     callback chart-range-selected(string, string, string);
 
@@ -661,6 +720,14 @@ export component FrappeDashboardView inherits Rectangle {
                 variant: "secondary";
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
+            }
+            MenuButton {
+                text: "…";
+                accessible-name: "Menu";
+                accessible-role: button;
+                items: ["Customize Dashboard", "Reset Dashboard Customizations", "List View",
+                    "Settings - " + root.doctype-title, "User Permissions", "Role Permissions Manager"];
+                picked(index) => { root.dashboard-menu-picked(index); }
             }
         }
         if root.status-message != "": ErrorBanner {
@@ -983,7 +1050,8 @@ export component FrappeKanbanView inherits Rectangle {
                     border-width: board.drop-target == index ? 1px : 0px;
                     border-color: Theme.focus-ring;
                     accessible-role: groupbox;
-                    accessible-label: column.title + " " + column.count-text;
+                    accessible-label: column.title;
+                    accessible-description: column.count-text + " cards";
 
                     HorizontalLayout {
                         y: 0px;
@@ -1122,7 +1190,8 @@ component EventPill inherits Rectangle {
     border-width: touch.has-hover ? 1px : 0px;
     border-color: root.tone;
     accessible-role: button;
-    accessible-label: root.event.time-label + " " + root.event.title;
+    accessible-label: root.event.title;
+    accessible-description: root.event.time-label;
     accessible-action-default => { root.open(root.event.id); }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -1147,7 +1216,7 @@ component Segment inherits Rectangle {
     border-width: root.active || focus.has-focus ? 1px : 0px;
     border-color: focus.has-focus ? Theme.focus-ring : Theme.border;
     accessible-role: button;
-    accessible-label: root.text + " view";
+    accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
     focus := FocusScope {
         key-pressed(event) => {
@@ -1449,7 +1518,14 @@ export component FrappeCalendarView inherits Rectangle {
     callback add-clicked();
     callback refresh-clicked();
 
+    in property <string> sort-label: "Created On";
+    callback sort-changed(int);
+    callback filter-changed(string);
+    callback calendar-selected(string);
+
     property <bool> hide-weekends;
+    property <bool> filter-open;
+    property <string> filter-text;
 
     background: Theme.surface;
 
@@ -1457,6 +1533,18 @@ export component FrappeCalendarView inherits Rectangle {
         padding-left: ViewTokens.chrome-inset;
         PageHead {
             title: root.doctype-title == "" ? "Calendar" : root.doctype-title + " Calendar";
+            Button {
+                text: "Filter";
+                variant: "secondary";
+                clicked => { root.filter-open = !root.filter-open; }
+            }
+            MenuButton {
+                text: root.sort-label;
+                accessible-name: root.sort-label;
+                items: ["Last Updated On", "Created On", "ID"];
+                selected: root.sort-label;
+                picked(index) => { root.sort-changed(index); }
+            }
             ViewSwitcher {
                 view: "calendar";
                 view-selected(v) => { root.view-selected(v); }
@@ -1468,6 +1556,13 @@ export component FrappeCalendarView inherits Rectangle {
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
             }
+            MenuButton {
+                text: "…";
+                accessible-name: "Menu";
+                accessible-role: button;
+                items: ["Event", "Holiday List", "Sales Order", "Task", "ToDo", "Work Order"];
+                picked(index, doctype) => { root.calendar-selected(doctype); }
+            }
             Button {
                 text: "+ Add " + root.doctype-title;
                 enabled: !root.loading;
@@ -1478,6 +1573,27 @@ export component FrappeCalendarView inherits Rectangle {
             message: root.status-message;
             retry => { root.refresh-clicked(); }
         }
+        if root.filter-open: HorizontalLayout {
+            padding: Theme.spacing-2;
+            spacing: Theme.spacing-2;
+            alignment: end;
+            TextInput {
+                width: 220px;
+                accessible-name: "Filter by ID";
+                placeholder-text: "ID contains";
+                text <=> root.filter-text;
+                accepted(value) => { root.filter-changed(value); root.filter-open = false; }
+            }
+            Button {
+                text: "Apply Filters";
+                clicked => { root.filter-changed(root.filter-text); root.filter-open = false; }
+            }
+            Button {
+                text: "Clear Filters";
+                variant: "secondary";
+                clicked => { root.filter-text = ""; root.filter-changed(""); root.filter-open = false; }
+            }
+        }
         HorizontalLayout {
             height: 48px;
             padding-left: Theme.spacing-4;
@@ -1487,7 +1603,7 @@ export component FrappeCalendarView inherits Rectangle {
             spacing: Theme.spacing-2;
             IconButton {
                 icon: @image-url("icons/chevron-left.svg");
-                accessible-name: "Previous period";
+                accessible-name: "Previous";
                 clicked => { root.prev-period(); }
             }
             ViewLabel {
@@ -1498,7 +1614,7 @@ export component FrappeCalendarView inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("icons/chevron-right.svg");
-                accessible-name: "Next period";
+                accessible-name: "Next";
                 clicked => { root.next-period(); }
             }
             Rectangle {
@@ -1595,6 +1711,10 @@ export component FrappePrintPreviewView inherits Rectangle {
     in property <[FrappeDockItem]> dock-items;
     in property <[string]> print-formats;
     in property <string> active-print-format: "Standard";
+    in property <string> paper-size;
+    in property <string> print-font;
+    callback paper-size-selected(string);
+    callback print-font-selected(string);
     in property <[string]> letterheads;
     in property <string> active-letterhead: "";
     in property <string> title;
@@ -1705,6 +1825,31 @@ export component FrappePrintPreviewView inherits Rectangle {
                         menu-width: 0px;
                         accessible-name: "Language";
                         picked(index, name) => { root.language-selected(index); }
+                    }
+                    if root.active-print-format == "Standard": ViewLabel {
+                        text: "Font";
+                        color: Theme.text-muted;
+                    }
+                    if root.active-print-format == "Standard": MenuButton {
+                        text: root.print-font == "" ? "Default" : root.print-font;
+                        selected: self.text;
+                        accessible-name: "Font";
+                        menu-width: 0px;
+                        items: ["Default", "Inter", "Roboto", "Open Sans", "Lato", "Noto Sans",
+                            "IBM Plex Sans", "Lora", "Merriweather"];
+                        picked(index, name) => { root.print-font-selected(index == 0 ? "" : name); }
+                    }
+                    ViewLabel {
+                        text: "Paper Size";
+                        color: Theme.text-muted;
+                    }
+                    MenuButton {
+                        text: root.paper-size == "" ? "Default" : root.paper-size;
+                        selected: self.text;
+                        accessible-name: "Paper Size";
+                        menu-width: 0px;
+                        items: ["Default", "A4", "A5", "A3", "Letter", "Legal", "Tabloid"];
+                        picked(index, name) => { root.paper-size-selected(index == 0 ? "" : name); }
                     }
                     Button {
                         text: "Print Settings";

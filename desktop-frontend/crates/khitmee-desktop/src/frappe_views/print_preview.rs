@@ -41,6 +41,8 @@ pub struct PrintPreviewState {
     pub last_saved_pdf: Option<PathBuf>,
     pub status_message: String,
     pub status_is_error: bool,
+    pub paper_size: String,
+    pub print_font: String,
     pub loading: bool,
 }
 
@@ -234,6 +236,14 @@ impl PrintPreviewState {
         } else {
             &self.active_print_format
         };
+        let mut settings = serde_json::Map::new();
+        if !self.paper_size.is_empty() {
+            settings.insert("pdf_page_size".into(), self.paper_size.as_str().into());
+        }
+        if format == STANDARD && !self.print_font.is_empty() {
+            settings.insert("print_font".into(), self.print_font.as_str().into());
+        }
+        let settings = (!settings.is_empty()).then_some(Value::Object(settings));
         let pdf = retry_when_busy(|| {
             if self.uses_generator() {
                 client.download_builder_pdf(
@@ -251,6 +261,7 @@ impl PrintPreviewState {
                     self.letterhead().is_none(),
                     self.letterhead(),
                     &self.language,
+                    settings.as_ref(),
                 )
             }
         })

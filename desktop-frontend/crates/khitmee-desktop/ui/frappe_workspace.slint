@@ -976,9 +976,23 @@ export component FrappeWorkspaceView inherits Rectangle {
                         accessible-role: button;
                         accessible-label: card.label;
                         accessible-enabled: true;
+                        accessible-action-default => { root.number-card-clicked(card.name, card.document-type); }
 
+                        card-focus := FocusScope {
+                            key-pressed(event) => {
+                                if event.text == Key.Return || event.text == " " {
+                                    root.number-card-clicked(card.name, card.document-type);
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
                         TouchArea {
-                            clicked => { root.number-card-clicked(card.name, card.document-type); }
+                            mouse-cursor: pointer;
+                            clicked => {
+                                card-focus.focus();
+                                root.number-card-clicked(card.name, card.document-type);
+                            }
                         }
 
                         Tooltip {

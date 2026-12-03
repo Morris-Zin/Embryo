@@ -12,7 +12,7 @@ import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
-import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 import { StartupSplash } from "splash.slint";
 
@@ -299,12 +299,23 @@ export component AppWindow inherits Window {
     in property <[FrappeKanbanColumn]> kanban-columns: [];
     in property <string> kanban-status-message: "";
     in property <bool> kanban-loading: false;
+    in property <string> view-error-message;
+    callback view-error-closed();
+    callback dashboard-menu-picked(int);
+    in property <string> calendar-sort-label: "Created On";
+    callback calendar-sort-changed(int);
+    callback calendar-filter-changed(string);
+    callback calendar-selected(string);
     in property <string> calendar-period-label: "";
     in property <string> calendar-view-mode: "month";
     in property <[FrappeCalendarCell]> calendar-cells: [];
     in property <string> calendar-status-message: "";
     in property <bool> calendar-loading: false;
     in property <[string]> print-formats: [];
+    in property <string> print-paper-size;
+    in property <string> print-font;
+    callback print-paper-size-selected(string);
+    callback print-font-selected(string);
     in property <string> print-active-format: "Standard";
     in property <[string]> print-letterheads: [];
     in property <string> print-active-letterhead: "";
@@ -535,6 +546,10 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         capture-key-pressed(event) => {
+            if root.view-error-message != "" && (root.current-screen == 12 || root.current-screen == 14) {
+                if event.text == Key.Escape { root.view-error-closed(); return accept; }
+                return reject;
+            }
             if !root.shell-visible || root.desk-modal-open { return reject; }
             if event.modifiers.alt && !event.modifiers.control {
                 if event.text == Key.LeftArrow { root.shell-navigate-back(); return accept; }
@@ -995,6 +1010,7 @@ export component AppWindow inherits Window {
         loading: root.dashboard-loading;
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
         view-selected(v) => { root.frappe-view-selected(v); }
+        dashboard-menu-picked(index) => { root.dashboard-menu-picked(index); }
         refresh-clicked => { root.dashboard-refresh-clicked(); }
         card-clicked(name) => { root.dashboard-card-clicked(name); }
         chart-option-selected(name, timespan, value) => { root.dashboard-chart-option-selected(name, timespan, value); }
@@ -1040,6 +1056,10 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         period-label: root.calendar-period-label;
+        sort-label: root.calendar-sort-label;
+        sort-changed(index) => { root.calendar-sort-changed(index); }
+        filter-changed(value) => { root.calendar-filter-changed(value); }
+        calendar-selected(doctype) => { root.calendar-selected(doctype); }
         view-mode: root.calendar-view-mode;
         cells: root.calendar-cells;
         status-message: root.calendar-status-message;
@@ -1070,6 +1090,10 @@ export component AppWindow inherits Window {
         dock-items: root.frappe-dock-items;
         print-formats: root.print-formats;
         active-print-format: root.print-active-format;
+        paper-size: root.print-paper-size;
+        print-font: root.print-font;
+        paper-size-selected(value) => { root.print-paper-size-selected(value); }
+        print-font-selected(value) => { root.print-font-selected(value); }
         letterheads: root.print-letterheads;
         active-letterhead: root.print-active-letterhead;
         title: root.print-title;
@@ -1155,6 +1179,13 @@ export component AppWindow inherits Window {
             attach-file(p, priv) => { root.comment-panel-attach-file(p, priv); }
             refresh-attachments => { root.comment-panel-refresh-attachments(); }
         }
+    }
+
+    if root.view-error-message != "" && (root.current-screen == 12 || root.current-screen == 14): ViewErrorDialog {
+        width: parent.width;
+        height: parent.height;
+        message: root.view-error-message;
+        closed => { root.view-error-closed(); }
     }
 
     // Shard 3 Modal Overlays
