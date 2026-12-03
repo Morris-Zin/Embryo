@@ -600,10 +600,19 @@ pub(crate) fn navigate_frappe_browser(
         .unwrap_or(false);
     let route = if is_tree { Route::Tree { doctype } } else { Route::List { doctype } };
     if desk.router.current() != &route {
+        let list_to_restore = match (&route, desk.router.current(), desk.router.previous_view()) {
+            (Route::List { doctype }, Route::Form { .. } | Route::NewForm { .. }, Some(RouteViewState::List(view)))
+                if desk.router.previous() == Some(&route) => Some((doctype.clone(), view.clone())),
+            _ => None,
+        };
         navigate_route(app, state, desk, route);
-        state.frappe_filter.clear();
-        state.frappe_filters.clear();
-        state.frappe_limit = state.frappe_page_size;
+        if let Some((doctype, view)) = list_to_restore {
+            restore_list_view(state, desk, &doctype, view);
+        } else {
+            state.frappe_filter.clear();
+            state.frappe_filters.clear();
+            state.frappe_limit = state.frappe_page_size;
+        }
     }
     refresh_frappe_list(app, state);
     sync_route_sidebar(app, desk);
@@ -927,6 +936,21 @@ fn update_list_window(app: &AppWindow, state: &mut PilotState, window: (usize, u
     }
 }
 
+fn restore_list_view(state: &mut PilotState, desk: &mut FullDeskControllers, doctype: &str, view: ListViewState) {
+    state.frappe_filter = view.search;
+    state.frappe_filters = view.filters;
+    state.frappe_list_preferences_doctype = doctype.to_owned();
+    state.frappe_list_saved_filters = view.saved_filters;
+    state.frappe_sort_field = view.sort_field;
+    state.frappe_sort_ascending = view.sort_ascending;
+    state.frappe_page_size = view.page_size;
+    state.frappe_limit = view.limit;
+    state.desk_loads.list_scroll_to_restore = Some(view.scroll_y);
+    if let Some(filters) = view.route_filters {
+        apply_list_route_filters(state, desk, filters);
+    }
+}
+
 pub(crate) fn navigate_router_history(
     app: &AppWindow,
     state: &mut PilotState,
@@ -952,18 +976,7 @@ pub(crate) fn navigate_router_history(
     state.frappe_list_preferences_doctype.clear();
     match (&route, desk.router.current_view().clone()) {
         (Route::List { doctype }, RouteViewState::List(view)) => {
-            state.frappe_filter = view.search;
-            state.frappe_filters = view.filters;
-            state.frappe_list_preferences_doctype = doctype.clone();
-            state.frappe_list_saved_filters = view.saved_filters;
-            state.frappe_sort_field = view.sort_field;
-            state.frappe_sort_ascending = view.sort_ascending;
-            state.frappe_page_size = view.page_size;
-            state.frappe_limit = view.limit;
-            state.desk_loads.list_scroll_to_restore = Some(view.scroll_y);
-            if let Some(filters) = view.route_filters {
-                apply_list_route_filters(state, desk, filters);
-            }
+            restore_list_view(state, desk, doctype, view);
         }
         (Route::Form { .. } | Route::NewForm { .. }, snapshot) => {
             state.frappe_form_dirty = false;

@@ -758,6 +758,10 @@ impl Router {
         self.cursor.checked_sub(1).map(|index| &self.history[index].route)
     }
 
+    pub(crate) fn previous_view(&self) -> Option<&RouteViewState> {
+        self.cursor.checked_sub(1).map(|index| &self.history[index].view)
+    }
+
     pub fn can_go_forward(&self) -> bool {
         self.cursor + 1 < self.history.len()
     }
