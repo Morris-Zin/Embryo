@@ -2322,6 +2322,14 @@ mod frappe_condition_tests {
         assert!(frappe_eval_condition_expression("doc.frequency === 'Monthly' && !doc.repeat_on_last_day", &doc));
         assert!(!frappe_eval_condition_expression("doc.frequency === 'Weekly'", &doc));
     }
+
+    #[test]
+    fn child_table_predicate_requires_every_row_to_match() {
+        let expression = "doc.items.every((item) => !item.dn_detail)";
+        assert!(frappe_eval_condition_expression(expression, &serde_json::json!({"items": []})));
+        assert!(frappe_eval_condition_expression(expression, &serde_json::json!({"items": [{}, {"dn_detail": ""}]})));
+        assert!(!frappe_eval_condition_expression(expression, &serde_json::json!({"items": [{}, {"dn_detail": "DN-ROW"}]})));
+    }
 }
 
 

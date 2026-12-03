@@ -409,6 +409,17 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
     if expression.starts_with("in_list(") && expression.ends_with(')') {
         return frappe_eval_in_list(expression, doc).unwrap_or(false);
     }
+    if expression.contains(".every(") {
+        static CHILD_FIELD_EVERY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^doc\.(\w+)\.every\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*(!?)\s*(\w+)\.(\w+)\s*\)$").unwrap()
+        });
+        if let Some(parts) = CHILD_FIELD_EVERY.captures(expression).filter(|parts| parts[2] == parts[4]) {
+            return doc[&parts[1]].as_array().is_some_and(|rows| {
+                let negated = &parts[3] == "!";
+                rows.iter().all(|row| frappe_js_truthy(&row[&parts[5]]) != negated)
+            });
+        }
+    }
     for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
         let parts = frappe_split_top_level(expression, operator);
         if parts.len() == 2 {
@@ -2359,6 +2370,8 @@ fn apply_frappe_form(
     let mut child_cells = Vec::new();
     let mut child_rows = Vec::new();
     let mut rendered_section_count = 0usize;
+    let selling_return = frappe_truthy(document.get("is_return"))
+        && meta["__js"].as_str().is_some_and(|script| script.contains("erpnext.selling.SellingController"));
     for (section_meta, columns, tables) in layout_sections {
         let hidden = section_meta
             .as_ref()
@@ -2457,6 +2470,12 @@ fn apply_frappe_form(
                     .get("label")
                     .and_then(|value| value.as_str())
                     .unwrap_or(fieldname);
+                let label = match (selling_return, fieldname, field["options"].as_str()) {
+                    (true, "set_warehouse", Some("Warehouse")) => "Set Target Warehouse",
+                    (true, "set_target_warehouse", Some("Warehouse")) if doctype == "Delivery Note" => "Set Source Warehouse",
+                    (true, "set_target_warehouse", Some("Warehouse")) => "Source Warehouse",
+                    _ => label,
+                };
                 let metadata_description = field
                     .get("description")
                     .and_then(|value| value.as_str())
