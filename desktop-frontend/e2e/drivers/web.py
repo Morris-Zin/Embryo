@@ -625,7 +625,7 @@ class WebDriver:
 
     def toggle_tree_node(self, index):
         node = self.page.locator(".tree-node:visible").nth(index)
-        node.locator(".tree-label, .tree-link").first.click()
+        self.click_with_dialog_retry(node.locator(".tree-label, .tree-link").first)
 
     def move_kanban_card(self, card, column):
         disposable = set(self.fixture.get("fixtures", {}).values())

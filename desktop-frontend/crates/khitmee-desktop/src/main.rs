@@ -2316,6 +2316,21 @@ mod frappe_architecture_tests {
     }
 
     #[test]
+    fn form_visibility_respects_an_early_return_in_the_draft_branch() {
+        let metadata = json!({"__js": r#"frappe.ui.form.on("Example", {
+            refresh(frm) {
+                if (frm.is_new()) {
+                    frm.toggle_display("flag", false);
+                    return;
+                }
+                frm.toggle_display("flag", true);
+            }
+        });"#});
+        assert!(!frappe_form_js_hidden_fields(&metadata, None, &json!({})).contains("flag"));
+        assert!(frappe_form_js_hidden_fields(&metadata, None, &json!({"__islocal": 1})).contains("flag"));
+    }
+
+    #[test]
     fn bounded_form_js_interprets_toggle_enable_arrays() {
         let meta = json!({"__js":"frappe.ui.form.on('Example',{refresh(frm){frm.toggle_enable([\"is_group\",\"company\"], doc.__islocal);}});"});
         let read_only = frappe_form_js_read_only_fields(&meta, None, &json!({}));
