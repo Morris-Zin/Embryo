@@ -145,7 +145,7 @@ export async function setDeskTheme(page, theme) {
   await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
 }
 
-const homeError = /Invalid expression set in filter[\s:`'"“‘]*account\b/i;
+const homeError = /Invalid expression set in filter[\s:\p{P}]*account\b/iu;
 const deskDialogs = '.modal.show:visible, .msgprint:visible';
 
 export async function assertDeskRendered(page) {
@@ -181,6 +181,28 @@ export async function openHomeShell(page, baseUrl) {
     await assertDeskRendered(page);
     return { home_widget_error: 'Invalid expression set in filter account' };
   }
+}
+
+export async function dismissIdleHomeDialog(page) {
+  if (await deskRoute(page) !== '/app/home') throw new Error('Edge idle probe requires the Home workspace');
+  await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+  const modal = page.locator('.modal:visible').filter({ hasText: homeError });
+  let dismissed = 0;
+  // A second Home widget can report the same error after the first is closed.
+  for (; dismissed < 4; dismissed += 1) {
+    const shown = await modal.first().waitFor({ timeout: 1200 }).then(() => true, (error) => {
+      if (error.name !== 'TimeoutError') throw error;
+      return false;
+    });
+    if (!shown) break;
+    const close = modal.first().locator('button.close:visible, button.btn-modal-close:visible, button[data-dismiss="modal"]:visible, button[data-bs-dismiss="modal"]:visible').first();
+    if (await close.count()) await close.click({ timeout: 3000 });
+    else await page.evaluate(() => window.frappe.hide_msgprint());
+    await page.waitForTimeout(350); // Desk fades out the dismissed dialog.
+  }
+  await assertDeskRendered(page);
+  if (await modal.count()) throw new Error('Edge Home widget dialog still visible');
+  return dismissed ? { home_widget_error: 'Invalid expression set in filter account', home_dialogs_dismissed: dismissed } : {};
 }
 
 export async function openCaptureRoute(page, baseUrl, route) {

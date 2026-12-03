@@ -141,22 +141,6 @@ fn workspace_async_error(err: &(dyn std::error::Error + 'static)) -> WorkspaceAs
     }
 }
 
-fn session_expired_error() -> WorkspaceAsyncError {
-    WorkspaceAsyncError {
-        message: "Session expired, please sign in again".to_owned(),
-        session_expired: true,
-    }
-}
-
-fn ensure_authenticated_session(client: &ErpClient) -> Result<(), WorkspaceAsyncError> {
-    match client.get_logged_user() {
-        Ok(user) if user.eq_ignore_ascii_case("Guest") => Err(session_expired_error()),
-        Ok(_) => Ok(()),
-        Err(err) if is_session_expired_error(err.as_ref()) => Err(session_expired_error()),
-        Err(_) => Ok(()),
-    }
-}
-
 enum WorkspaceAsyncMessage {
     Login {
         generation: u64,
@@ -172,6 +156,10 @@ enum WorkspaceAsyncMessage {
         generation: u64,
         result: Result<WorkspacePage, WorkspaceAsyncError>,
     },
+    CachedHome {
+        generation: u64,
+        page: WorkspacePage,
+    },
 }
 
 pub(crate) struct AuthenticatedSession {
@@ -181,10 +169,12 @@ pub(crate) struct AuthenticatedSession {
 }
 
 impl AuthenticatedSession {
-    pub(crate) fn load(client: ErpClient, session: SessionInfo) -> Self {
-        let boot = client.app_html().ok()
+    pub(crate) fn load(client: ErpClient, session: SessionInfo, defer_defaults: bool) -> Self {
+        let boot = khitmee_erp::views::retry_when_busy(|| client.app_html()).ok()
             .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
-        client.system_defaults();
+        if !defer_defaults {
+            client.system_defaults();
+        }
         Self { client, session, boot }
     }
 }
@@ -472,6 +462,9 @@ pub(crate) fn apply_router_route(
         app.set_print_page_image(slint::Image::default());
     }
     app.set_current_screen(route.screen_id());
+    if app.get_shell_visible() {
+        crate::runtime::perf_trace::shell_ready();
+    }
     app.set_shell_desk_path(path.into());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
@@ -1013,6 +1006,7 @@ pub struct FullDeskControllers {
     view_generation: RouteGeneration,
     form_draft: FormDraft,
     workspace_generation: RouteGeneration,
+    workspace_request: Option<String>,
     pub router: Router,
     list_route_filters: Option<Vec<serde_json::Value>>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
@@ -1043,6 +1037,7 @@ impl FullDeskControllers {
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
             workspace_generation: RouteGeneration::default(),
+            workspace_request: None,
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
@@ -1096,11 +1091,16 @@ fn start_login_async(
     desk: &Rc<RefCell<FullDeskControllers>>,
     persist_session: bool,
 ) -> Result<(), String> {
-    let (server_url, username, password, remember_server, generation, store) = {
+    let (server_url, username, password, remember_server, generation, store, defer_defaults) = {
         let mut desk_ref = desk.borrow_mut();
         let (server_url, username, password) = desk_ref.workspace.begin_login()?;
         let remember_server = desk_ref.workspace.login.remember_server;
         let generation = desk_ref.login_generation.bump();
+        let defer_defaults = match desk_ref.pending_desk_path.as_deref() {
+            Some(path) => matches!(path, "/app" | "/app/home"),
+            None => desk_ref.pending_initial_route.as_ref()
+                .is_none_or(|route| matches!(route, Route::Home { .. })),
+        };
         (
             server_url,
             username,
@@ -1108,6 +1108,7 @@ fn start_login_async(
             remember_server,
             generation,
             desk_ref.session_store.clone(),
+            defer_defaults,
         )
     };
     let job_username = username.clone();
@@ -1128,7 +1129,7 @@ fn start_login_async(
                     eprintln!("khitmee-desktop: {error}");
                 }
             }
-            Ok(AuthenticatedSession::load(client, session))
+            Ok(AuthenticatedSession::load(client, session, defer_defaults))
         },
         move |app, result| {
             dispatch_workspace_async_message(
@@ -1242,6 +1243,19 @@ fn finish_authenticated_navigation(
         let mut desk_ref = desk.borrow_mut();
         load_desk_route(app, &mut state_ref, &mut desk_ref, route, false);
         sync_workspace_to_ui(app, &desk_ref);
+        if let Route::Home { workspace } = desk_ref.router.current() {
+            let boot = state_ref.frappe_boot.as_ref();
+            let target = if workspace.is_empty() {
+                let items = boot.and_then(|boot| boot.get("workspaces"))
+                    .map(parse_workspace_sidebar_items).unwrap_or_default();
+                landing_workspace(boot, &items)
+            } else {
+                workspace.clone()
+            };
+            if !target.is_empty() {
+                let _ = start_workspace_page(app, &mut desk_ref, &target);
+            }
+        }
     }
     if !counter {
         let _ = start_sidebar_async(app, desk);
@@ -1269,7 +1283,6 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
     spawn_erp(
         app.as_weak(),
         move || {
-            ensure_authenticated_session(&client)?;
             let boot = needs_boot.then(|| khitmee_erp::views::retry_when_busy(|| client.app_html()).ok())
                 .flatten()
                 .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
@@ -1301,19 +1314,28 @@ fn start_workspace_page_async(
 }
 
 fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspace_name: &str) -> Result<(), String> {
+    if desk.workspace_request.as_deref() == Some(workspace_name) {
+        return Ok(());
+    }
     let client = desk.workspace.begin_select_workspace()?;
     let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
+    desk.workspace_request = Some(workspace_name.clone());
     app.set_workspace_loading(true);
     app.set_workspace_error_message("".into());
+    let weak = app.as_weak();
     spawn_erp(
         app.as_weak(),
         move || {
-            ensure_authenticated_session(&client)?;
-            client
-                .workspace_desktop_page(&workspace_name)
+            if let Some(page) = super::route_cache::cached_home(&client, &workspace_name) {
+                let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
+                    &app, WorkspaceAsyncMessage::CachedHome { generation, page },
+                ));
+            }
+            khitmee_erp::views::retry_when_busy(|| client.workspace_desktop_page(&workspace_name))
                 .map(|mut page| {
                     WorkspaceController::hydrate_workspace_page(&client, &mut page);
+                    super::route_cache::save_home(&client, &page);
                     page
                 })
                 .map_err(|err| workspace_async_error(err.as_ref()))
@@ -1353,6 +1375,7 @@ fn force_session_expired(
         desk_ref.login_generation.bump();
         desk_ref.view_generation.bump();
         desk_ref.workspace_generation.bump();
+        desk_ref.workspace_request = None;
         desk_ref.write.state.quick_entry.close();
         desk_ref.write.state.confirm_dialog.close();
         desk_ref
@@ -1404,6 +1427,7 @@ fn handle_workspace_async_message(
                 sync_login_to_ui(app, &desk_ref);
                 outcome
             };
+            app.set_startup_connecting(false);
             if outcome.is_ok() {
                 finish_authenticated_navigation(app, state, desk);
             } else {
@@ -1462,11 +1486,31 @@ fn handle_workspace_async_message(
                         _ => String::new(),
                     }
                 };
-                if target.is_empty() || start_workspace_page_async(app, desk, &target).is_err() {
+                let (pending, loaded) = {
+                    let desk = desk.borrow();
+                    (
+                        desk.workspace_request.as_deref() == Some(target.as_str()),
+                        desk.workspace.workspace.current_page.as_ref().is_some_and(|page| page.name == target),
+                    )
+                };
+                if loaded && !pending {
+                    crate::runtime::perf_trace::data_applied(app.window());
+                }
+                if !pending && (target.is_empty() || loaded || start_workspace_page_async(app, desk, &target).is_err()) {
                     desk_services::start_notifications(
                         app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
                     );
                 }
+            }
+        }
+        WorkspaceAsyncMessage::CachedHome { generation, page } => {
+            let mut desk = desk.borrow_mut();
+            if desk.workspace_generation.is_current(generation)
+                && matches!(desk.router.current(), Route::Home { .. })
+            {
+                let _ = desk.workspace.finish_select_workspace(Ok(page));
+                sync_workspace_to_ui(app, &desk);
+                crate::runtime::perf_trace::data_applied(app.window());
             }
         }
         WorkspaceAsyncMessage::WorkspacePage { generation, result } => {
@@ -1476,6 +1520,7 @@ fn handle_workspace_async_message(
                 if !desk_ref.workspace_generation.is_current(generation) {
                     return;
                 }
+                desk_ref.workspace_request = None;
                 let result = match result {
                     Ok(page) => Ok(page),
                     Err(err) => {
@@ -1484,17 +1529,21 @@ fn handle_workspace_async_message(
                     }
                 };
                 if !expired {
-                    if desk_ref.workspace.finish_select_workspace(result).is_ok() {
+                    let loaded = desk_ref.workspace.finish_select_workspace(result).is_ok();
+                    if loaded {
                         let workspace = desk_ref.workspace.workspace.active_workspace.clone();
                         desk_services::record_recent_route(&mut desk_ref, Route::Home { workspace });
                     }
                     sync_workspace_to_ui(app, &desk_ref);
                     sync_awesomebar_to_ui(app, &desk_ref);
+                    if loaded && !desk_ref.sidebar_pending && matches!(desk_ref.router.current(), Route::Home { .. }) {
+                        crate::runtime::perf_trace::data_applied(app.window());
+                    }
                 }
             }
             if expired {
                 force_session_expired(app, state, desk);
-            } else {
+            } else if !desk.borrow().sidebar_pending {
                 // Home and Notification Log share the bench's request pool.
                 // Start maintenance after the first workspace load has settled.
                 desk_services::start_notifications(
@@ -2473,10 +2522,9 @@ pub fn resolve_initial_screen_and_bootstrap(
         .or_else(|_| env::var("KHITMEE_ERP_USERNAME"))
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let env_pass = env::var("KHITMEE_ERP_PASS")
-        .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
-        .ok()
-        .filter(|s| !s.trim().is_empty());
+    let has_env_password = env::var_os("KHITMEE_ERP_PASS")
+        .or_else(|| env::var_os("KHITMEE_ERP_PASSWORD"))
+        .is_some_and(|password| !password.to_string_lossy().trim().is_empty());
 
     let mut screen = match explicit.as_deref() {
         Some("sales") | Some("0") => 0,
@@ -2497,7 +2545,7 @@ pub fn resolve_initial_screen_and_bootstrap(
         None => {
             if has_warehouse {
                 0
-            } else if env_user.is_some() && env_pass.is_some() {
+            } else if env_user.is_some() && has_env_password {
                 9
             } else {
                 8
@@ -2517,10 +2565,6 @@ pub fn resolve_initial_screen_and_bootstrap(
         if let Some(user) = env_user.clone() {
             desk_ref.workspace.login.username = user;
         }
-        if let Some(pass) = env_pass.clone() {
-            desk_ref.workspace.login.password = pass;
-        }
-
         if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell()) {
             let state_ref = state.borrow();
             // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
@@ -2542,7 +2586,7 @@ pub fn resolve_initial_screen_and_bootstrap(
                         authenticated: true,
                     },
                 );
-            } else if env_user.is_some() && env_pass.is_some() {
+            } else if env_user.is_some() && has_env_password {
                 auto_login_pending = true;
             }
             // Never render the desk as an anonymous "Guest" with empty data: if auto-login
@@ -2619,7 +2663,11 @@ pub fn resolve_initial_screen_and_bootstrap(
 }
 
 pub(crate) fn start_automatic_login(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) {
+    desk.borrow_mut().workspace.login.password = env::var("KHITMEE_ERP_PASS")
+        .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
+        .unwrap_or_default();
     if start_login_async(app, desk, false).is_err() {
+        app.set_startup_connecting(false);
         sync_login_to_ui(app, &desk.borrow());
         apply_router_route(app, &Route::Login, false, false);
     }
@@ -2995,6 +3043,7 @@ pub fn bind_full_desk_callbacks(
             desk_ref.login_generation.bump();
         desk_ref.view_generation.bump();
             desk_ref.workspace_generation.bump();
+            desk_ref.workspace_request = None;
             desk_ref.write.state.quick_entry.close();
             desk_ref.write.state.confirm_dialog.close();
             if let Err(error) = crate::app_state::delete_stored_session(desk_ref.session_store.as_ref()) {

@@ -804,7 +804,21 @@ class LiveDesktopPairWorld:
 			error = {"error": f"{mode} probe failed: {detail[-1] if detail else 'no output'}"}
 			output.write_text(json.dumps(error), encoding="utf-8")
 			return error
-		return json.loads(output.read_text(encoding="utf-8"))
+		payload = json.loads(output.read_text(encoding="utf-8"))
+		if mode == "perf" and "error" not in payload:
+			native = payload["native"]
+			if "first_paint_ms" in native and not (
+				0 <= native.get("first_frame_ms", -1) <= native["first_paint_ms"]
+				and 0 <= native.get("shell_ready_ms", -1) <= native["first_paint_ms"]
+			):
+				return {"error": "native startup lacks ordered in-app shell frame evidence"}
+			if "data_visible_ms" in native and not (
+				0 <= native.get("home_data_applied_ms", -1) <= native["data_visible_ms"]
+			):
+				return {"error": "native startup lacks ordered in-app Home data frame evidence"}
+			if "input_latency_p95_ms" in native and len(native.get("input_samples", [])) != len("inv2026"):
+				return {"error": "native input lacks a complete set of in-app glyph frame samples"}
+		return payload
 
 	def e2e_matrix_evidence(self) -> MatrixEvidence:
 		"""Run the external matrix once per input fingerprint and reuse it for Hypothesis replays."""

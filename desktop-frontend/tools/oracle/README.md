@@ -70,6 +70,29 @@ python tools/verify run --pack verify.packs.desktop --tier pr --timeout-s 5400 -
 Idle and performance probes acquire the `khitmee-perf` lease for timing and
 release it after collection.
 
+The native cold probe launches directly into Home with Slint MCP disabled.
+On Windows its trace uses the OS process creation time, then a monotonic clock
+for main entry, first frame, Desk shell readiness and presentation, and Home
+data application and presentation. The trace also times navigation from route
+entry to its first frame and first frame containing the data. The software
+backend reports completion from the event queued after its synchronous redraw
+handler. This can include a local event-loop delay. The GPU backend uses Slint's
+after-render callback.
+
+The native input probe sends key messages to the owned probe window. The app
+times key dispatch through the first frame after the matching Awesomebar edit.
+The harness only drives input and reads timestamps. MCP startup, screenshots,
+accessibility polling, and transport are outside the measured intervals. The
+16 ms input budget, startup and route budgets, and required coverage are
+unchanged.
+
+Home starts loading once the authenticated boot data identifies the workspace.
+Sidebar initialization and workspace loading run concurrently. The workspace
+response identifies the number cards to fetch, and hydration uses bounded
+parallel requests. The native app can reuse a disk snapshot after authentication,
+keyed by site and user, while the server refreshes it. The cold law always
+creates a new profile, so its startup comparison includes the fresh Home load.
+
 
 ## Data and Home coverage
 
@@ -83,6 +106,21 @@ when Hypothesis replays the same example. Relative-age text can still change
 images, and live edits can change the captured values. The data fixture
 exercises rendering and row order. Saved settings need their own probe.
 
+The bench currently displays **Invalid expression set in filter account** on
+ERPNext Home. All four Home visual cells remain uncalibrated and fail closed.
+Cold Home data timing requires a healthy render. Direct Home captures acknowledge
+that exact dialog to observe the remaining Home shell. The idle probe lets Home
+requests settle, dismisses that same dialog through the stock Desk close control,
+and records how many times it did so. It checks the surface at both ends of the
+60-second sample. Other dialogs still fail the probe.
+
+The idle probe launches directly into native Home and waits for its data frame
+before sampling. It counts renderer completions in the app trace over the
+60-second interval. This avoids using the arrival times of Slint's one-second
+console summaries to infer whether the renderer ran.
+The network observer recognizes both requests in the permitted notification
+poll, including the unread count with a Notification Log filter for one user.
+Other report count requests still fail the idle law.
 Cold Home data timing requires a healthy render. When ERPNext Home displays
 **Invalid expression set in filter account**, direct Home captures and the
 idle probe acknowledge that exact dialog to observe the remaining Home shell.

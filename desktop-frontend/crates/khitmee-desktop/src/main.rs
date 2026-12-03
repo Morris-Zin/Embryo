@@ -12,7 +12,7 @@ use std::env;
 use std::rc::Rc;
 
 use app_state::desktop_ui::{
-    create_splash, focus, set_theme, show_settings, SettingsDialog, StartupSplash, SETTINGS_ROUTE,
+    bind_saved_session_startup, focus, set_theme, show_settings, SettingsDialog, SETTINGS_ROUTE,
 };
 use frappe_core::integration::sync_views_to_ui;
 
@@ -674,7 +674,6 @@ fn apply_customer_search_result(
 
 struct LifecycleContext {
     app: slint::Weak<AppWindow>,
-    splash: Option<slint::Weak<StartupSplash>>,
     state: Rc<RefCell<PilotState>>,
     desk: Rc<RefCell<FullDeskControllers>>,
 }
@@ -700,9 +699,7 @@ fn handle_forwarded_route(path: Option<String>) {
         let context = slot.borrow();
         let Some(context) = context.as_ref() else { return };
         let Some(app) = context.app.upgrade() else { return };
-        let splash = context.splash.as_ref().and_then(slint::Weak::upgrade);
-        let visible_splash = splash.as_ref().filter(|splash| splash.window().is_visible());
-        focus(visible_splash.map_or_else(|| app.window(), |splash| splash.window()));
+        focus(app.window());
         let Some(path) = path else { return };
         if path == SETTINGS_ROUTE {
             open_settings(&app, &context.desk);
@@ -715,6 +712,10 @@ fn handle_forwarded_route(path: Option<String>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let main_entered = std::time::Instant::now();
+    let process_age = env::var_os("KHITMEE_PERF_TRACE")
+        .map(|_| crate::runtime::perf_trace::process_age())
+        .unwrap_or_default();
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
     }
@@ -914,7 +915,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
-    crate::runtime::perf_trace::install(app.window())
+    let after_first_frame = Rc::new(RefCell::new(None::<Box<dyn FnOnce()>>));
+    crate::runtime::perf_trace::install(app.window(), main_entered, process_age)
         .map_err(|error| slint::PlatformError::Other(format!("Cannot open perf trace: {error}")))?;
     {
         use slint::winit_030::{
@@ -923,9 +925,22 @@ fn main() -> Result<(), slint::PlatformError> {
         };
 
         let app_handle = app.as_weak();
+        let after_first_frame = after_first_frame.clone();
         app.window().on_winit_window_event(move |_, event| {
             if matches!(event, WindowEvent::RedrawRequested) {
                 crate::runtime::perf_trace::software_redraw();
+                if let Some(startup) = after_first_frame.borrow_mut().take() {
+                    slint::Timer::single_shot(std::time::Duration::ZERO, startup);
+                }
+            }
+            if let WindowEvent::KeyboardInput { event, .. } = event {
+                if event.state == ElementState::Pressed
+                    && app_handle.upgrade().is_some_and(|app| app.get_awesomebar_open())
+                {
+                    if let Some(text) = &event.text {
+                        crate::runtime::perf_trace::key_pressed(text);
+                    }
+                }
             }
             let WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -994,8 +1009,10 @@ fn main() -> Result<(), slint::PlatformError> {
     PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let (initial_screen, auto_login_pending) = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
-    if auto_login_pending {
-        apply_router_route(&app, &Route::Login, false, false);
+    let saved_session_pending = initial_screen == 8 && !env_auth.has_complete_credentials();
+    if auto_login_pending || saved_session_pending {
+        app.set_startup_connecting(true);
+        apply_router_route(&app, &Route::Home { workspace: String::new() }, false, false);
     } else {
         apply_router_route(&app, &initial_route, false, false);
     }
@@ -1003,15 +1020,12 @@ fn main() -> Result<(), slint::PlatformError> {
         load_counter_route(&app, &mut state.borrow_mut(), &desk.borrow(), screen, false);
     }
     bind_full_desk_callbacks(&app, &state, &desk);
-    let startup_splash = if initial_screen == 8 && !env_auth.has_complete_credentials() {
-        Some(create_splash(&app, env_auth, restore_path.to_owned(), session_store)?)
-    } else {
-        None
-    };
+    if saved_session_pending {
+        bind_saved_session_startup(&app, env_auth, restore_path.to_owned(), session_store);
+    }
     LIFECYCLE_CONTEXT.with(|slot| {
         *slot.borrow_mut() = Some(LifecycleContext {
             app: app.as_weak(),
-            splash: startup_splash.as_ref().map(ComponentHandle::as_weak),
             state: state.clone(),
             desk: desk.clone(),
         });
@@ -2127,17 +2141,27 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    if let Some(splash) = &startup_splash {
-        splash.show()?;
-        splash.invoke_retry();
-    } else {
-        app.show()?;
-        if show_initial_settings {
-            open_settings(&app, &desk);
+    *after_first_frame.borrow_mut() = Some(Box::new({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let Some(app) = app.upgrade() else { return };
+            if saved_session_pending {
+                app.invoke_startup_retry();
+            } else if auto_login_pending {
+                frappe_core::integration::start_automatic_login(&app, &desk);
+            }
+            if show_initial_settings && !saved_session_pending {
+                open_settings(&app, &desk);
+            }
         }
-    }
-    if auto_login_pending {
-        frappe_core::integration::start_automatic_login(&app, &desk);
+    }));
+    app.show()?;
+    // Headless tape replay has no winit window or RedrawRequested event.
+    if env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("headless")) {
+        if let Some(startup) = after_first_frame.borrow_mut().take() {
+            slint::Timer::single_shot(std::time::Duration::ZERO, startup);
+        }
     }
     let result = slint::run_event_loop();
     // The workspace callback context retains the controllers in thread-local storage.
