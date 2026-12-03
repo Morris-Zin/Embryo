@@ -21,6 +21,7 @@ import perf_env
 import perf_eval_ledger as ledger
 import perf_parity
 import perf_profile
+from _test_bash import find_bash, run_script
 
 K6_DIR = TOOLS_DIR.parent / "perf-suite" / "k6"
 if str(K6_DIR) not in sys.path:
@@ -28,7 +29,8 @@ if str(K6_DIR) not in sys.path:
 import evaluate_run
 
 PERF_EVAL_SH = TOOLS_DIR / "perf_eval.sh"
-BASH_BIN = shutil.which("bash") or "bash"
+BASH_BIN = find_bash()
+REQUIRES_BASH = unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
 
 
 def bash_path(path):
@@ -57,16 +59,8 @@ def run_perf_eval(args):
     )
 
 
-def run_bash_script(script):
-    return subprocess.run(
-        [BASH_BIN, "-c", script],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",
-        env=clean_perf_eval_env(),
-        timeout=15,
-    )
+def run_bash_script(script, **overrides):
+    return run_script(BASH_BIN, script, env={**clean_perf_eval_env(), **overrides})
 
 
 def write_json(path, payload):
@@ -456,7 +450,7 @@ class RealScorecardDryRunTests(unittest.TestCase):
         self.assertNotIn("legacy v1", current_metadata)
 
 
-@unittest.skipUnless(shutil.which("bash"), "bash is required for perf_eval.sh tests")
+@REQUIRES_BASH
 class PerfEvalShellTests(unittest.TestCase):
     def test_help_exits_zero_without_credential_file_dependency(self):
         result = run_perf_eval(["--help"])
@@ -537,11 +531,7 @@ class PerfEvalShellTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Run the maintained khitmee-perf live parity suite", result.stdout)
 
-        refused = subprocess.run(
-            [BASH_BIN, "-c", f"cd {shlex.quote(bash_path(TOOLS_DIR.parent))}; bash tools/khitmee-dev.sh parity --help"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
-            env={**clean_perf_eval_env(), "COMPOSE_PROJECT_NAME": "khitmee-erpnext"}, timeout=15,
-        )
+        refused = run_bash_script(script, COMPOSE_PROJECT_NAME="khitmee-erpnext")
         self.assertEqual(refused.returncode, 2)
         self.assertIn("COMPOSE_PROJECT_NAME must be khitmee-perf", refused.stderr)
 
@@ -1168,7 +1158,7 @@ class PerfParityPureHelperTests(unittest.TestCase):
         self.assertIn("persisted_writes=1", failures[0]["error"])
 
 
-@unittest.skipUnless(shutil.which("bash"), "bash is required for perf_eval.sh tests")
+@REQUIRES_BASH
 class PerfEvalArtifactCleanupTests(unittest.TestCase):
     def test_no_overwrite_refuses_stale_run_artifacts(self):
         with tempfile.TemporaryDirectory() as tempdir:
@@ -1273,6 +1263,7 @@ class PerfEvalArtifactCleanupTests(unittest.TestCase):
         self.assertIn("backend container StartedAt changed during the run", result.stderr + result.stdout)
 
 
+@REQUIRES_BASH
 class PerfEvalOrchestratorMirrorTests(unittest.TestCase):
     def make_mirror(self, root):
         root = Path(root)
@@ -1348,18 +1339,11 @@ exit 0
         return root, bin_dir
 
     def run_mirror(self, root, bin_dir, args):
-        env = clean_perf_eval_env()
-        env["REAL_PYTHON"] = sys.executable
-        env["PATH"] = bash_path(bin_dir) + ":" + env.get("PATH", "")
-        return subprocess.run(
-            [BASH_BIN, bash_path(Path(root) / "tools/perf_eval.sh"), *args],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            env=env,
-            timeout=15,
+        script = (
+            f"export PATH={shlex.quote(bash_path(bin_dir))}:\"$PATH\"; "
+            f"exec {shlex.join(['bash', bash_path(Path(root) / 'tools/perf_eval.sh'), *args])}"
         )
+        return run_bash_script(script, REAL_PYTHON=bash_path(Path(sys.executable)))
 
     def strict_skip_args(self):
         return [
