@@ -19,7 +19,7 @@ if str(APP_ROOT) not in sys.path:
 	sys.path.insert(0, str(APP_ROOT))
 
 from khitmee_ops.api import profit_export
-from khitmee_ops.khitmee_ops.report.fast_gross_profit import fast_gross_profit, invoice_batches
+from khitmee_ops.khitmee_ops.report.fast_gross_profit import fast_gross_profit, invoice_batches, packed_parent_diagnostic
 from khitmee_ops.khitmee_ops.report.fast_gross_profit.ledger_snapshot import ExportLedgerSnapshot
 from khitmee_ops.profit_summary import budget, eligibility, export_service
 
@@ -1186,6 +1186,7 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 
 	def test_worker_finishes_snapshot_and_fences_renames_before_completion(self):
 		doc = self.make_log(status="Queued", artifact_published=0, exported_invoice_sha256=None)
+		self.fake.conf["khitmee_export_packed_parent_factored_diagnostic"] = True
 		self.restricted.return_value = True
 		self.fake.set_user("worker-runner")
 		columns = [{"fieldname": "sales_invoice", "label": "Invoice"}]
@@ -1216,9 +1217,12 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 			fast_gross_profit, "invoice_total_row", return_value={"sales_invoice": "Total"}
 		), patch.object(self.fake, "get_cached_value", return_value="MMK", create=True), patch.object(
 			export_service.os, "replace", side_effect=replace
-		):
+		), patch.object(
+			packed_parent_diagnostic, "PackedParentDiagnostic"
+		) as start_packed:
 			export_service.run_profit_csv_export(doc["name"])
 
+		start_packed.assert_not_called()
 		self.assertEqual(self.fake.session.user, "worker-runner")
 		runner.assert_called_once()
 		self.assertEqual(runner.call_args.kwargs["invoice_ids"], ["SI-1", "SI-ELSEWHERE"])
@@ -1298,14 +1302,73 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 
 	def test_worker_rechecks_requester_scope_before_writing(self):
 		doc = self.make_log(status="Queued", artifact_published=0)
+		self.fake.conf["khitmee_export_packed_parent_factored_diagnostic"] = True
 		self.fingerprint.return_value = "revoked"
 		self.fake.set_user("worker-runner")
-		with patch.object(export_service, "write_profit_csv") as write, self.assertRaises(FakePermissionError):
+		with (
+			patch.object(export_service, "write_profit_csv") as write,
+			patch.object(packed_parent_diagnostic, "PackedParentDiagnostic") as start_packed,
+			self.assertRaises(FakePermissionError),
+		):
 			export_service.run_profit_csv_export(doc["name"])
 		write.assert_not_called()
+		start_packed.assert_not_called()
 		self.assertEqual(doc["status"], "Failed")
 		self.assertEqual(self.fake.session.user, "worker-runner")
 		self.authorize.assert_called_once_with(json.loads(doc["filters_json"]), "owner", require_export=True)
+
+	def test_direct_csv_writer_stays_canonical_with_diagnostic_flag_on(self):
+		self.fake.conf["khitmee_export_packed_parent_factored_diagnostic"] = True
+		with (
+			patch.object(export_service, "_write_invoice_csv", return_value=3) as write,
+			patch.object(packed_parent_diagnostic, "PackedParentDiagnostic") as start_packed,
+		):
+			self.assertEqual(export_service.write_profit_csv({"group_by": "Invoice"}, "test.csv"), 3)
+		write.assert_called_once()
+		start_packed.assert_not_called()
+
+	def test_diagnostic_refusal_keeps_authorized_snapshot_and_publication(self):
+		doc = self.make_log(status="Queued", artifact_published=0)
+		self.fake.conf["khitmee_export_packed_parent_factored_diagnostic"] = True
+		self.fake.local = types.SimpleNamespace(db=self.fake.db)
+		original_diagnostic = packed_parent_diagnostic.PackedParentDiagnostic
+		snapshot = types.SimpleNamespace(close=Mock(), hits=0, native_keys=0, detail_certificate_status="test",
+			certified_detail_chunks=0, counted_detail_chunks=0, unmatched_ledger_chunks=0)
+
+		def start(database):
+			self.authorize.assert_called_once_with(json.loads(doc["filters_json"]), "owner", require_export=True)
+			self.fingerprint.assert_called_once()
+			self.assertIn("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+				[call[0] for call in self.fake.db.sql_calls])
+			self.assertEqual(self.fake.db.commit_count, 1)
+			return original_diagnostic(database)
+
+		def write(filters, path, **kwargs):
+			probe = fast_gross_profit._EXPORT_PRELOADS.get()["packed_parent_diagnostic"]
+			self.assertFalse(probe.admit_chunk(self.fake.db, (("alias", "x"),)))
+			receipt = probe.receipt(doc["name"])
+			self.assertFalse(receipt["scope_admitted"])
+			self.assertEqual(receipt["historical_chunk_count"], 1)
+			self.assertEqual(receipt["fallback_reason"], "unsupported_adapter")
+			Path(path).write_bytes(b"Invoice\nSI-1\n")
+			return 1
+
+		def print_to_closed_log(*values, **_kwargs):
+			if values[0].startswith("PACKED_PARENT_FACTORED_DIAGNOSTIC "):
+				raise BrokenPipeError
+
+		with (
+			patch.object(export_service, "_export_ledger_snapshot", return_value=snapshot),
+			patch.object(export_service, "write_profit_csv", side_effect=write),
+			patch.object(packed_parent_diagnostic, "PackedParentDiagnostic", side_effect=start) as start_packed,
+			patch("builtins.print", side_effect=print_to_closed_log),
+		):
+			export_service.run_profit_csv_export(doc["name"])
+		start_packed.assert_called_once_with(self.fake.db)
+		snapshot.close.assert_called_once()
+		self.assertEqual(doc["status"], "Completed")
+		self.assertEqual(Path(self.artifact_path()).read_bytes(), b"Invoice\nSI-1\n")
+		self.assertIsNone(fast_gross_profit._EXPORT_PRELOADS.get())
 
 	def test_posting_between_batches_keeps_the_worker_snapshot_rows_and_values(self):
 		doc = self.make_log(status="Queued", artifact_published=0)

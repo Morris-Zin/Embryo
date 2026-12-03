@@ -17,7 +17,7 @@ if str(APP_ROOT) not in sys.path:
 	sys.path.insert(0, str(APP_ROOT))
 
 import khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit as fast_gross_profit
-from khitmee_ops.khitmee_ops.report.fast_gross_profit import invoice_batches
+from khitmee_ops.khitmee_ops.report.fast_gross_profit import invoice_batches, packed_parent_diagnostic
 from khitmee_ops.profit_summary import eligibility, export_service
 from khitmee_ops.profit_summary import query as summary_query
 from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import (
@@ -1714,6 +1714,100 @@ class TestInvoiceExportRoundingReuse(unittest.TestCase):
 				self.assertIs(fast_gross_profit._invoice_export_rounder(), fast_gross_profit.flt)
 
 
+class TestPackedParentDiagnosticScope(unittest.TestCase):
+	def test_export_context_requires_literal_opt_in_and_authorized_job_scope(self):
+		database = object()
+		frappe_stub = types.SimpleNamespace(conf={}, local=types.SimpleNamespace(db=database))
+		flag_name = "khitmee_export_packed_parent_factored_diagnostic"
+		cases = ((False, "job", "Invoice"), ("true", "job", "Invoice"), (True, None, "Invoice"),
+			(True, "job", "Monthly"), (True, "job", "Invoice"))
+		for flag, job, group in cases:
+			frappe_stub.conf[flag_name] = flag
+			with (
+				self.subTest(flag=flag, job=job, group=group),
+				patch.object(export_service, "frappe", frappe_stub),
+				patch.dict(os.environ, {"KHITMEE_PROFIT_EXPORT_TIMING": "0"}),
+				patch.object(packed_parent_diagnostic, "PackedParentDiagnostic") as start,
+				patch("builtins.print") as log,
+			):
+				start.return_value.receipt.return_value = {"factored_chunk_count": 0}
+				enabled = flag is True and job == "job" and group == "Invoice"
+				with export_service._invoice_export_execution({"group_by": group}, "uuid"):
+					with export_service._packed_parent_writer_scope(job):
+						preloads = fast_gross_profit._EXPORT_PRELOADS.get()
+						self.assertIs((preloads or {}).get("packed_parent_diagnostic"),
+							start.return_value if enabled else None)
+					self.assertIsNone((fast_gross_profit._EXPORT_PRELOADS.get() or {}).get("packed_parent_diagnostic"))
+				self.assertIsNone(fast_gross_profit._EXPORT_PRELOADS.get())
+				if enabled:
+					start.assert_called_once_with(database)
+					start.return_value.receipt.assert_called_once_with("job")
+					log.assert_called_once()
+				else:
+					start.assert_not_called()
+					log.assert_not_called()
+
+	def test_coercibility_and_read_view_change_gate_the_actual_predicate(self):
+		module = packed_parent_diagnostic
+
+		class NativeConnection:
+			__module__ = "MySQLdb.connections"
+			native_id = 42
+
+			def thread_id(self):
+				return self.native_id
+
+		class NativeDatabase:
+			__module__ = "frappe.database.mariadb.mysqlclient"
+			transaction_writes = 0
+			_conn = NativeConnection()
+
+		database = NativeDatabase()
+		scope = ((module._MARIADB_REVISION, module._DATABASE, 42, 1, "REPEATABLE-READ",
+			"utf8mb4", "utf8mb4", module._CONNECTION_COLLATION, module._SQL_MODE, 200, "OFF", 0),)
+		for derivation, expected in ((4, False), (6.0, False), (6, True)):
+			literal = ("utf8mb4", module._CONNECTION_COLLATION, derivation)
+			with (
+				self.subTest(derivation=derivation),
+				patch.object(module, "version", return_value="2.2.7"),
+				patch.object(module, "_read", side_effect=[scope, module._COLUMN_ROWS, (module._FIELD_ROW,),
+					(literal,), scope]),
+			):
+				probe = module.PackedParentDiagnostic(database)
+				self.assertIs(probe.admit_chunk(database, (("alias", "x"),)), expected)
+				database._conn.native_id = 43
+				self.assertFalse(probe.admit_chunk(database, (("alias", "x"),)))
+				database._conn.native_id = 42
+				self.assertFalse(probe.admit_chunk(database, (("alias", "x"),)))
+				self.assertIs(probe.receipt("job")["scope_admitted"], False)
+				self.assertEqual(probe.receipt("job")["fallback_reason"], "session_changed" if expected else "literal_scope")
+
+	def test_same_connection_transaction_boundary_permanently_retires_proof(self):
+		module = packed_parent_diagnostic
+		connection = types.SimpleNamespace(thread_id=lambda: 42)
+		native_execute = unittest.mock.Mock()
+		database = types.SimpleNamespace(_conn=connection, transaction_writes=0, execute_query=native_execute)
+		utils = types.SimpleNamespace(get_query_type=lambda query: query.split(maxsplit=1)[0].lower())
+		for boundary in ("commit and chain", "rollback", "start transaction read only"):
+			with (
+				self.subTest(boundary=boundary),
+				patch.dict(sys.modules, {"frappe.database.utils": utils}),
+				patch.object(module.PackedParentDiagnostic, "_admit", return_value=None),
+			):
+				probe = module.PackedParentDiagnostic(database)
+				probe.connection, probe.connection_id = connection, 42
+				with probe.track_writer():
+					database.execute_query("SELECT 1")
+					self.assertTrue(probe.admit_chunk(database, (("alias", "x"),)))
+					database.execute_query(boundary)
+					database.execute_query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+					self.assertFalse(probe.admit_chunk(database, (("alias", "x"),)))
+				self.assertIs(database.execute_query, native_execute)
+				self.assertIs(database._conn, connection)
+				self.assertEqual(probe.receipt("job")["fallback_reason"], "transaction_boundary")
+				self.assertIs(probe.receipt("job")["scope_admitted"], False)
+
+
 class TestPass3ChunkedVoucherSleProcessing(unittest.TestCase):
 	def test_cross_chunk_ordering_tie_matches_all_keys_processing_and_drops_partial_matches(self):
 		voucher_count = 1001
@@ -2050,6 +2144,69 @@ class TestInvoicePackedBundleLimits(unittest.TestCase):
 			[(row.indent, row.invoice_or_item) for row in generator.si_list],
 			[(0, "SI-1"), (1, "BUNDLE"), (2, "PART-A"), (2, "PART-B"), (1, "BUNDLE"), (2, "PART-A"), (2, "PART-B")],
 		)
+
+	def test_factored_app_path_keeps_alias_pairs_order_chunking_and_overflow(self):
+		def aliases(left, right):
+			left, right = (value.lower().replace("á", "a").rstrip(" ") for value in (left, right))
+			return (left > right) - (left < right)
+
+		self.connection.create_collation("AliasCI", aliases)
+		self.connection.executescript("""
+			DROP TABLE `tabPacked Item`;
+			CREATE TABLE `tabPacked Item` (
+				parenttype, parent TEXT COLLATE AliasCI, parent_item TEXT COLLATE AliasCI,
+				item_code, warehouse, qty, rate, parent_detail_docname, serial_and_batch_bundle, docstatus
+			);
+		""")
+		self.connection.executemany(
+			"INSERT INTO `tabPacked Item` VALUES ('Sales Invoice', ?, ?, ?, 'W1', 1, 0, 'SIR', NULL, 1)",
+			[("ÁLIAS ", "X ", "KEEP-X"), ("ÁLIAS ", "y", "WRONG-Y"), ("OTHER", "Y", "KEEP-Y"),
+			 ("OTHER", "z", "WRONG-Z"), ("zz-125", "fill", "KEEP-LAST")],
+		)
+		groups = {("alias", "x"), ("alias", "z"), ("other", "y")} | {
+			(f"zz-{index:03}", "fill") for index in range(126)
+		}
+		frappe_stub = fast_gross_profit.frappe
+		frappe_stub.local = types.SimpleNamespace(db=frappe_stub.db)
+		database = frappe_stub.db
+		database.transaction_writes = 0
+		database._conn = types.SimpleNamespace(thread_id=lambda: 43)
+		probe = packed_parent_diagnostic.PackedParentDiagnostic(database)
+		probe.connection, probe.connection_id = database._conn, 43
+		probe.fallback_reason = None
+
+		for budget, limit_binds, fails in ((3, [4, 2], False), (2, [3, 1], True)):
+			bundle_views = []
+			for candidate in (None, probe):
+				generator = self.make_generator()
+				generator.product_bundles = {}
+				with (
+					self.subTest(budget=budget, candidate=bool(candidate)),
+					patch.object(database, "sql", wraps=self.sql) as native,
+					fast_gross_profit.invoice_export_preloads(packed_parent_diagnostic=candidate),
+				):
+					guard = self.assertRaises(fast_gross_profit.InvoiceBatchTooLarge) if fails else nullcontext()
+					with guard:
+						generator._read_packed_groups("Sales Invoice", groups, budget)
+					self.assertEqual([call.args[1][-1] for call in native.call_args_list], limit_binds)
+					self.assertEqual(["parent = %s AND parent_item IN" in call.args[0]
+						for call in native.call_args_list], [bool(candidate), bool(candidate)])
+				bundle_views.append(generator.product_bundles)
+			self.assertEqual(bundle_views[0], bundle_views[1])
+			rows = bundle_views[1]["Sales Invoice"]
+			self.assertEqual([row["item_code"] for parent in rows.values() for items in parent.values()
+				for row in items], ["KEEP-X", "KEEP-Y"] if fails else ["KEEP-X", "KEEP-Y", "KEEP-LAST"])
+		self.assertEqual(probe.factored_chunk_count, 4)
+
+		with patch.object(database, "sql", wraps=self.sql) as native, fast_gross_profit.invoice_export_preloads(
+			packed_parent_diagnostic=probe,
+		):
+			generator = self.make_generator()
+			generator.product_bundles = {}
+			generator._read_packed_groups("Delivery Note", {("DN-1", "ITEM")}, 3)
+			generator._read_packed_groups("Sales Invoice", groups)
+			self.assertTrue(all("(parent, parent_item) IN" in call.args[0] for call in native.call_args_list))
+		self.assertEqual(probe.factored_chunk_count, 4)
 
 
 class TestInvoicePageOracleParity(unittest.TestCase):

@@ -1652,8 +1652,11 @@ _EXPORT_RETURN_CACHE_ROWS = 32_768
 
 
 @contextmanager
-def invoice_export_preloads(*, reuse_rounding_method=False):
-	token = _EXPORT_PRELOADS.set({"reuse_rounding_method": reuse_rounding_method})
+def invoice_export_preloads(*, reuse_rounding_method=False, packed_parent_diagnostic=None):
+	token = _EXPORT_PRELOADS.set({
+		"reuse_rounding_method": reuse_rounding_method,
+		"packed_parent_diagnostic": packed_parent_diagnostic,
+	})
 	try:
 		yield
 	finally:
@@ -1675,6 +1678,27 @@ def _invoice_export_rounder():
 	if method is not None and type(method) is not str:
 		return flt
 	return partial(flt, rounding_method=method or _default_rounding_method())
+
+
+def _packed_group_queries(parenttype, groups, diagnostic=None, database=None):
+	for chunk in batched(sorted(groups), 128):
+		if parenttype == "Sales Invoice" and diagnostic is not None and diagnostic.admit_chunk(database, chunk):
+			items_by_parent = {}
+			for parent, item in chunk:
+				items_by_parent.setdefault(parent, []).append(item)
+
+			predicates = []
+			params = [parenttype]
+			for parent, items in items_by_parent.items():
+				placeholders = ", ".join(["%s"] * len(items))
+				predicates.append(f"(parent = %s AND parent_item IN ({placeholders}))")
+				params.extend((parent, *items))
+			yield chunk, "parenttype = %s AND (" + " OR ".join(predicates) + ")", params
+		else:
+			pairs = ", ".join(["(%s, %s)"] * len(chunk))
+			yield chunk, f"parenttype = %s AND (parent, parent_item) IN ({pairs})", [
+				parenttype, *(value for group in chunk for value in group),
+			]
 
 
 class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
@@ -2247,13 +2271,14 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 		return len(rows)
 
 	def _read_packed_groups(self, parenttype, groups, component_budget=None):
-		for chunk in batched(sorted(groups), 128):
-			pairs = ", ".join(["(%s, %s)"] * len(chunk))
-			count = self._read_packed_items(
-				f"parenttype = %s AND (parent, parent_item) IN ({pairs})",
-				[parenttype, *(value for group in chunk for value in group)],
-				component_budget,
-			)
+		diagnostic = None
+		if parenttype == "Sales Invoice" and component_budget is not None:
+			preloads = _EXPORT_PRELOADS.get()
+			if preloads is not None:
+				diagnostic = preloads.get("packed_parent_diagnostic")
+		database = frappe.local.db if diagnostic is not None else None
+		for _chunk, conditions, params in _packed_group_queries(parenttype, groups, diagnostic, database):
+			count = self._read_packed_items(conditions, params, component_budget)
 			if component_budget is not None:
 				component_budget -= count
 

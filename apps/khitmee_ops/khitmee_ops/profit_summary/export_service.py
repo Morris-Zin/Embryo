@@ -7,7 +7,7 @@ import os
 import threading
 import time
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal, TypedDict
@@ -1079,13 +1079,44 @@ def _invoice_export_execution(filters, export_uuid):
 	token = EXPORT_TIMING.set(timing)
 	direct_token = EXPORT_DIRECT_CSV.set(config.get("khitmee_export_direct_csv_projection") is True)
 	try:
-		with invoice_export_preloads(reuse_rounding_method=config.get("khitmee_export_reuse_rounding_method") is True):
+		with invoice_export_preloads(
+			reuse_rounding_method=config.get("khitmee_export_reuse_rounding_method") is True,
+		):
 			yield timing
 	finally:
 		EXPORT_DIRECT_CSV.reset(direct_token)
 		EXPORT_TIMING.reset(token)
 		if timing:
 			print("PROFIT_EXPORT_TIMING", json.dumps({"export_uuid": export_uuid, "phases": timing.phases}), flush=True)
+
+
+@contextmanager
+def _packed_parent_writer_scope(job_name):
+	if (job_name is None
+			or getattr(frappe, "conf", {}).get("khitmee_export_packed_parent_factored_diagnostic") is not True):
+		yield
+		return
+
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import _EXPORT_PRELOADS
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.packed_parent_diagnostic import PackedParentDiagnostic
+
+	preloads = _EXPORT_PRELOADS.get()
+	if preloads is None:
+		yield
+		return
+
+	diagnostic = PackedParentDiagnostic(frappe.local.db)
+	token = _EXPORT_PRELOADS.set({**preloads, "packed_parent_diagnostic": diagnostic})
+	try:
+		with diagnostic.track_writer():
+			yield
+	finally:
+		_EXPORT_PRELOADS.reset(token)
+		# A diagnostic output failure must stay outside artifact publication.
+		with suppress(Exception):
+			print("PACKED_PARENT_FACTORED_DIAGNOSTIC " + json.dumps(
+				diagnostic.receipt(job_name), sort_keys=True, allow_nan=False,
+			), flush=True)
 
 
 def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None, ledger_snapshot=None):
@@ -1278,12 +1309,14 @@ def run_profit_csv_export(export_log_name):
 		temporary_paths.append(temporary_path)
 		snapshot = _export_ledger_snapshot(filters, temporary_path, invoice_ids, heartbeat)
 		options = {} if snapshot is None else {"ledger_snapshot": snapshot}
+		packed_job = export_log_name if snapshot is not None and invoice_ids is None and export_scope is None else None
 		with _invoice_export_execution(filters, export_uuid) as timing:
 			try:
-				row_count = write_profit_csv(
-					filters, temporary_path, invoice_ids=invoice_ids,
-					export_scope=export_scope, heartbeat=heartbeat, **options,
-				)
+				with _packed_parent_writer_scope(packed_job):
+					row_count = write_profit_csv(
+						filters, temporary_path, invoice_ids=invoice_ids,
+						export_scope=export_scope, heartbeat=heartbeat, **options,
+					)
 			finally:
 				if snapshot is not None:
 					snapshot.close()
