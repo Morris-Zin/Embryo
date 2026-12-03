@@ -96,8 +96,11 @@ export component AppShell inherits FocusScope {
     focus-on-tab-navigation: false;
     KeyBinding {
         keys: @keys(Escape);
-        enabled: root.user-menu-open;
-        activated => { root.user-menu-open = false; }
+        enabled: root.user-menu-open || root.module-grid-open;
+        activated => {
+            root.user-menu-open = false;
+            root.module-grid-open = false;
+        }
     }
 
     if root.desk-sidebar-loaded && !root.desk-sidebar-hidden: DeskNavigation {
@@ -469,11 +472,6 @@ export component AppShell inherits FocusScope {
         @children
     }
 
-    KeyBinding {
-        keys: @keys(Escape);
-        enabled: root.module-grid-open;
-        activated => { root.module-grid-open = false; }
-    }
     if root.visible && (root.desk-sidebar-desktop || (root.module-grid-open && !root.desk-sidebar-hidden)): Rectangle {
         y: root.desk-sidebar-desktop ? 48px : 0px;
         width: parent.width;
