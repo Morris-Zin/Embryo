@@ -981,7 +981,8 @@ class ReplayWorkflowTests(unittest.TestCase):
             worktree, tools, exe, out = map(Path, sys.argv[1:5])
             assert worktree.name == 'tape-base-source' and tools.resolve() == Path.cwd()
             assert exe.name == 'khitmee-desktop.exe' and exe.is_file()
-            assert exe.parent.parent == Path(os.environ['SystemDrive'])
+            assert exe.parent.name.startswith('oracle-tape-')
+            assert not exe.resolve().is_relative_to(Path.cwd())
             assert os.environ['TAPE_ISOLATION_ACCOUNT'].startswith('Tape')
             assert out.parent.resolve() == Path(os.environ['RUNNER_TEMP']).resolve()
             assert [p.name for p in out.iterdir()] == ['acl-probe']
@@ -994,6 +995,7 @@ class ReplayWorkflowTests(unittest.TestCase):
                "TAPE_TOOLS": str(workspace), "SystemDrive": str(scratch), "GITHUB_WORKSPACE": str(workspace),
                "RUNNER_TOOL_CACHE": str(scratch)}
         setup = """
+            function Write-Output { param([string]$Message) }
             function New-LocalUser { @{ SID = @{ Value = 'S-1-5-21-1' } } }
             function Remove-LocalUser {}
             function Get-LocalGroup { 'Users' }
