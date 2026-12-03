@@ -384,6 +384,7 @@ component DSLineInput inherits Rectangle {
     opacity: root.enabled ? 1.0 : 0.62;
     forward-focus: input;
     accessible-role: text-input;
+    @testable in-out property <bool> test-keyboard-focused: input.has-focus;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
     accessible-enabled: root.enabled;
     accessible-value: root.text;
@@ -1367,10 +1368,7 @@ component DSDateInput inherits Rectangle {
 
     width: 180px;
     height: Theme.control-height-md;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name;
-    accessible-enabled: root.enabled;
-    accessible-value: root.text;
+    accessible-role: none;
 
     function format-date(value: Date) -> string {
         "\{value.year}-\{value.month < 10 ? "0" : ""}\{value.month}-\{value.day < 10 ? "0" : ""}\{value.day}"

@@ -53,9 +53,23 @@ export struct FrappeNamedField {
     label: string,
 }
 
+export struct FrappeListCell {
+    column-index: int,
+    text: string,
+    filter-field: string,
+    filter-value: string,
+    numeric: bool,
+    strong: bool,
+    pill: bool,
+    pill-theme: string,
+    check: bool,
+    checked: bool,
+}
+
 export struct FrappeListRow {
     name: string,
     title: string,
+    cells: [FrappeListCell],
     selected: bool,
     y: length,
     status: string,
@@ -73,20 +87,6 @@ export struct FrappeTreeNode {
     expanded: bool,
     is-root: bool,
     balance: string,
-}
-
-export struct FrappeListCell {
-    row-index: int,
-    column-index: int,
-    text: string,
-    filter-field: string,
-    filter-value: string,
-    numeric: bool,
-    strong: bool,
-    pill: bool,
-    pill-theme: string,
-    check: bool,
-    checked: bool,
 }
 
 export struct FrappeFormTab {
@@ -517,7 +517,8 @@ export component FrappeListView inherits Rectangle {
     in property <[FrappeListRow]> rows;
     in property <int> row-count;
     callback visible-rows(int, int);
-    property <int> window-first: max(0, floor(-list-scroll.content-y / 164px) * 4 - 4);
+    property <int> window-first: min(max(0, root.row-count - root.window-size),
+        max(0, floor(-list-scroll.content-y / 164px) * 4 - 4));
     property <int> window-size: ceil(list-scroll.height / 41px) + 12;
 
     function show-focused-row(row-top: length) {
@@ -527,7 +528,6 @@ export component FrappeListView inherits Rectangle {
     init => { root.visible-rows(root.window-first, root.window-size); }
     changed window-first => { root.visible-rows(root.window-first, root.window-size); }
     changed window-size => { root.visible-rows(root.window-first, root.window-size); }
-    in property <[FrappeListCell]> cells;
     in property <[FrappeFilterField]> filters;
     in property <[FrappeNamedField]> applied-filters;
     in property <[FrappeNamedField]> filter-choices;
@@ -985,6 +985,7 @@ export component FrappeListView inherits Rectangle {
         ActionHitTarget {
             width: parent.width; height: parent.height;
             accessible-role: checkbox;
+            accessible-checkable: true;
             label: "Select All";
             accessible-checked: root.all-rows-selected;
             enabled: root.row-count > 0 && !root.loading;
@@ -1078,6 +1079,7 @@ export component FrappeListView inherits Rectangle {
                 ActionHitTarget {
                     width: parent.width; height: parent.height;
                     accessible-role: checkbox;
+                    accessible-checkable: true;
                     label: "Select " + row.name;
                     accessible-checked: row.selected;
                     changed has-focus => { if self.has-focus { root.show-focused-row(row.y); } }
@@ -1089,47 +1091,47 @@ export component FrappeListView inherits Rectangle {
                     colorize: white;
                 }
             }
-        }
-        for cell in root.cells: Rectangle {
-            x: root.column-x(cell.column-index) + (cell.column-index == 0 ? 30px : 1px);
-            y: cell.row-index * 41px + (cell.pill ? 8px : cell.numeric ? 9.5px : 11px);
-            width: cell.pill ? min(root.width-at(cell.column-index) - 2px, max(28px, pill-text.preferred-width + 14px)) : root.width-at(cell.column-index) - (cell.column-index == 0 ? 30px : 2px);
-            height: cell.pill ? 22px : 21px;
-            if cell.pill: DeskIndicatorPill {
-                width: parent.width;
-                height: parent.height;
-                dark: Theme.dark;
-                fill: cell.pill-theme == "blue" ? FrappeTokens.status-blue-bg :
-                    cell.pill-theme == "green" ? FrappeTokens.status-green-bg :
-                    cell.pill-theme == "red" ? FrappeTokens.status-red-bg :
-                    cell.pill-theme == "amber" ? FrappeTokens.status-amber-bg : FrappeTokens.subtle-line;
-            }
-            if cell.check: Rectangle {
-                x: 2px; y: 3px; width: 14px; height: 14px; border-radius: 2px;
-                background: cell.checked ? FrappeTokens.checkbox-checked-bg : transparent;
-                border-width: cell.checked ? 0px : 1px; border-color: FrappeTokens.checkbox-border;
-                Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "✓" : ""; color: white; font-family: "Inter"; font-size: Theme.font-size-11; horizontal-alignment: center; vertical-alignment: center; }
-            }
-            pill-text := Text {
-                visible: !cell.check;
-                x: cell.pill ? 7px : 0px;
-                width: parent.width - (cell.pill ? 14px : 0px);
-                height: parent.height;
-                text: cell.text;
-                color: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-text : cell.pill-theme == "green" ? FrappeTokens.status-green-text : cell.pill-theme == "red" ? FrappeTokens.status-red-text : cell.pill-theme == "amber" ? FrappeTokens.status-amber-text : FrappeTokens.text) : (cell.strong ? FrappeTokens.text-strong : FrappeTokens.text);
-                font-family: "Inter";
-                font-size: cell.pill ? Theme.font-size-12 : Theme.font-size-13;
-                font-weight: cell.pill ? 500 : (cell.strong ? 600 : 420);
-                letter-spacing: 0.28px;
-                horizontal-alignment: cell.numeric ? right : left;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if cell.filter-field != "" && cell.text != "": ActionHitTarget {
-                width: parent.width; height: parent.height;
-                label: cell.text;
-                changed has-focus => { if self.has-focus { root.show-focused-row(cell.row-index * 41px); } }
-                activated => { root.filter-by-cell(cell.filter-field, cell.filter-value); }
+            for cell in row.cells: Rectangle {
+                x: root.column-x(cell.column-index) - root.row-inset + (cell.column-index == 0 ? 30px : 1px);
+                y: cell.pill ? 8px : cell.numeric ? 9.5px : 11px;
+                width: cell.pill ? min(root.width-at(cell.column-index) - 2px, max(28px, pill-text.preferred-width + 14px)) : root.width-at(cell.column-index) - (cell.column-index == 0 ? 30px : 2px);
+                height: cell.pill ? 22px : 21px;
+                if cell.pill: DeskIndicatorPill {
+                    width: parent.width;
+                    height: parent.height;
+                    dark: Theme.dark;
+                    fill: cell.pill-theme == "blue" ? FrappeTokens.status-blue-bg :
+                        cell.pill-theme == "green" ? FrappeTokens.status-green-bg :
+                        cell.pill-theme == "red" ? FrappeTokens.status-red-bg :
+                        cell.pill-theme == "amber" ? FrappeTokens.status-amber-bg : FrappeTokens.subtle-line;
+                }
+                if cell.check: Rectangle {
+                    x: 2px; y: 3px; width: 14px; height: 14px; border-radius: 2px;
+                    background: cell.checked ? FrappeTokens.checkbox-checked-bg : transparent;
+                    border-width: cell.checked ? 0px : 1px; border-color: FrappeTokens.checkbox-border;
+                    Text { x: 0px; y: -1px; width: 14px; height: 14px; text: cell.checked ? "✓" : ""; color: white; font-family: "Inter"; font-size: Theme.font-size-11; horizontal-alignment: center; vertical-alignment: center; }
+                }
+                pill-text := Text {
+                    visible: !cell.check;
+                    x: cell.pill ? 7px : 0px;
+                    width: parent.width - (cell.pill ? 14px : 0px);
+                    height: parent.height;
+                    text: cell.text;
+                    color: cell.pill ? (cell.pill-theme == "blue" ? FrappeTokens.status-blue-text : cell.pill-theme == "green" ? FrappeTokens.status-green-text : cell.pill-theme == "red" ? FrappeTokens.status-red-text : cell.pill-theme == "amber" ? FrappeTokens.status-amber-text : FrappeTokens.text) : (cell.strong ? FrappeTokens.text-strong : FrappeTokens.text);
+                    font-family: "Inter";
+                    font-size: cell.pill ? Theme.font-size-12 : Theme.font-size-13;
+                    font-weight: cell.pill ? 500 : (cell.strong ? 600 : 420);
+                    letter-spacing: 0.28px;
+                    horizontal-alignment: cell.numeric ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if cell.filter-field != "" && cell.text != "": ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: cell.text;
+                    changed has-focus => { if self.has-focus { root.show-focused-row(row.y); } }
+                    activated => { root.filter-by-cell(cell.filter-field, cell.filter-value); }
+                }
             }
         }
         for row in root.rows: Rectangle {

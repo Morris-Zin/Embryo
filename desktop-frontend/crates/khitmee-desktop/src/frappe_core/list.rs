@@ -1194,17 +1194,15 @@ pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
         app.set_frappe_list_row_count(0);
         app.set_frappe_all_rows_selected(false);
         app.set_frappe_list_rows(slint_model(Vec::new()));
-        app.set_frappe_list_cells(slint_model(Vec::new()));
         return;
     };
     let (first, size) = state.desk_loads.list_window.unwrap_or((0, 24));
     let count = grid.page.values.len();
     let first = first.min(count.saturating_sub(size));
-    let (rows, cells) = project_list_window(grid, &state.sysdefaults, first, size);
+    let rows = project_list_window(grid, &state.sysdefaults, first, size);
     app.set_frappe_list_row_count(count as i32);
     app.set_frappe_all_rows_selected(count > 0 && grid.selected.len() == count);
     app.set_frappe_list_rows(slint_model(rows));
-    app.set_frappe_list_cells(slint_model(cells));
 }
 
 enum BrowserData {
@@ -2087,12 +2085,11 @@ fn apply_frappe_list(
 
 
 fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: usize, size: usize)
-    -> (Vec<FrappeListRow>, Vec<FrappeListCell>)
+    -> Vec<FrappeListRow>
 {
     let LoadedList { definition, list_js, keys, values, link_titles, .. } = grid.page.as_ref();
     let meta = &grid.meta;
     let mut rows = Vec::new();
-    let mut cells = Vec::new();
     let key_positions: HashMap<_, _> = keys.iter().enumerate()
         .filter_map(|(index, key)| Some((key.as_str()?, index))).collect();
     let key_index = |key: &str| key_positions.get(key).copied();
@@ -2121,22 +2118,8 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
         if name.is_empty() {
             continue;
         }
-        let mut row = FrappeListRow {
-            name: name.clone().into(),
-            selected: grid.selected.contains(name.as_str()),
-            title: name.into(),
-            y: row_index as f32 * 41.0,
-            status: String::new().into(),
-            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), grid.tz_offset).into(),
-            comment_count: key_index("_comment_count")
-                .and_then(|index| row_values.get(index))
-                .and_then(|value| value.as_i64())
-                .unwrap_or(0)
-                .to_string()
-                .into(),
-            comment_icon: grid.comment_icon.clone(),
-            like_icon: grid.like_icon.clone(),
-        };
+        let mut title = SharedString::from(name.as_str());
+        let mut cells = Vec::with_capacity(definition.len());
         for (column_index, (fieldname, _, numeric, _currency, _width)) in
             definition.iter().enumerate()
         {
@@ -2164,7 +2147,6 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
                 && !filter_value.is_empty()
                 && !list_js.formatters.contains_key(fieldname);
             let mut cell = FrappeListCell {
-                row_index: row_index as i32,
                 column_index: column_index as i32,
                 filter_field: if filterable { fieldname.as_str().into() } else { "".into() },
                 filter_value: filter_value.into(),
@@ -2234,13 +2216,29 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
             }
             cell.pill_theme = frappe_list_indicator_theme(cell.text.as_str()).into();
             if column_index == 0 && !cell.text.trim().is_empty() {
-                row.title = cell.text.clone();
+                title = cell.text.clone();
             }
             cells.push(cell);
         }
-        rows.push(row);
+        rows.push(FrappeListRow {
+            name: name.clone().into(),
+            selected: grid.selected.contains(name.as_str()),
+            title,
+            cells: slint_model(cells),
+            y: row_index as f32 * 41.0,
+            status: String::new().into(),
+            modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), grid.tz_offset).into(),
+            comment_count: key_index("_comment_count")
+                .and_then(|index| row_values.get(index))
+                .and_then(|value| value.as_i64())
+                .unwrap_or(0)
+                .to_string()
+                .into(),
+            comment_icon: grid.comment_icon.clone(),
+            like_icon: grid.like_icon.clone(),
+        });
     }
-    (rows, cells)
+    rows
 }
 
 #[cfg(test)]
