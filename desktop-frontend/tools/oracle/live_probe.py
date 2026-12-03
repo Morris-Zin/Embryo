@@ -211,7 +211,8 @@ def prepare_user_settings_probe(base_url: str, original: dict) -> None:
 			"`tabSales Invoice`.`posting_date`",
 			"`tabSales Invoice`.`grand_total`",
 		],
-		"page_length": 100,
+		# Match Desk's default for the probe viewport to isolate the sort/filter edits.
+		"page_length": 20,
 		"active_layout_name": "",
 	})
 	user_settings_save(base_url, "Sales Invoice", {"List": list_settings, "last_view": "List"})

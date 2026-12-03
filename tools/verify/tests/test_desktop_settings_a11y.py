@@ -83,9 +83,9 @@ class DesktopUserSettingsLawTests(unittest.TestCase):
 		for direction, source, key, wrong in (
 			("native_to_web", "saved", "sort_by", "name"),
 			("native_to_web", "saved", "filters", [["Sales Invoice", "docstatus", "=", 1]]),
-			("web_to_native", "reader_observed", "filters", [["Sales Invoice", "docstatus", "=", 1]]),
+			("web_to_native", "reader_observed", "filters", []),
 			("web_to_native", "reader_observed", "fields", ["ID"]),
-			("web_to_native", "reader_observed", "page_length", 500),
+			("web_to_native", "reader_observed", "page_length", 2500),
 		):
 			with self.subTest(direction=direction, source=source, key=key):
 				class IncorrectSettingsWorld(FakeDesktopPairWorld):
@@ -96,6 +96,47 @@ class DesktopUserSettingsLawTests(unittest.TestCase):
 
 				result = _run("desktop.user_settings_shared", IncorrectSettingsWorld)
 				self.assertEqual(result.outcome, Outcome.FAIL, result.detail)
+
+	def test_live_shape_leaves_columns_and_page_length_uncovered(self):
+		class UndrivenPreferencesWorld(FakeDesktopPairWorld):
+			def user_settings_probe(self, case):
+				probe = super().user_settings_probe(case)
+				for evidence in probe["directions"].values():
+					for key in ("fields", "page_length"):
+						del evidence["expected_write"][key]
+				return probe
+
+		result = _run("desktop.user_settings_shared", UndrivenPreferencesWorld)
+		missing = {"settings:columns", "settings:page_length"}
+		self.assertEqual(result.outcome, Outcome.VACUOUS, result.detail)
+		self.assertEqual(result.missing_classes, missing)
+		self.assertEqual(result.covered_classes, SETTINGS_CLASSES - missing)
+
+	def test_preference_credit_requires_both_directions(self):
+		class NativeOnlyPageLengthWorld(FakeDesktopPairWorld):
+			def user_settings_probe(self, case):
+				probe = super().user_settings_probe(case)
+				del probe["directions"]["web_to_native"]["expected_write"]["page_length"]
+				return probe
+
+		result = _run("desktop.user_settings_shared", NativeOnlyPageLengthWorld)
+		self.assertEqual(result.outcome, Outcome.VACUOUS, result.detail)
+		self.assertEqual(result.missing_classes, {"settings:page_length"})
+
+	def test_seeded_preference_cannot_count_as_an_edit(self):
+		for direction in ("native_to_web", "web_to_native"):
+			for key in ("fields", "page_length"):
+				with self.subTest(direction=direction, key=key):
+					class NoOpWriteWorld(FakeDesktopPairWorld):
+						def user_settings_probe(self, case):
+							probe = super().user_settings_probe(case)
+							evidence = probe["directions"][direction]
+							evidence["before_saved"][key] = evidence["expected_write"][key]
+							return probe
+
+					ctx = LawContext(NoOpWriteWorld(), lambda strategy: {"doctype": "Sales Invoice", "seed": 0})
+					with self.assertRaisesRegex(AssertionError, "already matched before the edit"):
+						user_settings_shared(ctx)
 
 	def test_direct_law_invocation_commits_coverage(self):
 		world = FakeDesktopPairWorld()
@@ -168,6 +209,8 @@ class DesktopSettingsA11yPinnedCanaryTests(unittest.TestCase):
 		pinned = {entry["case_id"]: entry for entry in desktop_canaries()}
 		selected = (
 			pinned["desktop-user-settings-lost"],
+			pinned["desktop-user-settings-columns-not-written"],
+			pinned["desktop-user-settings-page-length-not-written"],
 			pinned["desktop-a11y-unlabeled-control"],
 			pinned["desktop-a11y-unreachable-control"],
 		)

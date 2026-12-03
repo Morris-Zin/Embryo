@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 import { eventually, listRowDocument, requireElement } from './slint_session.mjs';
 import { nativeAction, nativeObservation, waitForRoute } from './navigation.mjs';
 import { serializeDeskReads, verifiedStorage } from './desk_session.mjs';
@@ -73,10 +72,6 @@ async function nativeList(slint, path, after = 0) {
   return effective(request, fields);
 }
 
-function writtenPreferences(settings) {
-  return Object.fromEntries(['sort_by', 'sort_order', 'filters'].map((key) => [key, settings[key]]));
-}
-
 export async function settingsProbe(config, slint, initialPage) {
   const trace = config.nativeListTrace;
   const initialContext = initialPage.context();
@@ -88,6 +83,7 @@ export async function settingsProbe(config, slint, initialPage) {
   // Drain Desk's boot-time settings writes before the native edit.
   await initialPage.evaluate(() => frappe.after_ajax());
   await initialPage.close();
+  const nativeBefore = await savedList(initialContext, config.baseUrl);
 
   const beforeNative = await nativeRequests(trace);
   const nativeId = requireElement(await slint.elements(), 'native ID header',
@@ -101,7 +97,7 @@ export async function settingsProbe(config, slint, initialPage) {
   await slint.key('0');
   const nativeWrite = await nativeList(slint, trace, beforeFilter.length);
   const nativeFilters = [...initialNative.filters, [doctype, 'name', 'like', '%0%']];
-  const nativeSaved = writtenPreferences(await savedList(initialContext, config.baseUrl));
+  const nativeSaved = await savedList(initialContext, config.baseUrl);
   const context = await initialContext.browser().newContext({
     viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl),
   });
@@ -109,6 +105,8 @@ export async function settingsProbe(config, slint, initialPage) {
     await serializeDeskReads(context, config.baseUrl);
     const page = await context.newPage();
     const webObserved = await webList(page, () => open(page));
+    await page.evaluate(() => frappe.after_ajax());
+    const webBefore = await savedList(context, config.baseUrl);
 
     const webId = page.locator('.list-row-head:visible [data-sort-by="name"]:visible').first();
     await webList(page, () => webId.click({ timeout: 5000 }));
@@ -118,7 +116,7 @@ export async function settingsProbe(config, slint, initialPage) {
     }, doctype));
     const webFilters = [...webObserved.filters, [doctype, 'docstatus', '=', 1]];
     const webSaved = await eventually(async () => {
-      const saved = writtenPreferences(await savedList(context, config.baseUrl));
+      const saved = await savedList(context, config.baseUrl);
       return saved.sort_by === webWrite.sort_by && saved.sort_order === webWrite.sort_order &&
         saved.filters?.some((filter) => filter[1] === 'docstatus') && saved;
     }, 'Desk to save the selected sort', 7000);
@@ -129,14 +127,18 @@ export async function settingsProbe(config, slint, initialPage) {
     await nativeAction(slint, { op: 'link', title: 'Sales Invoice' });
     const nativeObserved = await nativeList(slint, trace, beforeRestore.length);
     return {
-      schema: 2, doctype, route,
+      schema: 3, doctype, route,
       initial: { native_observed: initialNative, web_observed: initialWeb },
       directions: {
         native_to_web: {
+          before_saved: nativeBefore,
+          // These edits exercise sort and filters. Desk uses separate column
+          // settings and its page size selector does not persist List.page_length.
           expected_write: { sort_by: 'name', sort_order: 'asc', filters: nativeFilters },
           saved: nativeSaved, writer_observed: nativeWrite, reader_observed: webObserved,
         },
         web_to_native: {
+          before_saved: webBefore,
           expected_write: { sort_by: 'name', sort_order: 'desc', filters: webFilters },
           saved: webSaved, writer_observed: webWrite, reader_observed: nativeObserved,
         },

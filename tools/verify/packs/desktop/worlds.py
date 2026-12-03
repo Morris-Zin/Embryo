@@ -75,38 +75,45 @@ def _visible_values(route_text: str, title: str, breadcrumb: tuple[str, ...]) ->
 	return (title, f"{title}:total:10", f"{route_text}:visible")
 
 
-def _fake_settings_direction(direction: str, seed: int, defect: str) -> dict[str, Any]:
-	expected = {
-		"sort_by": "modified" if seed % 2 == 0 else "posting_date",
-		"sort_order": "asc" if seed % 2 else "desc",
-		"filters": [] if seed % 2 == 0 else [["Sales Invoice", "docstatus", "=", 0]],
-		"fields": ["`tabSales Invoice`.`name`", "`tabSales Invoice`.`customer`", "`tabSales Invoice`.`grand_total`"],
-		"page_length": 20 if seed % 2 == 0 else 100,
-	}
-	saved = {key: copy.deepcopy(expected[key]) for key in ("sort_by", "sort_order", "filters")}
-	writer = copy.deepcopy(expected)
-	reader = copy.deepcopy(expected)
-	if defect == "settings_lost" and direction == "web_to_native":
-		reader["sort_order"] = "asc" if saved["sort_order"] == "desc" else "desc"
-	return {
-		"expected_write": {key: copy.deepcopy(expected[key]) for key in saved},
-		"saved": saved,
-		"writer_observed": writer,
-		"reader_observed": reader,
-	}
-
-
 def _fake_user_settings_probe(seed: int, defect: str) -> dict[str, Any]:
-	initial = _fake_settings_direction("native_to_web", seed, "")
+	columns = {"name": "ID", "customer": "Customer", "grand_total": "Grand Total"}
+	stored = {"sort_by": "modified", "sort_order": "desc", "filters": [], "fields": ["name"], "page_length": 20}
+	initial = {**stored, "fields": ["ID"]}
+	directions = {}
+	for direction, order, status, added_column, size in (
+		("native_to_web", "asc", seed % 2, "customer", 100),
+		("web_to_native", "desc", 1 - seed % 2, "grand_total", 500),
+	):
+		expected = {
+			"sort_by": "posting_date", "sort_order": order,
+			"filters": [["Sales Invoice", "docstatus", "=", status]],
+			"fields": ["name", added_column], "page_length": size,
+		}
+		headings = [columns[field] for field in expected["fields"]]
+		writer = {**expected, "fields": headings}
+		reader = copy.deepcopy(writer)
+		saved = copy.deepcopy(expected)
+		if defect == "settings_lost" and direction == "web_to_native":
+			reader["sort_order"] = "asc"
+		if defect == "settings_columns_not_written" and direction == "native_to_web":
+			saved["fields"] = stored["fields"]
+		if defect == "settings_page_length_not_written" and direction == "web_to_native":
+			saved["page_length"] = stored["page_length"]
+		directions[direction] = {
+			"before_saved": stored,
+			"expected_write": expected,
+			"expected_headings": headings,
+			"saved": saved,
+			"writer_observed": copy.deepcopy(writer),
+			"reader_observed": reader,
+		}
+		stored = copy.deepcopy(saved)
 	return {
-		"schema": 2,
+		"schema": 3,
 		"doctype": "Sales Invoice",
 		"route": "/app/sales-invoice",
-		"initial": {"native_observed": initial["writer_observed"], "web_observed": initial["reader_observed"]},
-		"directions": {
-			direction: _fake_settings_direction(direction, seed, defect)
-			for direction in ("native_to_web", "web_to_native")
-		},
+		"initial": {"native_observed": initial, "web_observed": copy.deepcopy(initial)},
+		"directions": directions,
 		"restore": {"restored_exactly": True},
 	}
 
@@ -373,6 +380,16 @@ class FakeCrawlerCoverageGapWorld(FakeDesktopPairWorld):
 class FakeUserSettingsLostWorld(FakeDesktopPairWorld):
 	def __init__(self) -> None:
 		super().__init__("settings_lost")
+
+
+class FakeColumnsNotWrittenWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("settings_columns_not_written")
+
+
+class FakePageLengthNotWrittenWorld(FakeDesktopPairWorld):
+	def __init__(self) -> None:
+		super().__init__("settings_page_length_not_written")
 
 
 class FakeA11yUnlabeledWorld(FakeDesktopPairWorld):
