@@ -372,7 +372,17 @@ class NativeDriver:
         user = self.credentials.user.strip().casefold() if self.credentials else ""
         if user and any(value.casefold() == user for value in labels):
             return True
-        return bool({value.casefold() for value in labels} & AUTHENTICATED_SIDEBAR_LABELS)
+        if {value.casefold() for value in labels} & AUTHENTICATED_SIDEBAR_LABELS:
+            return True
+        if "Back" not in buttons:
+            return False
+        try:
+            root = self.mcp.data("get_window_properties", windowHandle=window)["rootElementHandle"]
+            properties = self.mcp.data("get_element_properties", elementHandle=root)
+            return any(prop["name"].replace("_", "-") == "test-desk-sidebar-loaded" and prop["value"] is True
+                       for prop in properties.get("testableProperties", []))
+        except WINDOW_POLL_ERRORS:
+            return False
 
     def wait_for_authenticated_window(self, timeout=25):
         deadline = time.monotonic() + timeout
