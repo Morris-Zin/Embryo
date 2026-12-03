@@ -80,17 +80,21 @@ async function idle(config, slint, page, nativeSample, edgeSample) {
   const beforeImage = await slint.screenshot();
   await delay(1600);
   await assertDeskRendered(page);
+  const renderedFrames = async () => (await readNativeTrace(config.nativeTrace))
+    .filter((entry) => entry.event === 'frame_presented').length;
+  const beforeFrames = await renderedFrames();
   page.on('request', onRequest);
   const before = await Promise.all([nativeSample(), edgeSample()]);
   await delay(config.seconds * 1000);
   const after = await Promise.all([nativeSample(), edgeSample()]);
+  const afterFrames = await renderedFrames();
   page.off('request', onRequest);
   await assertDeskRendered(page);
-  await delay(1200); // Let Slint publish its final one-second render sample.
   const afterImage = await slint.screenshot();
   return {
     seconds: Math.min(after[0].time - before[0].time, after[1].time - before[1].time) >= config.seconds ? config.seconds : null,
     native_sample_window: [before[0].time, after[0].time],
+    native_frame_counts: [beforeFrames, afterFrames],
     native: {
       cpu_percent: 100 * cpuDelta(before[0], after[0]) / (after[0].time - before[0].time),
       memory_bytes: total(after[0], 'private_bytes'),
@@ -367,7 +371,11 @@ async function main() {
   }
   const slint = await connectSlint(config.port, { minimumWidth: 1024 });
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
-  if (config.mode === 'idle') await openNativeHome(slint);
+  if (config.mode === 'idle') {
+    await eventually(async () => (await readNativeTrace(config.nativeTrace))
+      .some((entry) => entry.route === home && entry.event === 'data_frame'), 'native Home data frame', 30000);
+    await openNativeHome(slint);
+  }
   else {
     // Start the Edge reference once the owned native window has booted so the
     // native login and Edge's first request do not compete for the Desk pool.

@@ -18,6 +18,7 @@ struct Trace {
     data_applied: bool,
     data_frame: bool,
     software_frame: bool,
+    all_frames: bool,
     first_presented: bool,
     shell_ready: bool,
     shell_frame: bool,
@@ -106,6 +107,7 @@ pub(crate) fn install(window: &slint::Window, origin: Instant, process_age_at_ma
         let mut installed = Trace {
             file, origin, process_age_at_main, route: String::new(), id: 0,
             first_frame: false, data_applied: false, data_frame: false, software_frame,
+            all_frames: std::env::var_os("KHITMEE_PERF_TRACE_FRAMES").is_some(),
             first_presented: false, shell_ready: false, shell_frame: false, input: None,
         };
         installed.write_at("process_start", 0.0, None);
@@ -177,7 +179,7 @@ fn pending_frame() -> Option<Frame> {
         let data = trace.data_applied && !trace.data_frame;
         let shell = trace.shell_ready && !trace.shell_frame;
         let input = trace.input.filter(|input| input.edited);
-        (first || data || shell || input.is_some() || !trace.first_presented)
+        (trace.all_frames || first || data || shell || input.is_some() || !trace.first_presented)
             .then_some(Frame { id: trace.id, first, data, shell, input })
     })
 }
@@ -197,6 +199,9 @@ fn frame_rendered(frame: Frame) {
     let time = Instant::now();
     TRACE.with_borrow_mut(|trace| {
         let Some(trace) = trace else { return };
+        if trace.all_frames {
+            trace.write("frame_presented", time);
+        }
         if !trace.first_presented {
             trace.first_presented = true;
             trace.write("first_presented", time);

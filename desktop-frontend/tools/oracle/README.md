@@ -92,3 +92,8 @@ that exact dialog to observe the remaining Home shell. The idle probe lets Home
 requests settle, dismisses that same dialog through the stock Desk close control,
 and records how many times it did so. It checks the surface at both ends of the
 60-second sample. Other dialogs still fail the probe.
+
+The idle probe launches directly into native Home and waits for its data frame
+before sampling. It counts renderer completions in the app trace over the
+60-second interval. This avoids using the arrival times of Slint's one-second
+console summaries to infer whether the renderer ran.

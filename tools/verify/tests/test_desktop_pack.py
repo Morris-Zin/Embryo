@@ -194,14 +194,12 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 		with mock.patch.object(sys, "path", [str(ORACLE_DIR), *sys.path]):
 			loader.loader.exec_module(self.probe)
 
-	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+	def test_repaint_evidence_requires_a_live_monotonic_frame_count(self):
 		probe = self.probe
-		complete = [(float(second), 0) for second in range(1, 62)]
-		self.assertEqual(probe.frame_evidence(complete, 0.5, 60.5)["repaints"], 0)
-		missing = complete[:29] + complete[30:]
-		self.assertIsNone(probe.frame_evidence(missing, 0.5, 60.5)["repaints"])
-		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
-		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
+		self.assertEqual(probe.frame_evidence(8, 8)["repaints"], 0)
+		self.assertEqual(probe.frame_evidence(8, 10)["repaints"], 2)
+		self.assertIsNone(probe.frame_evidence(8, 7)["repaints"])
+		self.assertIsNone(probe.frame_evidence(0, 0)["repaints"])
 
 	def test_virtualized_invoice_viewports_require_stable_overlap(self):
 		extend = sys.modules["capture_pair"]._extend_invoice_page

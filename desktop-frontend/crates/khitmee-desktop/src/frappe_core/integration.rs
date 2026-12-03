@@ -1314,6 +1314,9 @@ fn start_workspace_page_async(
 }
 
 fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspace_name: &str) -> Result<(), String> {
+    if desk.workspace_request.as_deref() == Some(workspace_name) {
+        return Ok(());
+    }
     let client = desk.workspace.begin_select_workspace()?;
     let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
