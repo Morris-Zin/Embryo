@@ -860,6 +860,13 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     };
     desk.views.active_doctype = doctype.clone();
     desk.views.active_view = mode;
+    desk.views.error_dialog.clear();
+    let startup_context = (matches!(mode, FrappeViewMode::Kanban | FrappeViewMode::PrintPreview)
+        && !desk.views.startup_warning_checked)
+        .then(|| crate::frappe_views::dashboard::DynamicContext::from_boot(
+            state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null),
+            String::new(),
+        ));
     let route = route.clone();
     let doctype = doctype.clone();
     queue_view_work(app, state, desk, move |views, client| {
@@ -867,6 +874,11 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
             let _ = views.open_print_preview(&doctype, &name, Some(client));
         } else {
             let _ = views.switch_view(mode, &doctype, Some(client));
+        }
+        if let Some(context) = startup_context {
+            views.startup_warning_checked = true;
+            views.error_dialog = crate::frappe_views::dashboard::startup_filter_error(client, &context)
+                .unwrap_or_default();
         }
     });
 }
@@ -2352,6 +2364,11 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .collect(),
     ));
 
+    app.set_view_error_message(if v.active_view == FrappeViewMode::Kanban && !v.kanban.move_error.is_empty() {
+        v.kanban.move_error.as_str()
+    } else {
+        v.error_dialog.as_str()
+    }.into());
     app.set_calendar_sort_label(match v.calendar.sort_field.as_str() {
         "modified" => "Last Updated On",
         "name" => "ID",
@@ -4035,6 +4052,16 @@ pub fn bind_full_desk_callbacks(
                     name: name.to_string(),
                 },
             );
+        }
+    });
+    app.on_view_error_closed({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            let mut desk = desk.borrow_mut();
+            desk.views.error_dialog.clear();
+            desk.views.kanban.move_error.clear();
+            sync_views_to_ui(&app.unwrap(), &desk);
         }
     });
     app.on_kanban_card_moved({

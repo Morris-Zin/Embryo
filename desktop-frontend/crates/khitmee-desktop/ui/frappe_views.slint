@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
+import { DeskModal } from "generated/desk_chrome.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
 // Centralized visual tokens for Dashboard, Kanban, Calendar, and Print Preview views.
@@ -102,6 +103,63 @@ export struct FrappeCalendarCell {
 }
 
 // ------------------------------------------------ chrome shared by the views
+
+export component ViewErrorDialog inherits Rectangle {
+    in property <string> message;
+    callback closed();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.closed(); } }
+
+    DeskModal {
+        x: (parent.width - self.width) / 2;
+        y: 28px;
+        width: min(575px, parent.width - 32px);
+        height: detail.preferred-height + 80px;
+        dark: Theme.dark;
+        accessible-role: groupbox;
+        accessible-label: "Error";
+        TouchArea { }
+
+        Rectangle {
+            x: 16px;
+            y: 20px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.danger;
+        }
+        ViewLabel {
+            x: 32px;
+            y: 0px;
+            height: 48px;
+            text: "Error";
+            font-size: Theme.font-size-16;
+            font-weight: Theme.font-weight-semibold;
+        }
+        IconButton {
+            x: parent.width - 40px;
+            y: 8px;
+            accessible-name: "Close Error";
+            icon: @image-url("icons/x.svg");
+            clicked => { root.closed(); }
+        }
+        Rectangle {
+            y: 47px;
+            height: 1px;
+            background: Theme.border;
+        }
+        detail := Text {
+            x: 16px;
+            y: 64px;
+            width: parent.width - 32px;
+            text: root.message;
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-14;
+        }
+    }
+}
 
 component ViewLabel inherits Text {
     color: Theme.text;
@@ -978,7 +1036,8 @@ export component FrappeKanbanView inherits Rectangle {
                     border-width: board.drop-target == index ? 1px : 0px;
                     border-color: Theme.focus-ring;
                     accessible-role: groupbox;
-                    accessible-label: column.title + " " + column.count-text;
+                    accessible-label: column.title;
+                    accessible-description: column.count-text + " cards";
 
                     HorizontalLayout {
                         y: 0px;

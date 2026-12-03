@@ -616,7 +616,15 @@ class NativeDriver:
         self.click(rows[index])
 
     def move_kanban_card(self, card, column):
-        raise ActionError(f"Native Kanban card movement is not exposed for {card} to {column}")
+        if card != self.context.get("kanban_open_card"):
+            raise ActionError("Kanban movement requires the disposable fixture card")
+        source = self.find(re.escape(card), "Button")
+        lane = self.find(re.escape(column), "GroupBox")
+        origin, size = lane["absolutePosition"], lane["size"]
+        self.mcp.call("drag_element", elementHandle=source["handle"], target={
+            "x": origin["x"] + size["width"] / 2,
+            "y": origin["y"] + min(56, size["height"] / 2),
+        })
 
     def click_action(self, action_name):
         if action_name == "Delete comment":

@@ -12,7 +12,7 @@ import { FrappeFormView } from "frappe_form.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
-import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView } from "frappe_views.slint";
+import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 import { StartupSplash } from "splash.slint";
 
@@ -299,6 +299,8 @@ export component AppWindow inherits Window {
     in property <[FrappeKanbanColumn]> kanban-columns: [];
     in property <string> kanban-status-message: "";
     in property <bool> kanban-loading: false;
+    in property <string> view-error-message;
+    callback view-error-closed();
     in property <string> calendar-sort-label: "Created On";
     callback calendar-sort-changed(int);
     callback calendar-filter-changed(string);
@@ -535,6 +537,10 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         capture-key-pressed(event) => {
+            if root.view-error-message != "" && (root.current-screen == 12 || root.current-screen == 14) {
+                if event.text == Key.Escape { root.view-error-closed(); return accept; }
+                return reject;
+            }
             if !root.shell-visible || root.desk-modal-open { return reject; }
             if event.modifiers.alt && !event.modifiers.control {
                 if event.text == Key.LeftArrow { root.shell-navigate-back(); return accept; }
@@ -1155,6 +1161,13 @@ export component AppWindow inherits Window {
             attach-file(p, priv) => { root.comment-panel-attach-file(p, priv); }
             refresh-attachments => { root.comment-panel-refresh-attachments(); }
         }
+    }
+
+    if root.view-error-message != "" && (root.current-screen == 12 || root.current-screen == 14): ViewErrorDialog {
+        width: parent.width;
+        height: parent.height;
+        message: root.view-error-message;
+        closed => { root.view-error-closed(); }
     }
 
     // Shard 3 Modal Overlays
