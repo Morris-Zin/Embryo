@@ -101,7 +101,7 @@ class HashingReader(io.RawIOBase):
         return count
 
 
-def scan_csv(handle, currency_precision, add_detail, expected_width=None):
+def scan_csv(handle, currency_precision, add_detail, expected_width=None, *, skip_detail_keys=False):
     """Parse one logical record at a time and send exact detail keys to the caller."""
     reader = csv.reader(handle)
     header = next(reader, None)
@@ -117,7 +117,7 @@ def scan_csv(handle, currency_precision, add_detail, expected_width=None):
             malformed.append(data_rows)
         if is_total_row(current, following is None):
             totals.append(list(canonical_total_row(current, currency_precision)))
-        else:
+        elif not skip_detail_keys:
             # Use one string per distinct row while preserving exact field
             # boundaries, embedded newlines, and all detail cell text.
             add_detail(json.dumps(current, ensure_ascii=False, separators=(",", ":")))
@@ -164,6 +164,23 @@ def compare_scans(stock, candidate, detail_mismatches, currency_precision):
 
 
 def compare_csv_text(expected_text, actual_text, currency_precision=2):
+    if (
+        type(expected_text) is str
+        and type(actual_text) is str
+        and type(currency_precision) is int
+        and expected_text == actual_text
+    ):
+        stock = scan_csv(
+            io.StringIO(expected_text, newline=""),
+            currency_precision,
+            None,
+            skip_detail_keys=True,
+        )
+        candidate = CsvScan(
+            stock.header, stock.data_rows, stock.malformed_row_indexes.copy(), stock.totals,
+        )
+        return compare_scans(stock, candidate, [], currency_precision)
+
     stock_details, candidate_details = Counter(), Counter()
     stock = scan_csv(
         io.StringIO(expected_text, newline=""), currency_precision, lambda row: stock_details.update((row,)),
