@@ -1967,7 +1967,7 @@ pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     render_frappe_form(app, state, false);
 }
 
-fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors: bool) {
+pub(crate) fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors: bool) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(metadata_payload) = state.frappe_metadata.get(&doctype).cloned() else { return };
     let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else { return };
@@ -1980,8 +1980,8 @@ fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors:
     state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
 }
 
-// Enrichment runs while the user can type. Replacing the model destroys the
-// repeated controls and drops keyboard focus, even when values are unchanged.
+// Asynchronous enrichment and checkbox edits can run while a field has focus.
+// Keep controls for unchanged field keys when updating conditional fields.
 fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
     let model = app.get_frappe_form_fields();
     let Some(current) = model.as_any().downcast_ref::<VecModel<FrappeField>>() else {

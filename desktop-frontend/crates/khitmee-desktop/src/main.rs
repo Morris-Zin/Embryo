@@ -1919,7 +1919,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             if fieldtype == "Check" {
-                repaint_frappe_form(&app, &mut state);
+                render_frappe_form(&app, &mut state, true);
             }
         }
     });
