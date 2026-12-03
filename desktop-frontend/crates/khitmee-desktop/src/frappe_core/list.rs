@@ -1177,12 +1177,18 @@ impl ListPreferences {
     }
 }
 
-pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, update_filters: bool) {
+pub(crate) enum ListPreferenceChange {
+    Filters,
+    Sort,
+    PageSize,
+}
+
+pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, change: ListPreferenceChange) {
     let doctype = active_frappe_doctype(state).to_owned();
     if state.frappe_list_preferences_doctype != doctype || app.get_current_screen() != 5 {
         return;
     }
-    let filters = if update_filters && state.frappe_list_route_filters.is_none() {
+    let filters = if matches!(change, ListPreferenceChange::Filters) && state.frappe_list_route_filters.is_none() {
         state.frappe_metadata.get(&doctype).and_then(|metadata| {
             let meta = frappe_root_meta(metadata, &doctype)?;
             let list_js = frappe_parse_list_js(&meta);
@@ -1198,14 +1204,21 @@ pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, upd
         None
     };
     let Some(client) = live_erp_client(state) else { return };
-    let result = client.get_user_settings(&doctype).and_then(|mut settings| {
+    let result = retry_when_busy(|| client.get_user_settings(&doctype)).and_then(|mut settings| {
         let mut list = settings.remove("List").and_then(|value| value.as_object().cloned())
             .unwrap_or_default();
-        list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
-        list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
-        list.insert("page_length".into(), serde_json::json!(state.frappe_page_size));
-        if let Some(filters) = &filters {
-            list.insert("filters".into(), serde_json::json!(filters));
+        match change {
+            ListPreferenceChange::Sort => {
+                list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
+                list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
+            }
+            ListPreferenceChange::PageSize => {
+                list.insert("page_length".into(), serde_json::json!(state.frappe_page_size));
+            }
+            ListPreferenceChange::Filters => {
+                let Some(filters) = &filters else { return Ok(()) };
+                list.insert("filters".into(), serde_json::json!(filters));
+            }
         }
         client.save_user_settings(&doctype, &serde_json::Map::from_iter([
             ("List".to_owned(), serde_json::Value::Object(list)),
