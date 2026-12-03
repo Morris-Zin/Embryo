@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "name": "coverage_tree_controls",
+  "steps": [
+    "open_route /app/account/view/tree",
+    "focus_field tree_search",
+    "focus_field company",
+    "focus_field include_disabled",
+    "toggle_tree_node 0",
+    "click_control View",
+    "press Escape",
+    "click_control Menu",
+    "press Escape",
+    "press Control+g",
+    "press Escape"
+  ],
+  "coverage": [
+    {
+      "archetype": "tree",
+      "control": "button",
+      "action": "menu"
+    },
+    {
+      "archetype": "tree",
+      "control": "button",
+      "action": "view"
+    },
+    {
+      "archetype": "tree",
+      "control": "field-check",
+      "action": "focus"
+    },
+    {
+      "archetype": "tree",
+      "control": "field-data",
+      "action": "focus"
+    },
+    {
+      "archetype": "tree",
+      "control": "field-select",
+      "action": "focus"
+    },
+    {
+      "archetype": "tree",
+      "control": "shortcut",
+      "action": "press"
+    },
+    {
+      "archetype": "tree",
+      "control": "tree-node",
+      "action": "toggle_node"
+    }
+  ]
+}

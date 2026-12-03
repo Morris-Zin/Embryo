@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "name": "kanban_move_card",
+  "steps": [
+    "open_route /app/todo/view/kanban/{kanban_board}",
+    {
+      "assert": "control_shown",
+      "value": "{kanban_open_card}"
+    },
+    {
+      "action": "move_kanban_card",
+      "card": "{kanban_open_card}",
+      "column": "Closed"
+    },
+    {
+      "assert": "server_state",
+      "check": {
+        "kind": "field",
+        "doctype": "ToDo",
+        "document": "{kanban_open_card}",
+        "field": "status"
+      },
+      "value": "Closed",
+      "timeout": 30
+    }
+  ],
+  "coverage": [
+    {
+      "archetype": "kanban",
+      "control": "kanban-card",
+      "action": "move_card"
+    }
+  ]
+}

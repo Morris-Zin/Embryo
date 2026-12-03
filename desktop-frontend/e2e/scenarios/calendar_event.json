@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "calendar_event",
+  "steps": [
+    "open_route /app/todo/view/calendar/default",
+    {
+      "assert": "control_shown",
+      "value": "{calendar_description}"
+    },
+    "click_control {calendar_description}",
+    {
+      "assert": "control_shown",
+      "value": "ToDo"
+    }
+  ],
+  "coverage": [
+    {
+      "archetype": "calendar",
+      "control": "calendar-event",
+      "action": "open_event"
+    }
+  ]
+}

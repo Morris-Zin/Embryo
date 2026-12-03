@@ -37,6 +37,7 @@ ACTIONS = {
     "set_page_size",
     "expand_grid_row",
     "toggle_tree_node",
+    "move_kanban_card",
     "back",
     "forward",
 }
@@ -79,6 +80,7 @@ ACTION_REQUIRED_ARGS = {
     "set_page_size": ("size",),
     "expand_grid_row": ("field", "index"),
     "toggle_tree_node": ("index",),
+    "move_kanban_card": ("card", "column"),
     "back": (),
     "forward": (),
 }

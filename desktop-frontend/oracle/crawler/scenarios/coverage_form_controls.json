@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "name": "coverage_form_controls",
+  "steps": [
+    "open_route /app/purchase-invoice/new",
+    "focus_field conversion_rate",
+    "focus_field bill_date",
+    "press Control+g",
+    "press Escape",
+    "click_control Menu",
+    "press Escape",
+    "open_route /app/payment-entry/new",
+    "focus_field payment_type",
+    "focus_field party",
+    "open_route /app/stock-entry/new",
+    "focus_field posting_time",
+    "focus_field items",
+    "open_route /app/item/{document}",
+    "focus_field item_name",
+    "focus_field item_group",
+    "focus_field disabled",
+    "click_control Accounting",
+    "click_action Document actions",
+    "press Escape",
+    "click_action Print",
+    "back",
+    "open_route /app/item",
+    {
+      "action": "open_list_row",
+      "index": 0
+    },
+    "click_breadcrumb 0",
+    "route_is /app/item"
+  ],
+  "coverage": [
+    {
+      "archetype": "form",
+      "control": "breadcrumb",
+      "action": "navigate"
+    },
+    {
+      "archetype": "form",
+      "control": "button",
+      "action": "actions"
+    },
+    {
+      "archetype": "form",
+      "control": "button",
+      "action": "menu"
+    },
+    {
+      "archetype": "form",
+      "control": "button",
+      "action": "save"
+    },
+    {
+      "archetype": "form",
+      "control": "button",
+      "action": "view"
+    },
+    {
+      "archetype": "form",
+      "control": "field-check",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-data",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-date",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-dynamic-link",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-float",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-link",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-select",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-table",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "field-time",
+      "action": "focus"
+    },
+    {
+      "archetype": "form",
+      "control": "section",
+      "action": "toggle_section"
+    },
+    {
+      "archetype": "form",
+      "control": "shortcut",
+      "action": "press"
+    },
+    {
+      "archetype": "form",
+      "control": "sort",
+      "action": "toggle_sort"
+    }
+  ]
+}

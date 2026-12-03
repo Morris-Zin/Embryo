@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "name": "coverage_list_controls",
+  "steps": [
+    "open_route /app/item",
+    "focus_field name",
+    "focus_field item_group",
+    "focus_field has_variants",
+    "add_filter name e2e",
+    "set_filter item_name e2e",
+    "toggle_sort name",
+    "set_page_size 20",
+    "load_more",
+    "click_control Menu",
+    "press Escape",
+    "click_control List View",
+    "press Escape",
+    "open_route /app/payment-entry",
+    "focus_field posting_date",
+    "focus_field party",
+    "focus_field payment_type"
+  ],
+  "coverage": [
+    {
+      "archetype": "list",
+      "control": "button",
+      "action": "list_view"
+    },
+    {
+      "archetype": "list",
+      "control": "button",
+      "action": "menu"
+    },
+    {
+      "archetype": "list",
+      "control": "field-check",
+      "action": "focus"
+    },
+    {
+      "archetype": "list",
+      "control": "field-data",
+      "action": "focus"
+    },
+    {
+      "archetype": "list",
+      "control": "field-date",
+      "action": "focus"
+    },
+    {
+      "archetype": "list",
+      "control": "field-dynamic-link",
+      "action": "focus"
+    },
+    {
+      "archetype": "list",
+      "control": "field-link",
+      "action": "focus"
+    },
+    {
+      "archetype": "list",
+      "control": "field-select",
+      "action": "focus"
+    },
+    {
+      "archetype": "list",
+      "control": "filter",
+      "action": "add_filter"
+    },
+    {
+      "archetype": "list",
+      "control": "filter",
+      "action": "filter"
+    },
+    {
+      "archetype": "list",
+      "control": "paging",
+      "action": "load_more"
+    },
+    {
+      "archetype": "list",
+      "control": "paging",
+      "action": "page_size"
+    },
+    {
+      "archetype": "list",
+      "control": "sort",
+      "action": "toggle_sort"
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "name": "coverage_query_report_controls",
+  "steps": [
+    "open_route /app/query-report/Accounts%20Payable",
+    "focus_field company",
+    "focus_field report_date",
+    "focus_field party_type",
+    "focus_field group_by_party",
+    "focus_field ageing_based_on",
+    "focus_field range",
+    "click_control Menu",
+    "press Escape",
+    "press Control+g",
+    "press Escape"
+  ],
+  "coverage": [
+    {
+      "archetype": "query-report",
+      "control": "button",
+      "action": "menu"
+    },
+    {
+      "archetype": "query-report",
+      "control": "field-autocomplete",
+      "action": "focus"
+    },
+    {
+      "archetype": "query-report",
+      "control": "field-check",
+      "action": "focus"
+    },
+    {
+      "archetype": "query-report",
+      "control": "field-data",
+      "action": "focus"
+    },
+    {
+      "archetype": "query-report",
+      "control": "field-date",
+      "action": "focus"
+    },
+    {
+      "archetype": "query-report",
+      "control": "field-link",
+      "action": "focus"
+    },
+    {
+      "archetype": "query-report",
+      "control": "field-select",
+      "action": "focus"
+    },
+    {
+      "archetype": "query-report",
+      "control": "shortcut",
+      "action": "press"
+    }
+  ]
+}

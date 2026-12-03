@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "workspace_navigation",
+  "steps": [
+    "open_route /app/selling",
+    "control_shown Sales Orders to Deliver",
+    "click_control Sales Orders to Deliver",
+    "route_is /app/sales-order",
+    "back",
+    "press Control+g",
+    "press Escape"
+  ],
+  "coverage": [
+    {
+      "archetype": "workspace",
+      "control": "number-card",
+      "action": "open_filtered_list"
+    },
+    {
+      "archetype": "workspace",
+      "control": "shortcut",
+      "action": "press"
+    }
+  ]
+}

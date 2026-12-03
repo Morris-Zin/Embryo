@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "print_format",
+  "steps": [
+    "open_route /app/print/Item/{document}",
+    "control_shown Print Format",
+    "focus_field print_format",
+    "focus_field pdf_page_size",
+    "focus_field letter_head"
+  ],
+  "coverage": [
+    {
+      "archetype": "print",
+      "control": "print-view",
+      "action": "open"
+    },
+    {
+      "archetype": "print",
+      "control": "field-link",
+      "action": "focus"
+    },
+    {
+      "archetype": "print",
+      "control": "field-select",
+      "action": "focus"
+    },
+    {
+      "archetype": "print",
+      "control": "field-check",
+      "action": "focus"
+    }
+  ]
+}

@@ -569,6 +569,20 @@ class WebDriver:
         node = self.page.locator(".tree-node:visible").nth(index)
         node.locator(".tree-label, .tree-link").first.click()
 
+    def move_kanban_card(self, card, column):
+        disposable = set(self.fixture.get("fixtures", {}).values())
+        if card not in disposable:
+            raise ActionError("Kanban moves require a disposable fixture card")
+        source = self.page.locator(".kn-card:visible, .kanban-card:visible").filter(has_text=card).first
+        source.wait_for(timeout=10000)
+        target = self.page.locator(".kn-column:visible, .kanban-column:visible").filter(
+            has=self.page.locator(f'text="{column}"')
+        ).first
+        if not target.count():
+            target = self.page.locator(".kn-column:visible, .kanban-column:visible").filter(has_text=column).first
+        source.drag_to(target)
+        self.page.wait_for_timeout(500)
+
     def press(self, keys):
         self.page.keyboard.press(keys)
 

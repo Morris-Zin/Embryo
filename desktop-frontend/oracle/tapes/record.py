@@ -306,8 +306,17 @@ def prepare_fixture(bench, cleanup, scenario, context):
             context["document"].lower(), context["document"], context["customer"],
             tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
         ))
+    if scenario["name"] == "calendar_event":
+        todo = cleanup.enter_context(bench.todo_fixture(context["document"].lower()))
+        context["calendar_todo"] = todo["name"]
+        context["calendar_description"] = todo["description"]
+    if scenario["name"] == "kanban_move_card":
+        kanban = cleanup.enter_context(bench.kanban_fixture(context["document"].lower()))
+        context["kanban_board"] = kanban["board"]
+        context["kanban_open_card"] = kanban["open_card"]
+        context["kanban_closed_card"] = kanban["closed_card"]
     fixtures = context.setdefault("fixtures", {})
-    for key in ("customer", "order"):
+    for key in ("customer", "order", "calendar_todo", "kanban_open_card", "kanban_closed_card"):
         if key in context:
             fixtures[key] = context[key]
 
