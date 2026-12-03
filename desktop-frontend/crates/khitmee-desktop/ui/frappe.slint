@@ -46,6 +46,7 @@ export struct FrappeFilterField {
 
 export struct FrappeListRow {
     name: string,
+    title: string,
     selected: bool,
     y: length,
     status: string,
@@ -470,7 +471,15 @@ component FrappePageSizeButton inherits Rectangle {
     height: 26px;
     border-radius: 7px;
     background: root.value == root.active-value ? FrappeTokens.surface : transparent;
-    ActionHitTarget { width: parent.width; height: parent.height; label: root.label + " rows per page"; activated => { root.selected(root.value); } }
+    ActionHitTarget {
+        width: parent.width;
+        height: parent.height;
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.value == root.active-value;
+        label: root.label;
+        activated => { root.selected(root.value); }
+    }
     Text {
         width: parent.width;
         height: parent.height;
@@ -499,6 +508,10 @@ export component FrappeListView inherits Rectangle {
     callback visible-rows(int, int);
     property <int> window-first: max(0, floor(-list-scroll.content-y / 164px) * 4 - 4);
     property <int> window-size: ceil(list-scroll.height / 41px) + 12;
+
+    function show-focused-row(row-top: length) {
+        list-scroll.content-y = clamp(list-scroll.content-y, list-scroll.height - row-top - 41px, -row-top);
+    }
 
     init => { root.visible-rows(root.window-first, root.window-size); }
     changed window-first => { root.visible-rows(root.window-first, root.window-size); }
@@ -653,7 +666,9 @@ export component FrappeListView inherits Rectangle {
     callback nav-selected(int);
     callback filter-edited(string);
     callback filter-field-edited(string, string);
+    callback clear-filters();
     callback sort-column(int);
+    callback reverse-sort();
     callback open-row(string);
     callback select-row(string);
     callback select-all-rows();
@@ -698,14 +713,14 @@ export component FrappeListView inherits Rectangle {
             height: 28px;
             leading-icon: @image-url("icons/refresh-cw.svg");
             show-leading-icon: true;
-            accessible-name: "Refresh list";
+            accessible-name: "Reload List";
             clicked => { root.refresh-clicked(); }
         }
         FrappeButton {
             width: 28px;
             height: 28px;
             variant: "ghost";
-            accessible-name: "More list actions";
+            accessible-name: "Menu";
         }
         FrappeButton {
             visible: root.show-add;
@@ -801,7 +816,7 @@ export component FrappeListView inherits Rectangle {
             width: 72px;
             height: 28px;
             text: "Filter";
-            accessible-name: "Open filters";
+            accessible-name: root.active-filter-count > 0 ? "Filter " + root.active-filter-count : "Filter";
         }
         if root.active-filter-count > 0: DeskIndicatorPill {
             x: filter-button.x + 52px;
@@ -822,27 +837,49 @@ export component FrappeListView inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        Rectangle {
-            x: parent.width - 172px;
+        if root.active-filter-count > 0: FrappeButton {
+            x: parent.width - 180px;
             y: 2px;
-            width: 172px;
+            width: 28px;
             height: 28px;
-            border-radius: 7px;
-            border-width: 1px;
-            border-color: FrappeTokens.border;
-            background: FrappeTokens.surface;
-            accessible-role: button;
-            accessible-label: "Sort order";
-            Text {
-                x: 10px;
-                width: parent.width - 20px;
-                height: parent.height;
-                text: "Sort: " + root.sort-label + (root.sort-ascending ? " asc" : " desc");
-                color: FrappeTokens.text;
-                font-family: "Inter";
-                font-size: Theme.font-size-12;
-                vertical-alignment: center;
-                overflow: elide;
+            text: "×";
+            accessible-name: "Clear all filters";
+            clicked => { root.clear-filters(); }
+        }
+        FrappeButton {
+            x: parent.width - 144px;
+            y: 2px;
+            width: 28px;
+            height: 28px;
+            text: root.sort-ascending ? "↑" : "↓";
+            accessible-name: root.sort-ascending ? "ascending" : "descending";
+            clicked => { root.reverse-sort(); }
+        }
+        sort-field := FrappeButton {
+            x: parent.width - 116px;
+            y: 2px;
+            width: 116px;
+            height: 28px;
+            text: root.sort-label;
+            clicked => { sort-menu.show(); }
+            sort-menu := PopupWindow {
+                x: 0px;
+                y: parent.height;
+                width: 116px;
+                height: min(280px, root.columns.length * 28px);
+                close-policy: close-on-click-outside;
+                Flickable {
+                    content-height: root.columns.length * 28px;
+                    for column[index] in root.columns: FrappeButton {
+                        y: index * 28px;
+                        width: parent.width;
+                        text: column.label;
+                        clicked => {
+                            sort-menu.close();
+                            root.sort-column(index);
+                        }
+                    }
+                }
             }
         }
     }
@@ -968,8 +1005,9 @@ export component FrappeListView inherits Rectangle {
             row-pointer := TouchArea { clicked => { root.open-row(row.name); } }
             row-touch := ActionHitTarget {
                 x: 25px; width: max(0px, root.width-at(0) - self.x); height: parent.height;
-                accessible-role: list-item;
-                label: row.name;
+                label: row.title;
+                @testable in property <string> test-document-name: row.name;
+                changed has-focus => { if self.has-focus { root.show-focused-row(row.y); } }
                 activated => { root.open-row(row.name); }
             }
             Rectangle {
@@ -981,6 +1019,7 @@ export component FrappeListView inherits Rectangle {
                     accessible-role: checkbox;
                     label: "Select " + row.name;
                     accessible-checked: row.selected;
+                    changed has-focus => { if self.has-focus { root.show-focused-row(row.y); } }
                     activated => { root.select-row(row.name); }
                 }
                 if row.selected: Image {
@@ -1028,6 +1067,7 @@ export component FrappeListView inherits Rectangle {
             if cell.filter-field != "" && cell.text != "": ActionHitTarget {
                 width: parent.width; height: parent.height;
                 label: cell.text;
+                changed has-focus => { if self.has-focus { root.show-focused-row(cell.row-index * 41px); } }
                 activated => { root.filter-by-cell(cell.filter-field, cell.filter-value); }
             }
         }
@@ -1119,13 +1159,14 @@ export component FrappeListView inherits Rectangle {
     Rectangle {
         x: 16px;
         y: root.height - 38px;
-        width: 132px;
+        width: 184px;
         height: 28px;
         border-radius: 8px;
         background: FrappeTokens.control-bg;
         FrappePageSizeButton { x: 1px; y: 1px; width: 42px; label: "20"; value: 20; active-value: root.page-size; selected(value) => { root.page-size-selected(value); } }
         FrappePageSizeButton { x: 44px; y: 1px; width: 42px; label: "100"; value: 100; active-value: root.page-size; selected(value) => { root.page-size-selected(value); } }
         FrappePageSizeButton { x: 87px; y: 1px; width: 44px; label: "500"; value: 500; active-value: root.page-size; selected(value) => { root.page-size-selected(value); } }
+        FrappePageSizeButton { x: 132px; y: 1px; width: 51px; label: "2500"; value: 2500; active-value: root.page-size; selected(value) => { root.page-size-selected(value); } }
     }
     if root.show-load-more: FrappeButton {
         x: root.width - 112px;

@@ -62,13 +62,13 @@ async function attempted(operation) {
 async function driveNative(slint, seeded) {
   const operations = { sort: false, filters: false, columns: false, page_length: false };
   const elements = await slint.elements();
-  const shell = new Set(['Back', 'Forward', 'Reload', 'Search or jump to', 'Dark mode', 'Log out', 'Toggle sidebar']);
-  const pageSize = elements.find((element) => element.handle && element.accessibleLabel === '100 rows per page');
+  const pageSize = elements.find((element) => element.handle &&
+    ((element.accessibleRole === 'RadioButton' && element.accessibleLabel === '100') ||
+      element.accessibleLabel === '100 rows per page'));
   if (pageSize) operations.page_length = await attempted(() => slint.click(pageSize));
-  const headers = elements.filter((element) => element.handle && element.accessibleRole === 'Button' &&
-    element.accessibleLabel && !shell.has(element.accessibleLabel) &&
-    (element.absolutePosition?.x ?? 0) > 280 && (element.absolutePosition?.y ?? 999) < 190);
-  if (headers[0]) operations.sort = await attempted(() => slint.click(headers[0]));
+  const sort = elements.find((element) => element.handle && element.accessibleRole === 'Button' &&
+    ['ascending', 'descending'].includes(element.accessibleLabel));
+  if (sort) operations.sort = await attempted(() => slint.click(sort));
   const input = elements.find((element) => element.handle && element.accessibleRole === 'TextInput' &&
     (element.absolutePosition?.x ?? 0) > 280 && (element.absolutePosition?.y ?? 999) < 180);
   if (input) operations.filters = await attempted(async () => { await slint.click(input); await slint.key('0'); });

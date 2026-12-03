@@ -1,4 +1,4 @@
-import { connectSlint, eventually } from './slint_session.mjs';
+import { connectSlint, eventually, listRowDocument } from './slint_session.mjs';
 
 import { nativeAction, nativeObservation, openNativeHome } from './navigation.mjs';
 
@@ -15,7 +15,7 @@ if (parts[0] === 'home' || !parts.length) await openNativeHome(slint);
 
 if (parts[0] === 'sales-invoice' && parts[1] && parts[1] !== 'view' && parts[1] !== 'new') {
   await eventually(async () => (await slint.elements()).some((element) =>
-    element.accessibleRole === 'ListItem' && element.accessibleLabel === parts[1]), 'calibrated invoice row', 15000);
+    listRowDocument(element) === parts[1]), 'calibrated invoice row', 15000);
   await nativeAction(slint, { op: 'row', document: parts[1] });
 }
 
@@ -43,6 +43,5 @@ await eventually(async () => {
       element.typeNamesAndIds?.some(({ id }) => id === 'FrappeFormView::document-title'));
   }
   const observation = await nativeObservation(slint).catch(() => null);
-  return observation?.route === '/app/sales-invoice' && elements.some((element) =>
-    element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
+  return observation?.route === '/app/sales-invoice' && elements.some(listRowDocument);
 }, 'native requested Desk data', parts[0] === 'query-report' ? 60000 : 12000);

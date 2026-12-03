@@ -1182,7 +1182,7 @@ impl ListPreferences {
             .or_else(|| frappe_user_settings(metadata));
         let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
         let page_size = settings.and_then(|list| list["page_length"].as_u64())
-            .filter(|size| (20..=500).contains(size))
+            .filter(|size| (20..=2500).contains(size))
             .unwrap_or(20) as usize;
         Self {
             saved_filters: settings.and_then(|list| list["filters"].as_array()).cloned(),
@@ -1851,9 +1851,10 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
         if name.is_empty() {
             continue;
         }
-        rows.push(FrappeListRow {
+        let mut row = FrappeListRow {
             name: name.clone().into(),
-            selected: grid.selected.contains(&name),
+            selected: grid.selected.contains(name.as_str()),
+            title: name.into(),
             y: row_index as f32 * 41.0,
             status: String::new().into(),
             modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), grid.tz_offset).into(),
@@ -1865,7 +1866,7 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
                 .into(),
             comment_icon: grid.comment_icon.clone(),
             like_icon: grid.like_icon.clone(),
-        });
+        };
         for (column_index, (fieldname, _, numeric, _currency, _width)) in
             definition.iter().enumerate()
         {
@@ -1962,8 +1963,12 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
                 cell.pill = true;
             }
             cell.pill_theme = frappe_list_indicator_theme(cell.text.as_str()).into();
+            if column_index == 0 && !cell.text.trim().is_empty() {
+                row.title = cell.text.clone();
+            }
             cells.push(cell);
         }
+        rows.push(row);
     }
     (rows, cells)
 }

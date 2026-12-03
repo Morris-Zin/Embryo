@@ -360,6 +360,8 @@ export component AppWindow inherits Window {
     callback frappe-nav-selected(int);
     callback frappe-filter-edited(string);
     callback frappe-filter-field-edited(string, string);
+    callback frappe-clear-filters();
+    callback frappe-reverse-sort();
     callback frappe-sort-column(int);
     callback frappe-open-row(string);
     callback frappe-select-row(string);
@@ -720,6 +722,8 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
+        clear-filters => { root.frappe-clear-filters(); }
+        reverse-sort => { root.frappe-reverse-sort(); }
         sort-column(index) => { root.frappe-sort-column(index); }
         open-row(name) => { root.frappe-open-row(name); }
         select-row(name) => { root.frappe-select-row(name); }

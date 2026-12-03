@@ -1,5 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+export function listRowDocument(element) {
+  const name = element.testableProperties?.find(({ name }) => name === 'test-document-name')?.value;
+  return name || (element.accessibleRole === 'ListItem' && element.accessibleLabel) || '';
+}
+
 export async function eventually(read, description, timeoutMs = 10000) {
   const deadline = performance.now() + timeoutMs;
   do {

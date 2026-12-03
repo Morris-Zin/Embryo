@@ -1852,6 +1852,39 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_frappe_clear_filters({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            state.frappe_filter.clear();
+            state.frappe_filters.clear();
+            if let Some(filters) = &mut state.frappe_list_route_filters {
+                filters.clear();
+            } else {
+                state.frappe_list_saved_filters = Some(Vec::new());
+            }
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
+            frappe_core::list::save_list_preferences(&app, &mut state, true);
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
+
+    app.on_frappe_reverse_sort({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            state.frappe_sort_ascending = !state.frappe_sort_ascending;
+            frappe_core::list::save_list_preferences(&app, &mut state, false);
+            app.set_frappe_list_scroll_y(0.0);
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
+
     app.on_frappe_sort_column({
         let app = app.as_weak();
         let state = state.clone();
