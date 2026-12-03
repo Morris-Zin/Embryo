@@ -50,6 +50,8 @@ INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
 EXPERIMENT_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 RUN_FILE_RE = re.compile(r"^\.autoloop/runs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json$")
+DEFAULT_SHARD_RUNNER = "ubuntu-latest"
+SHARD_RUNNERS = (DEFAULT_SHARD_RUNNER, "windows-latest")
 
 CONTRACT_MARKER_RE = re.compile(
     r"<!--\s*autoloop-contract:v1\s+rev=(\d+)\s+sha256=([0-9a-f]{64})\s*-->"
@@ -821,6 +823,23 @@ def contract_sha256(contract: dict[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(contract)).hexdigest()
 
 
+def shard_runner(shard: dict[str, Any]) -> str:
+    if not isinstance(shard, dict):
+        raise GuardError("contract shard must be a JSON object")
+    runner = shard.get("runs_on", DEFAULT_SHARD_RUNNER)
+    if runner not in SHARD_RUNNERS:
+        raise GuardError(f"invalid shard runs_on {runner!r}; expected one of: {', '.join(SHARD_RUNNERS)}")
+    return runner
+
+
+def _validate_contract_runners(contract: dict[str, Any]) -> None:
+    shards = contract.get("shards", {})
+    if not isinstance(shards, dict):
+        raise GuardError("contract shards must be a JSON object")
+    for shard in shards.values():
+        shard_runner(shard)
+
+
 _VERIFICATION_NAMESPACE = "autoloop-verification-v1"
 _VERIFICATION_COMMENT = re.compile(r"<!--\s*autoloop-verification:v1\s+([A-Za-z0-9+/=]+)\s*-->")
 
@@ -1089,6 +1108,7 @@ def open_oracle_mismatches(state: dict[str, Any], code_hash: str | None) -> dict
 
 
 def format_contract_comment(contract: dict[str, Any]) -> str:
+    _validate_contract_runners(contract)
     rev = int(contract["contract_revision"])
     digest = contract_sha256(contract)
     pretty = json.dumps(contract, indent=2, sort_keys=True)
@@ -1147,6 +1167,7 @@ def parse_latest_owner_contract(
             raise GuardError(
                 f"owner contract sha256 mismatch: marker={expected_sha} actual={actual_sha}"
             )
+        _validate_contract_runners(contract)
         by_rev.setdefault(rev, {})[actual_sha] = contract
     if not by_rev:
         return None
@@ -1632,6 +1653,7 @@ def _parse_all_owner_contracts(
             raise GuardError(
                 f"owner contract sha256 mismatch: marker={expected_sha} actual={actual_sha}"
             )
+        _validate_contract_runners(contract)
         contracts.append(contract)
     contracts.sort(key=lambda c: int(c.get("contract_revision") or 0), reverse=True)
     return contracts
@@ -1843,6 +1865,8 @@ def load_verified_local_contract(
             raise GuardError(f"run checkpoint shard {sid_k!r} allowed_paths tampered vs FrozenContractV1")
         if list(cshard_k.get("checks") or []) != list(rshard_k.get("checks") or []):
             raise GuardError(f"run checkpoint shard {sid_k!r} checks tampered vs FrozenContractV1")
+        if shard_runner(cshard_k) != shard_runner(rshard_k):
+            raise GuardError(f"run checkpoint shard {sid_k!r} runs_on tampered vs FrozenContractV1")
     return run_data, contract
 
 
@@ -2076,6 +2100,7 @@ def verify_untampered(
             sid_k: {
                 "allowed_paths": list(cshard_k.get("allowed_paths") or []),
                 "checks": list(cshard_k.get("checks") or []),
+                **({"runs_on": cshard_k["runs_on"]} if "runs_on" in cshard_k else {}),
             }
             for sid_k, cshard_k in sorted(contract_shards_map.items())
         },
@@ -2588,12 +2613,20 @@ def verify_pr_integrity(
     active_paths: list[str] = []
     shard_checks_payload: list[dict[str, Any]] = []
     for sid, cshard in sorted(contract_shards.items()):
+        rshard = run_shards[sid] or {}
         c_allowed = list(cshard.get("allowed_paths") or [])
-        r_allowed = list((run_shards[sid] or {}).get("allowed_paths") or [])
+        r_allowed = list(rshard.get("allowed_paths") or [])
         if c_allowed != r_allowed:
             raise GuardError(f"shard {sid!r} allowed_paths tampered vs FrozenContractV1")
         active_paths.extend(c_allowed)
-        shard_checks_payload.append({"shard_id": sid, "checks": list(cshard.get("checks") or [])})
+        runner = shard_runner(cshard)
+        if runner != shard_runner(rshard):
+            raise GuardError(f"shard {sid!r} runs_on tampered vs FrozenContractV1")
+        shard_checks_payload.append({
+            "shard_id": sid,
+            "checks": list(cshard.get("checks") or []),
+            **({"runs_on": runner} if "runs_on" in cshard else {}),
+        })
 
     # Check PR-introduced scope against allowed_paths + strict metadata. Stacked
     # contracts use the independently attributed B delta; legacy contracts keep

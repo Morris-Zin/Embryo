@@ -16,13 +16,14 @@ if exist "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxi
         if exist "%%I\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS=%%I\VC\Auxiliary\Build\vcvars64.bat"
     )
 )
-
 if not defined VCVARS (
-    echo ERROR: Could not locate vcvars64.bat for Visual Studio / BuildTools. 1>&2
+    echo ERROR: Could not locate vcvars64.bat for Visual Studio or Build Tools. 1>&2
     exit /b 1
 )
-
-call "%VCVARS%" >nul
+rem Keep Visual Studio's background telemetry process from holding the checkout open.
+set "VSCMD_SKIP_SENDTELEMETRY=1"
+for %%I in ("%VSWHERE%") do set "PATH=%%~dpI;%PATH%"
+call "%VCVARS%" >nul || exit /b 1
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 if not defined RUSTC_WRAPPER if not "%KHITMEE_NO_SCCACHE%"=="1" (
     where sccache.exe >nul 2>&1 && set "RUSTC_WRAPPER=sccache.exe"

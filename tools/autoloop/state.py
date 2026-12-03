@@ -37,6 +37,7 @@ from .guard import (
     require_phase2b,
     run_shadow,
     shadow_diagnostic,
+    shard_runner,
     validate_oracle_mismatch,
     verification_envelope,
     verify_phase2,
@@ -200,6 +201,7 @@ def _build_frozen_contract(state: dict[str, Any]) -> dict[str, Any]:
             "allowed_paths": list(sdata.get("allowed_paths") or []),
             "checks": list(sdata.get("checks") or []),
             "goal": sdata.get("goal") or "",
+            **({"runs_on": shard_runner(sdata)} if "runs_on" in sdata else {}),
         }
         for sid, sdata in sorted((state.get("shards") or {}).items())
     }
@@ -421,6 +423,7 @@ def complete_grill(
     allowed_paths: list[str] | None = None,
     allow_policy_paths: list[str] | None = None,
     shard_checks: dict[str, list[str]] | None = None,
+    shard_runners: dict[str, str] | None = None,
     models: dict[str, Any] | None = None,
     cloud_review: bool | None = None,
     deep_review: bool | None = None,
@@ -451,6 +454,8 @@ def complete_grill(
                 raise IllegalTransitionError(f"shard {sid!r} must have non-empty allowed_paths")
             shard_map[sid] = _new_shard(paths, (shard_checks or {}).get(sid, []), state.get("base_sha"))
         state["shards"] = shard_map
+        for sid, runner in (shard_runners or {}).items():
+            _require_shard(state, sid)["runs_on"] = shard_runner({"runs_on": runner})
         state["status"] = "grilled"
         state["history"].append({"at": utc_now(), "event": "complete-grill", "status": "grilled"})
         _save_run_unlocked(repo, run_id, state)
@@ -1407,12 +1412,15 @@ def resolve_contract_change(
     add_paths: dict[str, list[str]] | None = None,
     allow_policy_paths: list[str] | None = None,
     shard_checks: dict[str, list[str]] | None = None,
+    shard_runners: dict[str, str] | None = None,
     new_base_sha: str | None = None,
     new_base_branch: str | None = None,
     lock_dir: Path | None = None,
 ) -> dict[str, Any]:
     if decision not in ("approve", "reject"):
         raise IllegalTransitionError(f"decision must be 'approve' or 'reject', got {decision!r}")
+    if decision == "reject" and shard_runners:
+        raise IllegalTransitionError("--shard-runner requires --decision approve")
     with acquire_mutex(_state_mutex_path(repo, run_id, lock_dir)):
         state = load_run(repo, run_id)
         _require_status(state, ("needs_contract_amendment",), "resolve-contract-change")
@@ -1425,6 +1433,8 @@ def resolve_contract_change(
             drop_ids = {r["shard"] for r in pending if r.get("drop")}
             if drop_ids & (set(add_paths or {}) | set(shard_checks or {})):
                 raise IllegalTransitionError("cannot update paths or checks for a shard being dropped")
+            if drop_ids & set(shard_runners or {}):
+                raise IllegalTransitionError("cannot update the runner for a shard being dropped")
             if drop_ids and not (shards.keys() - drop_ids):
                 raise IllegalTransitionError("cannot drop the last active shard")
             for request in pending:
@@ -1479,6 +1489,10 @@ def resolve_contract_change(
                     shard = _require_shard(state, sid)
                     shard["checks"] = list(cmds)
                     _reset_shard_gate(shard)
+            for sid, runner in (shard_runners or {}).items():
+                shard = _require_shard(state, sid)
+                shard["runs_on"] = shard_runner({"runs_on": runner})
+                _reset_shard_gate(shard)
             if new_base_branch is not None and not new_base_sha:
                 raise IllegalTransitionError("--new-base-branch requires --new-base-sha")
             if new_base_sha:

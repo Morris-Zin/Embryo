@@ -55,7 +55,6 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         expected_shard = (
             step_script(self.original, shard_step)
             .replace('sys.path.insert(0, "trusted-tools/tools")\n', "")
-            .replace("python - <<'PY'", "python -I -B - <<'PY'")
             .replace('"trusted-tools/tools/autoloop/cli.py",', '"-I",\n        "-m",\n        "autoloop.cli",')
         )
         self.assertEqual(step_script(self.workflow, shard_step), expected_shard)
@@ -79,7 +78,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         self.assertIn("      - *check_pr_refs\n", jobs["autoloop-integrity"])
         self.assertIn("name: autoloop-shard-att-${{ github.run_attempt }}-", jobs["autoloop-shard-checks"])
         self.assertIn("pattern: autoloop-shard-att-${{ github.run_attempt }}-*", jobs["autoloop-integrity"])
-        self.assertIn("--require-hashes --only-binary=:all:", self.workflow)
+        self.assertIn('"--require-hashes", "--only-binary=:all:"', self.workflow)
 
     @unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
     def test_trusted_ref_binding_without_github(self) -> None:
