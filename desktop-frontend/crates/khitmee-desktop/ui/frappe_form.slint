@@ -304,6 +304,7 @@ component FormHeaderAction inherits FocusScope {
         background: root.primary ? FrappeTokens.text-strong
             : (touch.has-hover || !root.breadcrumb ? FrappeTokens.control-bg : transparent);
         touch := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
         }
@@ -532,7 +533,8 @@ export component FrappeFormView inherits Rectangle {
                 primary: true;
                 label: root.primary-action-text;
                 accessible-name: root.primary-action-text + " document";
-                clicked => { if !root.busy { root.primary-action(); } }
+                enabled: !root.busy;
+                clicked => { root.primary-action(); }
             }
         }
     }
