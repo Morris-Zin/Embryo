@@ -49,14 +49,15 @@ export global Theme {
     out property <color> surface-hover: dark ? #31373f : #eef2f6;
     out property <color> border: dark ? #3a414a : #e2e6ea;
     out property <color> border-strong: dark ? #4b535e : #c8d0d8;
-    out property <color> text: dark ? #f3f5f7 : #1f272e;
-    out property <color> text-muted: dark ? #c3cad2 : #525f6b;
-    out property <color> text-subtle: dark ? #8f99a5 : #7c8794;
+    out property <color> text: dark ? #f3f5f7 : #171717;
+    out property <color> text-muted: dark ? #c3cad2 : #525252;
+    out property <color> text-subtle: dark ? #abb4bf : #686868;
 
-    // ERPNext blue (#2490ef family) and status colors.
-    out property <color> primary: #2490ef;
-    out property <color> primary-hover: dark ? #4aa3f2 : #1c7ed6;
-    out property <color> primary-active: dark ? #2479bd : #1864ab;
+    // ERPNext blue and status colors.
+    out property <color> primary: #1864ab;
+    out property <color> primary-hover: #146cb8;
+    out property <color> primary-active: #14528e;
+    out property <color> primary-text: dark ? #a8cef1 : #0c5796;
     out property <color> primary-soft: dark ? #173d59 : #e7f3fe;
     out property <color> on-primary: #ffffff;
     out property <color> success: dark ? #4dab76 : #2f9e62;
@@ -68,9 +69,9 @@ export global Theme {
     out property <color> danger-active: dark ? #b94f4b : #9e2522;
     out property <color> danger-soft: dark ? #4c2427 : #fdeaea;
     out property <color> on-danger: #ffffff;
-    out property <color> info: dark ? #59a9e8 : #1673c2;
+    out property <color> info: dark ? #59a9e8 : #116ab5;
     out property <color> info-soft: dark ? #17364e : #e8f4fd;
-    out property <color> focus-ring: dark ? #76bef9 : #2490ef;
+    out property <color> focus-ring: dark ? #76bef9 : #075a9c;
     out property <color> overlay: dark ? #000000b3 : #1f272e66;
     out property <color> shadow: dark ? #00000066 : #1f272e1f;
 
@@ -82,8 +83,19 @@ export global Theme {
 
     // Supplementary semantic aliases needed by legacy Frappe primitives.
     out property <color> text-disabled: dark ? #6f7985 : #c4ccd4;
-    out property <color> checkbox-border: dark ? #8f99a5 : #999999;
-    out property <color> checkbox-checked: dark ? #c3cad2 : #4b5563;
+    out property <color> input-surface: dark ? #292929 : #f3f3f3;
+    out property <color> control-border: dark ? #8f99a5 : #858585;
+    out property <color> checkbox-border: control-border;
+    out property <color> checkbox-checked: dark ? #a8cef1 : #1864ab;
+    out property <color> checkbox-disabled-checked: dark ? #abb4bf : #686868;
+    out property <color> checkbox-mark: dark ? #20242a : #ffffff;
+
+    out property <length> focus-width: 2px;
+    out property <length> minimum-target: 24px;
+    out property <length> desk-page-inset: 10px;
+    out property <length> desk-form-track: 900px;
+    out property <length> desk-form-column-inset: 15px;
+    out property <length> desk-form-sidebar-width: 278px;
 
     // Frappe heatmap greens. These remain data-visualization tokens rather than
     // interactive semantic colors, so one scale is shared by both palettes.
@@ -180,7 +192,7 @@ export global FrappeTokens {
     out property <color> text: Theme.text-muted;
     out property <color> border: Theme.border;
     out property <color> muted-bg: Theme.surface-muted;
-    out property <color> control-bg: Theme.surface-muted;
+    out property <color> control-bg: Theme.input-surface;
     out property <color> subtle-line: Theme.border;
     out property <color> focus: Theme.focus-ring;
     out property <color> placeholder: Theme.text-subtle;

@@ -1340,7 +1340,15 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
             .unwrap_or_default();
         (state.frappe_boot.is_none(), items)
     });
-    sync_workspace_to_ui(app, &desk.borrow());
+    {
+        let mut desk_ref = desk.borrow_mut();
+        // The authenticated boot payload already carries workspace navigation.
+        // Publish it before waiting for the separate system-defaults request.
+        if desk_ref.workspace.workspace.sidebar_items.is_empty() && !cached_items.is_empty() {
+            desk_ref.workspace.workspace.set_sidebar_items(cached_items.clone());
+        }
+        sync_workspace_to_ui(app, &desk_ref);
+    }
     spawn_erp(
         app.as_weak(),
         move || {

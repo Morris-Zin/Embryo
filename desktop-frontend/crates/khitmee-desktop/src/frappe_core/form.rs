@@ -2079,7 +2079,7 @@ fn apply_frappe_form(
     let single_column_form = frappe_boolish(meta.get("hide_toolbar"));
     let show_submit_banner = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
-    app.set_frappe_show_submit_banner(show_submit_banner);
+    app.set_frappe_show_submit_banner(show_submit_banner && !is_unsaved_new);
     let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
     app.set_frappe_banner_text(state.desk_loads.form_feedback.as_deref().unwrap_or(&intro_text).into());
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
@@ -2121,7 +2121,7 @@ fn apply_frappe_form(
         1 => show_cancel_action && can("can_cancel"),
         _ => form_can_write && !form_js_disabled && !form_js_save_disabled,
     });
-    app.set_frappe_show_form_sidebar(!single_column_form);
+    app.set_frappe_show_form_sidebar(!single_column_form && !is_unsaved_new);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
         field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")

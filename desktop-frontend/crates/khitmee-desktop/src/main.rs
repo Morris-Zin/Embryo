@@ -968,17 +968,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     crate::runtime::services::alerts::install(&app);
     app.set_shell_sidebar_collapsed(desktop_state.sidebar_collapsed);
-    app.window().set_size(PhysicalSize::new(
-        desktop_state.window.width,
-        desktop_state.window.height,
-    ));
-    if let (Some(x), Some(y)) = (desktop_state.window.x, desktop_state.window.y) {
-        app.window()
-            .set_position(PhysicalPosition::new(x, y));
-    }
-    if desktop_state.window.maximized {
-        app.window().set_maximized(true);
-    }
+    app_state::desktop_ui::restore_window(app.window(), &desktop_state.window);
     app.set_fixture_note(
         SharedString::from(format!(
             "Fixture-only qualification data: {catalog_rows} catalog rows and {invoice_rows} invoice rows. ERPNext parity is pending live reference capture."
