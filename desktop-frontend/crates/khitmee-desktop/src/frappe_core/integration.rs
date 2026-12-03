@@ -3166,7 +3166,15 @@ pub fn bind_full_desk_callbacks(
                     if card.filters_json.trim().is_empty() {
                         Some(Vec::new())
                     } else {
-                        parse_route_filters(doctype, &card.filters_json)
+                        let mut filters = parse_route_filters(doctype, &card.filters_json)?;
+                        for row in &mut filters {
+                            if matches!(row[2].as_str(), Some("in" | "not in")) {
+                                if let Some(choices) = row[3].as_array_mut() {
+                                    choices.retain(|choice| !choice.is_null());
+                                }
+                            }
+                        }
+                        Some(filters)
                     }
                 });
                 if let Some(filters) = filters {

@@ -149,7 +149,7 @@ def launch_environment(route):
 
     slug = parts[0]
     if len(parts) == 1 and slug in WORKSPACE_SLUGS:
-        return env
+        return {**env, "route": canonical_route(route)}
     doctype = humanize_slug(slug)
     env["doctype"] = doctype
     if len(parts) >= 3 and parts[1] == "view":
@@ -273,6 +273,9 @@ class NativeDriver:
             "KHITMEE_INITIAL_SCREEN": launch["screen"], "SLINT_MCP_PORT": str(port),
             "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
         }
+        route = launch.get("route")
+        if route:
+            env.pop("KHITMEE_INITIAL_SCREEN", None)
         if launch["doctype"]:
             env["KHITMEE_FRAPPE_DOCTYPE"] = launch["doctype"]
         if launch["document"]:
@@ -281,7 +284,7 @@ class NativeDriver:
             env["KHITMEE_REPORT_NAME"] = launch["report"]
         try:
             self.process = subprocess.Popen(
-                [str(self.executable)], env=env, cwd=self.executable.parent,
+                [str(self.executable), *([route] if route else [])], env=env, cwd=self.executable.parent,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except OSError as error:

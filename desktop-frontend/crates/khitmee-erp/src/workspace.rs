@@ -707,7 +707,13 @@ impl ErpClient {
     }
 
     pub fn workspace_desktop_page(&self, page_name: &str) -> ErpResult<WorkspacePage> {
-        self.workspace_desktop_page_with_visibility(page_name, None)
+        self.workspace_desktop_page_with_visibility(page_name, None).or_else(|error| {
+            if error.to_string().starts_with("HTTP 404:") {
+                self.workspace_desktop_page_with_visibility(page_name, Some(true))
+            } else {
+                Err(error)
+            }
+        })
     }
 
     pub fn workspace_desktop_page_with_visibility(

@@ -79,7 +79,7 @@ class HeadlessDriver(NativeDriver):
             # The native router opens the canonical path directly, even on tapes
             # without a captured Desk boot response to resolve the sidebar shell.
             route = canonical_route(route)
-        elif not self.crawler or (launch["screen"] != "workspace" and not standalone):
+        elif not launch.get("route") and (not self.crawler or (launch["screen"] != "workspace" and not standalone)):
             env.update({
                 "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
                 "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],
