@@ -51,6 +51,7 @@ pub(super) fn initialize(
     client: &ErpClient,
     meta: &Value,
     boot: &Value,
+    route_defaults: Option<&Value>,
     doc: &mut Value,
 ) -> Result<(), String> {
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
@@ -131,6 +132,12 @@ pub(super) fn initialize(
             doc[key] = value;
         }
     }
+    if let (Some(fields), Some(overrides)) = (
+        doc.as_object_mut(),
+        route_defaults.and_then(Value::as_object),
+    ) {
+        fields.extend(overrides.clone());
+    }
     if string(&doc["company"]).is_none() {
         let companies = boot["docs"]
             .as_array()
@@ -162,7 +169,16 @@ pub(super) fn initialize(
         if string(&doc[list]).is_none() {
             doc[list] = user_default(&defaults[list]).map_or(Value::Null, |list| json!(list));
         }
-        doc["status"] = json!("Draft");
+        if let Some(currency) = user_default(&defaults["currency"]) {
+            for field in ["currency", "price_list_currency"] {
+                if string(&doc[field]).is_none() {
+                    doc[field] = json!(currency);
+                }
+            }
+        }
+        if string(&doc["status"]).is_none() {
+            doc["status"] = json!("Draft");
+        }
     }
     apply_trigger(client, boot, doc, "company")
 }
@@ -280,13 +296,18 @@ pub(crate) fn apply_trigger(
                 "erpnext.accounts.party.get_party_details",
                 json!({
                     "party": party, "party_type": party_type, "company": company,
-                    "posting_date": date, "price_list": doc[list], "currency": doc["currency"],
+                    "posting_date": date, "bill_date": doc["bill_date"],
+                    "price_list": user_default(&boot["user"]["defaults"][list]),
+                    "currency": doc["currency"],
+                    "fetch_payment_terms_template": !value_is_truthy(doc.get("ignore_default_payment_terms_template")),
+                    "company_address": if selling { &doc["company_address"] } else { &doc["billing_address"] },
+                    "shipping_address": doc["shipping_address"], "dispatch_address": doc["dispatch_address"],
                     "doctype": doctype,
                 }),
             )?;
             if let Some(details) = details.as_object() {
                 for (key, value) in details {
-                    if key != party_field && !value.is_null() {
+                    if key != party_field {
                         doc[key] = value.clone();
                     }
                 }
@@ -362,6 +383,22 @@ pub(crate) fn apply_trigger(
 }
 
 fn payment_defaults(client: &ErpClient, boot: &Value, doc: &mut Value) -> Result<(), String> {
+    if doc["payment_type"] == "Internal Transfer" {
+        for key in [
+            "party",
+            "party_type",
+            "party_name",
+            "paid_from",
+            "paid_to",
+            "paid_from_account_currency",
+            "paid_to_account_currency",
+        ] {
+            doc[key] = Value::Null;
+        }
+        doc["references"] = json!([]);
+        doc["total_allocated_amount"] = json!(0);
+        return Ok(());
+    }
     let (party_type, account, account_currency, rate) = match doc["payment_type"].as_str() {
         Some("Receive") => (
             "Customer",

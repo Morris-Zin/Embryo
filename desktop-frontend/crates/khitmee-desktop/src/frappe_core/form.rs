@@ -1769,15 +1769,15 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else if name.is_empty() {
                 match pending {
                     Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
-                    seed => {
-                        let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, seed.as_ref());
-                        if super::transaction_defaults::supported(&target) {
-                            super::transaction_defaults::initialize(
-                                &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null), &mut doc,
-                            )?;
-                        }
+                    seed if super::transaction_defaults::supported(&target) => {
+                        let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, None);
+                        super::transaction_defaults::initialize(
+                            &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
+                            seed.as_ref(), &mut doc,
+                        )?;
                         doc
                     }
+                    seed => khitmee_erp::write_path::build_new_doc(&target, &meta, seed.as_ref()),
                 }
             } else if dirty && pending.is_some() {
                 pending.unwrap_or_default()
