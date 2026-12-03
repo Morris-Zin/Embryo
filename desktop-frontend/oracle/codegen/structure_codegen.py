@@ -578,7 +578,9 @@ def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
 
 
 def first_input(node: dict) -> dict | None:
-    if node.get("tag") in ("input", "textarea", "select"):
+    if node.get("tag") in ("input", "textarea", "select") or (
+        "like-disabled-input" in node.get("className", "").split()
+    ):
         return node
     for child in node.get("children", []):
         found = first_input(child)
@@ -597,6 +599,7 @@ def live_surfaces(specs: dict) -> str:
         "DeskSectionRule": ("section-break", False),
         "DeskLineInputPaint": ("data", True),
         "DeskTextAreaPaint": ("small-text", True),
+        "DeskReadOnlyPaint": ("read-only", True),
     }
     lines = ['import { DeskAdjustment } from "desk_tokens.slint";', ""]
     for name, (kind, input_only) in surfaces.items():

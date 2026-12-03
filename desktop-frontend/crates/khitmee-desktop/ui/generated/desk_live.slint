@@ -165,3 +165,21 @@ export component DeskTextAreaPaint inherits Rectangle {
     }
     @children
 }
+
+export component DeskReadOnlyPaint inherits Rectangle {
+    in property <bool> dark;
+    in property <string> state: "default";
+    in property <DeskAdjustment> adjustment;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: (root.dark ? #1f1f1f : #f8f8f8);
+        border-top-left-radius: max(0px, 8px + root.adjustment.radius);
+        border-top-right-radius: max(0px, 8px + root.adjustment.radius);
+        border-bottom-right-radius: max(0px, 8px + root.adjustment.radius);
+        border-bottom-left-radius: max(0px, 8px + root.adjustment.radius);
+    }
+    @children
+}

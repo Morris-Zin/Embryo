@@ -5,7 +5,7 @@ import { Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.s
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ComboBox } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
-import { DeskLineInputPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
+import { DeskLineInputPaint, DeskReadOnlyPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
 component FormLineInput inherits Rectangle {
@@ -186,10 +186,9 @@ component FormFieldControl inherits Rectangle {
             if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
         }
     }
-    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.read-only: Rectangle {
+    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.read-only: DeskReadOnlyPaint {
         x: 0px; y: 24px; width: root.control-width; height: field.height;
-        border-radius: Theme.radius-md;
-        background: Theme.surface-muted;
+        dark: Theme.dark;
         Text {
             x: Theme.spacing-2; y: Theme.spacing-1; width: parent.width - Theme.spacing-4; height: parent.height - Theme.spacing-2;
             text: field.value;
@@ -446,7 +445,7 @@ export component FrappeFormView inherits Rectangle {
         root.pending-comment-deletion = "";
     }
 
-    background: Theme.bg;
+    background: FrappeTokens.surface;
     clip: true;
 
     DeskPageHead {
