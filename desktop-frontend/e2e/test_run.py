@@ -594,6 +594,20 @@ class DriverTests(unittest.TestCase):
         with patch.object(native, "window_tree", return_value=tree):
             self.assertTrue(native.window_authenticated("window"))
 
+    def test_native_reads_shell_when_list_exhausts_tree_budget(self):
+        native = NativeDriver(Credentials("http://bench.invalid", "erp-user", "password"), None, CONTEXT)
+        native.mcp = Mock()
+        native.mcp.data.side_effect = [
+            {"rootElementHandle": "root"},
+            {"elements": [{"handle": "row", "accessibleLabel": "STE-00001"}], "truncated": True},
+            {"elementHandles": ["shell"]},
+            {},
+            {"elements": [{"handle": "account", "accessibleLabel": "erp-user"}]},
+        ]
+
+        self.assertTrue(native.window_authenticated("window"))
+        native.mcp.data.assert_any_call("get_element_tree", elementHandle="shell", maxElements=1000)
+
     def test_native_waits_past_unauthenticated_windows(self):
         native = NativeDriver.__new__(NativeDriver)
         native.credentials = Credentials("http://bench.invalid", "erp-user", "password")

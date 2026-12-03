@@ -306,9 +306,28 @@ class NativeDriver:
 
     def window_tree(self, window):
         properties = self.mcp.data("get_window_properties", windowHandle=window)
-        return self.mcp.data(
-            "get_element_tree", elementHandle=properties["rootElementHandle"], maxElements=3000,
-        )["elements"]
+        root = properties["rootElementHandle"]
+        result = self.mcp.data("get_element_tree", elementHandle=root, maxElements=1000)
+        elements = result["elements"]
+        if result.get("truncated"):
+            # A wide list can exhaust MCP's traversal budget before the shell
+            # or the Quick Entry overlay. Read those subtrees directly.
+            subtrees = self.mcp.data(
+                "find_elements_by_id", windowHandle=window, elementsId="AppWindow::shell-chrome",
+            ).get("elementHandles", [])
+            subtrees += self.mcp.data(
+                "query_element_descendants", elementHandle=root, findAll=True,
+                queryStack=[{"matchElementTypeName": "FrappeQuickEntryDialog"}],
+            ).get("elementHandles", [])
+            seen = {json.dumps(element["handle"], sort_keys=True) for element in elements}
+            for subtree in subtrees:
+                branch = self.mcp.data("get_element_tree", elementHandle=subtree, maxElements=1000)
+                for element in branch["elements"]:
+                    handle = json.dumps(element["handle"], sort_keys=True)
+                    if handle not in seen:
+                        seen.add(handle)
+                        elements.append(element)
+        return elements
 
     def window_authenticated(self, window):
         try:
@@ -409,27 +428,7 @@ class NativeDriver:
             raise ActionError(f"Native viewport is {actual}, expected {self.viewport}")
 
     def tree(self):
-        properties = self.window_properties()
-        root = properties["rootElementHandle"]
-        result = self.mcp.data("get_element_tree", elementHandle=root, maxElements=1000)
-        elements = result["elements"]
-        if result.get("truncated"):
-            # List rows can exhaust the traversal budget before the shell and
-            # its sibling Quick Entry overlay. Read those subtrees directly.
-            subtrees = self.mcp.data(
-                "find_elements_by_id", windowHandle=self.window, elementsId="AppWindow::shell-chrome",
-            )["elementHandles"]
-            subtrees += self.mcp.data(
-                "query_element_descendants", elementHandle=root, findAll=True, queryStack=[
-                    {"matchDescendants": True}, {"matchElementTypeName": "FrappeQuickEntryDialog"},
-                ],
-            ).get("elementHandles", [])
-            seen = {json.dumps(element["handle"], sort_keys=True) for element in elements}
-            for subtree in subtrees:
-                branch = self.mcp.data("get_element_tree", elementHandle=subtree, maxElements=1000)
-                elements.extend(element for element in branch["elements"]
-                                if json.dumps(element["handle"], sort_keys=True) not in seen)
-        return elements
+        return self.window_tree(self.window)
 
     def find(self, pattern, role=None, timeout=7):
         candidates = []
