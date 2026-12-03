@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { assertDeskRendered, authenticate, connectEdge, deskRoute, openCaptureRoute, prepareIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, connectEdge, deskRoute, dismissIdleHomeDialog, openCaptureRoute, openDesk, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
@@ -389,14 +389,14 @@ async function main() {
     await serializeDeskReads(context, config.baseUrl);
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
     page = await context.newPage();
-    const route = config.mode === 'idle' ? home : list;
-    const idleReference = config.mode === 'idle' ? await prepareIdleHome(page, config.baseUrl) : {};
-    if (config.mode !== 'idle') await openCaptureRoute(page, config.baseUrl, route);
+    if (config.mode === 'idle') await openDesk(page, config.baseUrl, home);
+    else await openCaptureRoute(page, config.baseUrl, list);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.
       // Observe and time the application with its own request behavior.
       await context.unrouteAll({ behavior: 'wait' });
     }
+    const idleReference = config.mode === 'idle' ? await dismissIdleHomeDialog(page) : {};
     const cdp = config.edgeJob ? null : await edge.newBrowserCDPSession();
     const nativeSample = () => counters(config.python, ['--tree', config.pid]);
     const edgeSample = async () => {

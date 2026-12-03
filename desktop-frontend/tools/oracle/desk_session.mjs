@@ -183,22 +183,22 @@ export async function openHomeShell(page, baseUrl) {
   }
 }
 
-export async function prepareIdleHome(page, baseUrl) {
-  await openDesk(page, baseUrl, '/app/home');
+export async function dismissIdleHomeDialog(page) {
+  if (await deskRoute(page) !== '/app/home') throw new Error('Edge idle probe requires the Home workspace');
   await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
-  // Let the Home requests drain before acknowledging the upstream dialog.
-  // Home can show the same error again as a second widget finishes.
-  await page.waitForLoadState('networkidle', { timeout: 20000 });
   const modal = page.locator('.modal:visible').filter({ hasText: homeError });
   let dismissed = 0;
-  for (; dismissed < 4 && await modal.count() === 1; dismissed += 1) {
-    const close = modal.locator('button.close:visible, button[data-dismiss="modal"]:visible, button[data-bs-dismiss="modal"]:visible').first();
-    if (await close.count()) {
-      await close.click({ timeout: 3000 });
-    } else {
-      await page.evaluate(() => window.frappe.hide_msgprint());
-    }
-    await page.waitForTimeout(350); // Allow Desk's modal fade and queued message to settle.
+  // A second Home widget can report the same error after the first is closed.
+  for (; dismissed < 4; dismissed += 1) {
+    const shown = await modal.first().waitFor({ timeout: 1200 }).then(() => true, (error) => {
+      if (error.name !== 'TimeoutError') throw error;
+      return false;
+    });
+    if (!shown) break;
+    const close = modal.first().locator('button.close:visible, button.btn-modal-close:visible, button[data-dismiss="modal"]:visible, button[data-bs-dismiss="modal"]:visible').first();
+    if (await close.count()) await close.click({ timeout: 3000 });
+    else await page.evaluate(() => window.frappe.hide_msgprint());
+    await page.waitForTimeout(350); // Desk fades out the dismissed dialog.
   }
   await assertDeskRendered(page);
   if (await modal.count()) throw new Error('Edge Home widget dialog still visible');
