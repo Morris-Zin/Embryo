@@ -135,13 +135,15 @@ def route_environment(route: str) -> dict[str, str]:
 	return env
 
 
-def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=()) -> None:
+def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=(), invoice_cells=False) -> None:
 	command = [
 		"node", str(FRONTEND / "tools" / "capture_native_mcp.mjs"),
 		"--port", str(port), "--screen", screen, "--out", str(out_dir), "--state", "oracle",
 	]
 	if actions:
 		command.extend(("--actions", json.dumps(actions)))
+	if invoice_cells:
+		command.extend(("--element-ids", json.dumps(["FrappeListView::row-touch", "FrappeListView::pill-text"])))
 	completed = subprocess.run(
 		command, cwd=ROOT, capture_output=True, text=True, timeout=8 if actions else 35, check=False,
 	)
@@ -229,7 +231,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 			break
 		output = native_dir / f"scroll-{index}"
 		output.mkdir(exist_ok=True)
-		run_capture_native_mcp(port, screen, output, actions=[scroll])
+		run_capture_native_mcp(port, screen, output, actions=[scroll], invoice_cells=True)
 		tree = json.loads((output / "element-tree.json").read_text(encoding="utf-8"))
 		next_values = _extend_invoice_page(values, _native_invoice_page_values(tree["elements"]))
 		if next_values == values:
@@ -297,7 +299,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		if wait_for_data and not wait_for_data(1):
 			raise RuntimeError("native data request did not complete with the configured fixture inputs")
 		timings["native_route_ready_ms"] = (time.perf_counter() - started) * 1000
-		run_capture_native_mcp(port, screen, native_dir)
+		run_capture_native_mcp(port, screen, native_dir, invoice_cells=fixed_invoice_page)
 		labels = []
 		elements = []
 		tree_path = native_dir / "element-tree.json"

@@ -236,7 +236,7 @@ export async function openCaptureRoute(page, baseUrl, route) {
       return actual && Object.entries(expected).every(([key, value]) => actual[key] === value);
     }, filters, { timeout: 5000 });
   } else if (route === '/app/sales-invoice') {
-    await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').first().waitFor({ timeout: 15000 });
+    await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').first().waitFor({ timeout: 25000 });
   } else if (route.startsWith('/app/sales-invoice/')) {
     await page.locator('.form-layout:visible').first().waitFor({ timeout: 20000 });
     // render_complete is dispatched before the serial refresh hooks finish.
