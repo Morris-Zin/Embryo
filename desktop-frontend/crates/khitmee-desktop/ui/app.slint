@@ -97,6 +97,7 @@ export component AppWindow inherits Window {
     in property <bool> shell-form-crumb;
     in-out property <length> frappe-list-scroll-y: 0px;
     in property <bool> keep-frappe-list: false;
+    in property <bool> keep-frappe-form: false;
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
     in-out property <bool> shell-sidebar-collapsed: false;
@@ -749,7 +750,8 @@ export component AppWindow inherits Window {
         refresh-clicked => { root.frappe-refresh-clicked(); }
     }
 
-    if current-screen == 6: FrappeFormView {
+    if current-screen == 6 || root.keep-frappe-form: FrappeFormView {
+        visible: root.current-screen == 6;
         actions: root.frappe-form-actions;
         can-duplicate: root.frappe-can-duplicate;
         x: root.content-left;

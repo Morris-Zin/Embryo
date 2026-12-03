@@ -588,17 +588,27 @@ fn release_inactive_route_models(app: &AppWindow, state: &mut PilotState, previo
     // Recreating its Slint repeaters on every Back to list churns the renderer's
     // layout and text caches even when the row models have not changed.
     let same_doctype = route_doctype(previous).is_some() && route_doctype(previous) == route_doctype(next);
-    let keep_list = same_doctype
+    let keep_list = matches!(next, Route::List { .. }) || (same_doctype
         && matches!(next, Route::Form { .. } | Route::NewForm { .. })
-        && (matches!(previous, Route::List { .. }) || app.get_keep_frappe_list());
+        && app.get_keep_frappe_list());
     app.set_keep_frappe_list(keep_list);
-    if !keep_list && !(same_doctype && matches!(next, Route::List { .. })) {
+    if !keep_list || (!same_doctype && matches!(next, Route::List { .. })) {
         state.desk_loads.list_grid = None;
         state.desk_loads.list_window = None;
         state.desk_loads.rendered_list = None;
+        state.frappe_list_fields.clear();
         super::list::sync_list_window(app, state);
         app.set_frappe_list_columns(Default::default());
     }
+    // Keep at most one clean form mounted while its own list is active.
+    // The document revision/TTL check still controls data reuse.
+    let keep_form = same_doctype && !state.frappe_form_dirty
+        && state.desk_loads.form_loaded.as_ref().is_some_and(|(doctype, name, _)| match next {
+            Route::List { doctype: next_doctype } => doctype == next_doctype,
+            Route::Form { doctype: next_doctype, name: next_name } => doctype == next_doctype && name == next_name,
+            _ => false,
+        });
+    app.set_keep_frappe_form(keep_form);
     if !same_doctype || !matches!(next, Route::List { .. } | Route::Form { .. } | Route::NewForm { .. }) {
         state.desk_loads.form_loaded = None;
         state.desk_loads.form_extras = None;
