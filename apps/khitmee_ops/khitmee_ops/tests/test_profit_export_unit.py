@@ -10,7 +10,7 @@ import tempfile
 import threading
 import types
 import unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -857,6 +857,141 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertEqual(row_count, 4)
 		self.assertEqual([row[0] for row in written], ["Invoice", "SI-MAIN-2", "SI-MAIN-1", "SI-UNABSORBED-RETURN", "Total"])
 		self.assertEqual(written[-1], ["Total", "95.0"])
+
+	def test_queued_invoice_direct_projection_preserves_bytes_and_falls_back(self):
+		class Row(dict):
+			__getattr__ = dict.get
+			__setattr__ = dict.__setitem__
+
+		names = {
+			"invoice_or_item": "sales_invoice", "base_amount": "selling_amount", "base_rate": "avg._selling_rate",
+			"buying_rate": "valuation_rate", "gross_profit_percent": "gross_profit_%",
+		}
+		groups = [
+			"invoice_or_item", "customer", "customer_group", "customer_name", "posting_date", "item_code",
+			"item_name", "item_group", "brand", "description", "warehouse", "qty", "base_rate",
+			"buying_rate", "base_amount", "buying_amount", "gross_profit", "gross_profit_percent", "project",
+		]
+		stock = types.SimpleNamespace(
+			get_column_names=lambda: {name: names.get(name, name) for name in groups},
+			get_columns=lambda *_: [
+				{"label": field, "fieldname": field}
+				for field in (
+					"sales_invoice", "posting_date", "description", "brand", "customer", "customer_name",
+					"avg._selling_rate", "valuation_rate", "selling_amount", "buying_amount", "currency",
+				)
+			],
+		)
+		keys = [(1, "SI-1", 0), (0, "RET-1", 0)]
+		final_totals = []
+		original_iter = invoice_batches.iter_invoice_detail_batches
+		original_total = fast_gross_profit.invoice_total_row
+
+		def total(filters, selling, buying):
+			final_totals.append((selling, buying))
+			return original_total(filters, selling, buying)
+
+		def run(flag, *, restricted=False, alias=False, snapshot=True, ready=True, empty=False, heartbeat_cutoff=None):
+			kinds, heartbeat_calls, options = [], [], []
+			self.fake.conf["khitmee_export_direct_csv_projection"] = flag
+			log_name = f"EXP-{len(self.state.docs)}"
+			doc = self.make_log(
+				name=log_name, status="Queued", artifact_published=0,
+				export_uuid=f"11111111-2222-3333-4444-{len(self.state.docs):012d}",
+			)
+			ledger = Mock(ready=ready) if snapshot else None
+			heartbeat = Mock()
+			def check_heartbeat():
+				heartbeat_calls.append(True)
+				if len(heartbeat_calls) == heartbeat_cutoff:
+					raise RuntimeError("one-shot heartbeat failure")
+			heartbeat.raise_if_failed.side_effect = check_heartbeat
+			self.start_heartbeat.return_value = heartbeat
+
+			def build(generator, _filters, *, invoice_phase=None, **_options):
+				adjustment = True if restricted else None
+				def item(sale, indent=1):
+					return Row(
+						indent=indent, invoice_or_item="=formula", posting_date=date(2026, 1, 2),
+						brand="=-7", description='comma,"quote"\nline',
+						base_amount=sale, buying_amount=-3.0, base_rate=sale, buying_rate=1.25,
+						restricted_adjustment=adjustment,
+					)
+				if empty:
+					generator.si_list = []
+				elif invoice_phase == 1:
+					row = item(1e16)
+					generator.si_list = [row, row] if alias else [row]
+				else:
+					generator.si_list = [item(-1e16), item(1), item(12, indent=2)]
+				generator._get_linked_return_match_conditions = lambda: "restricted" if restricted else ""
+
+			def track(*args, **kwargs):
+				options.append(kwargs)
+				for batch_columns, data in original_iter(*args, **kwargs):
+					kinds.append(type(data))
+					yield batch_columns, data
+
+			with (
+				patch.object(self.fake, "_dict", Row, create=True),
+				patch.object(self.fake, "get_cached_value", side_effect=lambda d, *_: {
+					"Company": "THB", "Buying Settings": "Supplier Name", "Selling Settings": "Customer Name",
+				}[d], create=True),
+				patch.object(self.fake.db, "get_default", return_value=3, create=True),
+				patch.object(fast_gross_profit, "frappe", self.fake),
+				patch.object(fast_gross_profit, "standard_gross_profit", stock),
+				patch.object(fast_gross_profit, "validate_date_range"),
+				patch.object(fast_gross_profit.FastGrossProfitGenerator, "__init__", build),
+				patch.object(fast_gross_profit, "invoice_total_row", side_effect=total),
+				patch.object(invoice_batches, "_invoice_keys", return_value=[] if empty else keys),
+				patch.object(invoice_batches, "iter_invoice_detail_batches", side_effect=track),
+				patch.object(export_service, "_export_ledger_snapshot", return_value=ledger),
+				patch.object(export_service, "print", create=True),
+			):
+				if heartbeat_cutoff is None:
+					export_service.run_profit_csv_export(log_name)
+				else:
+					with self.assertRaisesRegex(RuntimeError, "one-shot heartbeat failure"):
+						export_service.run_profit_csv_export(log_name)
+
+			self.assertIs(invoice_batches.EXPORT_DIRECT_CSV.get(), False)
+			heartbeat.close.assert_called_once()
+			if ledger is not None:
+				ledger.close.assert_called_once()
+			tmp, final = map(Path, export_service.get_export_paths(doc["export_uuid"]))
+			self.assertFalse(tmp.exists())
+			if heartbeat_cutoff is None:
+				self.assertEqual(doc["status"], "Completed")
+				return final.read_bytes(), kinds, options, len(heartbeat_calls), final_totals[-1]
+			self.assertEqual(doc["status"], "Failed")
+			self.assertFalse(final.exists())
+			return None, kinds, options, len(heartbeat_calls), None
+
+		ordinary = run(False)
+		active = run(True)
+		direct = fast_gross_profit._InvoiceCsvRows
+		self.assertEqual(active[0], ordinary[0])
+		self.assertEqual(active[1], [direct, direct])
+		self.assertIs(active[2][0]["_direct_csv"], True)
+		self.assertEqual(active[3:], ordinary[3:])
+		self.assertEqual(active[4], (1.0, -9.0))
+		self.assertIn(b"'=formula", active[0])
+		self.assertIn(b"2026-01-02", active[0])
+		for flag, options, expected_types, request_direct in (
+			("true", {}, [list, list], False),
+			(True, {"snapshot": False}, [list, list], False),
+			(True, {"ready": False}, [list, list], True),
+			(True, {"alias": True}, [list, direct], True),
+			(True, {"restricted": True}, [list, list], True),
+			(True, {"empty": True}, [], True),
+		):
+			with self.subTest(flag=flag, options=options):
+				control = run(False, **options)
+				result = run(flag, **options)
+				self.assertEqual(result[0], control[0])
+				self.assertEqual(result[1], expected_types)
+				self.assertIs(result[2][0].get("_direct_csv", False), request_direct)
+		self.assertEqual(run(False, heartbeat_cutoff=4)[3], run(True, heartbeat_cutoff=4)[3])
 
 	def test_invoice_csv_writer_uses_query_report_fieldname_fallback(self):
 		columns = [
