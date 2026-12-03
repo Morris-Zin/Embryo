@@ -181,6 +181,10 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
                 try:
                     if "action" in step:
                         before = driver.dom_snapshot() if needs_dom and not opener else None
+                        if index and step["action"] == "click_control" and step.get("label") == "Close Error":
+                            previous = tape["steps"][index - 1]["outcome"].get("dom", {})
+                            if any(dialog.get("title") == "Error" for dialog in previous.get("dialogFields", [])):
+                                driver.find("Close Error", "Button")
                         getattr(driver, step["action"])(**{key: value for key, value in step.items() if key != "action"})
                     if not replay.idle():
                         raise RuntimeError("Native API traffic did not settle")
