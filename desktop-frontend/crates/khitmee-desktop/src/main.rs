@@ -2157,6 +2157,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }));
     app.show()?;
+    // Headless tape replay has no winit window or RedrawRequested event.
+    if env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("headless")) {
+        if let Some(startup) = after_first_frame.borrow_mut().take() {
+            slint::Timer::single_shot(std::time::Duration::ZERO, startup);
+        }
+    }
     let result = slint::run_event_loop();
     // The workspace callback context retains the controllers in thread-local storage.
     // Release blocking HTTP clients before Windows shuts down their worker threads.
