@@ -186,6 +186,7 @@ class WebDriver:
             self.page = self.session.new_page()
             self.page.set_default_timeout(15000)
             self.rpc_log = []
+            self.route_bodies = {}
             self.page.on("request", self.record_request)
             self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
         except BaseException:
@@ -241,6 +242,10 @@ class WebDriver:
                     route.abort()
                 return
             if response.status != 429 or attempt == 5:
+                try:
+                    self.route_bodies[route.request] = response.body()
+                except Exception:
+                    pass
                 try:
                     route.fulfill(response=response)
                 except self.playwright_error as error:
