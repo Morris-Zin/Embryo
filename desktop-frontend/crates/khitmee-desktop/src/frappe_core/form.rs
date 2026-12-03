@@ -871,6 +871,16 @@ pub(crate) fn frappe_form_js_hidden_fields(
                 "base_total_cost", "base_secondary_items_cost", "base_rounding_adjustment",
             ].into_iter().map(str::to_owned));
         }
+        if document["docstatus"].as_i64() == Some(1) {
+            for name in [
+                "total_taxes_and_charges", "taxes_and_charges_deducted", "taxes_and_charges_added",
+                "base_total_taxes_and_charges", "base_taxes_and_charges_deducted", "base_taxes_and_charges_added",
+            ] {
+                if document[name].as_f64() == Some(0.0) {
+                    hidden.insert(name.to_owned());
+                }
+            }
+        }
     }
     for key in ["__js", "__custom_js"] {
         let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
@@ -1272,10 +1282,15 @@ pub(crate) fn frappe_build_tab_layouts(
         // flow, but Table MultiSelect is a compact in-column token control
         // (multiselect.js) showing comma-joined link values.
         if fieldtype == "Table" {
+            let empty_read_only_table = hide_empty_read_only_fields
+                && frappe_field_is_read_only(field, fieldtype, document, form_read_only, form_js_read_only_fields)
+                && field["fieldname"].as_str().is_some_and(|name| {
+                    document[name].is_null() || document[name].as_array().is_some_and(Vec::is_empty)
+                });
             let table_section_hidden = current_section
                 .as_ref()
                 .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
-            if !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
+            if !empty_read_only_table && !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
                 current_table.push(field.clone());
             }
             continue;
@@ -2426,6 +2441,7 @@ fn apply_frappe_form(
     let selling_return = frappe_truthy(document.get("is_return"))
         && meta["__js"].as_str().is_some_and(|script| script.contains("erpnext.selling.SellingController"));
     let transaction = uses_transaction_controller(&meta);
+    let mut previous_section_label = String::new();
     for (section_meta, columns, tables) in layout_sections {
         let hidden = section_meta
             .as_ref()
@@ -2719,7 +2735,10 @@ fn apply_frappe_form(
             .fold(cursor_y, f32::max);
         for table in tables {
             let table_label = table.get("label").and_then(|value| value.as_str()).unwrap_or_default();
-            let visible_table_label = !table_label.trim().is_empty() && table_label != section_label.unwrap_or_default();
+            let table_section_label = section_label.unwrap_or_else(|| {
+                if columns.iter().all(Vec::is_empty) { previous_section_label.as_str() } else { "" }
+            });
+            let visible_table_label = !table_label.trim().is_empty() && table_label != table_section_label;
             let table_description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
             let table_desc_height = frappe_html_description_height(table_description, child_width);
             let table_y = cursor_y
@@ -2729,7 +2748,7 @@ fn apply_frappe_form(
             let table_end_y = append_frappe_child_table(
                 &table,
                 table_y,
-                section_label.unwrap_or_default(),
+                table_section_label,
                 child_x,
                 child_width,
                 &metadata_payload,
@@ -2743,6 +2762,7 @@ fn apply_frappe_form(
             );
             cursor_y = table_end_y + 12.0;
         }
+        previous_section_label = section_label.unwrap_or_default().to_owned();
     }
     let title_field = meta
         .get("title_field")

@@ -18,7 +18,7 @@ async function savedList(context, baseUrl) {
 }
 
 function effective(request, fields) {
-  const match = /\x60?(\w+)\x60?\s+(asc|desc)$/i.exec(request.order_by || '');
+  const match = /\x60?(\w+)\x60?\s+(asc|desc)$/i.exec((request.order_by || '').split(',')[0]);
   if (!match || !Array.isArray(request.filters) || !Number(request.page_length) || !fields.length) {
     throw new Error('list observation lacks sort, filters, request length or rendered columns');
   }

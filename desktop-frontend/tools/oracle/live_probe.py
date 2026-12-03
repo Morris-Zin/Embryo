@@ -55,6 +55,12 @@ def main() -> int:
 def run_probe(args) -> int:
 	if args.mode == "settings":
 		original = user_settings_get(args.base_url, "Sales Invoice")
+		# Desk's settings API merges top-level keys, so the fixture needs an
+		# existing List profile and the keys Desk may update during navigation.
+		if not {"List", "last_view", "updated_on"} <= original.keys():
+			raise RuntimeError("settings probe requires an existing Sales Invoice Desk profile")
+		snapshot = args.out.with_suffix(".original-settings.json")
+		snapshot.write_text(json.dumps(original), encoding="utf-8")
 		try:
 			prepare_user_settings_probe(args.base_url, original)
 			trace = args.out.with_suffix(".list-requests.jsonl")
@@ -62,13 +68,21 @@ def run_probe(args) -> int:
 			with observe_erp_requests(args.base_url, list_trace=trace) as (native_url, _):
 				return run(args, native_url, list_trace=trace)
 		finally:
-			restore = restore_user_settings_probe(args.base_url, original)
+			for backoff in (1, 3, 0):
+				restore = restore_user_settings_probe(args.base_url, original)
+				if restore["restored_exactly"]:
+					snapshot.unlink()
+					break
+				if backoff:
+					_desk_csrf_token.cache_clear()
+					time.sleep(backoff)
 			if args.out.exists():
 				output = json.loads(args.out.read_text(encoding="utf-8"))
 				output["restore"] = restore
 				args.out.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 			elif not restore["restored_exactly"]:
-				print("settings probe failed to restore the original preferences", file=sys.stderr)
+				print(f"settings restoration incomplete: {restore!r}", file=sys.stderr)
+
 	startup = measure_native_startup(args) if args.mode == "perf" else {}
 	if args.mode in {"idle", "perf"}:
 		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")

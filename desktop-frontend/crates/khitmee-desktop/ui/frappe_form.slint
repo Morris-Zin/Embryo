@@ -398,6 +398,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
+    in property <bool> compact-head: false;
     in property <length> shell-sidebar-width: 0px;
     property <bool> actions-open: false;
     property <bool> tag-editor-open: false;
@@ -584,7 +585,8 @@ export component FrappeFormView inherits Rectangle {
         height: root.height - root.header-height - root.banner-height - root.tabs-height;
         content-width: root.main-width; content-height: root.form-content-height + 48px;
         Rectangle {
-            x: root.layout-x; y: Theme.spacing-4; width: root.layout-width; height: root.form-content-height; background: transparent;
+            x: root.layout-x; y: root.compact-head ? Theme.spacing-1 : Theme.spacing-4;
+            width: root.layout-width; height: root.form-content-height; background: transparent;
             if root.fields.length == 0 && root.child-tables.length == 0: EmptyState {
                 x: parent.width / 2 - 160px; y: 120px; width: 320px;
                 title: root.document-title == "" ? "Pick a document" : root.document-title;

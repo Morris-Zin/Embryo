@@ -220,7 +220,7 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 	def test_settings_fixture_is_restored_if_native_launch_fails(self):
 		with tempfile.TemporaryDirectory() as directory:
 			args = mock.Mock(mode="settings", base_url="http://127.0.0.1:18087", out=Path(directory) / "probe.json")
-			original = {"List": {"page_length": 20}}
+			original = {"List": {"page_length": 20}, "last_view": "List", "updated_on": "now"}
 			with (
 				mock.patch.object(self.probe, "user_settings_get", return_value=original),
 				mock.patch.object(self.probe, "prepare_user_settings_probe"),

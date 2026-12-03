@@ -1631,7 +1631,10 @@ fn load_frappe_list(
     );
     let query_filters = serde_json::Value::Array(filters);
     let order = if preferences.sort_ascending { "asc" } else { "desc" };
-    let order_by = format!("{} {order}", preferences.sort_field);
+    let mut order_by = format!("{} {order}", preferences.sort_field);
+    if !matches!(preferences.sort_field.as_str(), "name" | "creation" | "modified") {
+        order_by.push_str(&format!(", name {order}"));
+    }
     let payload = retry_when_busy(|| {
         client.document_list_raw(
             doctype,
