@@ -1,13 +1,15 @@
-import { eventually, requireElement } from './slint_session.mjs';
+import { eventually, listRowDocument, requireElement } from './slint_session.mjs';
 import { deskRoute } from './desk_session.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const listRoute = '/app/sales-invoice';
 const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 const labelIs = (name) => (element) => element.accessibleLabel === name;
-const isRow = (element) => element.accessibleRole === 'ListItem';
 const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) =>
   entry.id === `${component}::${id}` || (entry.typeName === component && entry.id === id));
+export const isShellSearch = (element) => element.accessibleRole === 'Button' &&
+  ['Search', 'Search or jump to'].includes(element.accessibleLabel) &&
+  (element.absolutePosition?.y ?? 48) < 48;
 
 function visibleInvoiceRows(elements) {
   const viewport = elements.find((element) => hasId(element, 'FrappeListView', 'list-scroll'));
@@ -15,7 +17,7 @@ function visibleInvoiceRows(elements) {
   const bottom = top + viewport?.size?.height;
   return elements.filter((element) => {
     const center = element.absolutePosition?.y + element.size?.height / 2;
-    return isRow(element) && center >= top && center < bottom;
+    return listRowDocument(element) && center >= top && center < bottom;
   });
 }
 
@@ -42,7 +44,7 @@ export async function nativeObservation(slint) {
       selected,
     };
   }
-  const shellSearch = requireElement(elements, 'shell search', labelIs('Search or jump to'));
+  const shellSearch = requireElement(elements, 'shell search', isShellSearch);
   const { x: searchX = 0, y: searchY = 0 } = shellSearch.absolutePosition || {};
   const back = requireElement(elements, 'shell back button', labelIs('Back'));
   const shellX = (back.absolutePosition?.x ?? 0) - 8;
@@ -159,7 +161,7 @@ export async function nativeAction(slint, action) {
   }
   if (action.op === 'row') {
     const row = await eventually(async () => visibleInvoiceRows(await slint.elements()).find((element) =>
-      element.accessibleLabel === action.document), 'matching Sales Invoice row', 8000);
+      listRowDocument(element) === action.document), 'matching Sales Invoice row', 8000);
     return slint.click(row);
   }
   throw new Error(`unsupported native navigation class ${action.op}`);
@@ -209,7 +211,7 @@ export async function matchingInvoices(page, slint) {
   await links.first().waitFor({ timeout: 10000 });
   const webNames = await links.evaluateAll((elements) =>
     elements.map((element) => decodeURIComponent(new URL(element.href).pathname.split('/').at(-1))));
-  const nativeNames = new Set(visibleInvoiceRows(await slint.elements()).map((element) => element.accessibleLabel));
+  const nativeNames = new Set(visibleInvoiceRows(await slint.elements()).map(listRowDocument));
   const shared = [...new Set(webNames)].filter((name) => nativeNames.has(name));
   if (!shared.length) throw new Error('Edge and native lists have no common rendered Sales Invoice');
   return shared;

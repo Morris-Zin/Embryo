@@ -166,6 +166,15 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 		)
 
 
+def list_row_document(element: dict) -> str:
+	for prop in element.get("testableProperties", ()):
+		if prop["name"] == "test-document-name":
+			return prop["value"]
+	if element.get("accessibleRole") == "ListItem":
+		return element.get("accessibleLabel") or ""
+	return ""
+
+
 def _native_form_values(elements: list[dict], width: int, height: int) -> list[str]:
 	controls = {
 		"FormFieldControl::field-check", "FormFieldControl::field-multiline",
@@ -195,7 +204,7 @@ def _native_invoice_page_values(elements: list[dict]) -> list[str]:
 		return point.get("y", 0), point.get("x", 0)
 
 	rows = sorted(
-		(item for item in elements if item.get("accessibleRole") == "ListItem" and item.get("accessibleLabel")),
+		(item for item in elements if list_row_document(item)),
 		key=position,
 	)
 	tops = [position(item)[0] for item in rows]
@@ -210,7 +219,7 @@ def _native_invoice_page_values(elements: list[dict]) -> list[str]:
 	if not 0 < len(rows) <= 20 or any(not row for row in cells):
 		raise RuntimeError("native oracle did not expose the rendered Sales Invoice cells")
 	return [
-		json.dumps([row["accessibleLabel"], *(value for _, value in sorted(row_cells))], ensure_ascii=False, separators=(",", ":"))
+		json.dumps([list_row_document(row), *(value for _, value in sorted(row_cells))], ensure_ascii=False, separators=(",", ":"))
 		for row, row_cells in zip(rows, cells, strict=True)
 	]
 
@@ -258,6 +267,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		"SLINT_EMIT_DEBUG_INFO": "1",
 		"KHITMEE_ERP_URL": native_url,
 		"APPDATA": str(work / "native-profile"),
+		"KHITMEE_STATE_DIR": str(work / "native-state"),
 		"KHITMEE_NATIVE_DATA_DIR": str(work / "native-data"),
 	})
 	config = Path(env["APPDATA"]) / "KhitmeeDesktop" / "server_config.json"

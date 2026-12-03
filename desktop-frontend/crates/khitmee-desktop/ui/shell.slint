@@ -234,7 +234,7 @@ export component AppShell inherits FocusScope {
                 y: 0px;
                 width: 198px;
                 height: 76px;
-                label: root.user-name;
+                label: "User Menu";
                 activated => {
                     root.user-menu-open = !root.user-menu-open;
                 }
@@ -379,7 +379,7 @@ export component AppShell inherits FocusScope {
             border-width: 1px;
             border-color: Theme.border;
             background: awesome-touch.has-hover ? Theme.surface-hover : Theme.surface;
-            awesome-touch := ActionHitTarget { width: parent.width; height: parent.height; label: "Search or jump to"; activated => { root.open-awesomebar(); } }
+            awesome-touch := ActionHitTarget { width: parent.width; height: parent.height; label: "Search"; activated => { root.open-awesomebar(); } }
             Text {
                 x: 10px;
                 width: parent.width - 20px;
@@ -399,7 +399,7 @@ export component AppShell inherits FocusScope {
             variant: "secondary";
             leading-icon: @image-url("icons/search.svg");
             show-leading-icon: true;
-            accessible-name: "Search or jump to";
+            accessible-name: "Search";
             clicked => { root.open-awesomebar(); }
         }
         ShellBarButton {

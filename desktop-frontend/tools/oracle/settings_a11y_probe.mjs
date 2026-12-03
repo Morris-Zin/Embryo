@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { eventually, requireElement } from './slint_session.mjs';
+import { eventually, listRowDocument, requireElement } from './slint_session.mjs';
 import { nativeAction, nativeObservation, waitForRoute } from './navigation.mjs';
 import { serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 
@@ -65,7 +65,7 @@ async function nativeList(slint, path, after = 0) {
     'native Sales Invoice page request');
   const fields = await eventually(async () => {
     const elements = await slint.elements();
-    if (!elements.some((element) => element.accessibleRole === 'ListItem')) return false;
+    if (!elements.some(listRowDocument)) return false;
     const headers = elements.filter(nativeHeader);
     return headers.length && headers.sort((a, b) => a.absolutePosition.x - b.absolutePosition.x)
       .map((element) => element.accessibleLabel);

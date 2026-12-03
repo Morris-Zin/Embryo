@@ -7,7 +7,7 @@ import "fonts/Inter-700.ttf";
 import { Design, Theme } from "theme.slint";
 import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
 import { DeskNotificationsDropdown } from "notifications.slint";
-import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
@@ -146,7 +146,6 @@ export component AppWindow inherits Window {
     in property <[FrappeDockItem]> frappe-dock-items: [];
     in property <[FrappeListColumn]> frappe-list-columns: [];
     in property <[FrappeListRow]> frappe-list-rows: [];
-    in property <[FrappeListCell]> frappe-list-cells: [];
     in property <[FrappeTreeNode]> frappe-tree-nodes: [];
     in property <[FrappeTreeNode]> frappe-tree-visible-nodes: [];
     in property <[FrappeTreeNode]> frappe-tree-search-nodes: [];
@@ -736,7 +735,6 @@ export component AppWindow inherits Window {
         dock-items: root.frappe-dock-items;
         columns: root.frappe-list-columns;
         rows: root.frappe-list-rows;
-        cells: root.frappe-list-cells;
         row-count: root.frappe-list-row-count;
         visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;

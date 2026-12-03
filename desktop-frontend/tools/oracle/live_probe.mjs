@@ -6,8 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { assertDeskRendered, authenticate, connectEdge, deskRoute, dismissIdleHomeDialog, openCaptureRoute, openDesk, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
-import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
-import { connectSlint, eventually, requireElement } from './slint_session.mjs';
+import { invoiceListLink, invoiceRowLink, isShellSearch, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
+import { connectSlint, eventually, listRowDocument, requireElement } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
 import { a11yProbe, settingsProbe } from './settings_a11y_probe.mjs';
 
@@ -165,7 +165,7 @@ async function measureJourneys(probe, document) {
 
 async function nativeInput(config, slint) {
   const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
-  await slint.click(requireElement(await slint.elements(), 'shell search', (element) => element.accessibleLabel === 'Search or jump to'));
+  await slint.click(requireElement(await slint.elements(), 'shell search', isShellSearch));
   const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
@@ -315,7 +315,9 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
       }
     },
     target(opening, name = document) {
-      return eventually(() => opening ? slint.find(name, 'ListItem') : slint.find('Back to list', 'Button'),
+      return eventually(async () => opening
+        ? (await slint.elements()).find((element) => listRowDocument(element) === name)
+        : slint.find('Back to list', 'Button'),
       opening ? 'native matching invoice row' : 'native Back to list', 8000);
     },
   };
@@ -383,9 +385,7 @@ async function main() {
     // native login and Edge's first request do not compete for the Desk pool.
     await eventually(async () => {
       const elements = await slint.elements();
-      return elements.some((element) => element.accessibleRole === 'Button' &&
-        element.accessibleLabel === 'Search or jump to') &&
-        elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
+      return elements.some(isShellSearch) && elements.some(listRowDocument);
     }, 'native Desk shell and Sales Invoice rows', config.mode === 'navigation' ? 30000 : 15000);
   }
   const edge = config.edgePort

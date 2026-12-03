@@ -166,7 +166,7 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint missing font-measured pill width; character-count pill width estimation truncates oracle-fitting labels")
     if "character-count * 6.8px" in text:
         errors.append("frappe.slint contains character-count pill width estimation; pills must hug font-measured content")
-    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
+    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "root.row-count * 41px", "y: row.y;", "for cell in row.cells", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"

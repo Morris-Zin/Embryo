@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { listRowDocument } from './oracle/slint_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -61,7 +62,8 @@ function matchesElement(element, action) {
     if (typeof entry === 'string') return entry === action.elementId || entry.endsWith(`::${action.elementId}`);
     return entry.id === action.elementId || (entry.id && entry.id.endsWith(`::${action.elementId}`));
   });
-  if (action.label) return element.accessibleLabel === action.label || element.accessibleValue === action.label;
+  if (action.label) return element.accessibleLabel === action.label ||
+    element.accessibleValue === action.label || listRowDocument(element) === action.label;
   return false;
 }
 async function findTarget(rootHandle, action) {
@@ -75,7 +77,7 @@ async function findTarget(rootHandle, action) {
   // ListItem duplicate.
   const interactiveRank = action.type === 'fill'
     ? ((element) => element.accessibleRole === 'TextInput' ? 0 : element.accessibleRole === 'Button' || element.accessibleRole === 'ListItem' ? 1 : 2)
-    : ((element) => element.accessibleRole === 'ListItem' ? 0 : element.accessibleRole === 'Button' ? 1 : element.accessibleRole === 'TextInput' ? 2 : 2);
+    : ((element) => listRowDocument(element) ? 0 : element.accessibleRole === 'Button' ? 1 : 2);
   const found = matches.sort((left, right) => interactiveRank(left) - interactiveRank(right))[0];
   if (!found?.handle) throw new Error(`native target not found for action ${JSON.stringify(action)}`);
   return found;
@@ -170,11 +172,12 @@ async function main() {
       // single-fire (double-clicking Save or Filter would be harmful).
       const first = await findTarget(rootHandle, action);
       await callTool('click_element', { elementHandle: first.handle });
-      if (first.accessibleRole === 'ListItem') {
+      const document = listRowDocument(first);
+      if (document) {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, 700));
           const tree = await getTree(rootHandle);
-          const stillThere = (tree.elements || []).some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel === action.label);
+          const stillThere = (tree.elements || []).some((element) => listRowDocument(element) === document);
           const formVisible = (tree.elements || []).some((element) => element.accessibleLabel === '‹' || element.accessibleLabel === 'Comments');
           if (!stillThere || formVisible) break;
           try {

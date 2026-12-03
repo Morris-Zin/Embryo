@@ -97,6 +97,15 @@ def label(element):
     return element.get("accessibleLabel") or ""
 
 
+def list_row_document(element):
+    for prop in element.get("testableProperties", ()):
+        if prop["name"] == "test-document-name":
+            return prop["value"]
+    if element.get("accessibleRole") == "ListItem":
+        return label(element)
+    return ""
+
+
 def element_types(element):
     return {
         part for entry in element.get("typeNamesAndIds", [])
@@ -513,14 +522,22 @@ class NativeDriver:
     def open_list_row(self, index=0, name=None):
         if name is None:
             rows = until(lambda: [element for element in self.tree()
-                                  if element.get("accessibleRole") == "ListItem"])
+                                  if list_row_document(element)])
             if index >= len(rows):
                 raise ActionError(f"List has {len(rows)} accessible rows")
-            name = label(rows[index])
+            name = list_row_document(rows[index])
         fixtures = {self.context.get("document"), *self.context.get("fixtures", {}).values()}
         if name not in fixtures:
             raise ActionError("List interaction requires a disposable fixture document")
-        self.click(self.find(re.escape(name), "ListItem"))
+        def find_row():
+            row = until(lambda: next(
+                (element for element in self.tree() if list_row_document(element) == name), None,
+            ))
+            if row is None:
+                raise ActionError("Native list does not show the requested document")
+            return row
+
+        self.click_current(find_row)
 
     def key(self, text, event_type="PressAndRelease"):
         self.mcp.call("dispatch_key_event", windowHandle=self.window, text=text, eventType=event_type)
@@ -744,7 +761,7 @@ class NativeDriver:
 
     def add_filter(self, field, value):
         # Desk opens the popover and applies a standard filter by fieldname.
-        self.click(self.find("Filter", "Button"))
+        self.click(self.find(r"Filter(?: \d+)?", "Button"))
         self.press("Escape")
         self.set_filter(field, value)
 
@@ -755,7 +772,22 @@ class NativeDriver:
         self.click(self.find("Load More|Load more", "Button"))
 
     def set_page_size(self, size):
-        self.click(self.find(f"{size} rows per page", "Button"))
+        page_size = next((
+            element for element in self.tree()
+            if element.get("accessibleRole") == "RadioButton" and label(element) == str(size)
+        ), None)
+        if page_size is not None:
+            self.click(page_size)
+            return
+        legacy_button = next((
+            element for element in self.tree()
+            if element.get("accessibleRole") == "Button" and label(element) == f"{size} rows per page"
+        ), None)
+        if legacy_button is not None:
+            self.click(legacy_button)
+            return
+        self.input("Page Size|Page size", str(size))
+        self.press("Enter")
 
     def expand_grid_row(self, field, index):
         raise ActionError(f"Native grid expansion is not exposed for {field} row {index}")
@@ -900,7 +932,7 @@ class NativeDriver:
         if "FrappePrintPreviewView" in types and len(crumbs) >= 3:
             return f"/app/print/{desk_slug(crumbs[-3])}/{crumbs[-2]}"
 
-        if "FrappeListView" in types or "Refresh list" in labels:
+        if "FrappeListView" in types or "Reload List" in labels or "Refresh list" in labels:
             if crumbs:
                 subject = crumbs[-1]
                 return f"/app/{desk_slug(subject)}"
@@ -968,7 +1000,7 @@ class NativeDriver:
 
     def breadcrumb(self):
         tree = self.tree()
-        if "FrappeListView" in type_names(tree) or any(label(element) == "Refresh list" for element in tree):
+        if "FrappeListView" in type_names(tree) or any(label(element) in {"Reload List", "Refresh list"} for element in tree):
             # The list label in the shell is the page title. Desk has no
             # breadcrumb link on the list itself.
             return []
@@ -986,7 +1018,7 @@ class NativeDriver:
             "dialogs": sum("Dialog" in name for name in types),
             "menu_items": roles.count("MenuItem"),
             "tree_nodes": sum("FrappeTreeNode" in name for name in types),
-            "rows": roles.count("ListItem"),
+            "rows": sum(bool(list_row_document(element)) for element in tree),
             "grid_rows": sum("GridRow" in name for name in types),
         }
 
