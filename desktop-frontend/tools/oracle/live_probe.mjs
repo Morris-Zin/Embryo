@@ -345,22 +345,26 @@ async function repeatTrace(config, slint) {
   const document = row.accessibleLabel;
   const form = `${list}/${encodeURIComponent(document)}`;
   const probe = nativePerfProbe(config, slint, () => counters(config.python, ['--tree', config.pid]));
-  await timedRoute(probe, row, form);
-  await timedRoute(probe, await probe.target(false), list);
   const journeys = [];
-  for (let index = 0; index < 4; index += 1) {
-    const samples = [];
-    await journey(probe, list, form, document, async (route) => {
-      const sample = { route, private_bytes: total(await probe.sample(), 'private_bytes') };
-      if (process.env.KHITMEE_PROBE_VIRTUAL_MEMORY) {
-        sample.allocations = await counters(config.python, ['--committed-allocations', config.pid]);
-      }
-      samples.push(sample);
-    });
-    journeys.push(samples);
-  }
   const input_damage = [];
   const result = { journeys, input_damage };
+  try {
+    await timedRoute(probe, row, form);
+    await timedRoute(probe, await probe.target(false), list);
+    for (let index = 0; index < 4; index += 1) {
+      const samples = [];
+      journeys.push(samples);
+      await journey(probe, list, form, document, async (route) => {
+        const sample = { route, private_bytes: total(await probe.sample(), 'private_bytes') };
+        if (process.env.KHITMEE_PROBE_VIRTUAL_MEMORY) {
+          sample.allocations = await counters(config.python, ['--committed-allocations', config.pid]);
+        }
+        samples.push(sample);
+      });
+    }
+  } catch (error) {
+    result.journey_error = error.message.split('\n')[0];
+  }
   try {
     result.input_samples = await nativeInput(config, slint, input_damage);
   } catch (error) {
