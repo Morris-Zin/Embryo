@@ -36,7 +36,7 @@ class Mcp:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         tool = params.get("name") if method == "tools/call" else None
-        timeout = 12 if tool in {"click_element", "dispatch_key_event"} else 3
+        timeout = 12 if tool in {"click_element", "dispatch_key_event", "invoke_accessibility_action"} else 3
         self.connection.timeout = timeout
         if self.connection.sock is not None:
             self.connection.sock.settimeout(timeout)
@@ -453,7 +453,7 @@ class NativeDriver:
         root = self.window_properties()["rootElementHandle"]
         handles = self.mcp.data(
             "query_element_descendants", elementHandle=root, findAll=True,
-            queryStack=[{"matchDescendants": True}, {"matchElementAccessibleLabel": name}],
+            queryStack=[{"matchElementAccessibleLabel": name}],
         ).get("elementHandles", [])
         for handle in handles:
             try:
@@ -465,9 +465,10 @@ class NativeDriver:
             yield {**properties, "handle": handle}
 
     def named_action(self, name, roles, timeout=7):
+        allowed_roles = {role.casefold() for role in roles}
         element = until(lambda: next(
             (item for item in self.named_controls(name)
-             if item.get("accessibleRole") in roles and item.get("accessibleEnabled") is not False
+             if (item.get("accessibleRole") or "").casefold() in allowed_roles and item.get("accessibleEnabled") is not False
              and item.get("computedOpacity") != 0
              and item.get("size", {}).get("width") and item.get("size", {}).get("height")),
             None,
@@ -476,12 +477,16 @@ class NativeDriver:
             raise ActionError(f"No enabled native action named {name!r}")
         return element
 
-    def click_current(self, locate):
+    def click_current(self, locate, *, activate_tab=False):
         # Form metadata and enrichment can replace a delegate between lookup
         # and click. Retry only when MCP rejected the handle before dispatch.
         for attempt in range(3):
             try:
-                self.click(locate())
+                element = locate()
+                if activate_tab and element.get("accessibleRole") == "Tab":
+                    self.mcp.call("invoke_accessibility_action", elementHandle=element["handle"], action="Default_")
+                else:
+                    self.click(element)
                 return
             except ActionError as error:
                 if attempt == 2 or not stale_element(error):
@@ -524,7 +529,7 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
-    def form_control(self, name, role):
+    def form_control(self, name, role, *, needs_value=False):
         def body():
             handles = self.mcp.data(
                 "find_elements_by_id", windowHandle=self.window, elementsId="FrappeFormView::body-scroll",
@@ -542,11 +547,14 @@ class NativeDriver:
         pos, size = viewport["absolutePosition"], viewport["size"]
         cursor = {"x": pos["x"] + size["width"] / 2, "y": pos["y"] + size["height"] / 2}
         deadline = time.monotonic() + 7
+        expected_role = role.casefold()
         attempt = 0
         while time.monotonic() < deadline:
             delta = 10000 if attempt % 14 == 0 else -max(80, size["height"] * 0.75)
             for element in self.named_controls(name):
-                if element.get("accessibleRole") != role or element.get("accessibleEnabled") is False:
+                if (element.get("accessibleRole") or "").casefold() != expected_role or element.get("accessibleEnabled") is False:
+                    continue
+                if needs_value and not element.get("accessibleValue"):
                     continue
                 dimensions, location = element["size"], element["absolutePosition"]
                 if not dimensions["width"] or not dimensions["height"] or element.get("computedOpacity") == 0:
@@ -598,7 +606,7 @@ class NativeDriver:
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
-        self.click_current(lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox"}))
+        self.click_current(lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox"}), activate_tab=True)
 
     def select_field(self, field, label, value):
         self.click_form_control(label, "ComboBox")
@@ -642,7 +650,7 @@ class NativeDriver:
 
     def form_number(self, field, label, table=None, row=1):
         name = f"{label} row {row}" if table else label
-        return numeric_value(self.form_control(name, "Text").get("accessibleValue"))
+        return numeric_value(self.form_control(name, "Text", needs_value=True)["accessibleValue"])
 
     def focus_field(self, field):
         names = [re.escape(field), re.escape(field_label(field))]
@@ -780,6 +788,8 @@ class NativeDriver:
                          if element.get("accessibleRole") == "Button" and label(element).startswith("+ Add ")),
                         subject.removesuffix(" Kanban"),
                     )
+                    if crumbs[-1] != subject + " Kanban":
+                        return f"/app/{desk_slug(subject)}/view/kanban/{crumbs[-1]}"
                 elif len(crumbs) >= 2 and subject.casefold() == view:
                     subject = crumbs[-2]
                 elif view == "calendar":

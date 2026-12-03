@@ -14,7 +14,7 @@ from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
-from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
+from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -101,7 +101,6 @@ class ScenarioTests(unittest.TestCase):
             "form_assign", "list_open_back", "form_header_visual",
             "form_connections", "form_grid", "form_header_actions",
             "form_quick_entry", "form_select_link", "form_lifecycle", "form_grid_totals",
-            "calendar_open", "kanban_open", "print_open", "workspace_navigation",
         })
         self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
             "action": "open_route", "route": "/app/item/E2E-000000000001",
@@ -109,10 +108,18 @@ class ScenarioTests(unittest.TestCase):
 
     def test_owner_and_crawler_scenarios_load_together(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
-        self.assertEqual(len(scenarios), 86)
+        self.assertEqual(len(scenarios), 82)
         self.assertIn("form_save", scenarios)
         self.assertIn("oracle_app_account_view_dashboard", scenarios)
         self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)
+
+    def test_live_matrix_adds_navigation_for_view_types_without_tapes(self):
+        recorded = load_scenarios(SCENARIO_DIRS)
+        live = load_scenarios(LIVE_SCENARIO_DIRS)
+        self.assertEqual(
+            {scenario_archetype(name, live[name]) for name in live.keys() - recorded.keys()},
+            {"calendar", "kanban", "print", "workspace"},
+        )
 
     def test_open_list_row_can_select_a_generic_fixture_by_name(self):
         self.assertEqual(parse_step({"action": "open_list_row", "name": "{fixtures.customer}"}, 1), {

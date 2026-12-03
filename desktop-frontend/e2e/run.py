@@ -25,6 +25,7 @@ from visual import capture_header, compare
 ROOT = Path(__file__).resolve().parent
 CRAWLER_SCENARIOS = ROOT.parent / "oracle" / "crawler" / "scenarios"
 SCENARIO_DIRS = (ROOT / "scenarios", CRAWLER_SCENARIOS)
+LIVE_SCENARIO_DIRS = (*SCENARIO_DIRS, ROOT / "live_scenarios")
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
 VIEWPORT = (1366, 768)
 MATRIX_DIR = ROOT / "matrix"
@@ -544,7 +545,7 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
 
 
 def run_main(argv):
-    scenarios = load_scenarios(SCENARIO_DIRS)
+    scenarios = load_scenarios(LIVE_SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("web", "native", "both"), default="both")
     parser.add_argument("--scenario", choices=[*scenarios, "all"], action="append",
@@ -560,7 +561,7 @@ def run_main(argv):
 
 
 def matrix_main(argv):
-    scenarios = load_scenarios(SCENARIO_DIRS)
+    scenarios = load_scenarios(LIVE_SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description="Run every scenario on web and native and write matrix/latest.")
     add_common_arguments(parser)
     args = parser.parse_args(argv)

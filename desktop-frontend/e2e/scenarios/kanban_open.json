@@ -1,9 +1,0 @@
-{
-  "schema": 1,
-  "name": "kanban_open",
-  "steps": [
-    "open_route /app/issue/view/kanban",
-    "route_is /app/issue/view/kanban",
-    "title_contains Issue Status"
-  ]
-}

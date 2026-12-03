@@ -521,6 +521,7 @@ export component Select inherits FocusScope {
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
     accessible-enabled: root.enabled;
     accessible-value: root.current-value;
+    accessible-action-expand => { if root.enabled && !popup.is-open { popup.show(); } }
 
     changed enabled => {
         if !root.enabled {
@@ -628,19 +629,17 @@ export component Select inherits FocusScope {
                     height: 28px;
                     border-radius: Theme.radius-sm;
                     background: index == root.selected-index ? Theme.primary-soft : (row-touch.has-hover ? Theme.surface-hover : transparent);
-                    accessible-role: list-item;
-                    accessible-label: item;
-                    accessible-item-selected: index == root.selected-index;
-
-                    row-touch := TouchArea {
+                    row-touch := ActionHitTarget {
                         width: parent.width;
                         height: parent.height;
                         enabled: root.enabled;
-                        mouse-cursor: pointer;
-                        clicked => {
+                        accessible-role: list-item;
+                        label: item;
+                        accessible-item-selected: index == root.selected-index;
+                        activated => {
                             root.selected-index = index;
-                            root.selected(item);
                             popup.close();
+                            root.selected(item);
                         }
                     }
                     Text {

@@ -246,9 +246,6 @@ component FrappeInput inherits Rectangle {
     border-color: input.has-focus ? FrappeTokens.focus : FrappeTokens.border;
     background: root.filled ? FrappeTokens.control-bg : (read-only ? FrappeTokens.muted-bg : FrappeTokens.surface);
     forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
-    accessible-enabled: root.enabled;
 
     input := TextInput {
         x: 9px;
@@ -261,7 +258,11 @@ component FrappeInput inherits Rectangle {
         font-size: 14px;
         font-weight: root.value-font-weight;
         vertical-alignment: center;
-        accessible-role: none;
+        accessible-role: text-input;
+        accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+        accessible-placeholder-text: root.placeholder-text;
+        accessible-value: root.text;
+        accessible-enabled: root.enabled;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
     }
@@ -361,10 +362,11 @@ export component FrappeShell inherits Rectangle {
         x: 65px; y: 50px + index * 30px; width: 207px; height: 28px;
         dark: Theme.dark;
         visual-state: item.active ? "checked" : item-touch.has-hover ? "hover" : "default";
-        accessible-role: button;
-        accessible-label: item.label;
-        accessible-enabled: true;
-        item-touch := TouchArea { clicked => { root.nav-selected(index); } }
+        item-touch := ActionHitTarget {
+            width: parent.width; height: parent.height;
+            label: item.label;
+            activated => { root.nav-selected(index); }
+        }
         Image { x: 8px; y: 6px; width: 16px; height: 16px; source: item.icon; }
         Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 165px : 176px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: Theme.font-size-14; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
         if item.section: Text { x: 190px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: Theme.font-size-13; horizontal-alignment: center; vertical-alignment: center; }
@@ -1228,10 +1230,12 @@ export component FrappeTreeView inherits Rectangle {
             height: 32px;
             background: node-touch.has-hover ? FrappeTokens.muted-bg : transparent;
             border-radius: 5px;
-            accessible-role: list-item;
-            accessible-label: node.title;
-            accessible-enabled: true;
-            node-touch := TouchArea { clicked => { root.open-node(node.value); } }
+            node-touch := ActionHitTarget {
+                width: parent.width; height: parent.height;
+                accessible-role: list-item;
+                label: node.title;
+                activated => { root.open-node(node.value); }
+            }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: -9px; width: 1px; height: 41px; background: FrappeTokens.border; }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: 16px; width: 14px; height: 1px; background: FrappeTokens.border; }
             Rectangle {
@@ -1240,10 +1244,13 @@ export component FrappeTreeView inherits Rectangle {
                 width: 22px;
                 height: 32px;
                 visible: node.expandable;
-                accessible-role: button;
-                accessible-label: (node.expanded ? "Collapse " : "Expand ") + node.value;
-                accessible-enabled: true;
-                TouchArea { clicked => { root.toggle-node(node.value); } }
+                ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: (node.expanded ? "Collapse " : "Expand ") + node.value;
+                    accessible-expandable: true;
+                    accessible-expanded: node.expanded;
+                    activated => { root.toggle-node(node.value); }
+                }
                 Text {
                     width: parent.width;
                     height: parent.height;
