@@ -1,0 +1,414 @@
+"""Close and replay the existing protected seasonal judge across ten restored hours."""
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+from guest_resources import event_time
+from resource_proof import SERVICES
+import verify_run
+
+ROOT = Path(__file__).resolve().parents[2]
+SERIES_SCOPE = 'ten-restored-steady-hours'
+SERIES_SCHEMA = 'seasonal-steady-series-v1'
+PLAN_SCHEMA = 'seasonal-steady-series-plan-v1'
+PLAN_FILE = 'steady-series-plan.json'
+RUN_SCHEMA = 'seasonal-steady-run-closure-v1'
+RUN_ID = re.compile(r'qualify-adr-2gb-guest-cap([23])-(100|125)-[0-9]{8}T[0-9]{6}Z')
+WATCHED = ('perf-suite/seasonal', 'perf-suite/k6', 'perf-suite/docker', 'perf-suite/scripts', 'tools/autoloop')
+RAW_FILES = (
+    'series-inputs.json', 'app-tree.json', 'final-result.json', 'fixture-restore.json',
+    'lease-khitmee-perf-release.json', 'lease-host-timing-release.json',
+    'seasonal-verification.json', 'resource-proof-before.json', 'resource-proof-after.json',
+    'foreign-load-start.json', 'foreign-load-end.json',
+    'candidate-deployment.json', 'candidate-migration.json', 'candidate-apps.json',
+    'guest-attestation-before.json', 'guest-attestation-after.json',
+    'oracle-evidence.json', 'load-generator-attestation.json',
+    'attribution/attribution-summary.json', 'environment-attestation.json',
+    'k6.log', 'k6-summary.json', 'container-stats.csv', 'guest-resources.jsonl',
+    'resource-proof-after.exit', 'oracle-command.exit', 'oracle-before-command.exit',
+    'csv-export-verification.exit', 'csv-export-verification.json',
+    'measured-export.csv', 'stock-export.csv', 'stock-export-filters.json',
+)
+RELEASE_FILES = ('lease-khitmee-perf-release.json', 'lease-host-timing-release.json')
+HOUR_NS = 3_600_000_000_000
+
+
+def require(ok, explanation):
+    if not ok:
+        raise ValueError(explanation)
+
+
+def hex_id(value, length=64):
+    return isinstance(value, str) and re.fullmatch(f'[a-f0-9]{{{length}}}', value) is not None
+
+
+def file_path(root, name):
+    path = root / name
+    require(path.resolve(strict=True) == path and path.is_file(), f'expected regular evidence file {name}')
+    return path
+
+
+def hash_file(path):
+    with path.open('rb') as handle:
+        before = os.fstat(handle.fileno())
+        digest = sha256_stream(handle)
+        after = os.fstat(handle.fileno())
+    require((before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+            == (after.st_size, after.st_mtime_ns, after.st_ctime_ns), 'input changed during hashing')
+    return digest
+
+
+def sha256_stream(handle):
+    digest = sha256()
+    for block in iter(lambda: handle.read(1 << 20), b''):
+        digest.update(block)
+    return digest.hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, allow_nan=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+
+
+def unique_fields(pairs):
+    record = {}
+    for key, value in pairs:
+        require(key not in record, 'duplicate JSON field in qualification evidence')
+        record[key] = value
+    return record
+
+
+def read_object(path):
+    record = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    require(isinstance(record, dict), f'expected object in {path.name}')
+    canonical(record)
+    return record
+
+
+def write_object(path, value):
+    with path.open('xb') as handle:
+        handle.write(canonical(value) + b'\n')
+
+
+def git(*args):
+    try:
+        return subprocess.check_output(['git', '--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', str(ROOT), *args],
+                                       timeout=10, stderr=subprocess.DEVNULL)
+    except subprocess.SubprocessError as exc:
+        raise ValueError('protected harness Git identity could not be verified') from exc
+
+
+def harness_identity():
+    git('diff', '--quiet', 'HEAD', '--', *WATCHED)
+    tracked = git('ls-files', '-z', '--', *WATCHED).decode('utf-8').split('\0')[:-1]
+    require(tracked and len(tracked) == len(set(tracked)), 'unexpected protected harness tracked inputs')
+    require(not git('ls-files', '--others', '--exclude-standard', '-z', '--',
+                    'perf-suite/seasonal', 'perf-suite/k6'), 'untracked files in protected judge and workload paths')
+    entries = {name: hash_file(file_path(ROOT, name)) for name in tracked}
+    commit = git('rev-parse', 'HEAD').decode('ascii').strip()
+    require(hex_id(commit, 40), 'invalid protected harness commit')
+    return {'commit': commit, 'source_sha256': sha256(canonical(entries)).hexdigest()}
+
+
+def boot_digest():
+    return hash_file(Path('/proc/sys/kernel/random/boot_id'))
+
+
+def raw_hashes(artifact):
+    interruption = artifact / 'lease-renew.failed'
+    require(not interruption.exists() and not interruption.is_symlink(), 'lease renewal was not intact')
+    return {name: hash_file(file_path(artifact, name)) for name in RAW_FILES}
+
+
+def read_plan(root, source):
+    path = file_path(root, PLAN_FILE)
+    plan = read_object(path)
+    require(set(plan) == {'schema_version', 'harness_commit', 'candidate_commit_sha', 'rates',
+                          'seed_manifest_sha256', 'fixture_manifest_sha256'}
+            and plan['schema_version'] == PLAN_SCHEMA and plan['harness_commit'] == source['commit']
+            and hex_id(plan['candidate_commit_sha'], 40)
+            and all(hex_id(plan[key]) for key in ('seed_manifest_sha256', 'fixture_manifest_sha256')),
+            'invalid protected series plan')
+    rates = plan['rates']
+    require(isinstance(rates, list) and len(rates) == 10 and all(type(rate) is int for rate in rates)
+            and Counter(rates) == {100: 5, 125: 5}, 'plan must assign five slots at each frozen rate')
+    return plan, hash_file(path)
+
+
+def reserved_slot(artifact, source, slot):
+    plan, plan_sha256 = read_plan(artifact.parent, source)
+    match = RUN_ID.fullmatch(artifact.name)
+    require(match is not None and type(slot) is int and 1 <= slot <= len(plan['rates'])
+            and plan['rates'][slot - 1] == int(match[2]), 'protected run does not match its reserved rate and slot')
+    app = read_object(file_path(artifact, 'app-tree.json'))
+    require(app.get('app_commit_sha') == plan['candidate_commit_sha'], 'app does not match the planned candidate')
+    reservation = {'slot': slot, 'run_id': artifact.name, 'plan_sha256': plan_sha256,
+                   **{key: plan[key] for key in ('seed_manifest_sha256', 'fixture_manifest_sha256')}}
+    directory = artifact.parent / 'steady-series-reservations'
+    path = directory / f'{slot:02d}.json'
+    return reservation, path
+
+
+def started_inputs(seed_manifest, boot_sha256, harness, started_ns, reservation):
+    seed_sha256 = hash_file(seed_manifest)
+    require(seed_sha256 == reservation['seed_manifest_sha256'], 'seed manifest does not match the original series plan')
+    return {'harness': harness, 'seed_manifest_sha256': seed_sha256,
+            'boot_sha256': boot_sha256, 'started_ns': started_ns, 'reservation': reservation}
+
+
+def record_inputs(artifact, seed_manifest, fixture_manifest, slot):
+    source = harness_identity()
+    reservation, path = reserved_slot(artifact, source, slot)
+    require(hash_file(fixture_manifest) == reservation['fixture_manifest_sha256'],
+            'cold-volume companion does not match the original series plan')
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    require(path.parent.resolve(strict=True) == path.parent, 'series reservation directory is redirected')
+    inputs = started_inputs(seed_manifest, boot_digest(), source, time.monotonic_ns(), reservation)
+    # The reserved slot stays consumed even if the workload fails or is interrupted.
+    write_object(path, reservation)
+    write_object(artifact / 'series-inputs.json', inputs)
+
+
+def lease_releases_ok(artifact):
+    return all(canonical(read_object(file_path(artifact, name))) == canonical({'released': True})
+               for name in RELEASE_FILES)
+
+
+def seal_run(artifact, seed_manifest, slot):
+    closed_ns = time.monotonic_ns()
+    initial = read_object(file_path(artifact, 'series-inputs.json'))
+    source = harness_identity()
+    reservation, path = reserved_slot(artifact, source, slot)
+    require(read_object(file_path(artifact.parent, path.relative_to(artifact.parent))) == reservation,
+            'original protected slot reservation changed')
+    current = started_inputs(seed_manifest, boot_digest(), source, initial['started_ns'], reservation)
+    require(canonical(initial) == canonical(current), 'protected harness, seed or boot changed during the run')
+    require(lease_releases_ok(artifact), 'owner lease release was not affirmed')
+    result = read_object(file_path(artifact, 'final-result.json'))
+    require(result.get('qualified_passed') is True and result.get('exit_code') == 0,
+            'single-run verdict did not pass')
+    hashes = raw_hashes(artifact)
+    write_object(artifact / 'steady-run-closure.json',
+                 {'schema_version': RUN_SCHEMA, 'run_id': artifact.name,
+                  'closed_ns': closed_ns, 'files': hashes})
+
+
+def replay_workload(artifact, run_id):
+    # Reuse the complete evaluator used by run_k6.sh. Never rely on a historical
+    # scorecard label or only the process exit captured by the launcher.
+    original_path = sys.path[:]
+    sys.path.insert(0, str(ROOT / 'perf-suite/k6'))
+    try:
+        from evaluate_seasonal import evaluate
+    finally:
+        sys.path[:] = original_path
+    verdict, _ = evaluate(SimpleNamespace(
+        k6_log=artifact / 'k6.log', k6_summary=artifact / 'k6-summary.json',
+        verification=artifact / 'seasonal-verification.json',
+        attribution=artifact / 'attribution/attribution-summary.json',
+        stats_csv=artifact / 'container-stats.csv', run_label=run_id, cashier_only=False,
+    ))
+    return verdict == 'GO'
+
+
+def restore_window(artifact, closure, source):
+    inputs = read_object(file_path(artifact, 'series-inputs.json'))
+    require(inputs.get('harness') == source and hex_id(inputs.get('seed_manifest_sha256'))
+            and hex_id(inputs.get('boot_sha256')), 'run source, seed or guest boot is unbound')
+    restore = read_object(file_path(artifact, 'fixture-restore.json'))
+    epoch = restore.get('run_epoch') or {}
+    require(restore.get('restored_from_immutable_fixture') is True
+            and epoch.get('run_id') == artifact.name and hex_id(epoch.get('nonce'), 32)
+            and epoch.get('boot_sha256') == inputs['boot_sha256'], 'independent fresh restore epoch is unbound')
+    times = (inputs.get('started_ns'), epoch.get('started_ns'), epoch.get('finished_ns'), closure.get('closed_ns'))
+    require(all(type(stamp) is int and stamp > 0 for stamp in times) and tuple(sorted(set(times))) == times
+            and times[3] - times[2] >= HOUR_NS, 'restore and closed hour are out of order or incomplete')
+    return inputs, restore, epoch, times
+
+
+def service_cohort(proof):
+    fields = ('image', 'image_id', 'cgroup_parent', 'memory_limit_bytes', 'cpu_limit', 'cpu_shares',
+              'cgroup_memory_max_bytes', 'cgroup_cpu_limit', 'cgroup_cpu_max_text', 'running')
+    roster = proof['services']
+    require(isinstance(roster, list) and len(roster) == len(SERVICES), 'unexpected service roster for the steady series')
+    rows = {row['service']: row for row in roster}
+    require(rows.keys() == set(SERVICES) and all(isinstance(row['image'], str) and row['image']
+            and row['image_id'].startswith('sha256:') and hex_id(row['image_id'][7:]) for row in rows.values()),
+            'protected service image label or immutable image identity missing')
+    return rows, canonical({service: {field: row[field] for field in fields} for service, row in rows.items()})
+
+
+def checked_run(artifact, entry, source, decide, workload_judge):
+    run_id = artifact.name
+    rate = int(RUN_ID.fullmatch(run_id)[2])
+    seal_path = file_path(artifact, 'steady-run-closure.json')
+    require(hex_id(entry['seal_sha256']) and hash_file(seal_path) == entry['seal_sha256'], 'run closure digest changed')
+    closure = read_object(seal_path)
+    require(set(closure) == {'schema_version', 'run_id', 'closed_ns', 'files'}
+            and closure['schema_version'] == RUN_SCHEMA and closure['run_id'] == run_id, 'run closure identity changed')
+    require(raw_hashes(artifact) == closure['files'], 'run raw evidence differs from its closure')
+    require(lease_releases_ok(artifact), 'owner lease release was not affirmed')
+    inputs, restore, epoch, times = restore_window(artifact, closure, source)
+    reservation, reservation_path = reserved_slot(artifact, source, entry['slot'])
+    require(inputs.get('reservation') == reservation
+            and read_object(file_path(artifact.parent, reservation_path.relative_to(artifact.parent))) == reservation,
+            'run does not bind the original protected slot reservation')
+    require(inputs['seed_manifest_sha256'] == reservation['seed_manifest_sha256']
+            and restore.get('fixture_manifest_sha256') == reservation['fixture_manifest_sha256'],
+            'run did not use the original planned seed and cold-volume companion manifests')
+    saved = read_object(file_path(artifact, 'final-result.json'))
+    require(saved.get('qualification_scope') == 'single-run' and saved.get('steady_series_passed') is False
+            and saved.get('qualified_passed') is True and type(saved.get('workload_exit')) is int
+            and saved['workload_exit'] == 0 and saved.get('requested_steady_rate') == rate
+            and saved.get('preflight') is False, 'receipt is not a passing full steady run')
+    events = verify_run.parse_events(artifact / 'k6.log')
+    config = events['config']
+    phases = config.get('phases')
+    require(sum(item.get('event') == 'config' for item in events['events']) == 1
+            and config.get('run_id') == run_id and config.get('steady_target_rate') == rate
+            and config.get('regular_vouchers_per_minute') == {100: 88, 125: 110}[rate]
+            and config.get('total_duration_seconds') == 3600 and isinstance(phases, list) and len(phases) == 1
+            and isinstance(phases[0], dict) and phases[0].get('name') == phases[0].get('phase') == 'baseline'
+            and phases[0].get('start_seconds') == 0 and phases[0].get('duration_seconds') == 3600,
+            'raw workload is not the exact single-rate hour')
+    measured_window = (event_time(events['events'], 'measured_window_start'),
+                       event_time(events['events'], 'measured_window_end'))
+    prefix = config.get('run_prefix')
+    require(isinstance(prefix, str) and prefix and all(voucher.startswith(prefix) for voucher in events['started'])
+            and events['started'].keys() == events['completed'].keys(),
+            'voucher identities are not scoped to this workload')
+    for event, indexed in (('voucher_start', 'started'), ('voucher_complete', 'completed')):
+        require(len(events[indexed]) == rate * 60
+                and sum(item.get('event') == event for item in events['events']) == rate * 60,
+                'missing or duplicate workload events')
+
+    csv_proof = read_object(file_path(artifact, 'csv-export-verification.json'))
+    stock_filters = read_object(file_path(artifact, 'stock-export-filters.json'))
+    require(stock_filters.pop('actor_user', None) == csv_proof.get('stock_actor_user')
+            and stock_filters == csv_proof.get('filters'), 'stock CSV filters differ from the original comparison')
+    require(not (artifact / 'stock-export.csv').samefile(artifact / 'measured-export.csv'),
+            'stock and candidate exports are not independent inputs')
+    for key, name in (('actual_csv', 'measured-export.csv'), ('expected_csv', 'stock-export.csv')):
+        csv_file = file_path(artifact, name)
+        require(csv_proof.get(key, {}).get('sha256') == closure['files'][name]
+                and csv_proof[key].get('bytes') == csv_file.stat().st_size, 'raw export bytes differ from the stock comparison')
+    require(workload_judge(artifact, run_id), 'original workload evaluator did not pass on replay')
+    replayed = decide(artifact, saved['workload_exit'], run_id, 'acceptance', steady_rate=rate)
+    require(replayed['qualified_passed'] is True and replayed['exit_code'] == 0, 'original protected judge did not pass on replay')
+    app = read_object(file_path(artifact, 'app-tree.json'))
+    require(all(app.get(key) == replayed.get(key) for key in ('app_commit_sha', 'app_tree_hash')),
+            'actual deployed application differs from the predeclared app tree')
+    for key in ('app_commit_sha', 'app_tree_hash', 'fixture_sha256', 'fixture_manifest_sha256'):
+        require(saved.get(key) == replayed.get(key) and hex_id(replayed[key], 40 if key.startswith('app_') else 64),
+                'saved verdict differs from the replayed protected identity')
+
+    rows, geometry = service_cohort(read_object(file_path(artifact, 'resource-proof-before.json')))
+    _, after_geometry = service_cohort(read_object(file_path(artifact, 'resource-proof-after.json')))
+    require(after_geometry == geometry, 'service image or resource geometry changed within a run')
+    service_ids = tuple(rows[key].get('id') for key in ('backend', 'db'))
+    require(len(set(service_ids)) == 2 and all(hex_id(value) for value in service_ids),
+            'fresh backend and database generations are missing')
+    environment = read_object(file_path(artifact, 'environment-attestation.json'))
+    generator = read_object(file_path(artifact, 'load-generator-attestation.json'))
+    guest = environment.get('guest_assignment') or {}
+    generator_ids = [(generator.get(key) or {}).get('daemon_id')
+                     for key in ('guest_daemon_identity', 'generator_daemon_identity')]
+    require(all(isinstance(value, str) and value for value in
+                [guest.get('host_identity'), guest.get('vm_identity'), *generator_ids])
+            and generator_ids[0] != generator_ids[1], 'guest and generator cohort identity is incomplete')
+    require(raw_hashes(artifact) == closure['files'] and hash_file(seal_path) == entry['seal_sha256'],
+            'sealed raw evidence changed during replay')
+    cohort = (RUN_ID.fullmatch(run_id)[1], replayed['app_commit_sha'], replayed['app_tree_hash'],
+              replayed['fixture_sha256'], restore.get('fixture_manifest_sha256'), inputs['seed_manifest_sha256'],
+              guest['host_identity'], guest['vm_identity'], *generator_ids,
+              canonical(config.get('actors')), canonical(config.get('report_windows')), geometry)
+    return {
+        'run_id': run_id, 'rate': rate, 'slot': entry['slot'], 'seal_sha256': entry['seal_sha256'], 'cohort': cohort,
+        'ids': (prefix, epoch['nonce'], events['k6_log_sha256'], *service_ids),
+        'boot_sha256': inputs['boot_sha256'], 'window': (times[0], times[-1]),
+        'measured_window': measured_window, 'samples': replayed['guest_resources'],
+    }
+
+
+def verify_independence(runs):
+    require(len({run['cohort'] for run in runs}) == 1, 'runs mix candidate, fixture, seed, profile, guest or generator')
+    require(all(len(set(values)) == 10 for values in zip(*(run['ids'] for run in runs), strict=True)),
+            'runs reuse a workload, restore epoch or service generation')
+    generations = [generation for run in runs for generation in run['ids'][-2:]]
+    require(len(set(generations)) == 20, 'a prior backend or database generation was reused')
+    measured = sorted(run['measured_window'] for run in runs)
+    require(all(right[0] >= left[1] for left, right in zip(measured, measured[1:])), 'measured run windows overlap')
+    for boot in {run['boot_sha256'] for run in runs}:
+        windows = sorted(run['window'] for run in runs if run['boot_sha256'] == boot)
+        require(all(right[0] >= left[1] for left, right in zip(windows, windows[1:])), 'restored run windows overlap')
+
+
+def replay_series(manifest_path, decide, *, workload_judge=replay_workload):
+    manifest_path = manifest_path.absolute()
+    require(manifest_path.resolve(strict=True) == manifest_path and manifest_path.is_file(), 'invalid series manifest path')
+    manifest = read_object(manifest_path)
+    require(set(manifest) == {'schema_version', 'harness_commit', 'plan_sha256', 'runs'} and manifest['schema_version'] == SERIES_SCHEMA,
+            'invalid series manifest schema')
+    proposed = manifest['runs']
+    require(isinstance(proposed, list) and len(proposed) == 10, 'exactly ten restored hours are required')
+    require(all(isinstance(row, dict) and set(row) == {'run_id', 'seal_sha256', 'slot'}
+                and type(row['slot']) is int
+                and isinstance(row['run_id'], str) and RUN_ID.fullmatch(row['run_id'])
+                and hex_id(row['seal_sha256']) for row in proposed),
+            'manifest must refer to unambiguous named runs beside itself')
+    require(len({row['run_id'] for row in proposed}) == len({row['seal_sha256'] for row in proposed}) == 10,
+            'manifest repeats a run or closure')
+    require(Counter(int(RUN_ID.fullmatch(row['run_id'])[2]) for row in proposed) == {100: 5, 125: 5},
+            'exactly five hours at each of 100 and 125 vouchers/min are required')
+    require({row['slot'] for row in proposed} == set(range(1, 11)), 'manifest must cover each original slot exactly once')
+    source = harness_identity()
+    _, plan_sha256 = read_plan(manifest_path.parent, source)
+    require(manifest['plan_sha256'] == plan_sha256, 'predeclared plan digest changed')
+    require(source['commit'] == manifest['harness_commit'], 'manifest does not select this protected harness commit')
+    runs = []
+    for entry in proposed:
+        artifact = manifest_path.parent / entry['run_id']
+        require(artifact.resolve(strict=True) == artifact and artifact.is_dir(), 'run evidence directory is missing or redirected')
+        runs.append(checked_run(artifact, entry, source, decide, workload_judge))
+    verify_independence(runs)
+    require(harness_identity() == source and read_plan(manifest_path.parent, source)[1] == plan_sha256,
+            'protected harness or plan changed during series replay')
+    return {
+        'qualification_scope': SERIES_SCOPE, 'steady_series_passed': True, 'full_campaign_qualified': False,
+        'counts_by_rate': {100: 5, 125: 5},
+        'harness': source, 'plan_sha256': plan_sha256, 'app_commit_sha': runs[0]['cohort'][1], 'app_tree_hash': runs[0]['cohort'][2],
+        'fixture_sha256': runs[0]['cohort'][3],
+        'runs': [{key: run[key] for key in ('run_id', 'rate', 'slot', 'seal_sha256', 'samples')} for run in runs],
+        'other_qualification_gates': ['separate overload and recovery', 'resource reduction against the immutable baseline'],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('phase', choices=('record-inputs', 'seal-run'))
+    parser.add_argument('artifact', type=Path)
+    parser.add_argument('seed_manifest', type=Path)
+    parser.add_argument('fixture_manifest', type=Path)
+    parser.add_argument('slot', type=int)
+    args = parser.parse_args()
+    try:
+        artifact = args.artifact.absolute()
+        require(artifact.resolve(strict=True) == artifact and artifact.is_dir(), 'invalid run evidence directory')
+        if args.phase == 'record-inputs':
+            record_inputs(artifact, args.seed_manifest, args.fixture_manifest, args.slot)
+        else:
+            seal_run(artifact, args.seed_manifest, args.slot)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        parser.exit(7, str(exc) + '\n')
+
+
+if __name__ == '__main__':
+    main()

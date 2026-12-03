@@ -84,7 +84,11 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertIn('lease-renew.failed', source)
         decision = (ROOT / "qualification_decision.py").read_text(encoding="utf-8")
         self.assertIn('lease_renewal_failed', decision)
-        self.assertIn('trap cleanup EXIT INT TERM', source)
+        self.assertIn('trap cleanup EXIT', source)
+        self.assertIn("trap 'exit 130' INT", source)
+        self.assertIn("trap 'exit 143' TERM", source)
+        self.assertLess(source.index('>"$ARTIFACT_DIR/lease-host-timing-release.json"'),
+                        source.index('qualification_series.py" seal-run'))
         self.assertIn('cannot use Windows lease interop', source)
 
     def test_foreign_load_is_recorded_and_marks_timing_invalid(self):
