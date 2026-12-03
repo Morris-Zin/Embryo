@@ -6,6 +6,7 @@ import urllib.error
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -15,12 +16,12 @@ TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
-from verify.kernel.context import LawContext
+from verify.kernel.context import LawContext, LawViolation
 from verify.kernel.model import Outcome, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.runner import run_law
 from verify.packs.desktop import register
-from verify.packs.desktop.laws.data_parity import data_parity
+from verify.packs.desktop.laws.data_parity import data_parity, item_currency_parity
 from verify.packs.desktop.laws.idle_quiet import idle_quiet
 from verify.packs.desktop.laws.nav_differential import nav_differential
 from verify.packs.desktop.laws.perf_budget import perf_budget
@@ -333,6 +334,27 @@ class DesktopRouteAndDataLawTests(unittest.TestCase):
 			phases=(Phase.generate,),
 		)
 		self.assertEqual(result.outcome, Outcome.FAIL)
+
+	def test_item_currency_parity_detects_a_wrong_symbol_and_missing_cells(self):
+		expected = ("$ 38.09", "$ -38.09")
+
+		def observation(request, native_values):
+			pair = FakeDesktopPairWorld().capture_pair(request)
+			return replace(
+				pair, web=replace(pair.web, values=expected),
+				native=replace(pair.native, values=native_values),
+			)
+
+		for native_values in (expected, ("₹ 38.09", "₹ -38.09"), expected[:1]):
+			with self.subTest(native_values=native_values):
+				world = mock.Mock()
+				world.item_currency_capture_pair.side_effect = lambda request: observation(request, native_values)
+				ctx = LawContext(world, lambda strategy: (1600, 1000))
+				if native_values == expected:
+					item_currency_parity(ctx)
+				else:
+					with self.assertRaisesRegex(LawViolation, "Items grid row 1"):
+						item_currency_parity(ctx)
 
 
 

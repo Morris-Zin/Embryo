@@ -25,6 +25,24 @@ pub fn site_sysdefaults() -> SysDefaults {
         .unwrap_or_default()
 }
 
+/// Resolve a Currency option against the current row before trying a literal code.
+pub(crate) fn currency_from_options<'a>(
+    options: &'a str,
+    lookup: impl FnOnce(&str) -> Option<&'a str>,
+) -> Option<&'a str> {
+    let options = options.trim();
+    if options.is_empty() {
+        return None;
+    }
+    lookup(options)
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .or_else(|| {
+            (options.len() == 3 && options.bytes().all(|byte| byte.is_ascii_uppercase()))
+                .then_some(options)
+        })
+}
+
 pub fn format_currency(value: f64, currency: Option<&str>, defaults: &SysDefaults) -> String {
     let requested = currency
         .map(str::trim)

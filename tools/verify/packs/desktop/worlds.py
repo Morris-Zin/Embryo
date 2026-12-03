@@ -417,7 +417,7 @@ _DESK_AUTH_BUDGET_S = 40
 _SESSION_CACHE: dict[tuple[str, str], str] = {}
 _LOGIN_SCHEDULE: tempfile.TemporaryDirectory[str] | None = None
 _FIXED_PROBE_CACHE: dict[tuple[str, Path, str, int, str], dict[str, Any]] = {}
-_PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool], CapturePair | str] = {}
+_PAIR_CAPTURES: dict[tuple[str, Path, CaptureRequest, bool, bool], CapturePair | str] = {}
 _E2E_MATRIX_CACHE: dict[tuple[Any, ...], MatrixEvidence] = {}
 _SHARED_EDGE: tuple[subprocess.Popen, dict[str, str]] | None = None
 _SHARED_EDGE_ERROR: str | None = None
@@ -720,7 +720,7 @@ class LiveDesktopPairWorld:
 			_write_timing(self.out_dir / "timings.jsonl", phase, started)
 
 	def visual_capture_pair(self, request: CaptureRequest) -> CapturePair:
-		key = (self.web.base_url, self.native.executable, request, False)
+		key = (self.web.base_url, self.native.executable, request, False, False)
 		if key not in _PAIR_CAPTURES and (request.width, request.height) in SIZES and request.theme in THEMES:
 			# Isolated native processes can overlap their readiness and capture.
 			# Keep report queries serial on the shared ERPNext pool.
@@ -738,19 +738,22 @@ class LiveDesktopPairWorld:
 	def data_capture_pair(self, request: CaptureRequest) -> CapturePair:
 		return self._cached_capture(request, data_parity=True)
 
+	def item_currency_capture_pair(self, request: CaptureRequest) -> CapturePair:
+		return self._cached_capture(request, data_parity=True, item_currency=True)
+
 	def data_invoice(self) -> str:
 		invoice = VisualCalibration.load().latest_invoice
 		if not invoice:
 			raise RuntimeError("no calibrated Sales Invoice document for data parity")
 		return invoice
 
-	def _cached_capture(self, request: CaptureRequest, *, data_parity: bool) -> CapturePair:
+	def _cached_capture(self, request: CaptureRequest, *, data_parity: bool, item_currency: bool = False) -> CapturePair:
 		# Hypothesis retries the same case in this worker. Reuse its actual observation,
 		# including failures, so a later snapshot cannot change the original verdict.
-		key = (self.web.base_url, self.native.executable, request, data_parity)
+		key = (self.web.base_url, self.native.executable, request, data_parity, item_currency)
 		if key not in _PAIR_CAPTURES:
 			try:
-				_PAIR_CAPTURES[key] = self.capture_pair(request, data_parity=data_parity)
+				_PAIR_CAPTURES[key] = self.capture_pair(request, data_parity=data_parity, item_currency=item_currency)
 			except (RuntimeError, subprocess.TimeoutExpired) as exc:
 				_PAIR_CAPTURES[key] = str(exc)
 		capture = _PAIR_CAPTURES[key]
@@ -758,12 +761,12 @@ class LiveDesktopPairWorld:
 			raise RuntimeError(capture)
 		return capture
 
-	def capture_pair(self, request: CaptureRequest, *, data_parity: bool = False) -> CapturePair:
+	def capture_pair(self, request: CaptureRequest, *, data_parity: bool = False, item_currency: bool = False) -> CapturePair:
 		script = ORACLE_DIR / "capture_pair.py"
 		if not script.exists():
 			raise RuntimeError(f"desktop oracle glue is missing: {script}")
 		key = hashlib.sha256(
-			f"{format_route(request.route)}|{request.width}|{request.height}|{request.theme}".encode()
+			f"{format_route(request.route)}|{request.width}|{request.height}|{request.theme}|{item_currency}".encode()
 		).hexdigest()[:16]
 		output = self.out_dir / f"capture-{key}.json"
 		command = [
@@ -784,6 +787,8 @@ class LiveDesktopPairWorld:
 		]
 		if data_parity:
 			command.append("--data-parity")
+		if item_currency:
+			command.append("--item-currency")
 		phase = "data-parity" if data_parity else "visual-capture"
 		timeout = 185 if data_parity else 165 if request.route.kind in {"form", "report"} else 125
 		completed = self._run_oracle(command, output, phase, timeout, scheduled_launch=not data_parity)

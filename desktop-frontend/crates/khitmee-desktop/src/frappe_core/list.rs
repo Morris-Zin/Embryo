@@ -984,38 +984,18 @@ pub(crate) fn frappe_list_definition(meta: &serde_json::Value) -> Vec<(String, S
 
 pub(crate) fn frappe_currency_code_for_field(
     defaults: &crate::SysDefaults,
+    boot: Option<&serde_json::Value>,
     document: &serde_json::Value,
     meta: &serde_json::Value,
     fieldname: &str,
 ) -> String {
     let default_currency = if defaults.default_currency.trim().is_empty() {
-        defaults.currency_symbol.clone()
+        &defaults.currency_symbol
     } else {
-        defaults.default_currency.clone()
+        &defaults.default_currency
     };
-    let Some(field) = meta
-        .get("fields")
-        .and_then(|fields| fields.as_array())
-        .and_then(|fields| {
-            fields
-                .iter()
-                .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
-        })
-    else {
-        return default_currency;
-    };
-    let options = field.get("options").and_then(|value| value.as_str()).unwrap_or_default();
-    if !options.is_empty() {
-        if let Some(currency) = document.get(options).and_then(|value| value.as_str()) {
-            if !currency.trim().is_empty() {
-                return currency.to_owned();
-            }
-        }
-        if options.chars().count() == 3 && options.chars().all(|character| character.is_ascii_uppercase()) {
-            return options.to_owned();
-        }
-    }
-    default_currency
+    let options = super::boot::frappe_currency_options(meta, fieldname);
+    super::boot::frappe_currency_code(boot, document, document, options, default_currency).to_owned()
 }
 
 fn frappe_list_numeric_value(value: Option<&serde_json::Value>) -> Option<f64> {
@@ -1199,7 +1179,7 @@ pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
     let (first, size) = state.desk_loads.list_window.unwrap_or((0, 24));
     let count = grid.page.values.len();
     let first = first.min(count.saturating_sub(size));
-    let rows = project_list_window(grid, &state.sysdefaults, first, size);
+    let rows = project_list_window(grid, &state.sysdefaults, state.frappe_boot.as_ref(), first, size);
     app.set_frappe_list_row_count(count as i32);
     app.set_frappe_all_rows_selected(count > 0 && grid.selected.len() == count);
     app.set_frappe_list_rows(slint_model(rows));
@@ -1728,9 +1708,7 @@ fn load_frappe_list(
         let Some(options) = field.get("options").and_then(|value| value.as_str()) else {
             continue;
         };
-        if options.contains(':') || (options.len() == 3 && options.chars().all(|character| character.is_ascii_uppercase())) {
-            continue;
-        }
+        let options = options.split(':').nth(1).unwrap_or(options).trim();
         if frappe_fields(&meta).iter().any(|candidate| candidate.get("fieldname").and_then(|value| value.as_str()) == Some(options))
             && !query_fieldnames.iter().any(|fieldname| fieldname == options)
         {
@@ -2084,7 +2062,7 @@ fn apply_frappe_list(
 
 
 
-fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: usize, size: usize)
+fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, boot: Option<&serde_json::Value>, first: usize, size: usize)
     -> Vec<FrappeListRow>
 {
     let LoadedList { definition, list_js, keys, values, link_titles, .. } = grid.page.as_ref();
@@ -2181,7 +2159,7 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
                 } else {
                     {
                         let currency_code = if cell_fieldtype == "Currency" {
-                            frappe_currency_code_for_field(defaults, &row_document, meta, fieldname)
+                            frappe_currency_code_for_field(defaults, boot, &row_document, meta, fieldname)
                         } else {
                             String::new()
                         };
@@ -2259,7 +2237,7 @@ mod list_format_tests {
         defaults.number_format = "#,##,###.##".into();
         defaults.currency_number_format = "#,##,###.##".into();
         let document = serde_json::json!({"currency": "USD"});
-        let code = frappe_currency_code_for_field(&defaults, &document, &meta(), "grand_total");
+        let code = frappe_currency_code_for_field(&defaults, None, &document, &meta(), "grand_total");
         assert_eq!(code, "USD");
         let text = frappe_list_scalar_text_with_type(Some(&serde_json::json!(1234567.5)), "Currency", 2, &code, &defaults);
         assert_eq!(text, "USD 12,34,567.50");
@@ -2269,7 +2247,7 @@ mod list_format_tests {
     fn currency_cell_falls_back_to_default_company_currency() {
         let defaults = crate::SysDefaults::default();
         let document = serde_json::json!({});
-        let code = frappe_currency_code_for_field(&defaults, &document, &meta(), "grand_total");
+        let code = frappe_currency_code_for_field(&defaults, None, &document, &meta(), "grand_total");
         assert_eq!(code, "MMK");
         assert_eq!(
             frappe_list_scalar_text_with_type(Some(&serde_json::json!(1234.5)), "Currency", 2, &code, &defaults),

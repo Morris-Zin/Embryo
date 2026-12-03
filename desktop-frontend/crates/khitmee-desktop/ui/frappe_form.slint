@@ -205,18 +205,22 @@ component FormFieldControl inherits Rectangle {
     if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && !root.multiline && field.read-only: DeskReadOnlyPaint {
         x: 0px; y: 24px; width: root.control-width; height: field.height;
         dark: Theme.dark;
+        property <bool> wraps: field.fieldtype == "Table MultiSelect" && parent.height > 32px;
         field-readonly := Text {
-            x: Theme.spacing-2; y: Theme.spacing-1; width: parent.width - Theme.spacing-4; height: parent.height - Theme.spacing-2;
+            x: Theme.spacing-3;
+            y: parent.wraps ? Theme.spacing-1 : 0px;
+            width: max(0px, parent.width - Theme.spacing-6 - (root.has-link ? 28px : 0px));
+            height: parent.height - (parent.wraps ? Theme.spacing-2 : 0px);
             text: field.value;
             accessible-role: text;
             accessible-label: field.label;
             accessible-value: field.value;
             color: Theme.text;
-            font-family: field.fieldtype == "Code" || field.fieldtype == "JSON" ? "monospace" : Theme.font-family;
-            font-size: Theme.font-size-13;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-14;
             horizontal-alignment: root.numeric ? right : left;
-            vertical-alignment: parent.height <= 32px ? center : top;
-            wrap: word-wrap;
+            vertical-alignment: parent.wraps ? top : center;
+            wrap: parent.wraps ? word-wrap : no-wrap;
             overflow: elide;
         }
     }
