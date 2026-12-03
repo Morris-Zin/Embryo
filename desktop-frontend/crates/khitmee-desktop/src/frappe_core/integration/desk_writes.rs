@@ -476,11 +476,17 @@ pub(super) fn choose_form_link(
             client.validate_link_and_fetch(&target, &chosen, &reference, &sources)
         }).map_err(|error| friendly_message(error.as_ref()))?;
         let name = values["name"].as_str().ok_or_else(|| format!("Could not find {target}: {chosen}"))?;
-        let fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
+        let mut fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
             values.get(source).cloned().map(|value| (destination, value, only_empty))
         }).collect();
         let defaults = if let Some((mut draft, boot)) = draft {
             if set_edited_field(&mut draft, &key, "Link", name) {
+                // Customer and supplier links can fetch the fields used to default an in-transit warehouse.
+                for (field, value, only_empty) in fetched.drain(..) {
+                    if !only_empty || !value_is_truthy(draft.get(&field)) {
+                        draft[field] = value;
+                    }
+                }
                 transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
                 Some(draft)
             } else {
