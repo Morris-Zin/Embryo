@@ -386,7 +386,7 @@ async function main() {
       return elements.some((element) => element.accessibleRole === 'Button' &&
         element.accessibleLabel === 'Search or jump to') &&
         elements.some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
-    }, 'native Desk shell and Sales Invoice rows', 15000);
+    }, 'native Desk shell and Sales Invoice rows', config.mode === 'navigation' ? 30000 : 15000);
   }
   const edge = config.edgePort
     ? await eventually(() => connectEdge(config.edgePort).catch(() => null), 'dedicated Edge CDP endpoint', 10000)
