@@ -2170,7 +2170,10 @@ def verify_pr_integrity(
     # When the target is already in the candidate's history, the merge result
     # is the candidate tree. Retain the real merge for divergent histories.
     is_fast_forward = mb_target == resolved_base
-    merge_tree_oid = head_tree_oid if is_fast_forward else git_merge_tree(repo, resolved_base, resolved_head)
+    # The batched tree lookup repeats the caller's head spelling. Use it only
+    # for an immutable object ID, since a named ref may move between lookups.
+    pinned_head_tree = is_fast_forward and head_sha == resolved_head
+    merge_tree_oid = head_tree_oid if pinned_head_tree else git_merge_tree(repo, resolved_base, resolved_head)
 
     target_diff = git_diff_tree_entries(repo, mb_target, resolved_head)
     main_diff = target_diff if mb_main == mb_target else git_diff_tree_entries(repo, mb_main, resolved_head)
@@ -2614,7 +2617,7 @@ def verify_pr_integrity(
     # Candidate and shard jobs execute the head checkout. Review hashes can
     # omit metadata or preserve stack review across base movement, so compare
     # the complete Git trees independently of the code review identity.
-    if not is_fast_forward:
+    if not pinned_head_tree:
         require_tested_merge_tree(repo, resolved_head, merge_tree_oid)
 
     # Verify FrozenContractV1 fields match run record
