@@ -1699,8 +1699,8 @@ fn load_frappe_list(
         }
     }
     // Frappe resolves per-row currency symbols from the field named in each
-    // Currency field's options, so those source fields are part of the generic
-    // list data contract even when they are not visible columns.
+    // Currency field's options. A linked lookup is needed only when its
+    // amount column is visible.
     for field in frappe_fields(&meta) {
         if field.get("fieldtype").and_then(|value| value.as_str()) != Some("Currency") {
             continue;
@@ -1708,11 +1708,22 @@ fn load_frappe_list(
         let Some(options) = field.get("options").and_then(|value| value.as_str()) else {
             continue;
         };
-        let options = options.split(':').nth(1).unwrap_or(options).trim();
-        if frappe_fields(&meta).iter().any(|candidate| candidate.get("fieldname").and_then(|value| value.as_str()) == Some(options))
-            && !query_fieldnames.iter().any(|fieldname| fieldname == options)
+        let options = options.trim();
+        let source = if let Some((_, lookup)) = options.split_once(':') {
+            if !fieldnames.iter().any(|name| field["fieldname"] == name.as_str()) {
+                continue;
+            }
+            let Some((link, _)) = lookup.split_once(':') else { continue };
+            link
+        } else if options.len() == 3 && options.bytes().all(|byte| byte.is_ascii_uppercase()) {
+            continue;
+        } else {
+            options
+        };
+        if frappe_fields(&meta).iter().any(|candidate| candidate.get("fieldname").and_then(|value| value.as_str()) == Some(source))
+            && !query_fieldnames.iter().any(|fieldname| fieldname == source)
         {
-            query_fieldnames.push(options.to_owned());
+            query_fieldnames.push(source.to_owned());
         }
     }
     let (filters, base_filter_count) = list_query_filters(
