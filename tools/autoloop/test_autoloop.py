@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import atexit
+import base64
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import itertools
 import json
@@ -1710,6 +1712,16 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             trusted_shard_results={"s1": h_bound},
         )
         self.assertEqual(res_bound["verdict"], "enrolled-pass")
+        self.assertNotIn("runs_on", res_bound["shard_checks"][0])
+        output = self.repo / "github-output.txt"
+        with mock.patch("autoloop.cli._github_client_factory", return_value=gh_bound), redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_main([
+                "--repo", str(self.repo), "verify-pr-integrity", "--mode", "preflight",
+                "--base-sha", self.main_sha, "--head-sha", bound_head, "--pr-number", "99",
+                "--pr-author", "contributor", "--repo-slug", "owner/repo", "--github-output", str(output),
+            ]), 0)
+        outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(json.loads(outputs["shard_matrix_json"])[0]["runs_on"], "ubuntu-latest")
 
     def test_superseded_approval_unresolved_threads_and_safeguard_artifact_verified(self) -> None:
         run_id = "run-superseded"
@@ -1728,6 +1740,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             summary="g",
             shards={"s1": ["src/a.py", "tools/test_f1_guard.py"]},
             shard_checks={"s1": ["python -c \"print('ok')\""]},
+            shard_runners={"s1": "windows-latest"},
             lock_dir=self.lock_dir,
         )
         lock_run(self.repo, run_id, base_sha=self.main_sha, pr_number=21, lock_dir=self.lock_dir)
@@ -1815,7 +1828,20 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             pr_labels=[], github_client=gh_ok, mode="preflight",
         )
         self.assertEqual(pre["verdict"], "enrolled-preflight")
-        self.assertEqual(pre["shard_checks"][0]["shard_id"], "s1")
+        self.assertEqual(pre["shard_checks"], [
+            {"shard_id": "s1", "checks": ['python -c "print(\'ok\')"'], "runs_on": "windows-latest"},
+        ])
+        output = self.repo / "github-output.txt"
+        with mock.patch("autoloop.cli._github_client_factory", return_value=gh_ok), redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_main([
+                "--repo", str(self.repo), "verify-pr-integrity", "--mode", "preflight",
+                "--base-sha", self.main_sha, "--head-sha", pr_head, "--pr-number", "21",
+                "--pr-author", "devin-worker", "--repo-slug", "owner/repo", "--github-output", str(output),
+            ]), 0)
+        outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(json.loads(outputs["shard_matrix_json"]), [
+            {"shard_id": "s1", "shard_key": hashlib.sha256(b"s1").hexdigest()[:16], "runs_on": "windows-latest"},
+        ])
         fin = verify_pr_integrity(
             self.repo, base_sha=self.main_sha, head_sha=pr_head, pr_number=21, pr_author="devin-worker",
             pr_labels=[], github_client=gh_ok, mode="finalize", candidate_checks_result="success",
@@ -3194,6 +3220,83 @@ class TestWorkflowMetadata(unittest.TestCase):
         with self.assertRaisesRegex(GuardError, "checks tampered"):
             verify_untampered(self.repo, run_id, shard_id="new")
 
+    def test_shard_runner_cli_freezes_and_amends_runner(self) -> None:
+        run = ("--run-id", "runner-amendment")
+        self.cli("init", *run, "--goal", "Native checks")
+        grill = ("complete-grill", *run, "--summary", "Agreed", "--shard", "a=src/a.py")
+        self.cli(*grill, "--shard-runner", "missing=windows-latest", expected=EXIT_ILLEGAL_TRANSITION)
+        self.cli(*grill, "--shard-runner", "a=ubuntu-latest", "--shard-runner", "a=windows-latest",
+                 expected=EXIT_ILLEGAL_TRANSITION)
+        self.cli(*grill, "--shard-runner", "a=ubuntu-latest")
+        locked, _ = self.cli("lock", *run)
+        self.assertEqual(_build_frozen_contract(locked)["shards"]["a"]["runs_on"], "ubuntu-latest")
+        self.cli("request-contract-change", *run, "--shard", "a", "--reason", "Use MSVC")
+        resolve = ("resolve-contract-change", *run, "--decision", "approve")
+        self.cli(*resolve, "--shard-runner", "a=self-hosted", expected=EXIT_POLICY_OR_INTEGRITY)
+        amended, _ = self.cli(*resolve, "--shard-runner", "a=windows-latest")
+        self.assertEqual(amended["contract_revision"], locked["contract_revision"] + 1)
+        published, _ = self.cli("publish-contract", *run)
+        frozen = parse_latest_owner_contract([{
+            "author": "Morris-Zin", "body": published["comment_markdown"],
+        }], {"Morris-Zin"})
+        self.assertEqual(frozen["shards"]["a"]["runs_on"], "windows-latest")
+        amended["shards"]["a"]["runs_on"] = "ubuntu-latest"
+        _write_lf(self.repo / ".autoloop/runs/runner-amendment.json", json.dumps(amended) + "\n")
+        with self.assertRaisesRegex(GuardError, "runs_on tampered"):
+            verify_untampered(self.repo, "runner-amendment", shard_id="a")
+
+    def test_owner_comment_rejects_unsupported_shard_runners(self) -> None:
+        for runner in ("self-hosted", "WINDOWS-LATEST", "", None, ["windows-latest"], {"group": "private"}):
+            with self.subTest(runner=runner):
+                contract = {"contract_revision": 1, "shards": {"a": {"runs_on": runner}}}
+                body = (
+                    f"<!-- autoloop-contract:v1 rev=1 sha256={contract_sha256(contract)} -->\n"
+                    f"```json\n{json.dumps(contract)}\n```\n"
+                )
+                with self.assertRaisesRegex(GuardError, "invalid shard runs_on"):
+                    parse_latest_owner_contract([{"author": "owner", "body": body}], {"owner"})
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("AUTOLOOP_WINDOWS_SMOKE") == "1",
+                         "requires a Windows runner with Visual Studio C++ tools")
+    def test_windows_shard_workflow_runs_cmd_and_writes_attestation(self) -> None:
+        from autoloop.test_portable_hosted import EMBRYO_PATH, step_script
+
+        # Run the gate's actual embedded Python worker against an isolated clean checkout.
+        workflow = EMBRYO_PATH.read_text(encoding="utf-8")
+        step = step_script(workflow, "Verify committed tree hash and execute frozen shard checks")
+        worker = step.split("<<'PY'\n", 1)[1].removesuffix("\nPY\n")
+        self.repo.rename(self.root / "candidate-repo")
+        candidate = self.root / "candidate-repo"
+        wrapper = "desktop-frontend/cargo-msvc.cmd"
+        shutil.copyfile(REPO_ROOT / wrapper, _ensure_parent(candidate / wrapper))
+        _git(candidate, "add", wrapper)
+        _git(candidate, "commit", "-m", "Include Windows batch wrapper")
+        (self.root / "trusted-tools").mkdir()
+        shutil.copytree(TOOLS_DIR / "autoloop", self.root / "trusted-tools/tools/autoloop",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+
+        head = _git(candidate, "rev-parse", "HEAD")
+        run_id = "windows-smoke"
+        tree_hash = compute_code_tree_sha256(candidate, head, run_id=run_id)
+        shard_key = hashlib.sha256(b"native").hexdigest()[:16]
+        manifest = json.dumps([{
+            "shard_id": "native", "runs_on": "windows-latest",
+            "checks": [r"cd desktop-frontend && .\cargo-msvc.cmd where cl"],
+        }]).encode("utf-8")
+        att_dir = self.root / "runner temp"
+        subprocess.run(
+            [sys.executable, "-I", "-B", "-"], input=worker, text=True, check=True, cwd=self.root,
+            env={
+                **os.environ, "HEAD_SHA": head, "RUN_ID": run_id, "SHARD_ID": "native", "SHARD_KEY": shard_key,
+                "SHARD_CHECKS_B64": base64.b64encode(manifest).decode("ascii"),
+                "EXPECTED_SHARD_CHECKS_SHA256": hashlib.sha256(manifest).hexdigest(),
+                "CODE_TREE_SHA256": tree_hash, "TREE_HASH_ALGORITHM": "legacy", "RUNNER_TEMP": str(att_dir),
+            },
+        )
+        attestation = att_dir / "autoloop-shard-att" / f"shard-{shard_key}.json"
+        self.assertEqual(json.loads(attestation.read_text(encoding="utf-8")),
+                         {"shard_id": "native", "code_tree_sha256": tree_hash})
+
     def test_drop_unused_shard_revises_contract_and_releases_scope(self) -> None:
         run_id = "drop-unused"
         run = ("--run-id", run_id)
@@ -3531,6 +3634,7 @@ class TestWorkflowMetadata(unittest.TestCase):
                 shutil.copyfile(source, target)
                 state = load_run(self.repo, run_id)
                 frozen = _build_frozen_contract(state)
+                self.assertTrue(all("runs_on" not in shard for shard in frozen["shards"].values()))
                 self.assertEqual(contract_sha256(frozen), state["contract_sha256"])
                 trusted = _ensure_parent(self.repo / ".autoloop/trusted-contracts" / f"{run_id}.json")
                 _write_lf(trusted, json.dumps(frozen) + "\n")
