@@ -514,7 +514,9 @@ class WebDriver:
         elif label == "Document actions":
             self.page.locator(".page-head:visible .menu-btn-group button").first.click()
         elif label == "Close Error":
-            self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first.click()
+            close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+            if close.count():
+                close.click()
         elif label == "Close Quick Entry":
             self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
         elif label == "Close Email":
@@ -526,8 +528,11 @@ class WebDriver:
             else:
                 text = self.page.get_by_text(label, exact=True).filter(visible=True).first
                 event = text.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' fc-event ')][1]")
+                number = text.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' number-widget-box ')][1]")
                 if event.count():
                     event.evaluate("node => node.click()")
+                elif number.count():
+                    number.locator(".widget-body").first.click()
                 else:
                     text.click()
 
@@ -537,6 +542,9 @@ class WebDriver:
         return control.locator('[contenteditable="true"], textarea, input:not([type="hidden"]), select').first
 
     def focus_field(self, field):
+        close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+        if close.count():
+            close.click()
         self.field_editor(field).click()
 
     def set_filter(self, field, value):

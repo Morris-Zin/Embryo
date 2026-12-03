@@ -3,10 +3,12 @@
   "name": "print_format",
   "steps": [
     "open_route /app/print/Item/{document}",
+    "click_control Close Error",
     "control_shown Print Format",
     "focus_field print_format",
     "focus_field pdf_page_size",
-    "focus_field letter_head"
+    "click_control Close Error",
+    "focus_field print_font"
   ],
   "coverage": [
     {
