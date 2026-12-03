@@ -519,6 +519,10 @@ fn frappe_scan_form_script(
     let mut quote: Option<u8> = None;
     let mut escaped = false;
     while position < bytes.len() {
+        if !region.is_char_boundary(position) {
+            position += 1;
+            continue;
+        }
         let byte = bytes[position];
         if let Some(active_quote) = quote {
             if escaped {
@@ -531,7 +535,15 @@ fn frappe_scan_form_script(
             position += 1;
             continue;
         }
-        if matches!(byte, b'\'' | b'"') {
+        if region[position..].starts_with("//") {
+            position = region[position..].find('\n').map_or(bytes.len(), |offset| position + offset + 1);
+            continue;
+        }
+        if let Some(comment) = region[position..].strip_prefix("/*") {
+            position = comment.find("*/").map_or(bytes.len(), |offset| position + offset + 4);
+            continue;
+        }
+        if matches!(byte, b'\'' | b'"' | b'`') {
             quote = Some(byte);
             position += 1;
             continue;
