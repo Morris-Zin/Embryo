@@ -336,7 +336,7 @@ def border_parts(node: dict, keys: list[tuple[str, str]]) -> tuple[list[float], 
     return widths, width_exprs, color_exprs
 
 
-def border_strips(node: dict, keys: list[tuple[str, str]], indent: str) -> list[str]:
+def border_strips(node: dict, keys: list[tuple[str, str]], indent: str, bottom_rule: str | None = None) -> list[str]:
     widths, width_exprs, color_exprs = border_parts(node, keys)
     if not any(widths) and all(expr in ("0px", "0.0px") for expr in width_exprs):
         return []
@@ -351,9 +351,11 @@ def border_strips(node: dict, keys: list[tuple[str, str]], indent: str) -> list[
         ("bottom", "x: 0px; y: parent.height - self.height; width: parent.width;", width_exprs[2], color_exprs[2]),
         ("left", "x: 0px; y: 0px; height: parent.height;", width_exprs[3], color_exprs[3]),
     )
-    for _name, geometry, width_expr, color_expr in sides:
+    for name, geometry, width_expr, color_expr in sides:
         if width_expr == "0px":
             continue
+        if name == "bottom" and bottom_rule:
+            width_expr = f"({bottom_rule} ? {width_expr} : 0px)"
         strips += [
             f"{indent}Rectangle {{",
             f"{indent}    {geometry}",
@@ -482,7 +484,7 @@ def render_icon(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
 
 def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str], indent: str,
                 parent_rect: list[float], bind_path: tuple[int, ...] | None, *,
-                is_root: bool = False, paint_only: bool = False) -> list[str]:
+                is_root: bool = False, paint_only: bool = False, bottom_rule: str | None = None) -> list[str]:
     rect = node.get("rect") or [0, 0, 0, 0]
     x = number(rect[0] - parent_rect[0])
     y = number(rect[1] - parent_rect[1])
@@ -541,7 +543,7 @@ def render_node(node: dict, keys: list[tuple[str, str]], assets: dict[str, str],
     overflow = box.get("overflow") or ["visible", "visible"]
     if not paint_only and (is_root or any(value in ("hidden", "clip") for value in overflow)):
         lines.append(f"{indent}    clip: true;")
-    lines.extend(border_strips(node, keys, indent + "    "))
+    lines.extend(border_strips(node, keys, indent + "    ", bottom_rule))
     if paint_only:
         return [*lines, f"{indent}}}"]
     bind_text = bind_path is not None and node.get("_path") == bind_path
@@ -615,12 +617,15 @@ def live_surfaces(specs: dict) -> str:
         if tree is None:
             continue
         tree["rect"] = [0, 0, *tree["rect"][2:]]
+        is_page_head = kind == "page-head"
         lines += [
             f"export component {name} inherits Rectangle {{",
             "    in property <bool> dark;",
             '    in property <string> state: "default";',
             "    in property <DeskAdjustment> adjustment;",
-            *render_node(tree, keys, {}, "    ", [0, 0], None, is_root=True, paint_only=True),
+            *(["    in property <bool> show-bottom-rule: true;"] if is_page_head else []),
+            *render_node(tree, keys, {}, "    ", [0, 0], None, is_root=True, paint_only=True,
+                         bottom_rule="root.show-bottom-rule" if is_page_head else None),
             "    @children",
             "}", "",
         ]

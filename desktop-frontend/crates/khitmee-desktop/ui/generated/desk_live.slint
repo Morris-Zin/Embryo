@@ -66,6 +66,7 @@ export component DeskPageHeadPaint inherits Rectangle {
     in property <bool> dark;
     in property <string> state: "default";
     in property <DeskAdjustment> adjustment;
+    in property <bool> show-bottom-rule: true;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -74,7 +75,7 @@ export component DeskPageHeadPaint inherits Rectangle {
         background: (root.dark ? #171717 : #ffffff);
         Rectangle {
             x: 0px; y: parent.height - self.height; width: parent.width;
-            height: max(0px, 1px);
+            height: max(0px, (root.show-bottom-rule ? 1px : 0px));
             background: (root.dark ? #242424 : #ededed);
         }
     }
