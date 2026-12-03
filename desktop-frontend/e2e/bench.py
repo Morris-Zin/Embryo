@@ -132,6 +132,18 @@ class Bench:
     def get(self, doctype, name):
         return self.request("GET", self.resource(doctype, name))["data"]
 
+    def view_settings(self, doctype):
+        result = self.request("GET", "/api/method/frappe.model.utils.user_settings.get",
+                              query={"doctype": doctype}).get("message", {})
+        return json.loads(result) if isinstance(result, str) else result
+
+    def restore_view_settings(self, doctype, snapshot, keys):
+        current = self.view_settings(doctype)
+        changed = {key: snapshot.get(key) for key in keys if current.get(key) != snapshot.get(key)}
+        if changed:
+            self.request("POST", "/api/method/frappe.model.utils.user_settings.save",
+                         data={"doctype": doctype, "user_settings": json.dumps(changed)})
+
     def rows(self, doctype, filters, fields=("name",), limit=100):
         return self.request("GET", self.resource(doctype), query={
             "filters": json.dumps(filters),
@@ -262,6 +274,74 @@ class Bench:
         finally:
             for row in self.rows("Customer", filters):
                 self.delete("Customer", row["name"])
+
+    @contextmanager
+    def todo_fixture(self, token, *, status="Open", due_date=None):
+        if not re.fullmatch(r"e2e-[a-f0-9]{12}(?:-[a-z]+)?", token):
+            raise ValueError("Expected a unique disposable ToDo token")
+        filters = [["description", "like", f"%{token}%"]]
+        if self.rows("ToDo", filters, limit=1):
+            raise RuntimeError("Disposable ToDo already exists")
+        try:
+            doc = self.request("POST", self.resource("ToDo"), data={
+                "description": f"{token} disposable calendar card",
+                "status": status,
+                "priority": "Medium",
+                **({"date": due_date or date.today().isoformat()} if status == "Open" else {}),
+            })["data"]
+            if token not in doc.get("description", ""):
+                raise RuntimeError("Bench did not preserve the disposable ToDo identity")
+            yield doc
+        finally:
+            for row in self.rows("ToDo", filters):
+                self.delete("ToDo", row["name"])
+
+    @contextmanager
+    def kanban_fixture(self, token):
+        if not re.fullmatch(r"e2e-[a-f0-9]{12}", token):
+            raise ValueError("Expected a unique disposable Kanban token")
+        suffix = token.removeprefix("e2e-")
+        board_name = f"e2e-kanban-{suffix}"
+        board_path = self.resource("Kanban Board", board_name)
+        try:
+            self.get("Kanban Board", board_name)
+        except BenchError as error:
+            if error.status != 404:
+                raise
+        else:
+            raise RuntimeError("Disposable Kanban Board already exists")
+        cards = []
+        board_created = False
+        try:
+            with self.todo_fixture(token + "-open", status="Open") as open_card, self.todo_fixture(
+                token + "-closed", status="Closed"
+            ) as closed_card:
+                cards = [open_card, closed_card]
+                board = self.request("POST", self.resource("Kanban Board"), data={
+                    "kanban_board_name": board_name,
+                    "reference_doctype": "ToDo",
+                    "field_name": "status",
+                    "private": 0,
+                    "use_kanban_v2": 1,
+                    "title_field": "name",
+                    "columns": [{"column_name": "Open"}, {"column_name": "Closed"}],
+                })["data"]
+                board_created = True
+                if board.get("name") != board_name or board.get("reference_doctype") != "ToDo":
+                    raise RuntimeError("Bench did not preserve the disposable Kanban Board identity")
+                yield {
+                    "board": board_name,
+                    "open_card": open_card["name"],
+                    "closed_card": closed_card["name"],
+                    "open_description": open_card["description"],
+                }
+        finally:
+            if board_created:
+                try:
+                    self.delete("Kanban Board", board_name)
+                except BenchError as error:
+                    if error.status != 404:
+                        raise
 
     @contextmanager
     def sales_order_fixture(self, token, item, customer, *, tax_rate=None):

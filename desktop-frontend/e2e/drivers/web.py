@@ -27,7 +27,7 @@ DESK_MARKERS = {
     "report": ".report-wrapper, .frappe-report, .datatable, .report-view",
     "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
     "print": ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
-    "kanban": ".kanban-board, .kanban-column",
+    "kanban": ".kanban-v2-container, .kanban-board, .kanban-column, .kn-board, .kn-column",
     "calendar": ".fc, .calendar",
     "dashboard": ".dashboard-view, .dashboard-charts",
     "tree": ".tree, .tree-node",
@@ -74,6 +74,8 @@ def desk_route_parts(route):
         return ["query-report", parts[1]]
     if parts[0] == "print" and len(parts) >= 3:
         return ["print", humanize_slug(parts[1]), parts[2]]
+    if len(parts) == 4 and parts[1:3] == ["view", "kanban"]:
+        return ["List", humanize_slug(parts[0]), "Kanban", parts[3]]
     if len(parts) >= 3 and parts[1] == "view":
         return ["List", humanize_slug(parts[0]), VIEW_NAMES.get(parts[2], parts[2].capitalize())]
     if len(parts) == 2:
@@ -186,6 +188,7 @@ class WebDriver:
             self.page = self.session.new_page()
             self.page.set_default_timeout(15000)
             self.rpc_log = []
+            self.route_bodies = {}
             self.page.on("request", self.record_request)
             self.page.route(credentials.url + "/api/method/**", self.retry_busy_request)
         except BaseException:
@@ -241,6 +244,10 @@ class WebDriver:
                     route.abort()
                 return
             if response.status != 429 or attempt == 5:
+                try:
+                    self.route_bodies[route.request] = response.body()
+                except Exception:
+                    pass
                 try:
                     route.fulfill(response=response)
                 except self.playwright_error as error:
@@ -375,9 +382,7 @@ class WebDriver:
             self.page.locator(".page-head:visible").first.wait_for(timeout=20000)
             return
         self.boot_desk()
-        if len(internal) == 3 and internal[0] == "Form" and internal[2] == "new":
-            self.page.evaluate("(parts) => { window.frappe.new_doc(parts[1]); }", internal)
-        elif internal:
+        if internal:
             self.page.evaluate("(parts) => { window.frappe.set_route(...parts); }", internal)
         else:
             self.page.evaluate("() => { window.frappe.set_route(); }")
@@ -390,7 +395,7 @@ class WebDriver:
         sidebar.get_by_role("button", name=label, exact=True).click()
 
     def click_breadcrumb(self, index):
-        self.page.locator(".page-head:visible a.es-breadcrumbs__item, #navbar-breadcrumbs a:visible").nth(index).click()
+        self.click_with_dialog_retry(self.page.locator(".page-head:visible a, #navbar-breadcrumbs a:visible").nth(index))
 
     def open_list_row(self, index=0, name=None):
         rows = self.page.locator(".list-row-container:visible a[data-doctype]")
@@ -506,6 +511,16 @@ class WebDriver:
             }"""))
         return numeric_value(self.form_field(field).locator(".control-value:visible").first.inner_text())
 
+    def click_with_dialog_retry(self, locator):
+        try:
+            locator.click(timeout=7000)
+        except Exception:
+            close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+            if not close.count():
+                raise
+            close.click()
+            locator.click()
+
     def click_control(self, label, scope=None):
         if scope == "connection":
             self.page.locator(f'.document-link-badge[data-doctype="{label}"]:visible .badge-link').click()
@@ -513,24 +528,61 @@ class WebDriver:
             self.page.locator(f'.document-link[data-doctype="{label}"]:visible .btn-new:visible').click()
         elif label == "Document actions":
             self.page.locator(".page-head:visible .menu-btn-group button").first.click()
+        elif label == "Close Error":
+            close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+            if close.count():
+                close.click()
+        elif label == "Clear all filters":
+            clear = self.page.get_by_role("button", name=re.compile(r"^(Clear all filters|Clear filters)$", re.I)).filter(visible=True).first
+            if clear.count():
+                self.click_with_dialog_retry(clear)
+        elif label == "Filter":
+            self.click_with_dialog_retry(self.page.get_by_role("button", name=re.compile(r"^Filter(?: \d+)?$", exact=True) if False else re.compile(r"^Filter(?: \d+)?$", re.I)).filter(visible=True).first)
         elif label == "Close Quick Entry":
             self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
         elif label == "Close Email":
             self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
         else:
-            button = self.page.get_by_role("button", name=label, exact=True)
+            button = self.page.get_by_role("button", name=label, exact=True).filter(visible=True)
             if button.count():
-                button.first.click()
+                self.click_with_dialog_retry(button.first)
             else:
-                self.page.get_by_text(label, exact=True).first.click()
+                text = self.page.get_by_text(label, exact=True).filter(visible=True).first
+                event = text.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' fc-event ')][1]")
+                number = text.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' number-widget-box ')][1]")
+                if event.count():
+                    event.evaluate("node => node.click()")
+                elif number.count():
+                    number.locator(".widget-body").first.click()
+                else:
+                    self.click_with_dialog_retry(text)
 
     def field_editor(self, field):
-        control = self.page.locator(f'.frappe-control[data-fieldname="{field}"]').first
-        control.wait_for(state="attached")
+        controls = self.page.locator(f'.frappe-control[data-fieldname="{field}"]')
+        controls.first.wait_for(state="attached")
+        visible = controls.filter(visible=True).first
+        try:
+            visible.wait_for(timeout=2000)
+            control = visible
+        except Exception:
+            control = controls.first
         return control.locator('[contenteditable="true"], textarea, input:not([type="hidden"]), select').first
 
     def focus_field(self, field):
-        self.field_editor(field).click()
+        close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+        if close.count():
+            close.click()
+        form_control = self.page.locator(f'.form-layout .frappe-control[data-fieldname="{field}"]').first
+        if form_control.count():
+            editor = self.form_field(field).locator('[contenteditable="true"], textarea, input:not([type="hidden"]), select').first
+        else:
+            editor = self.field_editor(field)
+            if not editor.is_visible():
+                filter_button = self.page.get_by_role("button", name=re.compile(r"^Filter(?: \d+)?$", re.I)).filter(visible=True).first
+                if filter_button.count():
+                    self.click_with_dialog_retry(filter_button)
+                    editor = self.field_editor(field)
+        self.click_with_dialog_retry(editor)
 
     def set_filter(self, field, value):
         editor = self.field_editor(field)
@@ -540,9 +592,9 @@ class WebDriver:
         editor.press("Enter")
 
     def add_filter(self, field, value):
-        add = self.page.get_by_role("button", name=re.compile(r"^Add Filter$", re.I)).first
+        add = self.page.get_by_role("button", name=re.compile(r"^(Add )?Filter( \d+)?$", re.I)).filter(visible=True).first
         if add.count():
-            add.click()
+            self.click_with_dialog_retry(add)
         self.set_filter(field, value)
 
     def toggle_sort(self, field):
@@ -553,12 +605,20 @@ class WebDriver:
         self.page.locator(".list-head").get_by_text(field, exact=True).first.click()
 
     def load_more(self):
-        self.page.get_by_role("button", name=re.compile(r"Load More", re.I)).first.click()
+        self.click_with_dialog_retry(self.page.get_by_role("button", name=re.compile(r"Load More", re.I)).first)
 
     def set_page_size(self, size):
-        paging = self.page.locator(".list-paging-area:visible, .report-paging-area:visible").first
-        paging.locator("button").first.click()
-        self.page.locator(".dropdown-menu:visible").get_by_text(str(size), exact=True).first.click()
+        paging = self.page.locator(".list-paging-area:visible, .report-paging-area:visible, .list-paging:visible").first
+        direct = paging.get_by_text(str(size), exact=True).filter(visible=True).first
+        if direct.count():
+            self.click_with_dialog_retry(direct)
+            return
+        self.click_with_dialog_retry(paging.locator("button").first)
+        menu = self.page.locator(".dropdown-menu:visible").get_by_text(str(size), exact=True).first
+        if menu.count():
+            menu.click()
+        else:
+            self.click_with_dialog_retry(paging.get_by_text(str(size), exact=True).filter(visible=True).first)
 
     def expand_grid_row(self, field, index):
         grid = self.page.locator(f'.frappe-control[data-fieldname="{field}"]').first
@@ -567,7 +627,28 @@ class WebDriver:
 
     def toggle_tree_node(self, index):
         node = self.page.locator(".tree-node:visible").nth(index)
-        node.locator(".tree-label, .tree-link").first.click()
+        self.click_with_dialog_retry(node.locator(".tree-label, .tree-link").first)
+
+    def move_kanban_card(self, card, column):
+        disposable = set(self.fixture.get("fixtures", {}).values())
+        if card not in disposable:
+            raise ActionError("Kanban moves require a disposable fixture card")
+        source = self.page.locator(".kn-card:visible, .kanban-card:visible").filter(has_text=card).first
+        source.wait_for(timeout=10000)
+        target = self.page.locator(".kn-column:visible, .kanban-column:visible").filter(
+            has=self.page.locator(f'text="{column}"')
+        ).first
+        if not target.count():
+            target = self.page.locator(".kn-column:visible, .kanban-column:visible").filter(has_text=column).first
+        try:
+            source.drag_to(target)
+        except Exception:
+            close = self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first
+            if not close.count():
+                raise
+            close.click()
+            source.drag_to(target)
+        self.page.wait_for_timeout(500)
 
     def press(self, keys):
         self.page.keyboard.press(keys)

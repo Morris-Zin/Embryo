@@ -25,6 +25,7 @@ from visual import capture_header, compare
 ROOT = Path(__file__).resolve().parent
 CRAWLER_SCENARIOS = ROOT.parent / "oracle" / "crawler" / "scenarios"
 SCENARIO_DIRS = (ROOT / "scenarios", CRAWLER_SCENARIOS)
+LIVE_SCENARIO_DIRS = (*SCENARIO_DIRS, ROOT / "live_scenarios")
 PACKAGE = Path("E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64")
 VIEWPORT = (1366, 768)
 MATRIX_DIR = ROOT / "matrix"
@@ -221,13 +222,15 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
 def scenario_needs_fixture(scenario):
     fixture_actions = {
         "open_list_row", "set_field", "click_action", "add_tag", "add_comment", "assign_to",
-        "choose_link", "grid_action",
+        "choose_link", "grid_action", "move_kanban_card",
     }
     for step in scenario["steps"]:
         if step.get("action") in fixture_actions or step.get("assert") == "server_state":
             return True
     serialized = json.dumps(scenario["steps"])
-    return any(token in serialized for token in ("{document}", "{original}", "{comment}", "{customer}", "{order}"))
+    return any(token in serialized for token in (
+        "{document}", "{original}", "{comment}", "{customer}", "{order}", "{calendar_", "{kanban_",
+    ))
 
 
 def run_target(factory, bench, scenario, context, target, directory, reference):
@@ -263,8 +266,17 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                         context["document"].lower(), context["document"], context["customer"],
                         tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
                     ))
+                if scenario["name"] == "calendar_event":
+                    todo = cleanup.enter_context(bench.todo_fixture(context["document"].lower()))
+                    context["calendar_todo"] = todo["name"]
+                    context["calendar_description"] = todo["description"]
+                if scenario["name"] == "kanban_move_card":
+                    kanban = cleanup.enter_context(bench.kanban_fixture(context["document"].lower()))
+                    context["kanban_board"] = kanban["board"]
+                    context["kanban_open_card"] = kanban["open_card"]
+                    context["kanban_closed_card"] = kanban["closed_card"]
                 fixtures = context.setdefault("fixtures", {})
-                for key in ("customer", "order"):
+                for key in ("customer", "order", "calendar_todo", "kanban_open_card", "kanban_closed_card"):
                     if key in context:
                         fixtures[key] = context[key]
                 started_fixture = True
@@ -387,8 +399,17 @@ def run_batch(args, scenarios, names, targets, run, directory):
             reports[name] = {}
             reference = {}
             for target in targets:
-                outcome = run_target(factories[target], bench, scenarios[name], context, target,
-                                     directory / name / target, reference)
+                view, doctypes = {
+                    "coverage_list_controls": ("List", ("GL Entry", "Item", "Payment Entry")),
+                    "coverage_report_controls": ("Report", ("GL Entry", "Journal Entry", "Payment Entry")),
+                }.get(name, ("", ()))
+                saved_views = {doctype: bench.view_settings(doctype) for doctype in doctypes}
+                try:
+                    outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                         directory / name / target, reference)
+                finally:
+                    for doctype, settings in saved_views.items():
+                        bench.restore_view_settings(doctype, settings, (view, "last_view"))
                 reports[name][target] = outcome
                 print(f"{name:22} {target:6} {outcome['status']}", flush=True)
             write_report(directory, reports, metadata)
@@ -412,6 +433,8 @@ def scenario_archetype(name, scenario):
         return "workspace"
     if parts[0] == "query-report":
         return "query-report"
+    if parts[0] == "print":
+        return "print"
     if len(parts) >= 3 and parts[1] == "view":
         return parts[2]
     if len(parts) >= 2:
@@ -474,30 +497,37 @@ def table_cell(value):
     return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
+def scenario_coverage_entries(name, scenario):
+    declared = scenario.get("coverage") or []
+    if declared:
+        return [(entry["archetype"], entry["control"], entry["action"]) for entry in declared]
+    control, action = scenario_control_action(name, scenario)
+    return [(scenario_archetype(name, scenario), control, action)]
+
+
 def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
     matrix_directory.mkdir(parents=True, exist_ok=True)
     rows = []
     counts = {}
     for name, report in reports.items():
         scenario = report.get("scenario_data", {})
-        archetype = scenario_archetype(name, scenario)
-        control, action = scenario_control_action(name, scenario)
-        row = {"scenario": name, "archetype": archetype, "control_action": f"{control}/{action}"}
-        bucket = counts.setdefault(archetype, {"total": 0, "web_pass": 0, "native_pass": 0, "both_pass": 0})
-        bucket["total"] += 1
-        for target in metadata["targets"]:
-            outcome = report[target]
-            reason, shot = failure_details(outcome)
-            row[target] = {
-                "status": outcome["status"],
-                "failure_reason": reason,
-                "screenshot": matrix_relative(shot, matrix_directory),
-            }
-            if outcome["status"] == "PASS":
-                bucket[f"{target}_pass"] += 1
-        if all(report[target]["status"] == "PASS" for target in metadata["targets"]):
-            bucket["both_pass"] += 1
-        rows.append(row)
+        for archetype, control, action in scenario_coverage_entries(name, scenario):
+            row = {"scenario": name, "archetype": archetype, "control_action": f"{control}/{action}"}
+            bucket = counts.setdefault(archetype, {"total": 0, "web_pass": 0, "native_pass": 0, "both_pass": 0})
+            bucket["total"] += 1
+            for target in metadata["targets"]:
+                outcome = report[target]
+                reason, shot = failure_details(outcome)
+                row[target] = {
+                    "status": outcome["status"],
+                    "failure_reason": reason,
+                    "screenshot": matrix_relative(shot, matrix_directory),
+                }
+                if outcome["status"] == "PASS":
+                    bucket[f"{target}_pass"] += 1
+            if all(report[target]["status"] == "PASS" for target in metadata["targets"]):
+                bucket["both_pass"] += 1
+            rows.append(row)
     summary = {
         "total": len(rows),
         "web_pass": sum(row["web"]["status"] == "PASS" for row in rows) if "web" in metadata["targets"] else 0,
@@ -542,7 +572,7 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
 
 
 def run_main(argv):
-    scenarios = load_scenarios(SCENARIO_DIRS)
+    scenarios = load_scenarios(LIVE_SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=("web", "native", "both"), default="both")
     parser.add_argument("--scenario", choices=[*scenarios, "all"], action="append",
@@ -558,7 +588,7 @@ def run_main(argv):
 
 
 def matrix_main(argv):
-    scenarios = load_scenarios(SCENARIO_DIRS)
+    scenarios = load_scenarios(LIVE_SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description="Run every scenario on web and native and write matrix/latest.")
     add_common_arguments(parser)
     args = parser.parse_args(argv)

@@ -2,16 +2,23 @@
 
 import argparse
 from collections import Counter
+from datetime import UTC, date, datetime
 import json
 from pathlib import Path
+import subprocess
 
 from tape import atomic_write, canonical_json
 
 FORMAT = 2
 STATUSES = {"PASS", "FAIL", "BLOCKED"}
+QUARANTINE_PATH = "desktop-frontend/oracle/tapes/tape-quarantine.json"
 
 
 def read_evidence(path):
+    return parse_evidence(path.read_bytes())
+
+
+def parse_evidence(data):
     def unique_keys(pairs):
         result = {}
         for key, value in pairs:
@@ -20,7 +27,31 @@ def read_evidence(path):
             result[key] = value
         return result
 
-    return json.loads(path.read_bytes(), object_pairs_hook=unique_keys)
+    return json.loads(data, object_pairs_hook=unique_keys)
+
+
+def validate_quarantine(records):
+    if not isinstance(records, dict):
+        raise ValueError("Tape quarantine must be an object keyed by scenario ID")
+    for name, entry in records.items():
+        if (not name.strip() or not isinstance(entry, dict)
+                or set(entry) != {"owner", "expires", "reason"}
+                or not all(isinstance(value, str) and value.strip() for value in entry.values())):
+            raise ValueError(f"Quarantine {name!r} requires owner, expires, and reason")
+        try:
+            if date.fromisoformat(entry["expires"]).isoformat() != entry["expires"]:
+                raise ValueError
+        except ValueError as error:
+            raise ValueError(f"Quarantine {name!r} expires must be a UTC date (YYYY-MM-DD)") from error
+    return records
+
+
+def base_quarantine(revision):
+    if not subprocess.check_output(["git", "ls-tree", "--name-only", revision, "--", QUARANTINE_PATH]):
+        return {}
+    return validate_quarantine(parse_evidence(
+        subprocess.check_output(["git", "show", f"{revision}:{QUARANTINE_PATH}"])
+    ))
 
 
 def summarize(report, revision):
@@ -43,7 +74,7 @@ def summarize(report, revision):
     }
 
 
-def compare(base, current, selection):
+def compare(base, current, selection, quarantined=()):
     regressions, improvements = [], []
     expected = set(selection["expected"])
     added = set(selection["added"])
@@ -65,10 +96,11 @@ def compare(base, current, selection):
         if new not in STATUSES:
             regressions.append(f"{name}: invalid replay status")
             continue
-        if old == "PASS" and new != "PASS":
-            regressions.append(f"{name}: {old} → {new}")
-        elif old != "PASS" and new == "PASS":
-            improvements.append(f"{name}: {old or 'new scenario'} → {new}")
+        if name not in quarantined or {old, new} != {"PASS", "FAIL"}:
+            if old == "PASS" and new != "PASS":
+                regressions.append(f"{name}: {old} → {new}")
+            elif old != "PASS" and new == "PASS":
+                improvements.append(f"{name}: {old or 'new scenario'} → {new}")
         old_writes = Counter(map(canonical_json, prior.get("unmatched_writes", [])))
         new_writes = Counter(map(canonical_json, result["unmatched_writes"]))
         for changes, messages, description in (
@@ -104,6 +136,9 @@ def main():
     if not (args.publish or args.baseline) or (args.baseline and not (args.base_revision and args.selection)):
         parser.error("Supply --publish or --baseline with --base-revision and --selection")
     try:
+        checkout_quarantine = Path(__file__).with_name(Path(QUARANTINE_PATH).name)
+        if checkout_quarantine.is_file():
+            validate_quarantine(read_evidence(checkout_quarantine))
         current = summarize(read_evidence(args.report), args.revision)
         if args.baseline:
             base = read_evidence(args.baseline)
@@ -113,12 +148,15 @@ def main():
                 raise ValueError("Replay selection is for a different base revision")
             if selection["no_impact"] is not (not (selection["expected"] or selection["added"])):
                 raise ValueError("Replay selection has inconsistent impact metadata")
-            regressions, improvements = compare(base, current, selection)
+            quarantine = base_quarantine(args.base_revision)
+            today = datetime.now(UTC).date().isoformat()
+            active = {name for name, entry in quarantine.items() if entry["expires"] > today}
+            regressions, improvements = compare(base, current, selection, active)
         elif not current["scenarios"]:
             selection = read_evidence(args.selection) if args.selection else None
             if selection is None or selection["base_revision"] != args.revision or selection["expected"]:
                 raise ValueError("Cannot publish an empty replay baseline without an empty base selection")
-    except (KeyError, OSError, ValueError) as error:
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if args.publish:
         atomic_write(args.publish, canonical_json(current) + b"\n")
@@ -127,11 +165,18 @@ def main():
             print("Verified no impacted Desk scenarios")
         for name, reason in sorted(selection["removals"].items()):
             print(f"Approved tape removal: {name}: {reason}")
+        for name, entry in sorted(quarantine.items()):
+            state = "Quarantined" if name in active else "Expired quarantine"
+            old = base["scenarios"].get(name, {}).get("status", "not selected")
+            new = current["scenarios"].get(name, {}).get("status", "not selected")
+            print(f"{state}: {name}: {old} → {new}, "
+                  f"owner {entry['owner']}, expiry {entry['expires']} UTC, {entry['reason']}")
         for message in improvements:
             print(f"Improvement: {message}")
         for message in regressions:
             print(f"Regression: {message}")
-        print(f"Replay ratchet: {len(regressions)} regressions, {len(improvements)} improvements")
+        print(f"Replay ratchet: {len(regressions)} regressions, {len(improvements)} improvements, "
+              f"{len(active)} active quarantines")
         return int(bool(regressions))
     return 0
 
