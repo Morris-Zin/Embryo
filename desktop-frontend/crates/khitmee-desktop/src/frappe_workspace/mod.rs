@@ -227,6 +227,14 @@ mod tests {
     }
 
     #[test]
+    fn number_card_displays_a_dash_for_the_legacy_empty_value() {
+        let defaults = khitmee_erp::sysdefaults::SysDefaults::default();
+        let display = format_number_card_value_display("â€”", "", &defaults);
+        assert_eq!(display.compact, "—");
+        assert_eq!(display.full, "—");
+    }
+
+    #[test]
     fn awesomebar_keyboard_navigation_wraps_and_activates_target() {
         let mut controller = WorkspaceController::with_config_path(
             "http://127.0.0.1:18087",

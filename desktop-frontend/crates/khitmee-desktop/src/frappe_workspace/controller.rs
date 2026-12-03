@@ -778,7 +778,7 @@ pub fn format_number_card_value_display(
 ) -> NumberCardValueDisplay {
     let trimmed = raw.trim();
     let Some(value) = parse_number_card_numeric(trimmed) else {
-        let fallback = if trimmed.is_empty() { "—" } else { trimmed };
+        let fallback = if matches!(trimmed, "" | "â€”") { "—" } else { trimmed };
         return NumberCardValueDisplay {
             compact: fallback.to_owned(),
             full: fallback.to_owned(),
