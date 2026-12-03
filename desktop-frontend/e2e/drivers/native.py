@@ -635,6 +635,9 @@ class NativeDriver:
             self.click_form_control("Edit " + name, "Button")
             self.input(name, value, body=True)
             self.press("Enter")
+            # Transaction grids recalculate on commit. Wait for the edited
+            # cell to return to an actionable state before the next step.
+            self.form_control("Edit " + name, "Button")
         else:
             self.click_form_control(f"Edit {label} row {row}", "Button")
             if operation == "move_up":
