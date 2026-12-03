@@ -494,7 +494,7 @@ pub(crate) fn apply_router_route(
 fn apply_route_context(state: &mut PilotState, desk: &mut FullDeskControllers, route: &Route) {
     if let Some(doctype) = route_doctype(route).map(str::to_owned) {
         select_or_push_doctype(state, &doctype);
-        let boot = state.frappe_boot.as_deref();
+        let boot = state.frappe_boot.as_ref();
         let module = state
             .frappe_metadata
             .get(&doctype)
@@ -624,7 +624,7 @@ fn restore_route_context(
     match route {
         Route::Home { workspace } => {
             let workspace = if workspace.is_empty() {
-                landing_workspace(state.frappe_boot.as_deref(), &desk.workspace.workspace.sidebar_items)
+                landing_workspace(state.frappe_boot.as_ref(), &desk.workspace.workspace.sidebar_items)
             } else {
                 workspace.clone()
             };
@@ -696,7 +696,7 @@ fn open_report_async(
 ) {
     if !builder && name == "General Ledger" {
         // Desk derives this checkbox from the boot setting. The report uses it to order entries.
-        let disabled = state.frappe_boot.as_deref().is_some_and(|boot| {
+        let disabled = state.frappe_boot.as_ref().is_some_and(|boot| {
             frappe_boolish(boot["sysdefaults"].get("disable_include_dimensions"))
         });
         filters.entry("include_dimensions").or_insert_with(|| serde_json::json!(if disabled { 0 } else { 1 }));
@@ -859,7 +859,7 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
             (doctype, FrappeViewMode::Kanban)
         }
         Route::Calendar { doctype } => {
-            desk.views.calendar.system_zone = state.frappe_boot.as_deref()
+            desk.views.calendar.system_zone = state.frappe_boot.as_ref()
                 .and_then(|boot| boot.pointer("/time_zone/system"))
                 .and_then(serde_json::Value::as_str)
                 .and_then(|zone| zone.parse().ok());
@@ -877,7 +877,7 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     let startup_context = (matches!(mode, FrappeViewMode::Kanban | FrappeViewMode::PrintPreview)
         && !desk.views.startup_warning_checked)
         .then(|| crate::frappe_views::dashboard::DynamicContext::from_boot(
-            state.frappe_boot.as_deref().unwrap_or(&serde_json::Value::Null),
+            state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null),
             String::new(),
         ));
     let route = route.clone();
@@ -1195,7 +1195,7 @@ pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: Authentica
     let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
     if let Some((state, desk)) = context {
         let AuthenticatedSession { client, session, boot } = authenticated;
-        state.borrow_mut().frappe_boot = boot.map(super::boot::DeskBoot::new);
+        state.borrow_mut().frappe_boot = boot;
         {
             let mut desk_ref = desk.borrow_mut();
             desk_ref.workspace.login.username = session.user.clone();
@@ -1289,7 +1289,7 @@ fn finish_authenticated_navigation(
         load_desk_route(app, &mut state_ref, &mut desk_ref, route, false);
         sync_workspace_to_ui(app, &desk_ref);
         if let Route::Home { workspace } = desk_ref.router.current() {
-            let boot = state_ref.frappe_boot.as_deref();
+            let boot = state_ref.frappe_boot.as_ref();
             let target = if workspace.is_empty() {
                 let items = boot.and_then(|boot| boot.get("workspaces"))
                     .map(parse_workspace_sidebar_items).unwrap_or_default();
@@ -1319,7 +1319,7 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
         let slot = slot.borrow();
         let Some((state, _)) = slot.as_ref() else { return (true, Vec::new()) };
         let state = state.borrow();
-        let items = state.frappe_boot.as_deref().and_then(|boot| boot.get("workspaces"))
+        let items = state.frappe_boot.as_ref().and_then(|boot| boot.get("workspaces"))
             .map(parse_workspace_sidebar_items)
             .unwrap_or_default();
         (state.frappe_boot.is_none(), items)
@@ -1473,7 +1473,7 @@ fn handle_workspace_async_message(
                     return;
                 }
                 let result = result.map(|authenticated| {
-                    state.borrow_mut().frappe_boot = authenticated.boot.map(super::boot::DeskBoot::new);
+                    state.borrow_mut().frappe_boot = authenticated.boot;
                     (authenticated.client, authenticated.session)
                 });
                 let outcome = desk_ref
@@ -1501,11 +1501,11 @@ fn handle_workspace_async_message(
                     Ok((items, boot, defaults)) => {
                         let mut state = state.borrow_mut();
                         if let Some(boot) = boot {
-                            state.frappe_boot = Some(super::boot::DeskBoot::new(boot));
+                            state.frappe_boot = Some(boot);
                         }
                         state.sysdefaults = defaults;
                         crate::format::set_site_sysdefaults(state.sysdefaults.clone());
-                        desk_services::install_boot(app, &mut desk_ref, state.frappe_boot.as_deref());
+                        desk_services::install_boot(app, &mut desk_ref, state.frappe_boot.as_ref());
                         Ok(items)
                     }
                     Err(err) => {
@@ -1535,7 +1535,7 @@ fn handle_workspace_async_message(
                     match desk_ref.router.current() {
                         Route::Home { workspace } if !workspace.is_empty() => workspace.clone(),
                         Route::Home { .. } => landing_workspace(
-                            state_ref.frappe_boot.as_deref(),
+                            state_ref.frappe_boot.as_ref(),
                             &desk_ref.workspace.workspace.sidebar_items,
                         ),
                         _ => String::new(),
@@ -1553,7 +1553,7 @@ fn handle_workspace_async_message(
                 }
                 if !pending && (target.is_empty() || loaded || start_workspace_page_async(app, desk, &target).is_err()) {
                     desk_services::start_notifications(
-                        app, &desk.borrow(), state.borrow().frappe_boot.as_deref(),
+                        app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
                     );
                 }
             }
@@ -1592,7 +1592,7 @@ fn handle_workspace_async_message(
                     Ok(mut page) => {
                         let state = state.borrow();
                         let links = frappe_sidebar_nav_items(
-                            state.frappe_boot.as_deref(), &page.name, "", |_| slint::Image::default(),
+                            state.frappe_boot.as_ref(), &page.name, "", |_| slint::Image::default(),
                         );
                         for (link, doctype) in links {
                             let Some(doctype) = doctype else { continue };
@@ -1640,7 +1640,7 @@ fn handle_workspace_async_message(
                 // Home and Notification Log share the bench's request pool.
                 // Start maintenance after the first workspace load has settled.
                 desk_services::start_notifications(
-                    app, &desk.borrow(), state.borrow().frappe_boot.as_deref(),
+                    app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
                 );
             }
         }
@@ -2892,7 +2892,7 @@ pub fn bind_full_desk_callbacks(
                     Route::Home { workspace: String::new() },
                 );
                 landing_workspace(
-                    state_ref.frappe_boot.as_deref(),
+                    state_ref.frappe_boot.as_ref(),
                     &desk_ref.workspace.workspace.sidebar_items,
                 )
             };
@@ -3106,7 +3106,7 @@ pub fn bind_full_desk_callbacks(
                     let target = if workspace.is_empty() {
                         let desk_ref = desk.borrow();
                         landing_workspace(
-                            state.borrow().frappe_boot.as_deref(),
+                            state.borrow().frappe_boot.as_ref(),
                             &desk_ref.workspace.workspace.sidebar_items,
                         )
                     } else {
@@ -3581,7 +3581,7 @@ pub fn bind_full_desk_callbacks(
             let popup = &desk.write.state.link_popup;
             if !popup.open || desk.write.state.quick_entry.open
                 || desk.write.state.child_row_modal.open
-                || !frappe_boot_user_can(state.frappe_boot.as_deref(), "can_create", &popup.target_doctype)
+                || !frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", &popup.target_doctype)
             {
                 return;
             }

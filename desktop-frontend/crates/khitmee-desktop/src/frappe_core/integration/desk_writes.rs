@@ -285,7 +285,7 @@ pub(super) fn process_grid_item(
 ) {
     let doctype = active_frappe_doctype(state);
     if !transaction_item_doctype(doctype)
-        || value_is_truthy(state.frappe_boot.as_deref().and_then(|boot| {
+        || value_is_truthy(state.frappe_boot.as_ref().and_then(|boot| {
             boot["sysdefaults"].get("use_legacy_js_reactivity")
         }))
     {
@@ -415,7 +415,7 @@ pub(super) fn start_link_search(
             desk.write.state.link_popup.set_results(options);
             app.set_link_popup_allow_create(!desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
-                && frappe_boot_user_can(state.borrow().frappe_boot.as_deref(), "can_create",
+                && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
                     &desk.write.state.link_popup.target_doctype));
             sync_write_dialogs_to_ui(&app, &desk);
         },
