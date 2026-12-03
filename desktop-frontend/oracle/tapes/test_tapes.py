@@ -966,7 +966,7 @@ class ReplayWorkflowTests(unittest.TestCase):
             import sys
 
             out = Path(sys.argv[sys.argv.index('--out') + 1])
-            assert out.parent == Path(os.environ['RUNNER_TEMP']) and not list(out.iterdir())
+            assert out.parent.resolve() == Path(os.environ['RUNNER_TEMP']).resolve() and not list(out.iterdir())
             if os.environ['WRITE_REPORT']:
                 (out / 'report.json').write_bytes(b'fresh blocked report')
             sys.exit(int(os.environ['REPLAY_STATUS']))
@@ -980,7 +980,7 @@ class ReplayWorkflowTests(unittest.TestCase):
                                                 {**env, "REPLAY_STATUS": str(code), "WRITE_REPORT": write_report})
                 self.assertEqual(result.returncode, expected_return, result.stdout + result.stderr)
                 recorded = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-                self.assertEqual(Path(recorded["evidence-path"]).parent, runner_temp)
+                self.assertEqual(Path(recorded["evidence-path"]).parent.resolve(), runner_temp.resolve())
                 if expected_return:
                     self.assertNotIn("report-path", recorded)
                     self.assertNotIn("report-sha256", recorded)
