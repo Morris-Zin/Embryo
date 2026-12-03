@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, connectEdge, deskRoute, openCaptureRoute, openHomeShell, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, connectEdge, deskRoute, openCaptureRoute, prepareIdleHome, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
@@ -79,11 +79,13 @@ async function idle(config, slint, page, nativeSample, edgeSample) {
   const onRequest = (request) => requests.push(new URL(request.url()).pathname);
   const beforeImage = await slint.screenshot();
   await delay(1600);
+  await assertDeskRendered(page);
   page.on('request', onRequest);
   const before = await Promise.all([nativeSample(), edgeSample()]);
   await delay(config.seconds * 1000);
   const after = await Promise.all([nativeSample(), edgeSample()]);
   page.off('request', onRequest);
+  await assertDeskRendered(page);
   await delay(1200); // Let Slint publish its final one-second render sample.
   const afterImage = await slint.screenshot();
   return {
@@ -127,7 +129,8 @@ async function performanceProbe(probe, document) {
     metrics.journey_error = error.message.split('\n')[0];
   }
   try {
-    metrics.input_latency_p95_ms = p95(await probe.input());
+    metrics.input_samples = await probe.input();
+    metrics.input_latency_p95_ms = p95(metrics.input_samples);
   } catch (error) {
     metrics.input_error = error.message.split('\n')[0];
   }
@@ -248,6 +251,8 @@ async function coldNative(config, result) {
       if (frame) result.first_frame_ms = frame.ms;
       if (ready) result.shell_ready_ms = ready.ms;
       if (shell) result.first_paint_ms = shell.ms;
+      const applied = events.find((entry) => entry.event === 'data_applied' && entry.route === home);
+      if (applied) result.home_data_applied_ms = applied.ms;
       const data = events.find((entry) => entry.event === 'data_frame' && entry.route === home);
       return shell && data ? { data_visible_ms: data.ms } : null;
     }, 'native cold Home data frame', 30000);
@@ -385,7 +390,7 @@ async function main() {
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
     page = await context.newPage();
     const route = config.mode === 'idle' ? home : list;
-    const idleReference = config.mode === 'idle' ? await openHomeShell(page, config.baseUrl) : {};
+    const idleReference = config.mode === 'idle' ? await prepareIdleHome(page, config.baseUrl) : {};
     if (config.mode !== 'idle') await openCaptureRoute(page, config.baseUrl, route);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.

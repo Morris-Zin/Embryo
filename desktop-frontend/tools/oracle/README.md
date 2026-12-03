@@ -87,6 +87,8 @@ exercises rendering and row order. Saved settings need their own probe.
 
 The bench currently displays **Invalid expression set in filter account** on
 ERPNext Home. All four Home visual cells remain uncalibrated and fail closed.
-Cold Home data timing requires a healthy render. Direct Home captures and the
-idle probe acknowledge that exact dialog to observe the remaining Home shell.
-Their Edge evidence records the acknowledgment.
+Cold Home data timing requires a healthy render. Direct Home captures acknowledge
+that exact dialog to observe the remaining Home shell. The idle probe lets Home
+requests settle, dismisses that same dialog through the stock Desk close control,
+and records how many times it did so. It checks the surface at both ends of the
+60-second sample. Other dialogs still fail the probe.

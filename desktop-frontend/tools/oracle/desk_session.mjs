@@ -183,6 +183,28 @@ export async function openHomeShell(page, baseUrl) {
   }
 }
 
+export async function prepareIdleHome(page, baseUrl) {
+  await openDesk(page, baseUrl, '/app/home');
+  await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+  // Let the Home requests drain before acknowledging the upstream dialog.
+  // Home can show the same error again as a second widget finishes.
+  await page.waitForLoadState('networkidle', { timeout: 20000 });
+  const modal = page.locator('.modal:visible').filter({ hasText: homeError });
+  let dismissed = 0;
+  for (; dismissed < 4 && await modal.count() === 1; dismissed += 1) {
+    const close = modal.locator('button.close:visible, button[data-dismiss="modal"]:visible, button[data-bs-dismiss="modal"]:visible').first();
+    if (await close.count()) {
+      await close.click({ timeout: 3000 });
+    } else {
+      await page.evaluate(() => window.frappe.hide_msgprint());
+    }
+    await page.waitForTimeout(350); // Allow Desk's modal fade and queued message to settle.
+  }
+  await assertDeskRendered(page);
+  if (await modal.count()) throw new Error('Edge Home widget dialog still visible');
+  return dismissed ? { home_widget_error: 'Invalid expression set in filter account', home_dialogs_dismissed: dismissed } : {};
+}
+
 export async function openCaptureRoute(page, baseUrl, route) {
   const report = route.startsWith('/app/query-report/');
   const reportUrl = new URL(route, baseUrl);
