@@ -16,7 +16,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 import unittest
@@ -1713,7 +1712,16 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             trusted_shard_results={"s1": h_bound},
         )
         self.assertEqual(res_bound["verdict"], "enrolled-pass")
-        self.assertEqual(res_bound["shard_checks"][0]["runs_on"], "ubuntu-latest")
+        self.assertNotIn("runs_on", res_bound["shard_checks"][0])
+        output = self.repo / "github-output.txt"
+        with mock.patch("autoloop.cli._github_client_factory", return_value=gh_bound), redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_main([
+                "--repo", str(self.repo), "verify-pr-integrity", "--mode", "preflight",
+                "--base-sha", self.main_sha, "--head-sha", bound_head, "--pr-number", "99",
+                "--pr-author", "contributor", "--repo-slug", "owner/repo", "--github-output", str(output),
+            ]), 0)
+        outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+        self.assertEqual(json.loads(outputs["shard_matrix_json"])[0]["runs_on"], "ubuntu-latest")
 
     def test_superseded_approval_unresolved_threads_and_safeguard_artifact_verified(self) -> None:
         run_id = "run-superseded"
@@ -3251,10 +3259,12 @@ class TestWorkflowMetadata(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt" and os.environ.get("AUTOLOOP_WINDOWS_SMOKE") == "1",
                          "requires a Windows runner with Visual Studio C++ tools")
     def test_windows_shard_workflow_runs_cmd_and_writes_attestation(self) -> None:
+        from autoloop.test_portable_hosted import EMBRYO_PATH, step_script
+
         # Run the gate's actual embedded Python worker against an isolated clean checkout.
-        workflow = (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8")
-        step = workflow.split("- name: Verify committed tree hash and execute frozen shard checks\n", 1)[1]
-        worker = textwrap.dedent(step.split("<<'PY'\n", 1)[1].split("\n          PY\n", 1)[0])
+        workflow = EMBRYO_PATH.read_text(encoding="utf-8")
+        step = step_script(workflow, "Verify committed tree hash and execute frozen shard checks")
+        worker = step.split("<<'PY'\n", 1)[1].removesuffix("\nPY\n")
         self.repo.rename(self.root / "candidate-repo")
         candidate = self.root / "candidate-repo"
         wrapper = "desktop-frontend/cargo-msvc.cmd"

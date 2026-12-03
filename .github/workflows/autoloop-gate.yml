@@ -368,6 +368,7 @@ jobs:
         env:
           AUTOLOOP_PINNED_KNIP: "6.46.1"
           KHITMEE_NO_SCCACHE: "1"
+          VSCMD_SKIP_SENDTELEMETRY: "1"
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_ID: ${{ needs.autoloop-preflight.outputs.run_id }}
           SHARD_ID: ${{ matrix.shard.shard_id }}

@@ -357,6 +357,7 @@ jobs:
           }
           for cmd in shard_item.get("checks") or []:
               print(f"Running frozen shard check [{target_sid}]: {cmd}")
+              # Match local autoloop check: Python uses cmd.exe on Windows and /bin/sh on Linux.
               subprocess.run(cmd, shell=True, cwd=candidate, env=child_env, check=True)
 
           verify_checkout()

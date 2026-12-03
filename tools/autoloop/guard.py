@@ -2622,7 +2622,11 @@ def verify_pr_integrity(
         runner = shard_runner(cshard)
         if runner != shard_runner(rshard):
             raise GuardError(f"shard {sid!r} runs_on tampered vs FrozenContractV1")
-        shard_checks_payload.append({"shard_id": sid, "checks": list(cshard.get("checks") or []), "runs_on": runner})
+        shard_checks_payload.append({
+            "shard_id": sid,
+            "checks": list(cshard.get("checks") or []),
+            **({"runs_on": runner} if "runs_on" in cshard else {}),
+        })
 
     # Check PR-introduced scope against allowed_paths + strict metadata. Stacked
     # contracts use the independently attributed B delta; legacy contracts keep

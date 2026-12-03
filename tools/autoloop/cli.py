@@ -47,6 +47,7 @@ from autoloop.doctor import (
 )
 from autoloop.guard import (
     CheckCommandError,
+    DEFAULT_SHARD_RUNNER,
     GitHubAPIClient,
     GuardError,
     SHARD_RUNNERS,
@@ -1809,7 +1810,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "shard_id": str(item.get("shard_id") or ""),
                         "shard_key": hashlib.sha256(str(item.get("shard_id") or "").encode("utf-8")).hexdigest()[:16],
-                        "runs_on": item["runs_on"],
+                        "runs_on": item.get("runs_on", DEFAULT_SHARD_RUNNER),
                     }
                     for item in shard_checks_list
                 ]
