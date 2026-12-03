@@ -1,0 +1,30 @@
+{
+  "app_tree": "016b6a6f04a2e26999415ba8845968297722e2de",
+  "cache_hits": 0,
+  "cache_manifest_sha256": "90518bea9d419c2dd49c03ff8ea2de00653942f8c66a3505d8b1fff2a28a7ac6",
+  "exit_code": 0,
+  "failure": null,
+  "gross_profit_cases": 28,
+  "recorded_at": "2026-12-02T20:06:03+00:00",
+  "require_db": {
+    "executed_cases": 42,
+    "failed_cases": 0,
+    "ok": true,
+    "skipped_cases": 0
+  },
+  "site": "bench-year.localhost",
+  "state": "passed",
+  "transcript_sha256": "1add185bc8a10737e2f9565c429836c571e358f065e9a9f1ca7e0520ae70e0a9",
+  "tree": "fbb5647ac9bef90a191ea943c5395332e742686c",
+  "verdict": {
+    "partial": false,
+    "persisted_writes": 0,
+    "sections": [
+      "gp",
+      "sb",
+      "search",
+      "voucher"
+    ],
+    "site": "bench-year.localhost"
+  }
+}
