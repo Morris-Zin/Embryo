@@ -434,13 +434,18 @@ def render_text(node: dict, keys: list[tuple[str, str]], indent: str, bind_text:
         alignment_name = "left"
     wrap = "no-wrap" if single_line or box.get("whiteSpace") in ("nowrap", "pre") else "word-wrap"
     overflow = "elide" if box.get("textOverflow") == "ellipsis" else "clip"
+    content = slint_string(text)
+    if bind_text:
+        content = "root.text"
+    elif node.get("tag") == "label" or "control-label" in classes:
+        content = f'root.label != "" ? root.label : {content}'
     lines = [
         f"{indent}Text {{",
         f"{indent}    x: {length(x)} + root.adjustment.left;",
         f"{indent}    y: {length(y)} + root.adjustment.top;",
         f"{indent}    width: {'max(self.preferred-width, ' + length(width) + ')' if single_line else length(width)};",
         f"{indent}    height: max(1px, {length(height)});",
-        f"{indent}    text: {('root.text' if bind_text else slint_string(text))};",
+        f"{indent}    text: {content};",
         f"{indent}    color: {color_expression};",
     ]
     if family:
@@ -657,6 +662,11 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
     components = []
     assets: dict[str, str] = {}
     usable = []
+    semantics = [
+        "    in property <string> label;",
+        "    in property <string> accessible-name;",
+        "    in property <AccessibleRole> semantic-role: none;",
+    ]
     for kind in kinds:
         samples = {}
         for theme in THEMES:
@@ -678,6 +688,9 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
             "    in property <string> state: \"default\";",
             "    in property <string> text;",
             "    in property <DeskAdjustment> adjustment;",
+            *semantics,
+            "    accessible-role: semantic-role;",
+            '    accessible-label: accessible-name != "" ? accessible-name : label;',
         ]
         # The root node is the captured component itself. Render it as a child
         # rectangle occupying the full component surface so inheriting callers
@@ -697,12 +710,15 @@ def structure_components(specs: dict, inventory_fields, inventory_chrome) -> tup
         "    in property <string> state: \"default\";",
         "    in property <string> text;",
         "    in property <DeskAdjustment> adjustment;",
+        *semantics,
     ]
     for kind in usable:
         cases += [
             f'    if root.kind == "{kind}": {component_name(kind)} {{',
             "        width: parent.width;", "        height: parent.height;",
             "        dark: root.dark;", "        state: root.state;", "        text: root.text;",
+            "        label: root.label;", "        accessible-name: root.accessible-name;",
+            "        semantic-role: root.semantic-role;",
             "        adjustment: root.adjustment;",
             "    }",
         ]

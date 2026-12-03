@@ -14,7 +14,7 @@ from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
-from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
+from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -101,6 +101,7 @@ class ScenarioTests(unittest.TestCase):
             "form_assign", "list_open_back", "form_header_visual",
             "form_connections", "form_grid", "form_header_actions",
             "form_quick_entry", "form_select_link", "form_lifecycle", "form_grid_totals",
+            "calendar_event", "kanban_move_card", "print_format", "workspace_navigation",
         })
         self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
             "action": "open_route", "route": "/app/item/E2E-000000000001",
@@ -108,10 +109,18 @@ class ScenarioTests(unittest.TestCase):
 
     def test_owner_and_crawler_scenarios_load_together(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
-        self.assertEqual(len(scenarios), 82)
+        self.assertEqual(len(scenarios), 95)
         self.assertIn("form_save", scenarios)
         self.assertIn("oracle_app_account_view_dashboard", scenarios)
         self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)
+
+    def test_live_matrix_adds_navigation_for_view_types_without_tapes(self):
+        recorded = load_scenarios(SCENARIO_DIRS)
+        live = load_scenarios(LIVE_SCENARIO_DIRS)
+        self.assertEqual(
+            {scenario_archetype(name, live[name]) for name in live.keys() - recorded.keys()},
+            {"calendar", "kanban", "print", "workspace"},
+        )
 
     def test_open_list_row_can_select_a_generic_fixture_by_name(self):
         self.assertEqual(parse_step({"action": "open_list_row", "name": "{fixtures.customer}"}, 1), {
@@ -119,6 +128,23 @@ class ScenarioTests(unittest.TestCase):
         })
         with self.assertRaises(ScenarioError):
             parse_step({"action": "open_list_row"}, 1)
+
+    def test_coverage_declarations_are_validated(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "coverage_case.json"
+            path.write_text(json.dumps({
+                "schema": 1, "name": "coverage_case",
+                "coverage": [{"archetype": "calendar", "control": "button", "action": "next"}],
+                "steps": ["open_route /app/item"],
+            }), encoding="utf-8")
+            self.assertEqual(load_scenarios(temporary)["coverage_case"]["coverage"][0]["control"], "button")
+            path.write_text(json.dumps({
+                "schema": 1, "name": "coverage_case",
+                "coverage": [{"archetype": "calendar", "control": "button/menu", "action": "next"}],
+                "steps": ["open_route /app/item"],
+            }), encoding="utf-8")
+            with self.assertRaises(ScenarioError):
+                load_scenarios(temporary)
 
     def test_extended_control_vocabulary_validates(self):
         self.assertEqual(parse_step("focus_field customer", 1), {"action": "focus_field", "field": "customer"})
@@ -351,6 +377,27 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["archetypes"]["list"]["native_pass"], 0)
         self.assertEqual(written, payload)
         self.assertIn("| list | route/open_route | matrix_case | PASS | FAIL |", markdown)
+
+    def test_write_matrix_expands_declared_coverage_entries(self):
+        scenario = {
+            "steps": [{"action": "open_route", "route": "/app/item/view/calendar"}],
+            "coverage": [
+                {"archetype": "calendar", "control": "button", "action": "next"},
+                {"archetype": "calendar", "control": "button", "action": "previous"},
+            ],
+        }
+        reports = {
+            "matrix_case": {
+                "scenario_data": scenario,
+                "web": {"status": "PASS", "steps": []},
+                "native": {"status": "PASS", "steps": []},
+            }
+        }
+        with TemporaryDirectory() as temporary:
+            payload = write_matrix(reports, {"run": "offline", "targets": ("web", "native")}, Path(temporary))
+        self.assertEqual([row["control_action"] for row in payload["rows"]], ["button/next", "button/previous"])
+        self.assertEqual(payload["summary"]["total"], 2)
+        self.assertEqual(payload["summary"]["archetypes"]["calendar"]["both_pass"], 2)
 
 
 class DriverTests(unittest.TestCase):
@@ -585,6 +632,20 @@ class DriverTests(unittest.TestCase):
         ]
         with patch.object(native, "window_tree", return_value=tree):
             self.assertTrue(native.window_authenticated("window"))
+
+    def test_native_reads_shell_when_list_exhausts_tree_budget(self):
+        native = NativeDriver(Credentials("http://bench.invalid", "erp-user", "password"), None, CONTEXT)
+        native.mcp = Mock()
+        native.mcp.data.side_effect = [
+            {"rootElementHandle": "root"},
+            {"elements": [{"handle": "row", "accessibleLabel": "STE-00001"}], "truncated": True},
+            {"elementHandles": ["shell"]},
+            {},
+            {"elements": [{"handle": "account", "accessibleLabel": "erp-user"}]},
+        ]
+
+        self.assertTrue(native.window_authenticated("window"))
+        native.mcp.data.assert_any_call("get_element_tree", elementHandle="shell", maxElements=1000)
 
     def test_native_waits_past_unauthenticated_windows(self):
         native = NativeDriver.__new__(NativeDriver)

@@ -7,9 +7,9 @@ const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 
 async function captureGrid() {
   const [grid, body, frozen] = await Promise.all([
-    slint.elements('FrappeReportPanel::grid-scroll', { shallow: true }),
-    slint.elements('FrappeReportPanel::row-block'),
-    slint.elements('FrappeReportPanel::frozen-rows'),
+    slint.elementsById('FrappeReportPanel::grid-scroll', { shallow: true }),
+    slint.elementsById('FrappeReportPanel::row-block'),
+    slint.elementsById('FrappeReportPanel::frozen-rows'),
   ]);
   const area = grid.find((item) => hasId(item, 'grid-scroll'));
   if (!area?.size.height) throw new Error('native report grid has no scrollable body');

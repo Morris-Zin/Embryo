@@ -52,6 +52,10 @@ def canonical_route(route):
         # Desk v16 expands the default list route to `/view/list`; that is a
         # spelling of the same canonical list route used by the native shell.
         parts = parts[:1]
+    elif len(parts) == 4 and parts[1:] == ["view", "calendar", "default"]:
+        parts = parts[:3]
+    elif len(parts) == 3 and parts[0] == "print":
+        parts[1] = desk_slug(parts[1])
     return "/app" + ("/" + "/".join(parts) if parts else "")
 
 

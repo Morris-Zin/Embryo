@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "name": "coverage_dashboard_controls",
+  "steps": [
+    "open_route /app/account/view/dashboard",
+    "click_control Menu",
+    "press Escape",
+    "press Control+g",
+    "press Escape"
+  ],
+  "coverage": [
+    {
+      "archetype": "dashboard",
+      "control": "button",
+      "action": "close"
+    },
+    {
+      "archetype": "dashboard",
+      "control": "button",
+      "action": "menu"
+    },
+    {
+      "archetype": "dashboard",
+      "control": "shortcut",
+      "action": "press"
+    }
+  ]
+}

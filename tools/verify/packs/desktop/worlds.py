@@ -118,7 +118,7 @@ def _fake_a11y_probe(defect: str) -> dict[str, Any]:
 			"geometry": {"x": 300, "y": 8, "width": 180, "height": 28}, "computedStyle": {},
 		},
 		{
-			"tag": "input", "inputType": "text", "accessibilityName": "Customer", "visible": True,
+			"tag": "input", "role": "textbox", "inputType": "text", "accessibilityName": "Customer", "visible": True,
 			"geometry": {"x": 16, "y": 90, "width": 140, "height": 28}, "computedStyle": {},
 		},
 		{
@@ -148,12 +148,15 @@ def _fake_a11y_probe(defect: str) -> dict[str, Any]:
 	return {
 		"schema": 1,
 		"route": "/app/sales-invoice",
-		"web_dom": {"controls": web_controls},
+		"web_dom": {"source": "chromium-ax-tree", "controls": web_controls},
 		"native_tree": {"elements": native_elements},
 		"tab_order": {
-			"method": "slint-tab-focus-transitions",
+			"method": "slint-tab-focus-identities",
 			"reachable": reachable,
-			"steps": [{"index": index, "focus_transition": True} for index in range(3)],
+			"steps": [
+				{"index": index, "focus_transition": True, "focused": key}
+				for index, key in enumerate(reachable)
+			],
 		},
 	}
 
@@ -790,7 +793,7 @@ class LiveDesktopPairWorld:
 			action_file = output.with_suffix(".actions.json")
 			action_file.write_text(json.dumps(actions), encoding="utf-8")
 			command.extend(("--action-file", str(action_file)))
-		timeout = {"settings": 170, "navigation": 135, "perf": 260, "idle": seconds + 85}[mode]
+		timeout = {"a11y": 145, "settings": 170, "navigation": 135, "perf": 260, "idle": seconds + 85}[mode]
 		try:
 			completed = self._run_oracle(command, output, mode, timeout)
 		except RuntimeError as exc:
@@ -874,11 +877,7 @@ class LiveDesktopPairWorld:
 		return self._fixed_probe("settings", 60)
 
 	def a11y_probe(self, case: dict[str, Any]) -> dict[str, Any]:
-		probe = self._fixed_probe("settings", 60)
-		if "error" in probe:
-			return probe
-		result = probe.get("a11y")
-		return result if isinstance(result, dict) else {"error": "combined settings/a11y probe omitted accessibility evidence"}
+		return self._fixed_probe("a11y", 60)
 
 	def _fixed_probe(self, mode: str, seconds: int, *, actions=()) -> dict[str, Any]:
 		# The launcher creates a new worker for each verdict. Hypothesis confirms failures

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "coverage_page_shortcut",
+  "steps": [
+    "open_route /app/print",
+    "press Control+g",
+    "press Escape"
+  ],
+  "coverage": [
+    {
+      "archetype": "page",
+      "control": "shortcut",
+      "action": "press"
+    }
+  ]
+}

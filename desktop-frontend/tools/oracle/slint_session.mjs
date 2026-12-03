@@ -58,16 +58,14 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
       const [handle] = elementHandles;
       return handle ? { handle } : null;
     },
-    async elements(id, { shallow = false } = {}) {
-      if (id) {
-        const { elementHandles } = await structured('find_elements_by_id', {
-          windowHandle, elementsId: id,
-        });
-        const results = await Promise.all(elementHandles.map((elementHandle) =>
-          structured('get_element_tree', { elementHandle, maxElements: shallow ? 1 : 1000 })));
-        if (!shallow && results.some((result) => result.truncated)) throw new Error('native oracle subtree was truncated');
-        return results.flatMap((result) => result.elements);
-      }
+    async elementsById(id, { shallow = false } = {}) {
+      const { elementHandles } = await structured('find_elements_by_id', { windowHandle, elementsId: id });
+      const results = await Promise.all(elementHandles.map((elementHandle) =>
+        structured('get_element_tree', { elementHandle, maxElements: shallow ? 1 : 1000 })));
+      if (!shallow && results.some((result) => result.truncated)) throw new Error('native oracle subtree was truncated');
+      return results.flatMap((result) => result.elements);
+    },
+    async elements({ complete = false } = {}) {
       const result = await structured('get_element_tree', { elementHandle: root, maxElements: 1000 });
       if (!Array.isArray(result.elements)) throw new Error('native oracle did not return an element tree');
       if (result.truncated) {
@@ -78,6 +76,19 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
         for (const handle of elementHandles) {
           const shell = await structured('get_element_tree', { elementHandle: handle, maxElements: 1000 });
           result.elements.push(...shell.elements.filter((element) => !seen.has(JSON.stringify(element.handle))));
+        }
+        if (complete) {
+          const { elementHandles: descendants } = await structured('query_element_descendants', {
+            elementHandle: root, queryStack: [], findAll: true,
+          });
+          const byHandle = new Map(result.elements.map((element) => [JSON.stringify(element.handle), element]));
+          const elements = [result.elements[0]];
+          for (const handle of descendants) {
+            const known = byHandle.get(JSON.stringify(handle));
+            if (known) elements.push(known);
+            else elements.push({ ...await structured('get_element_properties', { elementHandle: handle }), handle });
+          }
+          return elements;
         }
       }
       return result.elements;

@@ -5,6 +5,44 @@ import { DeskAlertToast, DeskIndicatorPill } from "generated/desk_chrome.slint";
 export { Date }
 export { DeskNotificationBell, DeskNotificationsDropdown } from "notifications.slint";
 
+// Keyboard and pointer handling for controls that supply their own visuals.
+export component ActionHitTarget inherits FocusScope {
+    in property <string> label;
+    in property <MouseCursor> cursor: MouseCursor.pointer;
+    out property <bool> has-hover: touch.has-hover;
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
+    callback activated();
+
+    x: 0px;
+    y: 0px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+
+    key-pressed(event) => {
+        if root.enabled && (event.text == Key.Return || event.text == " ") {
+            root.activated();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: Theme.focus-ring;
+    }
+    touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        mouse-cursor: root.cursor;
+        clicked => { root.activated(); }
+    }
+}
+
 // Reusable ERPNext-native primitives. Styling belongs here or in theme.slint,
 // not in individual migration screens.
 export component NavPill inherits Rectangle {
@@ -195,6 +233,7 @@ export component Button inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
     accessible-enabled: root.enabled && !root.loading;
+    accessible-action-default => { if root.enabled && !root.loading { root.clicked(); } }
 
     key-pressed(event) => {
         if ((event.text == Key.Return || event.text == " ") && root.enabled && !root.loading) {
@@ -271,6 +310,7 @@ export component IconButton inherits FocusScope {
     accessible-role: button;
     accessible-label: root.accessible-name;
     accessible-enabled: root.enabled && !root.loading;
+    accessible-action-default => { if root.enabled && !root.loading { root.clicked(); } }
 
     key-pressed(event) => {
         if ((event.text == Key.Return || event.text == " ") && root.enabled && !root.loading) {
@@ -482,6 +522,7 @@ export component Select inherits FocusScope {
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
     accessible-enabled: root.enabled;
     accessible-value: root.current-value;
+    accessible-action-expand => { if root.enabled && !popup.is-open { popup.show(); } }
 
     changed enabled => {
         if !root.enabled {
@@ -589,19 +630,17 @@ export component Select inherits FocusScope {
                     height: 28px;
                     border-radius: Theme.radius-sm;
                     background: index == root.selected-index ? Theme.primary-soft : (row-touch.has-hover ? Theme.surface-hover : transparent);
-                    accessible-role: list-item;
-                    accessible-label: item;
-                    accessible-item-selected: index == root.selected-index;
-
-                    row-touch := TouchArea {
+                    row-touch := ActionHitTarget {
                         width: parent.width;
                         height: parent.height;
                         enabled: root.enabled;
-                        mouse-cursor: pointer;
-                        clicked => {
+                        accessible-role: list-item;
+                        label: item;
+                        accessible-item-selected: index == root.selected-index;
+                        activated => {
                             root.selected-index = index;
-                            root.selected(item);
                             popup.close();
+                            root.selected(item);
                         }
                     }
                     Text {

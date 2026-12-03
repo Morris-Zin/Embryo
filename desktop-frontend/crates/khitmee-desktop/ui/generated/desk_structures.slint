@@ -13,6 +13,11 @@ export component DeskStructurePageHead inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -777,6 +782,11 @@ export component DeskStructureListRow inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -1398,6 +1408,11 @@ export component DeskStructureListHeader inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -1876,6 +1891,11 @@ export component DeskStructureTreeRow inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -2100,6 +2120,11 @@ export component DeskStructureFilterBar inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -3130,6 +3155,11 @@ export component DeskStructureSidebarItem inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -3260,6 +3290,11 @@ export component DeskStructureBreadcrumb inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -3321,6 +3356,11 @@ export component DeskStructureIndicatorPill inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -3384,6 +3424,11 @@ export component DeskStructureDropdownMenu inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -4241,6 +4286,11 @@ export component DeskStructureModal inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -4480,6 +4530,11 @@ export component DeskStructureAlertToast inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -4592,6 +4647,11 @@ export component DeskStructureFormTimelineItem inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -4764,6 +4824,11 @@ export component DeskStructureFormSidebarBlock inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -4837,6 +4902,11 @@ export component DeskStructureGridRow inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -5238,6 +5308,11 @@ export component DeskStructureNumberCard inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -5525,6 +5600,11 @@ export component DeskStructureShortcutCard inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -5682,6 +5762,11 @@ export component DeskStructureChartCard inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -5912,6 +5997,11 @@ export component DeskStructureData inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -5942,7 +6032,7 @@ export component DeskStructureData inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 92.08px);
                         height: max(1px, 17px);
-                        text: "Scan Barcode";
+                        text: root.label != "" ? root.label : "Scan Barcode";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -6114,6 +6204,11 @@ export component DeskStructureInt inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -6144,7 +6239,7 @@ export component DeskStructureInt inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 45.86px);
                         height: max(1px, 17px);
-                        text: "Length";
+                        text: root.label != "" ? root.label : "Length";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -6266,6 +6361,11 @@ export component DeskStructureFloat inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -6296,7 +6396,7 @@ export component DeskStructureFloat inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 74.02px);
                         height: max(1px, 17px);
-                        text: "Margin Top";
+                        text: root.label != "" ? root.label : "Margin Top";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -6399,6 +6499,11 @@ export component DeskStructureCurrency inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -6429,7 +6534,7 @@ export component DeskStructureCurrency inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 141.66px);
                         height: max(1px, 17px);
-                        text: "Standard Selling Rate";
+                        text: root.label != "" ? root.label : "Standard Selling Rate";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -6576,6 +6681,11 @@ export component DeskStructurePercent inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -6606,7 +6716,7 @@ export component DeskStructurePercent inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 50.89px);
                         height: max(1px, 17px);
-                        text: "Percent";
+                        text: root.label != "" ? root.label : "Percent";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -6729,6 +6839,11 @@ export component DeskStructureDate inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -6759,7 +6874,7 @@ export component DeskStructureDate inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 122.64px);
                         height: max(1px, 17px);
-                        text: "Payment Due Date";
+                        text: root.label != "" ? root.label : "Payment Due Date";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -6881,6 +6996,11 @@ export component DeskStructureDatetime inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -6911,7 +7031,7 @@ export component DeskStructureDatetime inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 59.64px);
                         height: max(1px, 17px);
-                        text: "Starts on";
+                        text: root.label != "" ? root.label : "Starts on";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -7058,6 +7178,11 @@ export component DeskStructureSelect inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -7088,7 +7213,7 @@ export component DeskStructureSelect inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 41.25px);
                         height: max(1px, 17px);
-                        text: "Series";
+                        text: root.label != "" ? root.label : "Series";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -7232,6 +7357,11 @@ export component DeskStructureLink inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -7262,7 +7392,7 @@ export component DeskStructureLink inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 64.56px);
                         height: max(1px, 17px);
-                        text: "Customer";
+                        text: root.label != "" ? root.label : "Customer";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -8371,6 +8501,11 @@ export component DeskStructureDynamicLink inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -8401,7 +8536,7 @@ export component DeskStructureDynamicLink inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 109.91px);
                         height: max(1px, 17px);
-                        text: "Reference Name";
+                        text: root.label != "" ? root.label : "Reference Name";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -8544,6 +8679,11 @@ export component DeskStructureSmallText inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -8574,7 +8714,7 @@ export component DeskStructureSmallText inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 50.06px);
                         height: max(1px, 17px);
-                        text: "Subject";
+                        text: root.label != "" ? root.label : "Subject";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -8675,6 +8815,11 @@ export component DeskStructureText inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -8705,7 +8850,7 @@ export component DeskStructureText inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 87.84px);
                         height: max(1px, 17px);
-                        text: "Default Value";
+                        text: root.label != "" ? root.label : "Default Value";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -8806,6 +8951,11 @@ export component DeskStructureTextEditor inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -8836,7 +8986,7 @@ export component DeskStructureTextEditor inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 75.41px);
                         height: max(1px, 17px);
-                        text: "Description";
+                        text: root.label != "" ? root.label : "Description";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -10261,6 +10411,11 @@ export component DeskStructureCode inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -10291,7 +10446,7 @@ export component DeskStructureCode inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 81.94px);
                         height: max(1px, 17px);
-                        text: "Depends On";
+                        text: root.label != "" ? root.label : "Depends On";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -10544,6 +10699,11 @@ export component DeskStructureReadOnly inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -10574,7 +10734,7 @@ export component DeskStructureReadOnly inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 151.62px);
                         height: max(1px, 17px);
-                        text: "Assigned By Full Name";
+                        text: root.label != "" ? root.label : "Assigned By Full Name";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -10663,6 +10823,11 @@ export component DeskStructureAttach inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -10693,7 +10858,7 @@ export component DeskStructureAttach inherits Rectangle {
                         y: 2px + root.adjustment.top;
                         width: max(self.preferred-width, 42.59px);
                         height: max(1px, 17px);
-                        text: "Attach";
+                        text: root.label != "" ? root.label : "Attach";
                         color: (root.dark ? #999999 : #525252);
                         font-family: "Inter";
                         font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -10790,6 +10955,11 @@ export component DeskStructureTableGrid inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -10844,7 +11014,7 @@ export component DeskStructureTableGrid inherits Rectangle {
                     y: 2px + root.adjustment.top;
                     width: max(self.preferred-width, 36.23px);
                     height: max(1px, 17px);
-                    text: "Items";
+                    text: root.label != "" ? root.label : "Items";
                     color: (root.dark ? #999999 : #525252);
                     font-family: "Inter";
                     font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -11538,6 +11708,11 @@ export component DeskStructureSectionBreak inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -11612,7 +11787,7 @@ export component DeskStructureSectionBreak inherits Rectangle {
                                                 y: 2px + root.adjustment.top;
                                                 width: max(self.preferred-width, 41.25px);
                                                 height: max(1px, 17px);
-                                                text: "Series";
+                                                text: root.label != "" ? root.label : "Series";
                                                 color: (root.dark ? #999999 : #525252);
                                                 font-family: "Inter";
                                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -11771,7 +11946,7 @@ export component DeskStructureSectionBreak inherits Rectangle {
                                                 y: 2px + root.adjustment.top;
                                                 width: max(self.preferred-width, 64.56px);
                                                 height: max(1px, 17px);
-                                                text: "Customer";
+                                                text: root.label != "" ? root.label : "Customer";
                                                 color: (root.dark ? #999999 : #525252);
                                                 font-family: "Inter";
                                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -11903,7 +12078,7 @@ export component DeskStructureSectionBreak inherits Rectangle {
                                                 y: 2px + root.adjustment.top;
                                                 width: max(self.preferred-width, 84.05px);
                                                 height: max(1px, 17px);
-                                                text: "Posting Date";
+                                                text: root.label != "" ? root.label : "Posting Date";
                                                 color: (root.dark ? #999999 : #525252);
                                                 font-family: "Inter";
                                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -12015,7 +12190,7 @@ export component DeskStructureSectionBreak inherits Rectangle {
                                                 y: 2px + root.adjustment.top;
                                                 width: max(self.preferred-width, 86.22px);
                                                 height: max(1px, 17px);
-                                                text: "Posting Time";
+                                                text: root.label != "" ? root.label : "Posting Time";
                                                 color: (root.dark ? #999999 : #525252);
                                                 font-family: "Inter";
                                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -12257,7 +12432,7 @@ export component DeskStructureSectionBreak inherits Rectangle {
                                                 y: 2px + root.adjustment.top;
                                                 width: max(self.preferred-width, 122.64px);
                                                 height: max(1px, 17px);
-                                                text: "Payment Due Date";
+                                                text: root.label != "" ? root.label : "Payment Due Date";
                                                 color: (root.dark ? #999999 : #525252);
                                                 font-family: "Inter";
                                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -12903,6 +13078,11 @@ export component DeskStructureColumnBreak inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -12945,7 +13125,7 @@ export component DeskStructureColumnBreak inherits Rectangle {
                                 y: 2px + root.adjustment.top;
                                 width: max(self.preferred-width, 41.25px);
                                 height: max(1px, 17px);
-                                text: "Series";
+                                text: root.label != "" ? root.label : "Series";
                                 color: (root.dark ? #999999 : #525252);
                                 font-family: "Inter";
                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -13104,7 +13284,7 @@ export component DeskStructureColumnBreak inherits Rectangle {
                                 y: 2px + root.adjustment.top;
                                 width: max(self.preferred-width, 64.56px);
                                 height: max(1px, 17px);
-                                text: "Customer";
+                                text: root.label != "" ? root.label : "Customer";
                                 color: (root.dark ? #999999 : #525252);
                                 font-family: "Inter";
                                 font-size: max(1px, (14px) + root.adjustment.font-size);
@@ -13201,6 +13381,11 @@ export component DeskStructureTabBreak inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -13238,6 +13423,11 @@ export component DeskStructureHtml inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
+    accessible-role: semantic-role;
+    accessible-label: accessible-name != "" ? accessible-name : label;
     Rectangle {
         x: 0px;
         y: 0px;
@@ -15220,12 +15410,18 @@ export component DeskOracleStructure inherits Rectangle {
     in property <string> state: "default";
     in property <string> text;
     in property <DeskAdjustment> adjustment;
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <AccessibleRole> semantic-role: none;
     if root.kind == "page-head": DeskStructurePageHead {
         width: parent.width;
         height: parent.height;
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "list-row": DeskStructureListRow {
@@ -15234,6 +15430,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "list-header": DeskStructureListHeader {
@@ -15242,6 +15441,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "tree-row": DeskStructureTreeRow {
@@ -15250,6 +15452,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "filter-bar": DeskStructureFilterBar {
@@ -15258,6 +15463,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "sidebar-item": DeskStructureSidebarItem {
@@ -15266,6 +15474,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "breadcrumb": DeskStructureBreadcrumb {
@@ -15274,6 +15485,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "indicator-pill": DeskStructureIndicatorPill {
@@ -15282,6 +15496,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "dropdown-menu": DeskStructureDropdownMenu {
@@ -15290,6 +15507,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "modal": DeskStructureModal {
@@ -15298,6 +15518,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "alert-toast": DeskStructureAlertToast {
@@ -15306,6 +15529,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "form-timeline-item": DeskStructureFormTimelineItem {
@@ -15314,6 +15540,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "form-sidebar-block": DeskStructureFormSidebarBlock {
@@ -15322,6 +15551,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "grid-row": DeskStructureGridRow {
@@ -15330,6 +15562,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "number-card": DeskStructureNumberCard {
@@ -15338,6 +15573,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "shortcut-card": DeskStructureShortcutCard {
@@ -15346,6 +15584,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "chart-card": DeskStructureChartCard {
@@ -15354,6 +15595,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "data": DeskStructureData {
@@ -15362,6 +15606,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "int": DeskStructureInt {
@@ -15370,6 +15617,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "float": DeskStructureFloat {
@@ -15378,6 +15628,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "currency": DeskStructureCurrency {
@@ -15386,6 +15639,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "percent": DeskStructurePercent {
@@ -15394,6 +15650,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "date": DeskStructureDate {
@@ -15402,6 +15661,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "datetime": DeskStructureDatetime {
@@ -15410,6 +15672,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "select": DeskStructureSelect {
@@ -15418,6 +15683,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "link": DeskStructureLink {
@@ -15426,6 +15694,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "dynamic-link": DeskStructureDynamicLink {
@@ -15434,6 +15705,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "small-text": DeskStructureSmallText {
@@ -15442,6 +15716,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "text": DeskStructureText {
@@ -15450,6 +15727,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "text-editor": DeskStructureTextEditor {
@@ -15458,6 +15738,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "code": DeskStructureCode {
@@ -15466,6 +15749,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "read-only": DeskStructureReadOnly {
@@ -15474,6 +15760,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "attach": DeskStructureAttach {
@@ -15482,6 +15771,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "table-grid": DeskStructureTableGrid {
@@ -15490,6 +15782,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "section-break": DeskStructureSectionBreak {
@@ -15498,6 +15793,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "column-break": DeskStructureColumnBreak {
@@ -15506,6 +15804,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "tab-break": DeskStructureTabBreak {
@@ -15514,6 +15815,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
     if root.kind == "html": DeskStructureHtml {
@@ -15522,6 +15826,9 @@ export component DeskOracleStructure inherits Rectangle {
         dark: root.dark;
         state: root.state;
         text: root.text;
+        label: root.label;
+        accessible-name: root.accessible-name;
+        semantic-role: root.semantic-role;
         adjustment: root.adjustment;
     }
 }
