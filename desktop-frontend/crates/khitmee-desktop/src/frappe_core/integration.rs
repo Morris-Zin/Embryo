@@ -1582,6 +1582,7 @@ impl FormView {
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     desk.form_draft.open();
+    state.frappe_section_collapse_overrides.clear();
     state.desk_loads.form.bump();
     state.desk_loads.form_feedback = None;
     desk.write.state.confirm_dialog.close();
@@ -2766,11 +2767,10 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let key = key.to_string();
-            if let Some(index) = state_ref.frappe_collapsed_sections.iter().position(|item| item == &key) {
-                state_ref.frappe_collapsed_sections.remove(index);
-            } else {
-                state_ref.frappe_collapsed_sections.push(key);
-            }
+            let Some(section) = app.get_frappe_form_sections().iter().find(|section| section.key == key.as_str()) else {
+                return;
+            };
+            state_ref.frappe_section_collapse_overrides.insert(key, !section.collapsed);
             repaint_frappe_form(&app, &mut state_ref);
         }
     });

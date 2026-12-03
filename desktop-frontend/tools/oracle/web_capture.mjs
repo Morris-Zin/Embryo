@@ -11,6 +11,7 @@ function arg(name, fallback = '') {
 const baseUrl = arg('base-url', 'http://127.0.0.1:18087').replace(/\/$/, '');
 const route = arg('route', '/app');
 const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
+const formValues = process.argv.includes('--form-values');
 const width = Number(arg('width', '1180'));
 const height = Number(arg('height', '760'));
 const theme = arg('theme', 'light');
@@ -55,7 +56,7 @@ async function main() {
     await assertDeskRendered(page);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
     await assertDeskRendered(page);
-    const dom = await page.evaluate((fixedInvoicePage) => {
+    const dom = await page.evaluate(({ fixedInvoicePage, formValues }) => {
       const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
       const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')]
         .map((element) => clean(element.innerText || element.getAttribute('aria-label'))).filter(Boolean);
@@ -89,7 +90,28 @@ async function main() {
           return [JSON.stringify([invoice, ...cells])];
         });
       };
-      const values = fixedInvoicePage ? invoiceRows() :
+      const fields = () => {
+        const form = document.querySelector('.form-layout');
+        if (!form) return [];
+        return [...form.querySelectorAll('.frappe-control[data-fieldname]')].flatMap((field) => {
+          const label = clean(field.querySelector('.control-label, .label-area')?.innerText);
+          if (!label || ['Button', 'Table', 'HTML', 'Heading'].includes(field.dataset.fieldtype)) return [];
+          const control = [...field.querySelectorAll('input, textarea, select, .control-value')].find((candidate) => {
+            const rect = candidate.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 &&
+              rect.left >= 0 && rect.left < innerWidth && rect.top >= 0 && rect.top < innerHeight &&
+              candidate.closest('.frappe-control') === field &&
+              getComputedStyle(candidate).visibility === 'visible';
+          });
+          if (!control) return [];
+          const value = control.type === 'checkbox'
+            ? (control.checked || control.classList.contains('disabled-selected') ? '1' : '0')
+            : (control.value ?? control.innerText);
+          return [[label, clean(value)]];
+        }).sort(([a, av], [b, bv]) => a === b ? (av < bv ? -1 : av > bv ? 1 : 0) : (a < b ? -1 : 1))
+          .map((field) => JSON.stringify(field));
+      };
+      const values = fixedInvoicePage ? invoiceRows() : formValues ? fields() :
         [...new Set([...listValues, ...reportValues, ...labels, ...controlValues])].slice(0, 120);
       const visibleText = clean(document.body.innerText).split(/ (?=[A-Z0-9])/).filter(Boolean).slice(0, 120);
       return {
@@ -98,8 +120,9 @@ async function main() {
         values,
         visibleText,
       };
-    }, fixedInvoicePage);
+    }, { fixedInvoicePage, formValues });
     if (fixedInvoicePage && !dom.values.length) throw new Error('Edge did not expose the rendered Sales Invoice cells');
+    if (formValues && !dom.values.length) throw new Error('Edge did not expose the rendered form fields');
     const current = new URL(page.url());
     const output = {
       ...homeEvidence,

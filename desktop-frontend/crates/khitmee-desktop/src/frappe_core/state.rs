@@ -86,7 +86,7 @@ pub(crate) struct PilotState {
     pub(crate) frappe_sort_field: String,
     pub(crate) frappe_sort_ascending: bool,
     pub(crate) frappe_active_tab: usize,
-    pub(crate) frappe_collapsed_sections: Vec<String>,
+    pub(crate) frappe_section_collapse_overrides: HashMap<String, bool>,
     pub(crate) frappe_current_document: String,
     pub(crate) frappe_current_document_payload: Option<serde_json::Value>,
     pub(crate) frappe_form_dirty: bool,

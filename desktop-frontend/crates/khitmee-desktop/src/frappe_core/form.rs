@@ -827,8 +827,17 @@ pub(crate) fn frappe_js_split_top_level_commas(text: &str) -> Vec<String> {
 pub(crate) fn frappe_form_js_hidden_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
     let locals = std::collections::HashMap::new();
+    let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
+        docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
+    });
     for key in ["__js", "__custom_js"] {
         let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
+        if one_company && ["erpnext.hide_company(", "erpnext.TransactionController",
+            "erpnext.selling.SellingController", "erpnext.buying.BuyingController"]
+            .iter().any(|&controller| js.contains(controller))
+        {
+            hidden.insert("company".to_owned());
+        }
         for (args, _) in frappe_js_call_arguments(js, "frm.toggle_display") {
             let parts = frappe_js_split_top_level_commas(&args);
             if parts.len() < 2 { continue }
@@ -2382,8 +2391,28 @@ fn apply_frappe_form(
             .as_ref()
             .is_some_and(|section| frappe_boolish(section.get("collapsible")));
         let section_collapsed = section_collapsible
-            && !section_key.is_empty()
-            && state.frappe_collapsed_sections.iter().any(|key| key == &section_key);
+            && section_label.is_some()
+            && state.frappe_section_collapse_overrides.get(&section_key).copied().unwrap_or_else(|| {
+                let expands_when = section_meta.as_ref()
+                    .and_then(|section| section["collapsible_depends_on"].as_str())
+                    .filter(|condition| !condition.trim().is_empty());
+                let missing_required_value = columns.iter().flatten().chain(tables.iter()).any(|field| {
+                    frappe_field_required(field, &document)
+                        && field["fieldname"].as_str().is_some_and(|name| document[name].is_null())
+                });
+                !missing_required_value && !expands_when.is_some_and(|condition| {
+                    let expression = condition.trim().trim_start_matches("eval:").trim();
+                    if expression.contains("erpnext.get_currency(doc.company)") {
+                        let company = boot.as_ref().and_then(|boot| boot["docs"].as_array()).and_then(|docs| {
+                            docs.iter().find(|doc| doc["doctype"] == ":Company" && doc["name"] == document["company"])
+                        });
+                        let currency = company.map_or(&serde_json::Value::Null, |doc| &doc["default_currency"]);
+                        let expression = expression.replace("erpnext.get_currency(doc.company)", &currency.to_string());
+                        return frappe_eval_condition_expression(&expression, &document);
+                    }
+                    frappe_eval_condition_expression(expression, &document)
+                })
+            });
         if let Some(label) = section_label {
             let section_description = section_meta
                 .as_ref()

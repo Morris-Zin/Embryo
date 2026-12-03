@@ -663,8 +663,9 @@ export component Checkbox inherits FocusScope {
             border-radius: Theme.radius-sm;
             border-width: root.has-focus ? 2px : 1px;
             border-color: root.has-focus ? Theme.focus-ring : (root.checked ? Theme.primary : Theme.checkbox-border);
-            background: !root.enabled ? Theme.surface-muted : (root.checked ? Theme.primary : Theme.surface);
-            opacity: root.enabled ? 1.0 : 0.58;
+            background: root.checked ? (root.enabled ? Theme.primary : Theme.checkbox-checked) :
+                (root.enabled ? Theme.surface : Theme.surface-muted);
+            opacity: root.enabled || root.checked ? 1.0 : 0.58;
 
             if root.checked: Image {
                 x: 2px;
@@ -672,7 +673,7 @@ export component Checkbox inherits FocusScope {
                 width: 12px;
                 height: 12px;
                 source: @image-url("icons/check.svg");
-                colorize: Theme.on-primary;
+                colorize: !root.enabled && Theme.dark ? Theme.surface : Theme.on-primary;
             }
         }
         if root.text != "": Text {
