@@ -3,6 +3,7 @@
 // content slot. Chrome is token-driven and intentionally minimal; embedded
 // screens suppress their own dock/sidebar when hosted inside it.
 import { Theme } from "theme.slint";
+import { ActionHitTarget } from "design-system.slint";
 import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 import { DeskNotificationBell } from "notifications.slint";
 import { DeskBreadcrumb, DeskButton, DeskDropdownMenu, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
@@ -28,10 +29,11 @@ component WorkspaceBreadcrumb inherits DeskBreadcrumb {
     accessible-enabled: root.navigable;
     accessible-action-default => { if root.navigable { root.activated(); } }
     accessible-label: root.text;
-    crumb-touch := TouchArea {
+    crumb-touch := ActionHitTarget {
+        width: parent.width; height: parent.height;
+        accessible-role: none;
         enabled: root.navigable;
-        mouse-cursor: pointer;
-        clicked => { root.activated(); }
+        activated => { root.activated(); }
     }
 }
 
@@ -112,6 +114,7 @@ export component AppShell inherits FocusScope {
             y: 48px;
             width: root.sidebar-width;
             height: parent.height - 48px - 76px;
+            focus-on-tab-navigation: false;
 
             key-pressed(event) => {
                 if (event.text == Key.UpArrow && root.sidebar-items.length > 0) {
@@ -128,7 +131,7 @@ export component AppShell inherits FocusScope {
                 }
             }
 
-            Flickable {
+            sidebar-scroll := Flickable {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
@@ -142,17 +145,21 @@ export component AppShell inherits FocusScope {
                     height: 28px;
                     dark: Theme.dark;
                     visual-state: item.active ? "checked" : row-touch.has-hover ? "hover" : "default";
-                    outline-width: sidebar-key-scope.has-focus && index == root.sidebar-key-index ? 1px : 0px;
-                    outline: Theme.focus-ring;
-                    accessible-role: button;
-                    accessible-label: item.label;
-                    accessible-item-selected: item.active;
-                    accessible-action-default => { root.activate-workspace(index); }
-                    row-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            sidebar-key-scope.focus();
-                            root.activate-workspace(index);
+                    property <bool> keyboard-current: index == root.sidebar-key-index;
+                    changed keyboard-current => {
+                        if self.keyboard-current && sidebar-key-scope.has-focus { row-touch.focus(); }
+                    }
+                    row-touch := ActionHitTarget {
+                        width: parent.width; height: parent.height;
+                        label: item.label;
+                        accessible-item-selected: item.active;
+                        activated => { root.activate-workspace(index); }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.sidebar-key-index = index;
+                                sidebar-scroll.content-y = min(0px, clamp(sidebar-scroll.content-y,
+                                    -parent.y, sidebar-scroll.height - parent.y - parent.height));
+                            }
                         }
                     }
                     WorkspaceIcon {
@@ -218,17 +225,14 @@ export component AppShell inherits FocusScope {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            user-menu-touch := TouchArea {
+            user-menu-touch := ActionHitTarget {
                 x: 0px;
                 y: 0px;
                 width: 198px;
                 height: 76px;
-                mouse-cursor: pointer;
-                clicked => {
+                label: root.user-name;
+                activated => {
                     root.user-menu-open = !root.user-menu-open;
-                    if root.user-menu-open {
-                        root.focus();
-                    }
                 }
             }
             Text {
@@ -253,10 +257,10 @@ export component AppShell inherits FocusScope {
                 x: 0px; y: 0px; width: parent.width; height: 46px;
                 border-radius: 8px;
                 background: dark-mode-touch.has-hover ? Theme.surface-hover : transparent;
-                accessible-role: button;
-                accessible-label: "Toggle dark mode";
-                dark-mode-touch := TouchArea {
-                    clicked => {
+                dark-mode-touch := ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: "Toggle dark mode";
+                    activated => {
                         root.toggle-dark-mode();
                         root.user-menu-open = false;
                     }
@@ -285,10 +289,10 @@ export component AppShell inherits FocusScope {
                 x: 0px; y: 47px; width: parent.width; height: 46px;
                 border-radius: 8px;
                 background: menu-logout-touch.has-hover ? Theme.surface-hover : transparent;
-                accessible-role: button;
-                accessible-label: "Log out";
-                menu-logout-touch := TouchArea {
-                    clicked => {
+                menu-logout-touch := ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: "Log out";
+                    activated => {
                         root.user-menu-open = false;
                         root.logout();
                     }
@@ -369,9 +373,7 @@ export component AppShell inherits FocusScope {
             border-width: 1px;
             border-color: Theme.border;
             background: awesome-touch.has-hover ? Theme.surface-hover : Theme.surface;
-            accessible-role: button;
-            accessible-label: "Search or jump to";
-            awesome-touch := TouchArea { clicked => { root.open-awesomebar(); } }
+            awesome-touch := ActionHitTarget { width: parent.width; height: parent.height; label: "Search or jump to"; activated => { root.open-awesomebar(); } }
             Text {
                 x: 10px;
                 width: parent.width - 20px;
