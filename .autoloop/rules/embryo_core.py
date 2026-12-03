@@ -947,6 +947,10 @@ def rule_no_client_override_rate(file_map: FileMap) -> list[Violation]:
         cleaned_text = _BLOCK_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), raw_text)
         is_python = path.lower().endswith(".py")
         for lineno, line in enumerate(cleaned_text.splitlines(), start=1):
+            # Comment stripping can only remove a suffix, so a line without a
+            # match cannot produce a violation after stripping.
+            if "override_rate" not in line:
+                continue
             code_part = _strip_single_line_comment(line, is_python)
             if _OVERRIDE_RATE_RE.search(code_part):
                 violations.append(

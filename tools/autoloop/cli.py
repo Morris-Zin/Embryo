@@ -52,6 +52,7 @@ from autoloop.guard import (
     GuardError,
     SHARD_RUNNERS,
     ShadowOnlyError,
+    _GIT_BIN,
     advise_test_integrity,
     assert_clean_worktree_for_check,
     assert_safe_local_path,
@@ -146,7 +147,7 @@ def _default_repo() -> Path:
     current = Path.cwd()
     try:
         proc = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], cwd=current, capture_output=True, text=True, check=False,
+            [_GIT_BIN, "rev-parse", "--show-toplevel"], cwd=current, capture_output=True, text=True, check=False,
         )
         if proc.returncode == 0 and proc.stdout.strip():
             return Path(proc.stdout.strip())
@@ -326,7 +327,7 @@ def _infer_github_repo_slug(repo: Path) -> str:
     if re.fullmatch(r"[^/\s]+/[^/\s]+", env_slug):
         return env_slug
     proc = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=repo, stdin=subprocess.DEVNULL,
+        [_GIT_BIN, "remote", "get-url", "origin"], cwd=repo, stdin=subprocess.DEVNULL,
         capture_output=True, text=True, check=False,
     )
     if proc.returncode != 0:
@@ -463,7 +464,7 @@ def _local_stack_contract(repo: Path, run_id: str) -> tuple[dict[str, Any], dict
 
 
 def _run_git(repo: Path, argv: list[str]) -> str:
-    proc = subprocess.run(["git", *argv], cwd=repo, capture_output=True, check=False)
+    proc = subprocess.run([_GIT_BIN, *argv], cwd=repo, capture_output=True, check=False)
     if proc.returncode != 0:
         raise GuardError(proc.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(argv)} failed")
     return proc.stdout.decode("utf-8", "replace").strip()
@@ -508,7 +509,7 @@ def _stack_opt_in_payload(repo: Path, run_id: str, args: argparse.Namespace) -> 
 
 def _dirty_paths_except_checkpoint(repo: Path, checkpoint_path: str) -> list[str]:
     proc = subprocess.run(
-        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        [_GIT_BIN, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
         cwd=repo,
         capture_output=True,
         check=False,
@@ -920,7 +921,7 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     if not worktree.is_dir():
         raise GuardError(f"target worktree {worktree} does not exist")
     actual = git_rev_parse(worktree, "HEAD")
-    requested = git_rev_parse(worktree, args.head_ref)
+    requested = actual if args.head_ref == "HEAD" else git_rev_parse(worktree, args.head_ref)
     if actual != requested:
         raise GuardError(f"refusing check: target checkout HEAD ({actual}) != --head-ref ({requested})")
     checked_contract = (run["contract_sha256"], run["base_sha"])
@@ -1178,7 +1179,7 @@ def cmd_bootstrap_repo(repo: Path, *, repo_slug: str | None = None, dry_run: boo
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="autoloop", description="Opt-in autonomous workflow loop CLI (V3)")
-    parser.add_argument("--repo", type=Path, default=_default_repo(), help="Repository root path")
+    parser.add_argument("--repo", type=Path, help="Repository root path")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("profile", add_help=False, help="Profile existing local agent usage")
 
@@ -1576,7 +1577,7 @@ def main(argv: list[str] | None = None) -> int:
             require_phase2b("Admission")
         if remaining and cmd != "profile":
             parser.error(f"unrecognized arguments: {' '.join(remaining)}")
-        repo: Path = args.repo.resolve()
+        repo: Path = (args.repo if args.repo is not None else _default_repo()).resolve()
         if run_id := getattr(args, "run_id", None):
             refuse_local_enforcement(repo, run_id)
         if cmd == "profile":

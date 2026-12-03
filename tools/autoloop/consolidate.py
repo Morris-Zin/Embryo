@@ -25,7 +25,7 @@ from .consolidation_writes import (
     resume_transaction,
     write_transaction,
 )
-from .guard import GuardError, _normalize_posix_path, assert_safe_local_path, matches_any_glob
+from .guard import GuardError, _GIT_BIN, _normalize_posix_path, assert_safe_local_path, matches_any_glob
 from .leases import acquire_mutex
 from .lessons import (
     LESSONS_DIR,
@@ -132,7 +132,14 @@ def _same_mistake(left: dict[str, Any], right: dict[str, Any]) -> bool:
 
 
 def _tracked_files(repo: Path) -> list[str]:
-    git = ["git", "-c", f"safe.directory={repo}"]
+    git = [_GIT_BIN, "-c", f"safe.directory={repo}"]
+    tracked = subprocess.run(
+        [*git, "ls-files", "--cached", "--with-tree=HEAD", "-z"], cwd=repo, capture_output=True, check=False,
+    )
+    if tracked.returncode == 0:
+        return sorted(set(tracked.stdout.decode("utf-8", errors="surrogateescape").split("\0")) - {""})
+    # An unborn HEAD still has a usable index. Preserve the separate queries
+    # on the fallback path so other Git errors retain their original behavior.
     output = subprocess.check_output([*git, "ls-files", "-z"], cwd=repo)
     head = subprocess.run(
         [*git, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repo, capture_output=True, check=False,

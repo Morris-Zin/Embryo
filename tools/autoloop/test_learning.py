@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 import importlib.util
 import json
 import os
@@ -17,8 +18,9 @@ TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from autoloop._test_repo import RepoTemplate
 from autoloop.consolidate import apply, consolidation_due, plan
-from autoloop.guard import GuardError
+from autoloop.guard import GuardError, _GIT_BIN
 from autoloop.guards import attach_guard, lesson_status, plan_guard, verify_guard, verify_lessons
 from autoloop.lessons import iter_lessons, lesson_id, matching_lessons, normalize_lesson, record_lesson
 
@@ -33,21 +35,33 @@ V1 = {
 }
 
 
+def _git(root, *args):
+    return subprocess.run([_GIT_BIN, *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+@cache
+def _repo_template():
+    with tempfile.TemporaryDirectory(prefix="autoloop-learning-template-") as temp:
+        root = Path(temp)
+        _git(root, "init", "-q", "--template=")
+        _git(root, "config", "user.email", "t@example.com")
+        _git(root, "config", "user.name", "t")
+        (root / "apps").mkdir()
+        (root / "apps" / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (root / ".autoloop" / "lessons").mkdir(parents=True)
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "init")
+        return RepoTemplate.read(root)
+
+
 class Repo:
     def __init__(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "t@example.com")
-        self.git("config", "user.name", "t")
-        (self.root / "apps").mkdir()
-        (self.root / "apps" / "app.py").write_text("x = 1\n", encoding="utf-8")
-        (self.root / ".autoloop" / "lessons").mkdir(parents=True)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "init")
+        _repo_template().copy_to(self.root)
 
     def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+        return _git(self.root, *args)
 
     def lesson_file(self, name, data):
         path = self.root / ".autoloop" / "lessons" / name

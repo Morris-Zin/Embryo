@@ -1,4 +1,5 @@
 import fnmatch
+import os
 import re
 import sys
 import tempfile
@@ -465,11 +466,12 @@ class TestZizmorGate(unittest.TestCase):
 
 class TestParallelUnittestSelection(unittest.TestCase):
 	def test_tools_suite_uses_measured_test_parallelism(self):
-		command = fc.unittest_parallel_command(Path("/repo"))
+		with mock.patch.object(fc.os, "cpu_count", return_value=32):
+			command = fc.unittest_parallel_command(Path("/repo"))
 
 		self.assertIn("--level", command)
 		self.assertEqual(command[command.index("--level") + 1], "test")
-		self.assertEqual(command[command.index("-j") + 1], "12")
+		self.assertEqual(command[command.index("-j") + 1], "16" if os.name == "nt" else "12")
 		self.assertEqual(command[command.index("-s") + 1], "/repo/tools")
 
 	def test_shared_tools_suite_selects_unit_tests_and_leaves_dedicated_ci_suites_out(self):
