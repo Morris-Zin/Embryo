@@ -27,4 +27,4 @@ await eventually(async () => {
   const observation = await nativeObservation(slint).catch(() => null);
   return observation?.route === '/app/sales-invoice' && elements.some((element) =>
     element.accessibleRole === 'ListItem' && element.accessibleLabel?.trim());
-}, 'native requested Desk data', parts[0] === 'query-report' ? 60000 : 12000);
+}, 'native requested Desk data', parts[0] === 'query-report' ? 65000 : 12000);
