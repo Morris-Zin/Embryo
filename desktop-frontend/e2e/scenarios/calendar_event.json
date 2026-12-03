@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "calendar_event",
   "steps": [
-    "open_route /app/todo/view/calendar/default",
+    "open_route /app/todo/view/calendar",
     {
       "assert": "control_shown",
       "value": "{calendar_description}"

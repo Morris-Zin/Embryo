@@ -518,11 +518,16 @@ class WebDriver:
         elif label == "Close Email":
             self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
         else:
-            button = self.page.get_by_role("button", name=label, exact=True)
+            button = self.page.get_by_role("button", name=label, exact=True).filter(visible=True)
             if button.count():
                 button.first.click()
             else:
-                self.page.get_by_text(label, exact=True).first.click()
+                text = self.page.get_by_text(label, exact=True).filter(visible=True).first
+                event = text.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' fc-event ')][1]")
+                if event.count():
+                    event.evaluate("node => node.click()")
+                else:
+                    text.click()
 
     def field_editor(self, field):
         control = self.page.locator(f'.frappe-control[data-fieldname="{field}"]').first
