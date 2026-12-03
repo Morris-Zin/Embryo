@@ -27,6 +27,7 @@ TIMESTAMP_ARGUMENTS = {"creation", "modified", "modifiedon", "timestamp", "ts"}
 READ_RPC = frozenset("""
 frappe.auth.get_logged_user
 frappe.client.get
+frappe.client.get_doc_permissions
 frappe.client.get_list
 frappe.client.get_value
 frappe.client.is_document_amended
@@ -53,6 +54,7 @@ frappe.desk.form.linked_with.get_linked_docs_to_delete
 frappe.desk.form.linked_with.get_linked_doctypes
 frappe.desk.form.linked_with.get_submitted_linked_docs
 frappe.desk.listview.get_list_settings
+frappe.desk.page.setup_wizard.setup_wizard.load_user_details
 frappe.desk.notifications.get_open_count
 frappe.desk.query_report.get_script
 frappe.desk.reportview.get

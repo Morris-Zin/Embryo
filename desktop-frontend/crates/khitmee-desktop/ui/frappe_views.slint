@@ -129,11 +129,14 @@ export component ViewErrorDialog inherits Rectangle {
             border-radius: 4px;
             background: Theme.danger;
         }
-        ViewLabel {
+        Text {
             x: 32px;
             y: 0px;
             height: 48px;
             text: "Error";
+            color: Theme.text;
+            font-family: Theme.font-family;
+            vertical-alignment: center;
             font-size: Theme.font-size-16;
             font-weight: Theme.font-weight-semibold;
         }
