@@ -684,6 +684,7 @@ class NativeDriver:
                 "/app/delivery-note/new", "items", "item_code", self.context["document"],
             ):
                 raise ActionError("Item selection requires a disposable Delivery Note")
+            self.named_action("Save document", {"Button"}, timeout=20, require_enabled=True)
             self.click_form_control(label + " Add Row", "Button")
             self.click_form_control(f"Edit {label} row {row}", "Button")
             self.click_current(lambda: self.named_action("Search Item Code", {"Button"}))

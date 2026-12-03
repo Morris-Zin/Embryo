@@ -448,6 +448,12 @@ class WebDriver:
         draft_customer = self.is_new_delivery_note() and field == "customer" and choice == self.fixture.get("customer")
         if self.route() != f"/app/item/{self.fixture['document']}" and not draft_customer:
             raise ActionError("Link edits require a disposable fixture")
+        if draft_customer:
+            self.page.wait_for_function(
+                "() => Boolean(window.cur_frm?.doc?.company && cur_frm.doc.conversion_rate && cur_frm.doc.plc_conversion_rate)",
+                timeout=20000,
+            )
+            self.close_delivery_note_dashboard_error()
         control = self.form_field(field)
         editor = control.locator("input:visible").first
         editor.fill(query)
@@ -456,6 +462,12 @@ class WebDriver:
             if draft_customer:
                 self.close_delivery_note_dashboard_error()
             result.click()
+            if draft_customer:
+                self.page.wait_for_function(
+                    """choice => cur_frm.doc.customer === choice && cur_frm.doc.customer_name === choice
+                        && !cur_frm.updating_party_details && !frappe.request.ajax_count""",
+                    arg=choice, timeout=20000,
+                )
 
     def control_shown(self, label):
         text = self.page.get_by_text(label, exact=True).or_(
@@ -473,6 +485,13 @@ class WebDriver:
             entry.locator('.grid-static-col[data-fieldname="item_code"]').first.click()
             entry.locator('input[data-fieldname="item_code"]:visible').first.fill(value)
             self.page.get_by_text(value, exact=True).filter(visible=True).last.click()
+            self.page.wait_for_function(
+                """([row, value]) => {
+                    const item = cur_frm.doc.items?.[row - 1];
+                    return item?.item_code === value && item.uom && item.qty > 0 && !frappe.request.ajax_count;
+                }""",
+                arg=[row, value], timeout=20000,
+            )
             self.close_delivery_note_dashboard_error()
             return
         if self.route() not in {f"/app/item/{self.fixture['document']}",

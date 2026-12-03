@@ -22,7 +22,7 @@ Each attempt creates a fresh `E2E-*` Item. The grid and Select scenarios use sto
 
 `form_grid_totals` uses a disposable Sales Order with a 10% tax row to verify amounts and totals after inline Quantity and Rate edits, before Save. It requires a Tax account and the Khitmee Ops transaction preview endpoint on the bench.
 
-`form_new_delivery_note` opens a new Delivery Note, selects a disposable customer and item, and saves a draft. It checks the persisted company, currencies' exchange rates, price list, and posting date against the seeded 18087 oracle defaults. Cleanup checks the customer, item, and draft status before deleting the Delivery Note.
+`form_new_delivery_note` opens a new Delivery Note, selects a disposable customer and item, and saves a draft. It checks the persisted company, currency, both exchange rates, price list, and posting date against the seeded 18087 oracle defaults. Cleanup checks the customer, item, and draft status before deleting the Delivery Note.
 
 ## Evidence
 
