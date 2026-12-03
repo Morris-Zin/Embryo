@@ -138,8 +138,9 @@ def install_shortcut(portable_dir: Path, profile: Path, backend: str) -> float:
     setup_ms = (time.perf_counter_ns() - started) / 1e6
     if result.returncode or not (programs / "Khitmee Desktop.lnk").is_file():
         raise RuntimeError(f"portable shortcut setup failed (exit {result.returncode}): {result.stderr.strip()}")
-    if any(profile.iterdir()):
-        raise RuntimeError("portable setup wrote to the warm-up profile")
+    # Creating a shortcut can initialize Windows' own shell cache in LOCALAPPDATA.
+    if any((profile / name).exists() for name in ("startup.jsonl", "state", "data")):
+        raise RuntimeError("warm-up initialized desktop application state")
     return setup_ms
 
 
