@@ -61,7 +61,7 @@ component PageTab inherits FocusScope {
         width: parent.width;
         height: parent.height;
         border-radius: self.height / 2;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: Theme.focus-ring;
         background: root.active ? Theme.surface : (touch.has-hover ? Theme.surface-hover : transparent);
         drop-shadow-blur: root.active ? 3px : 0px;

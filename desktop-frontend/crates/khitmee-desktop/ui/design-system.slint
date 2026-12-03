@@ -724,8 +724,7 @@ export component Checkbox inherits FocusScope {
             border-radius: Theme.radius-sm;
             border-width: 1px;
             property <color> checked-fill: root.enabled ? Theme.checkbox-checked : Theme.checkbox-disabled-checked;
-            border-color: root.checked ? self.checked-fill :
-                (root.enabled ? Theme.checkbox-border : Theme.border-strong);
+            border-color: root.checked ? self.checked-fill : Theme.checkbox-border;
             background: root.checked ? self.checked-fill :
                 (root.enabled ? Theme.surface : Theme.input-surface);
 
