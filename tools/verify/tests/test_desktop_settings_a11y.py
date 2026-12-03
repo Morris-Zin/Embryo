@@ -67,7 +67,7 @@ class DesktopUserSettingsLawTests(unittest.TestCase):
 		self.assertEqual(result.outcome, Outcome.FAIL)
 		self.assertIsNotNone(result.counterexample)
 
-	def test_missing_restore_or_ui_operation_fails_closed(self):
+	def test_missing_restore_fails_closed(self):
 		world = FakeDesktopPairWorld()
 		probe = world.user_settings_probe({"doctype": "Sales Invoice", "seed": 0})
 		probe["restore"]["restored_exactly"] = False
@@ -79,15 +79,23 @@ class DesktopUserSettingsLawTests(unittest.TestCase):
 		result = _run("desktop.user_settings_shared", RestoreBrokenWorld)
 		self.assertEqual(result.outcome, Outcome.FAIL)
 
-		probe = world.user_settings_probe({"doctype": "Sales Invoice", "seed": 0})
-		probe["directions"]["native_to_web"]["ui_operations"]["columns"] = False
+	def test_effective_settings_canaries_fail_in_both_directions(self):
+		for direction, source, key, wrong in (
+			("native_to_web", "saved", "sort_by", "name"),
+			("native_to_web", "saved", "filters", [["Sales Invoice", "docstatus", "=", 1]]),
+			("web_to_native", "reader_observed", "filters", [["Sales Invoice", "docstatus", "=", 1]]),
+			("web_to_native", "reader_observed", "fields", ["ID"]),
+			("web_to_native", "reader_observed", "page_length", 500),
+		):
+			with self.subTest(direction=direction, source=source, key=key):
+				class IncorrectSettingsWorld(FakeDesktopPairWorld):
+					def user_settings_probe(self, case):
+						probe = super().user_settings_probe(case)
+						probe["directions"][direction][source][key] = wrong
+						return probe
 
-		class ColumnsNotDrivenWorld(FakeDesktopPairWorld):
-			def user_settings_probe(self, case):
-				return probe
-
-		result = _run("desktop.user_settings_shared", ColumnsNotDrivenWorld)
-		self.assertEqual(result.outcome, Outcome.FAIL)
+				result = _run("desktop.user_settings_shared", IncorrectSettingsWorld)
+				self.assertEqual(result.outcome, Outcome.FAIL, result.detail)
 
 	def test_direct_law_invocation_commits_coverage(self):
 		world = FakeDesktopPairWorld()

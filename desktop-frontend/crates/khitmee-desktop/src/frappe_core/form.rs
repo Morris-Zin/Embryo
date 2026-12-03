@@ -409,6 +409,17 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
     if expression.starts_with("in_list(") && expression.ends_with(')') {
         return frappe_eval_in_list(expression, doc).unwrap_or(false);
     }
+    if expression.contains(".every(") {
+        static CHILD_FIELD_EVERY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^doc\.(\w+)\.every\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*(!?)\s*(\w+)\.(\w+)\s*\)$").unwrap()
+        });
+        if let Some(parts) = CHILD_FIELD_EVERY.captures(expression).filter(|parts| parts[2] == parts[4]) {
+            return doc[&parts[1]].as_array().is_some_and(|rows| {
+                let negated = &parts[3] == "!";
+                rows.iter().all(|row| frappe_js_truthy(&row[&parts[5]]) != negated)
+            });
+        }
+    }
     for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
         let parts = frappe_split_top_level(expression, operator);
         if parts.len() == 2 {
@@ -824,11 +835,61 @@ pub(crate) fn frappe_js_split_top_level_commas(text: &str) -> Vec<String> {
     parts
 }
 
-pub(crate) fn frappe_form_js_hidden_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
+fn uses_transaction_controller(meta: &serde_json::Value) -> bool {
+    meta["__js"].as_str().is_some_and(|script| {
+        ["erpnext.TransactionController", "erpnext.selling.SellingController", "erpnext.buying.BuyingController"]
+            .iter().any(|controller| script.contains(controller))
+    })
+}
+
+pub(crate) fn frappe_form_js_hidden_fields(
+    meta: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+    document: &serde_json::Value,
+    company_currency: Option<&str>,
+) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
     let locals = std::collections::HashMap::new();
+    let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
+        docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
+    });
+    if uses_transaction_controller(meta) && document["currency"].as_str().is_some() {
+        let same_currency = company_currency == document["currency"].as_str();
+        let discounted = document["discount_amount"].as_f64().is_some_and(|amount| amount.trunc() != 0.0);
+        let tax_included = document["taxes"].as_array().is_some_and(|taxes| {
+            taxes.iter().any(|tax| frappe_truthy(tax.get("included_in_print_rate")))
+        });
+        if !discounted && !tax_included {
+            hidden.extend(["net_total".to_owned(), "base_net_total".to_owned()]);
+        }
+        if same_currency {
+            hidden.extend([
+                "conversion_rate", "base_total", "base_net_total", "base_tax_withholding_net_total",
+                "base_total_taxes_and_charges", "base_taxes_and_charges_added", "base_taxes_and_charges_deducted",
+                "base_grand_total", "base_rounded_total", "base_in_words", "base_discount_amount",
+                "base_paid_amount", "base_write_off_amount", "base_operating_cost", "base_raw_material_cost",
+                "base_total_cost", "base_secondary_items_cost", "base_rounding_adjustment",
+            ].into_iter().map(str::to_owned));
+        }
+        if document["docstatus"].as_i64() == Some(1) {
+            for name in [
+                "total_taxes_and_charges", "taxes_and_charges_deducted", "taxes_and_charges_added",
+                "base_total_taxes_and_charges", "base_taxes_and_charges_deducted", "base_taxes_and_charges_added",
+            ] {
+                if document[name].as_f64() == Some(0.0) {
+                    hidden.insert(name.to_owned());
+                }
+            }
+        }
+    }
     for key in ["__js", "__custom_js"] {
         let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
+        if one_company && ["erpnext.hide_company(", "erpnext.TransactionController",
+            "erpnext.selling.SellingController", "erpnext.buying.BuyingController"]
+            .iter().any(|&controller| js.contains(controller))
+        {
+            hidden.insert("company".to_owned());
+        }
         for (args, _) in frappe_js_call_arguments(js, "frm.toggle_display") {
             let parts = frappe_js_split_top_level_commas(&args);
             if parts.len() < 2 { continue }
@@ -1221,10 +1282,15 @@ pub(crate) fn frappe_build_tab_layouts(
         // flow, but Table MultiSelect is a compact in-column token control
         // (multiselect.js) showing comma-joined link values.
         if fieldtype == "Table" {
+            let empty_read_only_table = hide_empty_read_only_fields
+                && frappe_field_is_read_only(field, fieldtype, document, form_read_only, form_js_read_only_fields)
+                && field["fieldname"].as_str().is_some_and(|name| {
+                    document[name].is_null() || document[name].as_array().is_some_and(Vec::is_empty)
+                });
             let table_section_hidden = current_section
                 .as_ref()
                 .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
-            if !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
+            if !empty_read_only_table && !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
                 current_table.push(field.clone());
             }
             continue;
@@ -1603,18 +1669,6 @@ pub(crate) fn delete_frappe_form_comment(
 
 const CURRENCY_SECTION_DEPENDENCY: &str = "eval:doc.currency && doc.currency != erpnext.get_currency(doc.company)";
 
-fn currency_section_collapses_by_default(
-    section: &serde_json::Value,
-    document: &serde_json::Value,
-    company_currency: Option<&(String, String)>,
-) -> bool {
-    section["collapsible_depends_on"].as_str().map(str::trim) == Some(CURRENCY_SECTION_DEPENDENCY)
-        && company_currency.is_some_and(|(company, currency)| {
-            document["company"].as_str() == Some(company.as_str()) &&
-                document["currency"].as_str() == Some(currency.as_str())
-        })
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct FormExtras {
     hide_empty_read_only_fields: bool,
@@ -1712,13 +1766,15 @@ pub(crate) fn refresh_frappe_form_with_document(
                 document
             };
             let boot = super::boot::route_boot(&client, boot);
-            let needs_company_currency = target == "Sales Invoice" && frappe_fields(&meta).iter().any(|field| {
+            let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)
             });
             let company_currency = if needs_company_currency {
                 document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
-                    client.company_currency(company).map(|currency| (company.to_owned(), currency))
+                    super::boot::frappe_company_currency(boot.as_deref(), &document).map(str::to_owned)
+                        .or_else(|| client.company_currency(company))
+                        .map(|currency| (company.to_owned(), currency))
                 })
             } else {
                 None
@@ -1968,7 +2024,11 @@ fn apply_frappe_form(
 ) {
     let is_unsaved_new = document_name.is_empty();
     app.set_frappe_form_tags(slint_model(frappe_form_tags(Some(document))));
-    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_deref(), &document);
+    let company_currency = extras.company_currency.as_ref()
+        .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
+        .map(|(_, currency)| currency.as_str())
+        .or_else(|| super::boot::frappe_company_currency(boot.as_deref(), document));
+    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_deref(), document, company_currency);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_deref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_deref(), &document);
     let can = |permission| frappe_boot_user_can(boot.as_deref(), permission, &doctype);
@@ -2388,6 +2448,10 @@ fn apply_frappe_form(
     let mut child_cells = Vec::new();
     let mut child_rows = Vec::new();
     let mut rendered_section_count = 0usize;
+    let selling_return = frappe_truthy(document.get("is_return"))
+        && meta["__js"].as_str().is_some_and(|script| script.contains("erpnext.selling.SellingController"));
+    let transaction = uses_transaction_controller(&meta);
+    let mut previous_section_label = String::new();
     for (section_meta, columns, tables) in layout_sections {
         let hidden = section_meta
             .as_ref()
@@ -2423,16 +2487,23 @@ fn apply_frappe_form(
             .is_some_and(|section| frappe_boolish(section.get("collapsible")));
         let section_collapsed = section_collapsible && !section_key.is_empty()
             && section_label.is_some()
-            && state.frappe_section_overrides.get(&(doctype.to_owned(), section_key.clone())).copied()
-                .unwrap_or_else(|| {
-                    let collapses_by_default = doctype == "Sales Invoice" && section_meta.as_ref().is_some_and(|section| {
-                        currency_section_collapses_by_default(section, &document, extras.company_currency.as_ref())
-                    });
-                    collapses_by_default && !columns.iter().flatten().any(|field| {
-                        frappe_boolish(field.get("reqd")) &&
-                            field["fieldname"].as_str().is_some_and(|name| document[name].is_null())
-                    })
+            && state.frappe_section_overrides.get(&(doctype.to_owned(), section_key.clone())).copied().unwrap_or_else(|| {
+                let expands_when = section_meta.as_ref()
+                    .and_then(|section| section["collapsible_depends_on"].as_str())
+                    .filter(|condition| !condition.trim().is_empty());
+                let missing_required_value = columns.iter().flatten().chain(tables.iter()).any(|field| {
+                    frappe_field_required(field, &document)
+                        && field["fieldname"].as_str().is_some_and(|name| document[name].is_null())
                 });
+                !missing_required_value && !expands_when.is_some_and(|condition| {
+                    let expression = condition.trim().trim_start_matches("eval:").trim();
+                    if expression.contains("erpnext.get_currency(doc.company)") {
+                        let expression = expression.replace("erpnext.get_currency(doc.company)", &serde_json::json!(company_currency).to_string());
+                        return frappe_eval_condition_expression(&expression, &document);
+                    }
+                    frappe_eval_condition_expression(expression, &document)
+                })
+            });
         if let Some(label) = section_label {
             let section_description = section_meta
                 .as_ref()
@@ -2477,6 +2548,26 @@ fn apply_frappe_form(
                     .get("label")
                     .and_then(|value| value.as_str())
                     .unwrap_or(fieldname);
+                let label = match (selling_return, fieldname, field["options"].as_str()) {
+                    (true, "set_warehouse", Some("Warehouse")) => "Set Target Warehouse",
+                    (true, "set_target_warehouse", Some("Warehouse")) if doctype == "Delivery Note" => "Set Source Warehouse",
+                    (true, "set_target_warehouse", Some("Warehouse")) => "Source Warehouse",
+                    _ => label,
+                };
+                let currency_label = if transaction && fieldtype == "Currency" {
+                    match field["options"].as_str() {
+                        Some("currency") => document["currency"].as_str(),
+                        Some("party_account_currency") => document["party_account_currency"].as_str(),
+                        Some("Company:company:default_currency") => company_currency,
+                        _ if matches!(fieldname, "total" | "net_total" | "grand_total"
+                            | "rounding_adjustment" | "rounded_total") => document["currency"].as_str(),
+                        _ => None,
+                    }.filter(|currency| !currency.is_empty())
+                        .map(|currency| format!("{} ({currency})", label.trim()))
+                } else {
+                    None
+                };
+                let label = currency_label.as_deref().unwrap_or(label);
                 let metadata_description = field
                     .get("description")
                     .and_then(|value| value.as_str())
@@ -2654,7 +2745,10 @@ fn apply_frappe_form(
             .fold(cursor_y, f32::max);
         for table in tables {
             let table_label = table.get("label").and_then(|value| value.as_str()).unwrap_or_default();
-            let visible_table_label = !table_label.trim().is_empty() && table_label != section_label.unwrap_or_default();
+            let table_section_label = section_label.unwrap_or_else(|| {
+                if columns.iter().all(Vec::is_empty) { previous_section_label.as_str() } else { "" }
+            });
+            let visible_table_label = !table_label.trim().is_empty() && table_label != table_section_label;
             let table_description = table.get("description").and_then(|value| value.as_str()).unwrap_or_default();
             let table_desc_height = frappe_html_description_height(table_description, child_width);
             let table_y = cursor_y
@@ -2664,7 +2758,7 @@ fn apply_frappe_form(
             let table_end_y = append_frappe_child_table(
                 &table,
                 table_y,
-                section_label.unwrap_or_default(),
+                table_section_label,
                 child_x,
                 child_width,
                 &metadata_payload,
@@ -2678,6 +2772,7 @@ fn apply_frappe_form(
             );
             cursor_y = table_end_y + 12.0;
         }
+        previous_section_label = section_label.unwrap_or_default().to_owned();
     }
     let title_field = meta
         .get("title_field")

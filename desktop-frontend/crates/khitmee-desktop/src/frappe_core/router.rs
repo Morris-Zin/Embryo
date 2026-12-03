@@ -659,6 +659,7 @@ pub(crate) struct ListViewState {
     pub filters: HashMap<String, String>,
     pub route_filters: Option<Vec<serde_json::Value>>,
     pub saved_filters: Option<Vec<serde_json::Value>>,
+    pub layout_columns: Option<Vec<serde_json::Value>>,
     pub sort_field: String,
     pub sort_ascending: bool,
     pub page_size: usize,
@@ -756,6 +757,10 @@ impl Router {
 
     pub(crate) fn previous(&self) -> Option<&Route> {
         self.cursor.checked_sub(1).map(|index| &self.history[index].route)
+    }
+
+    pub(crate) fn previous_view(&self) -> Option<&RouteViewState> {
+        self.cursor.checked_sub(1).map(|index| &self.history[index].view)
     }
 
     pub fn can_go_forward(&self) -> bool {
@@ -1159,6 +1164,7 @@ mod tests {
             filters: HashMap::from([("customer".into(), "Example".into())]),
             route_filters: Some(vec![serde_json::json!(["Sales Invoice", "docstatus", "=", 1])]),
             saved_filters: None,
+            layout_columns: None,
             sort_field: "posting_date".into(),
             sort_ascending: true,
             page_size: 100,

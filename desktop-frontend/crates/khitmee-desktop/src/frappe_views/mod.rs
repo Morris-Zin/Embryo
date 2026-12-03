@@ -93,6 +93,8 @@ impl FrappeViewMode {
 
 #[derive(Clone, Debug)]
 pub struct FrappeViewsController {
+    pub startup_warning_checked: bool,
+    pub error_dialog: String,
     pub active_doctype: String,
     pub active_view: FrappeViewMode,
     pub dashboard: DashboardViewState,
@@ -117,6 +119,8 @@ impl FrappeViewsController {
                 loading: true,
                 ..KanbanViewState::default()
             },
+            startup_warning_checked: false,
+            error_dialog: String::new(),
             calendar: CalendarViewState::new(doctype, today),
             print_preview: PrintPreviewState::new(doctype, ""),
         }
@@ -166,7 +170,9 @@ impl FrappeViewsController {
                 }
                 FrappeViewMode::Calendar => {
                     if self.calendar.doctype != doctype {
-                        self.calendar = CalendarViewState::new(doctype, self.calendar.today);
+                        let mut calendar = CalendarViewState::new(doctype, self.calendar.today);
+                        calendar.system_zone = self.calendar.system_zone;
+                        self.calendar = calendar;
                     }
                     self.calendar.load_from_erp(client)?;
                 }

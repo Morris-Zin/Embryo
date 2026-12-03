@@ -1081,6 +1081,7 @@ pub(super) struct ListRequest {
     route_filters: Option<Vec<serde_json::Value>>,
     filters: HashMap<String, String>,
     preferences: Option<ListPreferences>,
+    default_page_size: usize,
 }
 
 #[derive(PartialEq)]
@@ -1164,6 +1165,7 @@ enum BrowserData {
 #[derive(Clone, PartialEq)]
 struct ListPreferences {
     saved_filters: Option<Vec<serde_json::Value>>,
+    layout_columns: Option<Vec<serde_json::Value>>,
     sort_field: String,
     sort_ascending: bool,
     page_size: usize,
@@ -1176,21 +1178,49 @@ impl ListPreferences {
         doctype: &str,
         metadata: &serde_json::Value,
         meta: &serde_json::Value,
+        list_settings: &serde_json::Value,
+        list_js: &FrappeListJsConfig,
+        page_size: usize,
+        has_route_filters: bool,
     ) -> Self {
         let user_settings = retry_when_busy(|| client.get_user_settings(doctype)).ok()
             .map(serde_json::Value::Object)
             .or_else(|| frappe_user_settings(metadata));
         let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
-        let page_size = settings.and_then(|list| list["page_length"].as_u64())
-            .filter(|size| (20..=500).contains(size))
-            .unwrap_or(20) as usize;
+        let layout = if has_route_filters {
+            None
+        } else {
+            settings.and_then(|list| list["active_layout_name"].as_str())
+                .filter(|name| !name.is_empty() && *name != "default_layout")
+                .and_then(|name| retry_when_busy(|| client.get_document("List Filter", name)).ok())
+                .filter(|layout| layout["reference_doctype"].as_str() == Some(doctype))
+        };
+        let mut saved_filters = settings.and_then(|list| list["filters"].as_array())
+            .map(|rows| validated_list_filters(rows, metadata, meta))
+            .unwrap_or_else(|| list_js.filters.iter()
+                .map(|(field, operator, value)| serde_json::json!([doctype, field, operator, value]))
+                .collect());
+        if let Some(layout) = layout.as_ref() {
+            saved_filters = list_json_rows(&layout["filters"])
+                .map(|rows| validated_list_filters(&rows, metadata, meta)).unwrap_or_default();
+        } else if saved_filters.is_empty() && frappe_truthy(meta.get("is_large_table"))
+            && !frappe_truthy(list_settings.get("disable_automatic_recency_filters"))
+        {
+            saved_filters.push(serde_json::json!([doctype, "creation", "Timespan", "last 90 days"]));
+        }
+        let sort_setting = |layout_key: &str, default_key: &str| match layout.as_ref() {
+            Some(layout) => layout[layout_key].as_str(),
+            None => settings.and_then(|list| list[default_key].as_str()),
+        };
         Self {
-            saved_filters: settings.and_then(|list| list["filters"].as_array()).cloned(),
-            sort_field: settings.and_then(|list| list["sort_by"].as_str())
-                .or_else(|| meta["sort_field"].as_str())
+            saved_filters: Some(saved_filters),
+            layout_columns: layout.as_ref().map(|layout| list_json_rows(&layout["columns"]).unwrap_or_default()),
+            sort_field: sort_setting("sort_field", "sort_by")
                 .filter(|field| !field.is_empty())
+                .or_else(|| meta["sort_field"].as_str().filter(|field| !field.is_empty()))
                 .unwrap_or("creation").to_owned(),
-            sort_ascending: settings.and_then(|list| list["sort_order"].as_str())
+            sort_ascending: sort_setting("sort_order", "sort_order")
+                .filter(|order| !order.is_empty())
                 .or_else(|| meta["sort_order"].as_str())
                 .is_some_and(|order| order.eq_ignore_ascii_case("asc")),
             page_size,
@@ -1201,6 +1231,7 @@ impl ListPreferences {
     fn apply(&self, state: &mut PilotState, doctype: &str) {
         state.frappe_list_preferences_doctype = doctype.to_owned();
         state.frappe_list_saved_filters.clone_from(&self.saved_filters);
+        state.frappe_list_layout_columns.clone_from(&self.layout_columns);
         state.frappe_sort_field.clone_from(&self.sort_field);
         state.frappe_sort_ascending = self.sort_ascending;
         state.frappe_page_size = self.page_size;
@@ -1208,12 +1239,47 @@ impl ListPreferences {
     }
 }
 
-pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, update_filters: bool) {
+fn validated_list_filters(
+    rows: &[serde_json::Value],
+    metadata: &serde_json::Value,
+    meta: &serde_json::Value,
+) -> Vec<serde_json::Value> {
+    const STANDARD_FIELDS: &[&str] = &[
+        "name", "owner", "creation", "modified", "modified_by", "docstatus", "idx",
+        "_user_tags", "_comments", "_assign", "_liked_by",
+    ];
+    let fields = frappe_fields(meta);
+    let child_doctypes = fields.iter().filter_map(|field| {
+        matches!(field["fieldtype"].as_str(), Some("Table" | "Table MultiSelect"))
+            .then(|| field["options"].as_str()).flatten()
+    }).collect::<Vec<_>>();
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().filter(|row| {
+        let (Some(doctype), Some(name)) = (row[0].as_str(), row[1].as_str()) else {
+            return false;
+        };
+        let matches = |field: &serde_json::Value| field["fieldname"].as_str() == Some(name);
+        let valid = STANDARD_FIELDS.contains(&name) || fields.iter().any(matches)
+            || (child_doctypes.contains(&doctype)
+                && frappe_root_meta(metadata, doctype)
+                    .is_some_and(|child| frappe_fields(&child).iter().any(matches)));
+        valid && seen.insert((doctype, name))
+    }).cloned().collect()
+}
+
+pub(crate) enum ListPreferenceChange {
+    Filters,
+    Sort,
+}
+
+pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, change: ListPreferenceChange) {
     let doctype = active_frappe_doctype(state).to_owned();
-    if state.frappe_list_preferences_doctype != doctype || app.get_current_screen() != 5 {
+    if state.frappe_list_preferences_doctype != doctype || app.get_current_screen() != 5
+        || state.frappe_list_layout_columns.is_some()
+    {
         return;
     }
-    let filters = if update_filters && state.frappe_list_route_filters.is_none() {
+    let filters = if matches!(change, ListPreferenceChange::Filters) && state.frappe_list_route_filters.is_none() {
         state.frappe_metadata.get(&doctype).and_then(|metadata| {
             let meta = frappe_root_meta(metadata, &doctype)?;
             let list_js = frappe_parse_list_js(&meta);
@@ -1229,14 +1295,18 @@ pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, upd
         None
     };
     let Some(client) = live_erp_client(state) else { return };
-    let result = client.get_user_settings(&doctype).and_then(|mut settings| {
+    let result = retry_when_busy(|| client.get_user_settings(&doctype)).and_then(|mut settings| {
         let mut list = settings.remove("List").and_then(|value| value.as_object().cloned())
             .unwrap_or_default();
-        list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
-        list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
-        list.insert("page_length".into(), serde_json::json!(state.frappe_page_size));
-        if let Some(filters) = &filters {
-            list.insert("filters".into(), serde_json::json!(filters));
+        match change {
+            ListPreferenceChange::Sort => {
+                list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
+                list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
+            }
+            ListPreferenceChange::Filters => {
+                let Some(filters) = &filters else { return Ok(()) };
+                list.insert("filters".into(), serde_json::json!(filters));
+            }
         }
         client.save_user_settings(&doctype, &serde_json::Map::from_iter([
             ("List".to_owned(), serde_json::Value::Object(list)),
@@ -1303,12 +1373,15 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let boot = state.frappe_boot.clone();
     let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let expanded = state.frappe_tree_expanded.clone();
+    let height = app.window().size().to_logical(app.window().scale_factor()).height;
     let request = ListRequest {
         doctype: doctype.clone(),
+        default_page_size: if height > 1180.0 { 100 } else { 20 },
         route_filters: state.frappe_list_route_filters.clone(),
         filters: state.frappe_filters.clone(),
         preferences: (state.frappe_list_preferences_doctype == doctype).then(|| ListPreferences {
             saved_filters: state.frappe_list_saved_filters.clone(),
+            layout_columns: state.frappe_list_layout_columns.clone(),
             sort_field: state.frappe_sort_field.clone(),
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
@@ -1317,6 +1390,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     };
     let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().rev().find(|entry| {
         entry.request.doctype == request.doctype
+            && entry.request.default_page_size == request.default_page_size
             && entry.request.route_filters == request.route_filters
             && entry.request.filters == request.filters
             && match &request.preferences {
@@ -1437,6 +1511,62 @@ fn show_browser_error(app: &AppWindow, error: &str) {
     app.set_frappe_tree_loading(false);
 }
 
+fn list_json_rows(value: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+    value.as_array().cloned().or_else(|| serde_json::from_str(value.as_str()?).ok())
+}
+
+fn list_definition_with_settings(
+    meta: &serde_json::Value,
+    settings: &serde_json::Value,
+    layout_columns: Option<&[serde_json::Value]>,
+) -> ListDefinition {
+    let mut columns = frappe_list_definition(meta);
+    if let Some(fields) = layout_columns.filter(|fields| !fields.is_empty()) {
+        return fields.iter().take(50).filter_map(|field| {
+            let name = field["fieldname"].as_str()?;
+            let name = if name == "status_field" { "_status" } else { name };
+            let mut column = columns.iter().find(|column| column.0 == name).cloned()
+                .or_else(|| {
+                    if name == "_status" { return None; }
+                    let docfield = frappe_fields(meta).iter().find(|df| df["fieldname"] == name);
+                    let label = docfield.and_then(|df| df["label"].as_str())
+                        .or_else(|| field["label"].as_str()).unwrap_or(name);
+                    let fieldtype = docfield.and_then(|df| df["fieldtype"].as_str()).unwrap_or_default();
+                    Some((name.to_owned(), label.to_owned(), matches!(fieldtype, "Float" | "Int" | "Currency" | "Percent"), fieldtype == "Currency", 0.0))
+                })?;
+            if let Some(width) = field["width"].as_f64().filter(|width| *width > 0.0) {
+                column.4 = width as f32;
+            }
+            Some(column)
+        }).collect();
+    }
+    let Some(fields) = list_json_rows(&settings["fields"]).filter(|fields| !fields.is_empty()) else {
+        return columns;
+    };
+    let mut subject = columns.remove(0);
+    if let Some(width) = fields.iter().find(|field| field["fieldname"] == subject.0)
+        .and_then(|field| field["width"].as_f64()).filter(|width| *width > 0.0)
+    {
+        subject.4 = width as f32;
+    }
+    let has_id_column = columns.last().is_some_and(|column| column.0 == "name");
+    let id_column = if has_id_column { columns.pop() } else { None };
+    let mut selected = vec![subject];
+    for field in fields {
+        let Some(name) = field["fieldname"].as_str() else { continue };
+        let name = if name == "status_field" { "_status" } else { name };
+        if let Some(index) = columns.iter().position(|column| column.0 == name) {
+            let mut column = columns.remove(index);
+            if let Some(width) = field["width"].as_f64().filter(|width| *width > 0.0) {
+                column.4 = width as f32;
+            }
+            selected.push(column);
+        }
+    }
+    selected.extend(id_column);
+    selected
+}
+
 fn load_frappe_list(
     client: &ErpClient,
     doctype: &str,
@@ -1446,7 +1576,16 @@ fn load_frappe_list(
     request: &ListRequest,
 ) -> Result<LoadedList, String> {
     let list_js = frappe_parse_list_js(&meta);
-    let mut definition = frappe_list_definition(&meta);
+    let list_settings = retry_when_busy(|| client.get_method(
+        "frappe.desk.listview.get_list_settings", &[("doctype", doctype)],
+    )).unwrap_or_default();
+    let preferences = request.preferences.clone().unwrap_or_else(|| {
+        ListPreferences::restore(
+            client, doctype, metadata_payload, meta, &list_settings, &list_js, request.default_page_size,
+            request.route_filters.as_ref().is_some_and(|filters| !filters.is_empty()),
+        )
+    });
+    let mut definition = list_definition_with_settings(meta, &list_settings, preferences.layout_columns.as_deref());
     for (fieldname, label, _, _, _) in &mut definition {
         if let Some(rename) = list_js.renames.get(fieldname) {
             *label = rename.clone();
@@ -1514,9 +1653,6 @@ fn load_frappe_list(
             query_fieldnames.push(options.to_owned());
         }
     }
-    let preferences = request.preferences.clone().unwrap_or_else(|| {
-        ListPreferences::restore(client, doctype, metadata_payload, meta)
-    });
     let (filters, base_filter_count) = list_query_filters(
         doctype,
         meta,
@@ -1526,7 +1662,10 @@ fn load_frappe_list(
     );
     let query_filters = serde_json::Value::Array(filters);
     let order = if preferences.sort_ascending { "asc" } else { "desc" };
-    let order_by = format!("{} {order}", preferences.sort_field);
+    let mut order_by = format!("{} {order}", preferences.sort_field);
+    if !matches!(preferences.sort_field.as_str(), "name" | "creation" | "modified") {
+        order_by.push_str(&format!(", name {order}"));
+    }
     let payload = retry_when_busy(|| {
         client.document_list_raw(
             doctype,

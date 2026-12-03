@@ -18,6 +18,7 @@ import urllib.request
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 
 from idle_gateway import observe_erp_requests
@@ -134,13 +135,15 @@ def route_environment(route: str) -> dict[str, str]:
 	return env
 
 
-def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=()) -> None:
+def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=(), invoice_cells=False) -> None:
 	command = [
 		"node", str(FRONTEND / "tools" / "capture_native_mcp.mjs"),
 		"--port", str(port), "--screen", screen, "--out", str(out_dir), "--state", "oracle",
 	]
 	if actions:
 		command.extend(("--actions", json.dumps(actions)))
+	if invoice_cells:
+		command.extend(("--element-ids", json.dumps(["FrappeListView::row-touch", "FrappeListView::pill-text"])))
 	completed = subprocess.run(
 		command, cwd=ROOT, capture_output=True, text=True, timeout=8 if actions else 35, check=False,
 	)
@@ -150,23 +153,39 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=())
 		raise RuntimeError("native MCP capture failed; see capture stderr artifact")
 
 
-def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False) -> dict:
+def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False) -> dict:
 	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
 	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
-	initial = route_environment(route)
-	invoice = initial.get("KHITMEE_FRAPPE_DOCUMENT") if (
-		initial.get("KHITMEE_INITIAL_SCREEN") == "frappe-form" and route.startswith("/app/sales-invoice/")
-	) else None
 	gateway = (
-		observe_erp_requests(
-			base_url, report_filters=filters, fixed_invoice_page=fixed_invoice_page, invoice_name=invoice,
-		)
-		if filters or fixed_invoice_page or invoice else nullcontext((base_url, None))
+		observe_erp_requests(base_url, report_filters=filters, fixed_invoice_page=fixed_invoice_page)
+		if filters or fixed_invoice_page else nullcontext((base_url, None))
 	)
 	with gateway as (native_url, wait_for_data):
 		return _capture_native(
-			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters,
+			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters, form_values=form_values, report_values=report_values,
 		)
+
+
+def _native_form_values(elements: list[dict], width: int, height: int) -> list[str]:
+	controls = {
+		"FormFieldControl::field-check", "FormFieldControl::field-multiline",
+		"FormFieldControl::field-select", "FormFieldControl::field-input", "FormFieldControl::field-readonly",
+	}
+	fields = []
+	for item in elements:
+		if not any(entry.get("id") in controls for entry in item.get("typeNamesAndIds", ())):
+			continue
+		if not item.get("accessibleLabel") or item.get("computedOpacity", 1) == 0:
+			continue
+		point, size = item.get("absolutePosition", {}), item.get("size", {})
+		x, y = point.get("x", -1), point.get("y", -1)
+		if not (0 <= x < width and 0 <= y < height and size.get("width", 0) > 0 and size.get("height", 0) > 0):
+			continue
+		value = item.get("accessibleValue", "")
+		if item.get("accessibleRole") == "Checkbox":
+			value = "1" if item.get("accessibleChecked") else "0"
+		fields.append([" ".join(item["accessibleLabel"].split()), " ".join(str(value).split())])
+	return [json.dumps(field, ensure_ascii=False, separators=(",", ":")) for field in sorted(fields)]
 
 
 def _native_invoice_page_values(elements: list[dict]) -> list[str]:
@@ -212,7 +231,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 			break
 		output = native_dir / f"scroll-{index}"
 		output.mkdir(exist_ok=True)
-		run_capture_native_mcp(port, screen, output, actions=[scroll])
+		run_capture_native_mcp(port, screen, output, actions=[scroll], invoice_cells=True)
 		tree = json.loads((output / "element-tree.json").read_text(encoding="utf-8"))
 		next_values = _extend_invoice_page(values, _native_invoice_page_values(tree["elements"]))
 		if next_values == values:
@@ -223,7 +242,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 	return values
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters):
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters, form_values, report_values):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -233,11 +252,6 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	env.update(screen_env)
 	if report_filters:
 		env["KHITMEE_REPORT_FILTERS"] = json.dumps(report_filters)
-	if screen == "frappe-form" and route.startswith("/app/sales-invoice/") and screen_env.get("KHITMEE_FRAPPE_DOCUMENT"):
-		# Open the named row through the authenticated router. The legacy form
-		# startup screen can lose its document while async login restores the route.
-		env["KHITMEE_INITIAL_SCREEN"] = "frappe-list"
-		env.pop("KHITMEE_FRAPPE_DOCUMENT", None)
 	env.update({
 		"KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
 		"SLINT_MCP_PORT": str(port),
@@ -285,7 +299,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		if wait_for_data and not wait_for_data(1):
 			raise RuntimeError("native data request did not complete with the configured fixture inputs")
 		timings["native_route_ready_ms"] = (time.perf_counter() - started) * 1000
-		run_capture_native_mcp(port, screen, native_dir)
+		run_capture_native_mcp(port, screen, native_dir, invoice_cells=fixed_invoice_page)
 		labels = []
 		elements = []
 		tree_path = native_dir / "element-tree.json"
@@ -303,7 +317,20 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		if not screenshot.exists():
 			raise RuntimeError("native MCP capture did not write native.png")
 		unique = tuple(dict.fromkeys(labels))[:120]
-		values = _capture_native_invoice_page(port, screen, native_dir, elements, width, height) if fixed_invoice_page else unique
+		values = unique
+		if fixed_invoice_page:
+			values = _capture_native_invoice_page(port, screen, native_dir, elements, width, height)
+		elif form_values:
+			values = _native_form_values(elements, width, height)
+		elif report_values:
+			capture = subprocess.run(
+				["node", str(Path(__file__).with_name("report_capture_values.mjs")), str(port)],
+				capture_output=True, timeout=45, check=False,
+			)
+			if capture.returncode:
+				(native_dir / "report-values-stderr.txt").write_bytes(capture.stderr)
+				raise RuntimeError("native oracle could not read the rendered report cells")
+			values = json.loads(capture.stdout)
 		return {
 			"route": urllib.parse.urlsplit(route).path,
 			"width": width,
@@ -357,7 +384,7 @@ def edge_capture_slot():
 			msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False) -> dict:
+def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False) -> dict:
 	out = work / "web.json"
 	command = [
 		"node", str(Path(__file__).with_name("web_capture.mjs")),
@@ -367,6 +394,10 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 	]
 	if fixed_invoice_page:
 		command.append("--fixed-invoice-page")
+	if form_values:
+		command.append("--form-values")
+	if report_values:
+		command.append("--report-values")
 	timeout = 85 if route.startswith("/app/query-report/") else 55
 	with edge_capture_slot():
 		completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=timeout, check=False)
@@ -402,16 +433,25 @@ def main() -> int:
 				raise RuntimeError("General Ledger is missing the calibrated one-day filters")
 			route += "?" + query
 		fixed_page = args.data_parity and route == "/app/sales-invoice"
-		with ThreadPoolExecutor(max_workers=2) as pool:
-			web_future = pool.submit(
-				capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
-				fixed_invoice_page=fixed_page,
-			)
-			native_future = pool.submit(
-				capture_native, route, args.width, args.height, args.theme, work, args.base_url,
-				fixed_invoice_page=fixed_page,
-			)
-			web, native = web_future.result(), native_future.result()
+		form_values = args.data_parity and route_environment(route)["KHITMEE_INITIAL_SCREEN"] == "frappe-form"
+		report_values = args.data_parity and route.startswith("/app/query-report/")
+		capture_edge = partial(
+			capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
+			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
+		)
+		capture_slint = partial(
+			capture_native, route, args.width, args.height, args.theme, work, args.base_url,
+			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
+		)
+		if route.startswith("/app/query-report/"):
+			# Running the same expensive report concurrently can exhaust the
+			# oracle worker pool and leave SQL running after client timeouts.
+			web, native = capture_edge(), capture_slint()
+		else:
+			with ThreadPoolExecutor(max_workers=2) as pool:
+				web_future = pool.submit(capture_edge)
+				native_future = pool.submit(capture_slint)
+				web, native = web_future.result(), native_future.result()
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1

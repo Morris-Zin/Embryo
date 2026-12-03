@@ -58,6 +58,13 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
       const [handle] = elementHandles;
       return handle ? { handle } : null;
     },
+    async elementsById(id, { shallow = false } = {}) {
+      const { elementHandles } = await structured('find_elements_by_id', { windowHandle, elementsId: id });
+      const results = await Promise.all(elementHandles.map((elementHandle) =>
+        structured('get_element_tree', { elementHandle, maxElements: shallow ? 1 : 1000 })));
+      if (!shallow && results.some((result) => result.truncated)) throw new Error('native oracle subtree was truncated');
+      return results.flatMap((result) => result.elements);
+    },
     async elements({ complete = false } = {}) {
       const result = await structured('get_element_tree', { elementHandle: root, maxElements: 1000 });
       if (!Array.isArray(result.elements)) throw new Error('native oracle did not return an element tree');
@@ -87,6 +94,8 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
       return result.elements;
     },
     click: (element) => call('click_element', { elementHandle: element.handle }),
+    activate: (element) => call('invoke_accessibility_action', { elementHandle: element.handle, action: 'Default_' }),
+    scroll: (position, deltaY, deltaX = 0) => call('dispatch_pointer_scroll', { windowHandle, position, deltaY, deltaX }),
     key: (text, eventType = 'PressAndRelease') => call('dispatch_key_event', { windowHandle, text, eventType }),
     async screenshot() {
       const result = await call('take_screenshot', { windowHandle, imageMimeType: 'image/png' });

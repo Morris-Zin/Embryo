@@ -204,7 +204,15 @@ impl QuickEntryState {
         if value_is_truthy(resolved.get("issingle")) {
             return false;
         }
-        value_is_truthy(resolved.get("quick_entry"))
+        value_is_truthy(resolved.get("quick_entry")) && !resolved["fields"].as_array().is_some_and(|fields| {
+            // Desk's Quick Entry cannot collect mandatory child rows.
+            fields.iter().any(|field| {
+                field["fieldtype"] == "Table"
+                    && (value_is_truthy(field.get("reqd")) || value_is_truthy(field.get("allow_in_quick_entry")))
+                    && !value_is_truthy(field.get("read_only"))
+                    && !value_is_truthy(field.get("is_virtual"))
+            })
+        })
     }
 
     pub fn collect_quick_entry_fields(meta: &Value, draft_doc: &Value) -> Vec<DialogFieldSpec> {
@@ -502,6 +510,19 @@ mod tests {
         assert!(qe.validate_mandatory().is_ok());
         assert_eq!(qe.draft_doc["first_name"], "Aung");
         assert_eq!(qe.draft_doc["is_primary"], 1);
+    }
+
+    #[test]
+    fn quick_entry_routes_to_full_form_when_child_rows_are_required() {
+        let meta = json!({
+            "name": "Transaction",
+            "quick_entry": 1,
+            "fields": [
+                {"fieldname": "company", "fieldtype": "Link", "reqd": 1},
+                {"fieldname": "items", "fieldtype": "Table", "reqd": 1}
+            ]
+        });
+        assert!(!QuickEntryState::default().open_from_meta("Transaction", &meta));
     }
 
     #[test]

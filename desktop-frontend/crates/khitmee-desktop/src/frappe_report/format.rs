@@ -1,4 +1,4 @@
-use crate::format::{format_currency as format_site_currency, format_number, site_sysdefaults};
+use crate::format::{format_currency as format_site_currency, format_date, format_number, site_sysdefaults};
 use khitmee_erp::report::{ReportColumn, ReportSummaryItem};
 use serde_json::Value;
 
@@ -41,6 +41,10 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
             } else {
                 strip_html_tags(&value_to_text(value))
             }
+        }
+        "Date" => format_date(&value_to_text(value), &site_sysdefaults()),
+        "Link" if value.as_str().is_some_and(|text| text.starts_with('\'') && text.ends_with('\'')) => {
+            value_to_text(value).trim_matches('\'').to_owned()
         }
         "Check" => {
             let checked = match value {

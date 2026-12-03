@@ -366,7 +366,10 @@ impl WorkspaceController {
 
     fn hydrate_number_cards(client: &ErpClient, cards: &mut [WorkspaceNumberCard]) {
         for card in cards {
-            if let Ok(doc) = retry_when_busy(|| client.get_document("Number Card", &card.name)) {
+            let document = retry_when_busy(|| client.load_doc_with_info("Number Card", &card.name))
+                .map(|bundle| bundle.doc)
+                .or_else(|_| retry_when_busy(|| client.get_document("Number Card", &card.name)));
+            if let Ok(doc) = document {
                 if card.function.is_empty() {
                     card.function = doc
                         .get("function")
