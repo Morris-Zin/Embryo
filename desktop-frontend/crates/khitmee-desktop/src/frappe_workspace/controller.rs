@@ -3,8 +3,8 @@ use crate::frappe_workspace::state::{
     LoginFormState, RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState,
 };
 use khitmee_erp::workspace::{
-    normalize_awesomebar_query, AwesomebarCatalog, AwesomebarResult, SessionInfo, WorkspaceNumberCard, WorkspacePage,
-    WorkspaceSidebarItem,
+    normalize_awesomebar_query, AwesomebarCatalog, AwesomebarResult, SessionInfo,
+    WorkspaceChart, WorkspaceNumberCard, WorkspacePage, WorkspaceShortcut, WorkspaceSidebarItem,
 };
 use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::ErpClient;
@@ -107,6 +107,78 @@ pub struct WorkspaceViewSnapshot {
     pub charts: Vec<WorkspaceChartCardViewModel>,
 }
 
+enum WorkspaceWidget {
+    Card(usize, WorkspaceNumberCard),
+    Chart(usize, WorkspaceChart),
+    Shortcut(usize, WorkspaceShortcut),
+}
+
+impl WorkspaceWidget {
+    fn load(mut self, client: &ErpClient, documents: &std::collections::HashMap<String, serde_json::Value>) -> Option<Self> {
+        match &mut self {
+            Self::Card(_, card) => {
+                let individual;
+                let doc = if let Some(doc) = documents.get(&card.name) {
+                    doc
+                } else {
+                    individual = retry_when_busy(|| client.get_document("Number Card", &card.name)).ok()?;
+                    &individual
+                };
+                for (field, target) in [
+                    ("function", &mut card.function),
+                    ("document_type", &mut card.document_type),
+                    ("filters_json", &mut card.filters_json),
+                    ("color", &mut card.color),
+                ] {
+                    if target.is_empty() {
+                        *target = doc[field].as_str().unwrap_or_default().to_owned();
+                    }
+                }
+                if matches!(card.value_text.as_str(), "" | "—" | "â€”") {
+                    if let Ok(value) = retry_when_busy(|| client.workspace_number_card_value(
+                        doc, Some(&card.document_type), Some(&card.filters_json),
+                    )) {
+                        card.value_text = value;
+                    }
+                }
+            }
+            Self::Chart(_, chart) => {
+                let data = retry_when_busy(|| {
+                    client.dashboard_chart_get(&chart.chart_name, &chart.chart_type, None, false)
+                }).ok()?;
+                let series = data.datasets.into_iter().next()?;
+                chart.series_values = series.values;
+                chart.series_labels = data.labels;
+                chart.series_name = series.name;
+                chart.chart_type = data.chart_type;
+            }
+            Self::Shortcut(_, shortcut) => {
+                shortcut.count_text = retry_when_busy(|| {
+                    client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
+                }).ok()?.to_string();
+            }
+        }
+        Some(self)
+    }
+
+    fn apply(self, page: &mut WorkspacePage) -> &'static str {
+        match self {
+            Self::Card(index, card) => {
+                page.number_cards[index] = card;
+                "home_number_card"
+            }
+            Self::Chart(index, chart) => {
+                page.charts[index] = chart;
+                "home_chart"
+            }
+            Self::Shortcut(index, shortcut) => {
+                page.shortcuts[index] = shortcut;
+                "home_shortcut"
+            }
+        }
+    }
+}
+
 pub struct WorkspaceController {
     pub login: LoginFormState,
     pub workspace: WorkspaceState,
@@ -171,7 +243,7 @@ impl WorkspaceController {
     pub fn attach_authenticated_client(&mut self, client: ErpClient, session: SessionInfo) {
         self.awesomebar.clear_session();
         self.login.mark_authenticated(&session);
-        crate::format::set_site_sysdefaults(client.system_defaults());
+        crate::format::set_site_sysdefaults(client.cached_system_defaults().unwrap_or_default());
         self.client = Some(client);
     }
 
@@ -200,7 +272,7 @@ impl WorkspaceController {
             Ok((client, session)) => {
                 self.awesomebar.clear_session();
                 self.login.mark_authenticated(&session);
-                crate::format::set_site_sysdefaults(client.system_defaults());
+                crate::format::set_site_sysdefaults(client.cached_system_defaults().unwrap_or_default());
                 self.client = Some(client);
                 if remember_server {
                     let _ = save_remembered_server(
@@ -227,6 +299,7 @@ impl WorkspaceController {
         let (server_url, username, password) = self.begin_login()?;
         let remember_server = self.login.remember_server;
         let result = ErpClient::login_with_session(&server_url, &username, &password)
+            .inspect(|(client, _)| { client.system_defaults(); })
             .map_err(|err| err.to_string());
         self.finish_login(result, &username, remember_server)
     }
@@ -328,82 +401,67 @@ impl WorkspaceController {
         Ok(client.clone())
     }
 
-    pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
-        // Keep fan-out bounded even on workspaces with many widgets.
-        let middle = page.number_cards.len().div_ceil(2);
-        let (first, second) = page.number_cards.split_at_mut(middle);
-        std::thread::scope(|scope| {
-            if !second.is_empty() {
-                scope.spawn(|| Self::hydrate_number_cards(client, second));
-            }
-            Self::hydrate_number_cards(client, first);
-            for shortcut in &mut page.shortcuts {
-                if shortcut.count_text.is_empty()
-                    && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
-                    && !shortcut.stats_filter.is_empty()
-                {
-                    if let Ok(count) = retry_when_busy(|| {
-                        client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
-                    }) {
-                        shortcut.count_text = count.to_string();
+    pub fn hydrate_workspace_page(
+        client: &ErpClient,
+        page: &mut WorkspacePage,
+        mut publish: impl FnMut(&WorkspacePage, &'static str),
+    ) {
+        let names = page.number_cards.iter().map(|card| card.name.as_str())
+            .collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+        let mut documents = std::collections::HashMap::new();
+        if names.len() > 1 {
+            for chunk in names.chunks(100) {
+                if let Ok(batch) = retry_when_busy(|| client.workspace_number_card_documents(chunk)) {
+                    for doc in batch {
+                        if let Some(name) = doc["name"].as_str() {
+                            documents.insert(name.to_owned(), doc);
+                        }
                     }
                 }
             }
-            for chart in &mut page.charts {
-                if let Ok(data) = retry_when_busy(|| {
-                    client.dashboard_chart_get(&chart.chart_name, &chart.chart_type, None, false)
-                }) {
-                    if let Some(series) = data.datasets.first() {
-                        chart.series_values = series.values.clone();
-                        chart.series_labels = data.labels.clone();
-                        chart.series_name = series.name.clone();
-                        chart.chart_type = data.chart_type.clone();
-                    }
-                }
-            }
-        });
-    }
+            publish(page, "home_card_metadata");
+        }
 
-    fn hydrate_number_cards(client: &ErpClient, cards: &mut [WorkspaceNumberCard]) {
-        for card in cards {
-            if let Ok(doc) = retry_when_busy(|| client.get_document("Number Card", &card.name)) {
-                if card.function.is_empty() {
-                    card.function = doc
-                        .get("function")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.document_type.is_empty() {
-                    card.document_type = doc
-                        .get("document_type")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.filters_json.is_empty() {
-                    card.filters_json = doc
-                        .get("filters_json")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.color.is_empty() {
-                    card.color = doc
-                        .get("color")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.value_text == "â€”" || card.value_text.is_empty() || card.value_text == "—" {
-                    if let Ok(live) = retry_when_busy(|| client.workspace_number_card_value(
-                        &doc, Some(&card.document_type), Some(&card.filters_json),
-                    )) {
-                        card.value_text = live;
-                    }
-                }
+        let mut jobs = Vec::new();
+        for (index, chart) in page.charts.iter().cloned().enumerate() {
+            jobs.push((index, WorkspaceWidget::Chart(index, chart)));
+        }
+        for (index, card) in page.number_cards.iter().cloned().enumerate() {
+            jobs.push((index, WorkspaceWidget::Card(index, card)));
+        }
+        // Interleave cards and charts so a slow request in one section does
+        // not keep the other section blank.
+        jobs.sort_by_key(|(index, _)| *index);
+        for (index, shortcut) in page.shortcuts.iter().cloned().enumerate() {
+            if shortcut.count_text.is_empty()
+                && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
+                && !shortcut.stats_filter.is_empty()
+            {
+                jobs.push((index, WorkspaceWidget::Shortcut(index, shortcut)));
             }
         }
+        let jobs = std::sync::Mutex::new(jobs.into_iter().map(|(_, job)| job));
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                let jobs = &jobs;
+                let documents = &documents;
+                let send = send.clone();
+                scope.spawn(move || loop {
+                    let Some(job) = jobs.lock().expect("workspace widget queue").next() else { break };
+                    if let Some(updated) = job.load(client, documents) {
+                        if send.send(updated).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(send);
+            for widget in receive {
+                let event = widget.apply(page);
+                publish(page, event);
+            }
+        });
     }
 
     pub fn finish_select_workspace(&mut self, result: Result<WorkspacePage, String>) -> Result<(), String> {
@@ -430,7 +488,7 @@ impl WorkspaceController {
         let result = client
             .workspace_desktop_page(workspace_name)
             .map(|mut page| {
-                Self::hydrate_workspace_page(&client, &mut page);
+                Self::hydrate_workspace_page(&client, &mut page, |_, _| {});
                 page
             })
             .map_err(|err| err.to_string());

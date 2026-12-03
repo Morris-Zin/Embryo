@@ -160,22 +160,37 @@ enum WorkspaceAsyncMessage {
         generation: u64,
         page: WorkspacePage,
     },
+    WorkspaceProgress {
+        generation: u64,
+        page: WorkspacePage,
+        event: &'static str,
+        time: std::time::Instant,
+    },
 }
 
 pub(crate) struct AuthenticatedSession {
     client: ErpClient,
     session: SessionInfo,
     boot: Option<serde_json::Value>,
+    boot_started: std::time::Instant,
+    boot_received: std::time::Instant,
 }
 
 impl AuthenticatedSession {
     pub(crate) fn load(client: ErpClient, session: SessionInfo, defer_defaults: bool) -> Self {
+        let boot_started = std::time::Instant::now();
         let boot = khitmee_erp::views::retry_when_busy(|| client.app_html()).ok()
             .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+        let boot_received = std::time::Instant::now();
         if !defer_defaults {
             client.system_defaults();
         }
-        Self { client, session, boot }
+        Self { client, session, boot, boot_started, boot_received }
+    }
+
+    fn trace_boot(&self) {
+        crate::runtime::perf_trace::mark("boot_request", self.boot_started);
+        crate::runtime::perf_trace::mark("boot_response", self.boot_received);
     }
 }
 
@@ -1184,7 +1199,8 @@ fn start_login_async(
 pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: AuthenticatedSession) {
     let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
     if let Some((state, desk)) = context {
-        let AuthenticatedSession { client, session, boot } = authenticated;
+        authenticated.trace_boot();
+        let AuthenticatedSession { client, session, boot, .. } = authenticated;
         state.borrow_mut().frappe_boot = boot;
         {
             let mut desk_ref = desk.borrow_mut();
@@ -1362,14 +1378,26 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
     spawn_erp(
         app.as_weak(),
         move || {
-            if let Some(page) = super::route_cache::cached_home(&client, &workspace_name) {
+            let cached = super::route_cache::cached_home(&client, &workspace_name);
+            let stream = cached.is_none() && workspace_name.eq_ignore_ascii_case("Home");
+            if let Some(page) = cached {
                 let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
                     &app, WorkspaceAsyncMessage::CachedHome { generation, page },
                 ));
             }
             khitmee_erp::views::retry_when_busy(|| client.workspace_desktop_page(&workspace_name))
                 .map(|mut page| {
-                    WorkspaceController::hydrate_workspace_page(&client, &mut page);
+                    let publish = |page: &WorkspacePage, event| {
+                        if stream {
+                            let time = std::time::Instant::now();
+                            let page = page.clone();
+                            let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
+                                &app, WorkspaceAsyncMessage::WorkspaceProgress { generation, page, event, time },
+                            ));
+                        }
+                    };
+                    publish(&page, "home_layout");
+                    WorkspaceController::hydrate_workspace_page(&client, &mut page, publish);
                     super::route_cache::save_home(&client, &page);
                     page
                 })
@@ -1453,6 +1481,7 @@ fn handle_workspace_async_message(
                     return;
                 }
                 let result = result.map(|authenticated| {
+                    authenticated.trace_boot();
                     state.borrow_mut().frappe_boot = authenticated.boot;
                     (authenticated.client, authenticated.session)
                 });
@@ -1484,6 +1513,7 @@ fn handle_workspace_async_message(
                             state.frappe_boot = Some(boot);
                         }
                         state.sysdefaults = defaults;
+                        crate::runtime::perf_trace::mark("sidebar_ready", std::time::Instant::now());
                         crate::format::set_site_sysdefaults(state.sysdefaults.clone());
                         desk_services::install_boot(app, &mut desk_ref, state.frappe_boot.as_ref());
                         Ok(items)
@@ -1545,7 +1575,17 @@ fn handle_workspace_async_message(
             {
                 let _ = desk.workspace.finish_select_workspace(Ok(page));
                 sync_workspace_to_ui(app, &desk);
-                crate::runtime::perf_trace::data_applied(app.window());
+                crate::runtime::perf_trace::mark("home_disk_snapshot", std::time::Instant::now());
+            }
+        }
+        WorkspaceAsyncMessage::WorkspaceProgress { generation, page, event, time } => {
+            let mut desk = desk.borrow_mut();
+            if desk.workspace_generation.is_current(generation)
+                && matches!(desk.router.current(), Route::Home { .. })
+            {
+                crate::runtime::perf_trace::mark(event, time);
+                desk.workspace.workspace.set_current_page(page);
+                sync_workspace_to_ui(app, &desk);
             }
         }
         WorkspaceAsyncMessage::WorkspacePage { generation, result } => {

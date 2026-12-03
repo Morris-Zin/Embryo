@@ -719,6 +719,24 @@ impl ErpClient {
         Ok(parse_workspace_page(page_name, &payload))
     }
 
+    pub fn workspace_number_card_documents(&self, names: &[&str]) -> ErpResult<Vec<Value>> {
+        let mut rows = self.post_method(
+            "frappe.client.get_list",
+            &json!({
+                "doctype": "Number Card",
+                "fields": ["*"],
+                "filters": {"name": ["in", names]},
+                "limit_page_length": names.len(),
+            }),
+        )?;
+        let rows = rows.as_array_mut()
+            .ok_or_else(|| ErpError("Expected Number Card documents".into()))?;
+        for record in rows.iter_mut().filter_map(Value::as_object_mut) {
+            record.insert("doctype".into(), json!("Number Card"));
+        }
+        Ok(std::mem::take(rows))
+    }
+
     pub fn workspace_number_card_value(
         &self,
         doc: &Value,

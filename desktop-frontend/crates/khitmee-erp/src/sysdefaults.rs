@@ -148,15 +148,17 @@ fn group_digits(digits: &str, separator: char, indian: bool) -> String {
 }
 
 impl ErpClient {
+    pub fn cached_system_defaults(&self) -> Option<SysDefaults> {
+        self.sysdefaults_cache.read().ok()?.clone()
+    }
+
     pub fn system_defaults(&self) -> SysDefaults {
         self.try_system_defaults().unwrap_or_default()
     }
 
     pub fn try_system_defaults(&self) -> crate::ErpResult<SysDefaults> {
-        if let Ok(cached) = self.sysdefaults_cache.read() {
-            if let Some(defaults) = cached.as_ref() {
-                return Ok(defaults.clone());
-            }
+        if let Some(defaults) = self.cached_system_defaults() {
+            return Ok(defaults);
         }
         let fetched = self.fetch_system_defaults()?;
         if let Ok(mut cached) = self.sysdefaults_cache.write() {

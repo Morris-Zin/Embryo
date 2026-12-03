@@ -125,6 +125,14 @@ pub(crate) fn shell_ready() {
     });
 }
 
+pub(crate) fn mark(event: &str, time: Instant) {
+    TRACE.with_borrow_mut(|trace| {
+        if let Some(trace) = trace {
+            trace.write(event, time);
+        }
+    });
+}
+
 pub(crate) fn key_pressed(text: &str) {
     TRACE.with_borrow_mut(|trace| {
         let Some(trace) = trace else { return };
