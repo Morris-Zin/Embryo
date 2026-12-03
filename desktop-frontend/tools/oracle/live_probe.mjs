@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { assertDeskRendered, authenticate, connectEdge, deskRoute, dismissIdleHomeDialog, openCaptureRoute, openDesk, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
-import { connectSlint, eventually, requireElement } from './slint_session.mjs';
+import { connectSlint, eventually } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
 import { a11yProbe, settingsProbe } from './settings_a11y_probe.mjs';
 
@@ -164,9 +164,9 @@ async function measureJourneys(probe, document) {
 }
 
 async function nativeInput(config, slint) {
-  const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
-  await slint.click(requireElement(await slint.elements(), 'shell search', (element) => element.accessibleLabel === 'Search or jump to'));
-  const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
+  const search = await eventually(() => slint.find('Search or jump to', 'Button'), 'native shell search button');
+  await slint.click(search);
+  const input = await eventually(() => slint.find('Awesomebar search', 'TextInput'), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
   try {
