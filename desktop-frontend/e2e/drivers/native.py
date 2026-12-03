@@ -633,7 +633,8 @@ class NativeDriver:
             self.click(self.find("Close", "Button"))
             return
         self.click_current(
-            lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox"}), activate_roles={"Tab"},
+            lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox", "RadioButton"}),
+            activate_roles={"Tab"},
         )
 
     def select_field(self, field, label, value):
