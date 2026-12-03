@@ -583,9 +583,13 @@ class NativeDriver:
 
     def form_number(self, field, label, table=None, row=1):
         name = f"{label} row {row}" if table else label
-        self.form_control(re.escape(name), "Text")
+        pattern = re.escape(name)
+        if not table:
+            pattern += r"(?: \([A-Z]{3}\))?"
+        control = self.form_control(pattern, "Text")
+        rendered_label = control.get("accessibleLabel")
         for element in self.tree():
-            if element.get("accessibleLabel") == name and element.get("accessibleValue"):
+            if element.get("accessibleLabel") == rendered_label and element.get("accessibleValue"):
                 return numeric_value(element["accessibleValue"])
         return None
 
