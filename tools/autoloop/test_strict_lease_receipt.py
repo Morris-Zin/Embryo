@@ -50,7 +50,9 @@ class StrictLeaseReceiptTests(unittest.TestCase):
     def test_release_binds_original_generation_and_latest_exact_bytes_without_token(self):
         lease = self.acquire()
         renewed = renew_lease(self.key, self.owner, token=lease["token"], lock_dir=self.lock_dir)
-        raw = self.path.read_bytes()
+        # The digest must cover the file's exact bytes, including CRLF.
+        raw = self.path.read_bytes().replace(b"\n", b"\r\n")
+        self.path.write_bytes(raw)
         generation = lease_generation(lease)
         self.assertEqual(lease_generation(renewed), generation)
         self.assertEqual(lease_generation({**renewed, "resource": self.key}), generation)
@@ -256,7 +258,9 @@ class StrictLeaseReceiptTests(unittest.TestCase):
             return exit_code, json.loads(stdout.getvalue() or "{}")
 
         self.assertEqual(run([*args, "--receipt-generation", ""]), (EXIT_LEASE_CONFLICT, {}))
-        self.assertEqual(run(strict)[1]["resource_key"], key)
+        exit_code, receipt = run(strict)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(receipt["resource_key"], key)
         self.assertEqual(run(strict), (EXIT_LEASE_CONFLICT, {}))
         self.assertEqual(run(args), (0, {"released": False}))
         self.assertEqual(run(["lease", "status", "--resource", key, "--receipt-generation", "x"]), (1, {}))
