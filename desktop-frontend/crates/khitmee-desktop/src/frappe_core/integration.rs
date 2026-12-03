@@ -3161,6 +3161,24 @@ pub fn bind_full_desk_callbacks(
             dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
         }
     });
+    app.on_frappe_select_row({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move |name| {
+            if let Some(app) = weak.upgrade() {
+                super::list::toggle_list_selection(&app, &mut state.borrow_mut(), Some(name.as_str()));
+            }
+        }
+    });
+    app.on_frappe_select_all_rows({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                super::list::toggle_list_selection(&app, &mut state.borrow_mut(), None);
+            }
+        }
+    });
     app.on_frappe_list_visible_rows({
         let weak = app.as_weak();
         let state = state.clone();

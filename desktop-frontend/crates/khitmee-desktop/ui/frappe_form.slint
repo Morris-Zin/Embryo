@@ -24,6 +24,7 @@ component FormLineInput inherits DeskInputAccessibility {
     forward-focus: input;
     accessible-text: root.text;
     accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
     DeskLineInputPaint {
         width: parent.width;
         height: parent.height;
@@ -80,6 +81,7 @@ component FormTextArea inherits DeskInputAccessibility {
     forward-focus: input;
     accessible-text: root.text;
     accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
     DeskTextAreaPaint {
         width: parent.width;
         height: parent.height;

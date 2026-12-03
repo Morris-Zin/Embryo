@@ -46,6 +46,7 @@ export struct FrappeFilterField {
 
 export struct FrappeListRow {
     name: string,
+    selected: bool,
     y: length,
     status: string,
     modified-text: string,
@@ -260,6 +261,7 @@ component FrappeInput inherits Rectangle {
         font-weight: root.value-font-weight;
         vertical-alignment: center;
         accessible-role: text-input;
+        @testable in-out property <bool> test-keyboard-focused: self.has-focus;
         accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
         accessible-placeholder-text: root.placeholder-text;
         accessible-value: root.text;
@@ -651,6 +653,9 @@ export component FrappeListView inherits Rectangle {
     callback filter-field-edited(string, string);
     callback sort-column(int);
     callback open-row(string);
+    callback select-row(string);
+    callback select-all-rows();
+    in property <bool> all-rows-selected;
     callback load-more();
     callback add-clicked();
     callback refresh-clicked();
@@ -875,7 +880,20 @@ export component FrappeListView inherits Rectangle {
         border-radius: 3px;
         border-width: 1px;
         border-color: FrappeTokens.checkbox-border;
-        background: FrappeTokens.surface;
+        background: root.all-rows-selected ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
+        ActionHitTarget {
+            width: parent.width; height: parent.height;
+            accessible-role: checkbox;
+            label: "Select all rows";
+            accessible-checked: root.all-rows-selected;
+            enabled: root.row-count > 0 && !root.loading;
+            activated => { root.select-all-rows(); }
+        }
+        if root.all-rows-selected: Image {
+            width: parent.width; height: parent.height;
+            source: @image-url("icons/check.svg");
+            colorize: white;
+        }
     }
     for column[index] in root.columns: Rectangle {
         x: 16px + root.column-x(index);
@@ -944,7 +962,23 @@ export component FrappeListView inherits Rectangle {
                 label: row.name;
                 activated => { root.open-row(row.name); }
             }
-            Rectangle { x: 8px; y: 13px; width: 14px; height: 14px; border-radius: 4px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
+            Rectangle {
+                x: 8px; y: 13px; width: 14px; height: 14px;
+                border-radius: 4px; border-width: 1px; border-color: FrappeTokens.checkbox-border;
+                background: row.selected ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
+                ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    accessible-role: checkbox;
+                    label: "Select " + row.name;
+                    accessible-checked: row.selected;
+                    activated => { root.select-row(row.name); }
+                }
+                if row.selected: Image {
+                    width: parent.width; height: parent.height;
+                    source: @image-url("icons/check.svg");
+                    colorize: white;
+                }
+            }
         }
         for cell in root.cells: Rectangle {
             x: root.column-x(cell.column-index) + (cell.column-index == 0 ? 30px : 1px);

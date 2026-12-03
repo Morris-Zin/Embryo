@@ -113,46 +113,43 @@ export async function settingsProbe(config, slint, page) {
     },
     restore: { restored_exactly: false },
   };
-  result.a11y = await a11yProbe(config, slint, page);
   return result;
 }
 
-function webDom() {
-  const controls = [...document.querySelectorAll('input,select,button,textarea,a,[role]')].map((element) => {
-    const rect = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    const explicit = element.getAttribute('aria-label');
-    const labelledBy = element.getAttribute('aria-labelledby');
-    const label = element.closest('label');
-    const accessibilityName = explicit?.trim() ||
-      (labelledBy ? labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' ').trim() : '') ||
-      (label?.control === element ? (label.innerText || '').trim() : '');
+// Chromium computes visibility in the accessibility tree and resolves names
+// (including associated labels and aria-labelledby) before we compare controls.
+export async function webAccessibility(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await session.send('Accessibility.getFullAXTree');
     return {
-      tag: element.tagName.toLowerCase(), id: element.id || '', role: element.getAttribute('role') || '',
-      text: (element.innerText || element.value || explicit || '').trim(), ariaLabel: explicit || '', accessibilityName,
-      ariaExpanded: element.getAttribute('aria-expanded') || '', inputType: element.getAttribute('type') || '',
-      placeholder: element.getAttribute('placeholder') || '', value: element.value || '',
-      selectedText: element.tagName === 'SELECT' ? (element.selectedOptions[0]?.textContent || '').trim() : '',
-      geometry: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
-      disabled: Boolean(element.disabled), computedStyle: {
-        color: style.color, backgroundColor: style.backgroundColor, fontFamily: style.fontFamily, fontSize: style.fontSize,
-        fontWeight: style.fontWeight, borderColor: style.borderColor, borderWidth: style.borderWidth, borderRadius: style.borderRadius,
-      },
+      source: 'chromium-ax-tree',
+      controls: nodes.filter((node) => !node.ignored && interactiveRoles.has(canonicalRole(node.role?.value)) &&
+        (node.role.value !== 'listitem' || node.properties?.some(({ name, value }) => name === 'focusable' && value.value === true)))
+        .map((node) => ({
+          role: node.role.value,
+          accessibilityName: node.name?.value || '',
+          disabled: node.properties?.some(({ name, value }) => name === 'disabled' && value.value === true) || false,
+        })),
     };
-  });
-  return { controls };
+  } finally {
+    await session.detach();
+  }
 }
 
+const interactiveRoles = new Set([
+  'button', 'checkbox', 'combobox', 'listitem', 'radiobutton', 'slider', 'spinbox', 'switch', 'tab', 'textinput',
+]);
+
 function canonicalRole(role) {
-  const value = String(role || '').toLowerCase();
-  if (value === 'link') return 'button';
-  if (value === 'textbox') return 'textinput';
+  const value = String(role || '').toLowerCase().replace(/[-_]/g, '');
+  if (['link', 'togglebutton', 'popupbutton'].includes(value)) return 'button';
+  if (['textbox', 'searchbox'].includes(value)) return 'textinput';
+  if (value === 'radio') return 'radiobutton';
   return value || 'unknown';
 }
 
 function nativeKeys(elements) {
-  const interactive = new Set(['button', 'checkbox', 'combobox', 'listitem', 'radiobutton', 'slider', 'spinbox', 'switch', 'tab', 'textinput']);
   const rows = [];
   for (const element of elements) {
     const size = element.size || {};
@@ -160,9 +157,9 @@ function nativeKeys(elements) {
     const raw = String(element.accessibleRole || element.role || '').toLowerCase();
     if (['text', 'statictext'].includes(raw) && !element.accessibleLiveRegion) continue;
     const role = canonicalRole(raw);
-    const label = String(element.accessibleLabel || element.accessibleValue || element.accessiblePlaceholder || '').replace(/\s+/g, ' ').trim();
+    const label = String(element.accessibleLabel || '').replace(/\s+/g, ' ').trim();
     if (!label && ['unknown', '', 'image', 'list'].includes(role)) continue;
-    rows.push({ role, label, disabled: element.accessibleEnabled !== true, interactive: interactive.has(role) });
+    rows.push({ role, label, disabled: element.accessibleEnabled === false, element });
   }
   const counts = new Map();
   return rows.map((row) => {
@@ -174,30 +171,43 @@ function nativeKeys(elements) {
 }
 
 async function tabOrder(slint, elements) {
-  const controls = nativeKeys(elements).filter((row) => row.interactive && !row.disabled);
-  const keys = controls.map((row) => row.key);
+  const expected = new Set(nativeKeys(elements)
+    .filter((row) => interactiveRoles.has(row.role) && !row.disabled).map((row) => row.key));
+  const identityByHandle = new Map(nativeKeys(elements).map(({ element, key }) => [JSON.stringify(element.handle), key]));
+  const readFocus = (tree) => {
+    const element = tree.find((entry) => entry.testableProperties?.some(
+      ({ name, value }) => name === 'test-keyboard-focused' && value === true &&
+        interactiveRoles.has(canonicalRole(entry.accessibleRole))
+    ));
+    return identityByHandle.get(JSON.stringify(element?.handle)) ?? null;
+  };
+  const reached = new Set();
   const steps = [];
-  let transitions = 0;
-  let previous = await slint.screenshot();
-  for (let index = 0; index < Math.max(keys.length * 2, 8); index += 1) {
-    await slint.key('\t');
-    await delay(90);
-    const current = await slint.screenshot();
-    const changed = !current.equals(previous);
-    if (changed) transitions += 1;
-    steps.push({ index, focus_transition: changed });
-    previous = current;
-    if (transitions >= keys.length) break;
+  if (!elements.some((element) => element.testableProperties?.some(({ name }) => name === 'test-keyboard-focused'))) {
+    return { method: 'slint-tab-focus-identities', reachable: [], steps };
   }
-  return { method: 'slint-tab-focus-transitions', reachable: keys.slice(0, Math.min(transitions, keys.length)), steps };
+  let previous = readFocus(elements);
+  for (let index = 0; index < Math.max(expected.size * 2, 8); index += 1) {
+    await slint.key('\t');
+    const focused = readFocus(await slint.elements());
+    const changed = focused !== null && focused !== previous;
+    steps.push({ index, focused, focus_transition: changed });
+    if (changed && expected.has(focused)) {
+      if (reached.has(focused)) break;
+      reached.add(focused);
+      if (reached.size === expected.size) break;
+    }
+    previous = focused;
+  }
+  return { method: 'slint-tab-focus-identities', reachable: [...reached], steps };
 }
 
 export async function a11yProbe(config, slint, page) {
   await page.waitForSelector('body', { timeout: 10000 });
-  const elements = await slint.elements();
+  const elements = await slint.elements({ complete: true });
   return {
     schema: 1, route,
-    web_dom: await page.evaluate(webDom),
+    web_dom: await webAccessibility(page),
     native_tree: { elements },
     tab_order: await tabOrder(slint, elements),
   };

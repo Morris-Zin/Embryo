@@ -126,6 +126,7 @@ export component DeskSurface inherits Rectangle {
 }
 
 export component DeskButton inherits FocusScope {
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
     in property <string> text;
     in property <string> accessible-name;
     in property <string> variant: "primary";

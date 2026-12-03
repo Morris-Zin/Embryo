@@ -8,7 +8,7 @@ use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::rc::Rc;
 
@@ -1107,11 +1107,41 @@ pub(super) struct ListGrid {
     tz_offset: i64,
     comment_icon: slint::Image,
     like_icon: slint::Image,
+    selected: HashSet<String>,
+}
+
+pub(super) fn toggle_list_selection(app: &AppWindow, state: &mut PilotState, name: Option<&str>) {
+    let Some(grid) = state.desk_loads.list_grid.as_mut() else {
+        return;
+    };
+    let Some(name_index) = grid.page.keys.iter().position(|key| key == "name") else {
+        return;
+    };
+    let names = grid.page.values.iter().filter_map(|row| row.get(name_index)?.as_str());
+    if let Some(name) = name {
+        if !grid.selected.remove(name) {
+            grid.selected.insert(name.to_owned());
+        }
+    } else if grid.selected.len() == grid.page.values.len() {
+        grid.selected.clear();
+    } else {
+        grid.selected = names.map(str::to_owned).collect();
+    }
+    let model = app.get_frappe_list_rows();
+    for (index, mut row) in model.iter().enumerate() {
+        let selected = grid.selected.contains(row.name.as_str());
+        if selected != row.selected {
+            row.selected = selected;
+            model.set_row_data(index, row);
+        }
+    }
+    app.set_frappe_all_rows_selected(grid.selected.len() == grid.page.values.len());
 }
 
 pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
     let Some(grid) = state.desk_loads.list_grid.as_ref() else {
         app.set_frappe_list_row_count(0);
+        app.set_frappe_all_rows_selected(false);
         app.set_frappe_list_rows(slint_model(Vec::new()));
         app.set_frappe_list_cells(slint_model(Vec::new()));
         return;
@@ -1121,6 +1151,7 @@ pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
     let first = first.min(count.saturating_sub(size));
     let (rows, cells) = project_list_window(grid, &state.sysdefaults, first, size);
     app.set_frappe_list_row_count(count as i32);
+    app.set_frappe_all_rows_selected(count > 0 && grid.selected.len() == count);
     app.set_frappe_list_rows(slint_model(rows));
     app.set_frappe_list_cells(slint_model(cells));
 }
@@ -1777,6 +1808,7 @@ fn apply_frappe_list(
         tz_offset: frappe_boot_tz_offset(boot),
         comment_icon: frappe_icon_image(state, "frappe", Some("message-circle")),
         like_icon: frappe_icon_image(state, "frappe", Some("heart")),
+        selected: HashSet::new(),
     });
     sync_list_window(app, state);
 }
@@ -1821,6 +1853,7 @@ fn project_list_window(grid: &ListGrid, defaults: &crate::SysDefaults, first: us
         }
         rows.push(FrappeListRow {
             name: name.clone().into(),
+            selected: grid.selected.contains(&name),
             y: row_index as f32 * 41.0,
             status: String::new().into(),
             modified_text: frappe_relative_time_short(key_index("modified").and_then(|index| row_values.get(index)), grid.tz_offset).into(),

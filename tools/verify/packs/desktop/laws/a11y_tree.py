@@ -39,7 +39,7 @@ def _size_positive(element: dict[str, Any]) -> bool:
 	return bool(size.get("width")) and bool(size.get("height")) and element.get("computedOpacity", 1) != 0
 
 
-def _raw_interactive(native_tree: dict[str, Any], verify) -> list[dict[str, str]]:
+def _raw_interactive(native_tree: dict[str, Any], verify) -> list[dict[str, Any]]:
 	interactive = []
 	for element in native_tree.get("elements", []) if isinstance(native_tree, dict) else []:
 		if not isinstance(element, dict) or not _size_positive(element):
@@ -49,28 +49,32 @@ def _raw_interactive(native_tree: dict[str, Any], verify) -> list[dict[str, str]
 			str(entry.get("typeName", "")) if isinstance(entry, dict) else str(entry)
 			for entry in element.get("typeNamesAndIds", ())
 		).lower()
-		custom_interactive = role in {"", "unknown"} and any(
-			token in type_names for token in ("button", "checkbox", "combobox", "input", "select", "tab")
+		# A decorative Rectangle wrapper is not itself focusable. Its child
+		# control is visited separately and must still have a role and name.
+		custom_interactive = role in {"", "unknown"} and type_names.endswith("focusscope") and any(
+			token in type_names for token in ("button", "checkbox", "combobox", "select", "tab")
 		)
 		if role in INTERACTIVE_ROLES or custom_interactive:
-			label = verify.norm_text(element.get("accessibleLabel") or element.get("accessibleValue") or element.get("accessiblePlaceholder"))
+			label = verify.norm_text(element.get("accessibleLabel"))
 			interactive.append(
 				{
 					"role": role or "unknown",
 					"label": label,
-					"enabled": "false" if element.get("accessibleEnabled") is False else "true",
+					"disabled": element.get("accessibleEnabled") is False,
 					"type": type_names,
 				}
 			)
 	return interactive
 
 
-def _control_keys(rows: dict[str, dict[str, Any]]) -> frozenset[str]:
-	return frozenset(
-		key
-		for key, row in rows.items()
-		if row.get("role") in INTERACTIVE_ROLES and not row.get("disabled")
-	)
+def _web_interactive(web_tree: dict[str, Any], verify) -> list[dict[str, str]]:
+	return [
+		{
+			"role": verify.canonical_role(row["role"]),
+			"label": verify.norm_text(row["accessibilityName"]),
+		}
+		for row in web_tree["controls"]
+	]
 
 
 def a11y_tree(ctx: LawContext) -> None:
@@ -82,32 +86,42 @@ def a11y_tree(ctx: LawContext) -> None:
 	verify = _desktop_verify()
 	web_dom = probe.get("web_dom")
 	native_tree = probe.get("native_tree")
-	ctx.check(isinstance(web_dom, dict), "a11y probe omitted the web DOM controls")
+	ctx.check(isinstance(web_dom, dict) and web_dom.get("source") == "chromium-ax-tree", "a11y probe omitted Chromium accessibility controls")
+	ctx.check(isinstance(web_dom.get("controls"), list) and bool(web_dom["controls"]), "web tree exposed no interactive controls")
 	ctx.check(isinstance(native_tree, dict), "a11y probe omitted the native element tree")
-	structure = verify.compare_structure(web_dom, native_tree, 1000000.0)
-	ctx.check(not structure["missingControls"], f"web interactive controls missing in native: {structure['missingControls']}")
-	ctx.check(not structure["unexpectedControls"], f"native interactive controls absent from web oracle: {structure['unexpectedControls']}")
-	ctx.cover("a11y:control_identity")
 
-	native_rows = verify.native_controls(native_tree)
 	raw_interactive = _raw_interactive(native_tree, verify)
 	ctx.check(bool(raw_interactive), "native tree exposed no interactive elements")
-	unlabeled = [row for row in raw_interactive if row["enabled"] == "true" and (row["role"] in {"", "unknown"} or not row["label"])]
+	unlabeled = [row for row in raw_interactive if row["role"] not in INTERACTIVE_ROLES or not row["label"]]
 	ctx.check(not unlabeled, f"interactive native elements without an accessible role and label: {unlabeled[:4]}")
 	ctx.cover("a11y:role_label")
 
+	native_rows = verify.occurrence_keyed(raw_interactive)
+	web_rows = verify.occurrence_keyed(_web_interactive(web_dom, verify))
+	missing_on_native = sorted(web_rows.keys() - native_rows.keys())
+	unexpected = sorted(native_rows.keys() - web_rows.keys())
+	ctx.check(
+		not missing_on_native and not unexpected,
+		f"{len(missing_on_native)} web controls missing in native: {missing_on_native[:32]}. "
+		f"{len(unexpected)} native controls absent from web: {unexpected[:32]}",
+	)
+	ctx.cover("a11y:control_identity")
+
 	tab_order = probe.get("tab_order")
 	ctx.check(isinstance(tab_order, dict), "a11y probe omitted keyboard Tab order evidence")
-	ctx.check(tab_order.get("method") == "slint-tab-focus-transitions", "a11y Tab order evidence uses an unsupported method")
+	ctx.check(tab_order.get("method") == "slint-tab-focus-identities", "a11y Tab order evidence uses an unsupported method")
 	reachable = tab_order.get("reachable")
 	ctx.check(isinstance(reachable, list) and all(isinstance(key, str) and key for key in reachable), "a11y Tab order did not report reachable controls")
-	expected = _control_keys(native_rows)
-	missing = sorted(expected - frozenset(reachable))
-	ctx.check(not missing, f"interactive controls not reached by keyboard Tab order: {missing}")
 	steps = tab_order.get("steps")
 	ctx.check(isinstance(steps, list), "a11y Tab order omitted step evidence")
-	transitions = sum(1 for step in steps if isinstance(step, dict) and step.get("focus_transition") is True)
-	ctx.check(transitions >= len(expected), f"only {transitions} focus transitions for {len(expected)} interactive controls")
+	expected = {key for key, row in native_rows.items() if not row["disabled"]}
+	observed = {
+		step["focused"] for step in steps
+		if isinstance(step, dict) and step.get("focus_transition") is True and isinstance(step.get("focused"), str)
+	}
+	ctx.check(set(reachable) == observed & expected, "reported Tab reachability disagrees with per-control focus evidence")
+	missing = sorted(expected - observed)
+	ctx.check(not missing, f"interactive controls not reached by keyboard Tab order: {missing}")
 	ctx.cover("a11y:tab_order")
 
 

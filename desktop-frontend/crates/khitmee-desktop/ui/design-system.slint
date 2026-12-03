@@ -10,6 +10,7 @@ export component ActionHitTarget inherits FocusScope {
     in property <string> label;
     in property <MouseCursor> cursor: MouseCursor.pointer;
     out property <bool> has-hover: touch.has-hover;
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
     callback activated();
 
     x: 0px;

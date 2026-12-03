@@ -30,6 +30,7 @@ component WorkspaceBreadcrumb inherits DeskBreadcrumb {
     accessible-enabled: root.navigable;
     accessible-action-default => { if root.navigable { root.activated(); } }
     accessible-label: root.text;
+    @testable in-out property <bool> test-keyboard-focused: crumb-touch.test-keyboard-focused;
     crumb-touch := ActionHitTarget {
         width: parent.width; height: parent.height;
         accessible-role: none;

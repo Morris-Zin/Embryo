@@ -362,6 +362,9 @@ export component AppWindow inherits Window {
     callback frappe-filter-field-edited(string, string);
     callback frappe-sort-column(int);
     callback frappe-open-row(string);
+    callback frappe-select-row(string);
+    callback frappe-select-all-rows();
+    in property <bool> frappe-all-rows-selected;
     callback frappe-list-visible-rows(int, int);
     in property <int> frappe-list-row-count: 0;
     callback frappe-tree-toggle(string);
@@ -718,6 +721,9 @@ export component AppWindow inherits Window {
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
         sort-column(index) => { root.frappe-sort-column(index); }
         open-row(name) => { root.frappe-open-row(name); }
+        select-row(name) => { root.frappe-select-row(name); }
+        select-all-rows => { root.frappe-select-all-rows(); }
+        all-rows-selected: root.frappe-all-rows-selected;
         load-more => { root.frappe-load-more(); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }

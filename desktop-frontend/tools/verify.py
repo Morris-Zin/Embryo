@@ -39,6 +39,8 @@ def canonical_role(role: str) -> str:
     normalized = norm_text(role).lower().replace("-", "").replace("_", "")
     equivalents = {
         "link": "button",
+        "popupbutton": "button",
+        "togglebutton": "button",
         "searchbox": "textinput",
         "radio": "radiobutton",
             "textbox": "textinput",
