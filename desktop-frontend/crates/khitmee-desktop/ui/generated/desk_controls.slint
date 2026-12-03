@@ -19,12 +19,23 @@ export component DeskPaint inherits Rectangle {
     drop-shadow-spread: appearance.shadow-spread;
 }
 
-export component DeskField inherits Rectangle {
+// Keep semantics on the caller's input surface, outside its decorative paint.
+export component DeskInputAccessibility inherits Rectangle {
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <string> accessible-text;
+    in property <bool> accessible-editable: true;
+    @testable in-out property <bool> test-keyboard-focused: false;
+    accessible-role: text-input;
+    accessible-label: accessible-name != "" ? accessible-name : label;
+    accessible-value: accessible-text;
+    accessible-enabled: accessible-editable;
+}
+
+export component DeskField inherits DeskInputAccessibility {
     in property <string> kind: "data";
     in property <bool> dark: false;
     in property <string> visual-state;
-    in property <string> label;
-    in property <string> accessible-name;
     in property <bool> enabled: true;
     in property <bool> read-only: false;
     in property <bool> required: false;
@@ -45,7 +56,7 @@ export component DeskField inherits Rectangle {
     property <string> state: visual-state != "" ? visual-state : (!enabled || read-only) ? "disabled" :
         has-focus ? "focus" : hover.has-hover ? "hover" : required ? "required" : "default";
     property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
-    property <bool> stacked: label != "" && appearance.label-height > 0px;
+    property <bool> stacked: root.label != "" && appearance.label-height > 0px;
     property <bool> readonly-view: read-only || state == "disabled" || static-content;
     property <float> text-line-height: max(0.5, appearance.line-height + adjustment.line-height);
     property <length> input-y: stacked ? max(0px, appearance.input-y + adjustment.input-y + adjustment.label-gap) : 0px;
@@ -57,10 +68,9 @@ export component DeskField inherits Rectangle {
     preferred-height: stacked ? appearance.outer-height : max(appearance.inner-height, 24px);
     preferred-width: appearance.outer-width;
     forward-focus: edit;
-    accessible-role: AccessibleRole.text-input;
-    accessible-label: accessible-name != "" ? accessible-name : label;
-    accessible-value: text;
-    accessible-enabled: enabled;
+    accessible-text: text;
+    accessible-editable: enabled && !readonly-view;
+    test-keyboard-focused: has-focus;
 
     if stacked: Text {
         x: max(0px, appearance.label-x + adjustment.label-x);
@@ -213,6 +223,7 @@ export component DeskField inherits Rectangle {
 }
 
 export component DeskCheck inherits FocusScope {
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
     in property <bool> dark: false;
     in property <string> visual-state;
     in property <string> text;

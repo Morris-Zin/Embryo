@@ -1960,6 +1960,16 @@ fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
     }
 }
 
+fn replace_form_model_if_changed<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+    replace: impl FnOnce(ModelRc<T>),
+) {
+    if !current.iter().eq(rows.iter().cloned()) {
+        replace(slint_model(rows));
+    }
+}
+
 fn apply_frappe_form(
     app: &AppWindow,
     state: &mut PilotState,
@@ -2804,10 +2814,11 @@ fn apply_frappe_form(
     app.set_frappe_nav_items(slint_model(
         nav_rows.into_iter().map(|(item, _)| item).collect(),
     ));
-    app.set_frappe_form_tabs(slint_model(tabs));
+    replace_form_model_if_changed(app.get_frappe_form_tabs(), tabs, |model| app.set_frappe_form_tabs(model));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
-    let dashboard_links = slint_model(dashboard_links);
-    app.set_frappe_dashboard_links(dashboard_links);
+    replace_form_model_if_changed(app.get_frappe_dashboard_links(), dashboard_links, |model| {
+        app.set_frappe_dashboard_links(model);
+    });
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
     app.set_frappe_heatmap_months(slint_model(heatmap_months));
     app.set_frappe_heatmap_message(heatmap_message.into());
@@ -2837,10 +2848,10 @@ fn apply_frappe_form(
         app.set_frappe_form_fields(slint_model(fields));
     }
     app.set_frappe_description_blocks(slint_model(description_blocks));
-    app.set_frappe_child_tables(slint_model(child_tables));
+    replace_form_model_if_changed(app.get_frappe_child_tables(), child_tables, |model| app.set_frappe_child_tables(model));
     app.set_frappe_child_columns(slint_model(child_columns));
-    app.set_frappe_child_cells(slint_model(child_cells));
-    app.set_frappe_child_rows(slint_model(child_rows));
+    replace_form_model_if_changed(app.get_frappe_child_cells(), child_cells, |model| app.set_frappe_child_cells(model));
+    replace_form_model_if_changed(app.get_frappe_child_rows(), child_rows, |model| app.set_frappe_child_rows(model));
 }
 
 

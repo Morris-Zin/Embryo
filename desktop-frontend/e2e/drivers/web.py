@@ -27,7 +27,7 @@ DESK_MARKERS = {
     "report": ".report-wrapper, .frappe-report, .datatable, .report-view",
     "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
     "print": ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
-    "kanban": ".kanban-board, .kanban-column, .kn-board, .kn-column",
+    "kanban": ".kanban-v2-container, .kanban-board, .kanban-column, .kn-board, .kn-column",
     "calendar": ".fc, .calendar",
     "dashboard": ".dashboard-view, .dashboard-charts",
     "tree": ".tree, .tree-node",
@@ -74,6 +74,8 @@ def desk_route_parts(route):
         return ["query-report", parts[1]]
     if parts[0] == "print" and len(parts) >= 3:
         return ["print", humanize_slug(parts[1]), parts[2]]
+    if len(parts) == 4 and parts[1:3] == ["view", "kanban"]:
+        return ["List", humanize_slug(parts[0]), "Kanban", parts[3]]
     if len(parts) >= 3 and parts[1] == "view":
         return ["List", humanize_slug(parts[0]), VIEW_NAMES.get(parts[2], parts[2].capitalize())]
     if len(parts) == 2:

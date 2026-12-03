@@ -1,17 +1,17 @@
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
-import { Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
+import { ActionHitTarget, Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ComboBox } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
+import { DeskInputAccessibility } from "generated/desk_controls.slint";
 import { DeskLineInputPaint, DeskReadOnlyPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
-component FormLineInput inherits Rectangle {
+component FormLineInput inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
-    in property <string> accessible-name;
     in property <bool> numeric: false;
     in property <bool> dropdown: false;
     in property <bool> read-only: false;
@@ -22,9 +22,9 @@ component FormLineInput inherits Rectangle {
     out property <bool> has-focus: input.has-focus;
     height: Theme.control-height-sm;
     forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name;
-    accessible-value: root.text;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
     DeskLineInputPaint {
         width: parent.width;
         height: parent.height;
@@ -65,24 +65,23 @@ component FormLineInput inherits Rectangle {
         source: @image-url("icons/chevron-down.svg");
         colorize: Theme.text-subtle;
     }
-    if root.dropdown && !root.read-only: TouchArea {
+    if root.dropdown && !root.read-only: ActionHitTarget {
         x: parent.width - 26px; width: 26px; height: parent.height;
-        mouse-cursor: pointer;
-        clicked => { root.choice-opened(root.text); }
+        label: "Choose " + root.accessible-name;
+        activated => { root.choice-opened(root.text); }
     }
 }
 
-component FormTextArea inherits Rectangle {
+component FormTextArea inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
-    in property <string> accessible-name;
     in property <bool> read-only: false;
     in property <bool> monospace: false;
     in property <length> left-padding: Theme.spacing-3;
     callback edited(string);
     forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name;
-    accessible-value: root.text;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
     DeskTextAreaPaint {
         width: parent.width;
         height: parent.height;
@@ -213,18 +212,16 @@ component FormFieldControl inherits Rectangle {
         x: root.control-width - 28px; y: 24px; width: 28px; height: Theme.control-height-sm;
         background: open-link-touch.has-hover ? Theme.surface-hover : transparent;
         border-radius: Theme.radius-md;
-        accessible-role: button;
-        accessible-label: "Open " + field.value;
-        accessible-action-default => { root.link-opened(field.link-doctype, field.value); }
         Text {
             text: "↗";
             color: Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        open-link-touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.link-opened(field.link-doctype, field.value); }
+        open-link-touch := ActionHitTarget {
+            width: parent.width; height: parent.height;
+            label: "Open " + field.value;
+            activated => { root.link-opened(field.link-doctype, field.value); }
         }
     }
     if field.fieldtype == "Heading": Text {
@@ -276,9 +273,7 @@ component ActionRow inherits Rectangle {
     height: 28px;
     border-radius: Theme.radius-sm;
     background: touch.has-hover ? Theme.surface-hover : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    touch := TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.activated(root.label); } }
+    touch := ActionHitTarget { width: parent.width; height: parent.height; label: root.label; activated => { root.activated(root.label); } }
     Text {
         x: Theme.spacing-2; width: parent.width - Theme.spacing-4; height: parent.height; text: root.label;
         color: root.label == "Delete" ? Theme.danger : Theme.text;
@@ -300,6 +295,8 @@ component FormHeaderAction inherits FocusScope {
     height: Theme.control-height-sm;
     accessible-role: button;
     accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
     key-pressed(event) => {
         if event.text == Key.Return || event.text == " " {
             root.clicked();
@@ -316,6 +313,7 @@ component FormHeaderAction inherits FocusScope {
         background: root.primary ? FrappeTokens.text-strong
             : (touch.has-hover || !root.breadcrumb ? FrappeTokens.control-bg : transparent);
         touch := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
         }
@@ -546,7 +544,8 @@ export component FrappeFormView inherits Rectangle {
                 primary: true;
                 label: root.primary-action-text;
                 accessible-name: root.primary-action-text + " document";
-                clicked => { if !root.busy { root.primary-action(); } }
+                enabled: !root.busy;
+                clicked => { root.primary-action(); }
             }
         }
     }
@@ -570,9 +569,13 @@ export component FrappeFormView inherits Rectangle {
             x: root.layout-x + index * parent.tab-width; y: 4px; width: max(0px, parent.tab-width - 4px); height: 32px;
             border-radius: Theme.radius-sm;
             background: tab.active ? Theme.primary-soft : (tab-touch.has-hover ? Theme.surface-hover : transparent);
-            accessible-role: AccessibleRole.tab; accessible-label: tab.label;
-            accessible-action-default => { root.tab-selected(index); }
-            tab-touch := TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.tab-selected(index); } }
+            tab-touch := ActionHitTarget {
+                width: parent.width; height: parent.height;
+                accessible-role: AccessibleRole.tab;
+                label: tab.label;
+                accessible-item-selected: tab.active;
+                activated => { root.tab-selected(index); }
+            }
             Text {
                 width: parent.width; height: parent.height; text: tab.label; color: tab.active ? Theme.primary : Theme.text-muted;
                 font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: tab.active ? Theme.font-weight-semibold : Theme.font-weight-medium;
@@ -604,13 +607,11 @@ export component FrappeFormView inherits Rectangle {
             for link in root.dashboard-links: Rectangle {
                 x: link.x; y: link.y - root.content-top; width: link.width; height: link.height;
                 border-radius: Theme.radius-md; background: Theme.surface-muted; border-width: 1px; border-color: Theme.border;
-                TouchArea {
+                ActionHitTarget {
                     width: parent.width - (link.show-add ? 24px : 0px);
-                    mouse-cursor: pointer;
-                    accessible-role: button;
-                    accessible-label: link.text;
-                    accessible-action-default => { root.dashboard-link(link.target, link.filter-field, link.report); }
-                    clicked => { root.dashboard-link(link.target, link.filter-field, link.report); }
+                    height: parent.height;
+                    label: link.text;
+                    activated => { root.dashboard-link(link.target, link.filter-field, link.report); }
                 }
                 Text {
                     x: Theme.spacing-2; y: 5px; width: parent.width - Theme.spacing-4 - (link.show-add ? 24px : 0px); height: parent.height - 10px;
@@ -620,13 +621,10 @@ export component FrappeFormView inherits Rectangle {
                     x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
                     font-family: Theme.font-family; font-size: Theme.font-size-14; horizontal-alignment: center; vertical-alignment: center;
                 }
-                if link.show-add: TouchArea {
+                if link.show-add: ActionHitTarget {
                     x: parent.width - 24px; width: 24px; height: parent.height;
-                    mouse-cursor: pointer;
-                    accessible-role: button;
-                    accessible-label: "Create " + link.target;
-                    accessible-action-default => { root.dashboard-create(link.target, link.filter-field); }
-                    clicked => { root.dashboard-create(link.target, link.filter-field); }
+                    label: "Create " + link.target;
+                    activated => { root.dashboard-create(link.target, link.filter-field); }
                 }
             }
             for month in root.heatmap-months: Text {
@@ -655,9 +653,10 @@ export component FrappeFormView inherits Rectangle {
                     source: section.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
                     colorize: Theme.text-subtle;
                 }
-                if section.collapsible: TouchArea {
-                    x: 0px; y: 0px; width: min(420px, parent.width); height: 28px; mouse-cursor: pointer;
-                    clicked => { root.section-toggled(section.key); }
+                if section.collapsible: ActionHitTarget {
+                    x: 0px; y: 0px; width: min(420px, parent.width); height: 28px;
+                    label: section.label;
+                    activated => { root.section-toggled(section.key); }
                 }
                 Text {
                     x: section.collapsible ? 20px : 0px; y: 0px; width: parent.width; height: 24px; text: section.label;
@@ -760,13 +759,12 @@ export component FrappeFormView inherits Rectangle {
                     accessible-value: parent.display-text;
                     horizontal-alignment: cell.numeric ? right : left; vertical-alignment: center; overflow: elide;
                 }
-                if cell.editable: TouchArea {
+                if cell.editable: ActionHitTarget {
+                    width: parent.width; height: parent.height;
                     enabled: !root.busy && !parent.editing;
-                    mouse-cursor: text;
-                    clicked => { parent.editing = true; editor.focus(); }
-                    accessible-role: button;
-                    accessible-label: "Edit " + cell.label + " row " + (cell.row-index + 1);
-                    accessible-action-default => { parent.editing = true; editor.focus(); }
+                    cursor: text;
+                    label: "Edit " + cell.label + " row " + (cell.row-index + 1);
+                    activated => { parent.editing = true; editor.focus(); }
                 }
                 editor := FormLineInput {
                     y: 6px; width: parent.width; height: 32px;
