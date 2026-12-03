@@ -2151,7 +2151,7 @@ fn main() -> Result<(), slint::PlatformError> {
             } else if auto_login_pending {
                 frappe_core::integration::start_automatic_login(&app, &desk);
             }
-            if show_initial_settings {
+            if show_initial_settings && !saved_session_pending {
                 open_settings(&app, &desk);
             }
         }

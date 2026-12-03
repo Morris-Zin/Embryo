@@ -1490,6 +1490,9 @@ fn handle_workspace_async_message(
                         desk.workspace.workspace.current_page.as_ref().is_some_and(|page| page.name == target),
                     )
                 };
+                if loaded && !pending {
+                    crate::runtime::perf_trace::data_applied(app.window());
+                }
                 if !pending && (target.is_empty() || loaded || start_workspace_page_async(app, desk, &target).is_err()) {
                     desk_services::start_notifications(
                         app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
@@ -1530,7 +1533,7 @@ fn handle_workspace_async_message(
                     }
                     sync_workspace_to_ui(app, &desk_ref);
                     sync_awesomebar_to_ui(app, &desk_ref);
-                    if loaded && matches!(desk_ref.router.current(), Route::Home { .. }) {
+                    if loaded && !desk_ref.sidebar_pending && matches!(desk_ref.router.current(), Route::Home { .. }) {
                         crate::runtime::perf_trace::data_applied(app.window());
                     }
                 }
@@ -2516,10 +2519,9 @@ pub fn resolve_initial_screen_and_bootstrap(
         .or_else(|_| env::var("KHITMEE_ERP_USERNAME"))
         .ok()
         .filter(|s| !s.trim().is_empty());
-    let env_pass = env::var("KHITMEE_ERP_PASS")
-        .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
-        .ok()
-        .filter(|s| !s.trim().is_empty());
+    let has_env_password = env::var_os("KHITMEE_ERP_PASS")
+        .or_else(|| env::var_os("KHITMEE_ERP_PASSWORD"))
+        .is_some_and(|password| !password.to_string_lossy().trim().is_empty());
 
     let mut screen = match explicit.as_deref() {
         Some("sales") | Some("0") => 0,
@@ -2540,7 +2542,7 @@ pub fn resolve_initial_screen_and_bootstrap(
         None => {
             if has_warehouse {
                 0
-            } else if env_user.is_some() && env_pass.is_some() {
+            } else if env_user.is_some() && has_env_password {
                 9
             } else {
                 8
@@ -2560,10 +2562,6 @@ pub fn resolve_initial_screen_and_bootstrap(
         if let Some(user) = env_user.clone() {
             desk_ref.workspace.login.username = user;
         }
-        if let Some(pass) = env_pass.clone() {
-            desk_ref.workspace.login.password = pass;
-        }
-
         if Route::from_screen_id(screen).is_some_and(|route| route.uses_shell()) {
             let state_ref = state.borrow();
             // Do not perform the ERP login synchronously here: resolve_initial_screen runs before
@@ -2585,7 +2583,7 @@ pub fn resolve_initial_screen_and_bootstrap(
                         authenticated: true,
                     },
                 );
-            } else if env_user.is_some() && env_pass.is_some() {
+            } else if env_user.is_some() && has_env_password {
                 auto_login_pending = true;
             }
             // Never render the desk as an anonymous "Guest" with empty data: if auto-login
@@ -2662,6 +2660,9 @@ pub fn resolve_initial_screen_and_bootstrap(
 }
 
 pub(crate) fn start_automatic_login(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>) {
+    desk.borrow_mut().workspace.login.password = env::var("KHITMEE_ERP_PASS")
+        .or_else(|_| env::var("KHITMEE_ERP_PASSWORD"))
+        .unwrap_or_default();
     if start_login_async(app, desk, false).is_err() {
         app.set_startup_connecting(false);
         sync_login_to_ui(app, &desk.borrow());

@@ -8,7 +8,7 @@ export component StartupSplash inherits Rectangle {
     callback retry();
     callback sign-in();
 
-    TouchArea {}
+    TouchArea { width: parent.width; height: parent.height; }
     Rectangle {
         width: min(480px, parent.width);
         height: content.preferred-height;

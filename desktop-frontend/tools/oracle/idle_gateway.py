@@ -29,8 +29,20 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 	lock = threading.Lock()
 
 	class Gateway(BaseHTTPRequestHandler):
+		# Preserve the app's connection reuse in the timed journey.
+		protocol_version = "HTTP/1.1" if time_documents else "HTTP/1.0"
+
 		def log_message(self, *_):
 			pass
+
+		def setup(self):
+			super().setup()
+			self.upstream = http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=15) if time_documents else None
+
+		def finish(self):
+			if self.upstream:
+				self.upstream.close()
+			super().finish()
 
 		def forward(self):
 			path = urlsplit(self.path).path
@@ -40,7 +52,7 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 			with lock:
 				requests.append((time.perf_counter(), path))
 			timeout = 55 if report_filters and path == RUN_REPORT else 15
-			connection = http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=timeout)
+			connection = self.upstream or http.client.HTTPConnection(upstream.hostname, upstream.port, timeout=timeout)
 			try:
 				length = int(self.headers.get("Content-Length", 0))
 				body = self.rfile.read(length) if length else None
@@ -93,8 +105,10 @@ def observe_erp_requests(base_url, *, report_filters=None, time_documents=False,
 				self.wfile.write(data)
 			except (OSError, http.client.HTTPException, ValueError):
 				self.close_connection = True
-			finally:
 				connection.close()
+			finally:
+				if self.upstream is None:
+					connection.close()
 
 		do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = forward
 
