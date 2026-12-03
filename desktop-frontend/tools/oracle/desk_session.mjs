@@ -145,7 +145,7 @@ export async function setDeskTheme(page, theme) {
   await page.locator(`html[data-theme-mode="${theme}"][data-theme="${theme}"]`).waitFor();
 }
 
-const homeError = /Invalid expression set in filter[\s:`'"“‘]*account\b/i;
+const homeError = /Invalid expression set in filter[\s:\p{P}]*account\b/iu;
 const deskDialogs = '.modal.show:visible, .msgprint:visible';
 
 export async function assertDeskRendered(page) {
