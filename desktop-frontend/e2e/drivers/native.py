@@ -477,13 +477,13 @@ class NativeDriver:
             raise ActionError(f"No enabled native action named {name!r}")
         return element
 
-    def click_current(self, locate, *, activate_tab=False):
+    def click_current(self, locate, *, activate_roles=()):
         # Form metadata and enrichment can replace a delegate between lookup
         # and click. Retry only when MCP rejected the handle before dispatch.
         for attempt in range(3):
             try:
                 element = locate()
-                if activate_tab and element.get("accessibleRole") == "Tab":
+                if element.get("accessibleRole") in activate_roles:
                     self.mcp.call("invoke_accessibility_action", elementHandle=element["handle"], action="Default_")
                 else:
                     self.click(element)
@@ -529,7 +529,7 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
-    def form_control(self, name, role, *, needs_value=False):
+    def form_control(self, name, role, *, needs_value=False, require_enabled=False):
         def body():
             handles = self.mcp.data(
                 "find_elements_by_id", windowHandle=self.window, elementsId="FrappeFormView::body-scroll",
@@ -553,6 +553,8 @@ class NativeDriver:
             delta = 10000 if attempt % 14 == 0 else -max(80, size["height"] * 0.75)
             for element in self.named_controls(name):
                 if (element.get("accessibleRole") or "").casefold() != expected_role or element.get("accessibleEnabled") is False:
+                    continue
+                if require_enabled and element.get("accessibleEnabled") is not True:
                     continue
                 if needs_value and not element.get("accessibleValue"):
                     continue
@@ -606,7 +608,9 @@ class NativeDriver:
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
-        self.click_current(lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox"}), activate_tab=True)
+        self.click_current(
+            lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox"}), activate_roles={"Tab"},
+        )
 
     def select_field(self, field, label, value):
         self.click_form_control(label, "ComboBox")
@@ -633,7 +637,9 @@ class NativeDriver:
                 "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
             }[field]
             name = f"{field_label} row {row}"
-            self.click_form_control("Edit " + name, "Button")
+            self.click_current(
+                lambda: self.form_control("Edit " + name, "Button", require_enabled=True), activate_roles={"Button"},
+            )
             self.input(name, value, body=True)
             self.press("Enter")
             # Transaction grids recalculate on commit. Wait for the edited
