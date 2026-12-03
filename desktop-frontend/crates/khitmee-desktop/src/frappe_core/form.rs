@@ -1603,21 +1603,16 @@ pub(crate) fn delete_frappe_form_comment(
 
 const CURRENCY_SECTION_DEPENDENCY: &str = "eval:doc.currency && doc.currency != erpnext.get_currency(doc.company)";
 
-fn section_collapses_by_default(
+fn currency_section_collapses_by_default(
     section: &serde_json::Value,
     document: &serde_json::Value,
     company_currency: Option<&(String, String)>,
 ) -> bool {
-    let Some(expression) = section["collapsible_depends_on"].as_str().map(str::trim).filter(|value| !value.is_empty()) else {
-        return true;
-    };
-    if expression == CURRENCY_SECTION_DEPENDENCY {
-        return company_currency.is_some_and(|(company, currency)| {
+    section["collapsible_depends_on"].as_str().map(str::trim) == Some(CURRENCY_SECTION_DEPENDENCY)
+        && company_currency.is_some_and(|(company, currency)| {
             document["company"].as_str() == Some(company.as_str()) &&
                 document["currency"].as_str() == Some(currency.as_str())
-        });
-    }
-    !frappe_eval_condition_expression(expression.trim_start_matches("eval:").trim(), document)
+        })
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -1717,7 +1712,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 document
             };
             let boot = super::boot::route_boot(&client, boot);
-            let needs_company_currency = frappe_fields(&meta).iter().any(|field| {
+            let needs_company_currency = target == "Sales Invoice" && frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)
             });
@@ -2420,12 +2415,12 @@ fn apply_frappe_form(
             && section_label.is_some()
             && state.frappe_section_overrides.get(&(doctype.to_owned(), section_key.clone())).copied()
                 .unwrap_or_else(|| {
-                    let missing_required_value = columns.iter().flatten().any(|field| {
+                    let collapses_by_default = doctype == "Sales Invoice" && section_meta.as_ref().is_some_and(|section| {
+                        currency_section_collapses_by_default(section, &document, extras.company_currency.as_ref())
+                    });
+                    collapses_by_default && !columns.iter().flatten().any(|field| {
                         frappe_boolish(field.get("reqd")) &&
                             field["fieldname"].as_str().is_some_and(|name| document[name].is_null())
-                    });
-                    !missing_required_value && section_meta.as_ref().is_some_and(|section| {
-                        section_collapses_by_default(section, &document, extras.company_currency.as_ref())
                     })
                 });
         if let Some(label) = section_label {
