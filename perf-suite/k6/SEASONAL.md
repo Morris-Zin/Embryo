@@ -75,7 +75,7 @@ There is intentionally no public `expected_vouchers` aggregate. Use `result["off
 
 Individual sale/transfer start events may be resubmitted after submission using the same client voucher id; purchase recovery reuses that identity only in read-only lookups. Neither case emits an additional `voucher_start` event. A duplicate `voucher_start` client id is therefore a schedule defect, not retry evidence.
 
-The steady workload replays both native k6 arrival clocks for the full hour. Each voucher's scheduled timestamp must match its declared slot. Its logged start and completion must occur in order within the measured window. Existing financial, resource and attestation gates still apply.
+The evaluator checks each k6 voucher stream's arrival slots for the configured hour. Each voucher's scheduled timestamp must match its declared slot, and its logged start and completion must occur in order within the measured window. Independent run provenance is required to establish that both streams shared the same mixed-load hour.
 
 Each contention burst submits the six sales and shared-stock transfer concurrently. A first-attempt confirmation uses the time its own HTTP response arrived for the event timestamp and both latency clocks. If a retry is needed, confirmation uses the successful retry response.
 
