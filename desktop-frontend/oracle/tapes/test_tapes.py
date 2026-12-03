@@ -916,8 +916,24 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(selected(APP + "ui/shell.slint"), list(scenarios))
         self.assertEqual(selected("desktop-frontend/e2e/scenarios/removed.json"), list(scenarios))
 
+    def test_replay_tooling_changes_select_every_scenario(self):
+        scenarios = load_scenarios(SCENARIO_DIRS)
+        for path in (
+            ".github/workflows/support/isolated-tape-replay.py",
+            ".github/workflows/support/helpers/new_helper.py",
+            "desktop-frontend/oracle/tapes/build_ci.ps1",
+            "desktop-frontend/oracle/tapes/replay.py",
+            "desktop-frontend/e2e/drivers/native.py",
+        ):
+            with self.subTest(path=path):
+                selection = plan_impact("base", scenarios, scenarios, [path], scenario_archetype, {})
+                self.assertEqual(selection["expected"], sorted(scenarios))
+                self.assertFalse(selection["no_impact"])
+
 
 class ReplayWorkflowTests(unittest.TestCase):
+    POWERSHELL_BLOCK = r"((?:^ {10}[^\n]*\n|^\n(?= {10}))+)"
+
     def setUp(self):
         root = Path(__file__).resolve().parents[3]
         self.workflow = (root / ".github/workflows/desktop-oracle-tapes.yml").read_text(encoding="utf-8")
@@ -934,8 +950,11 @@ class ReplayWorkflowTests(unittest.TestCase):
         self.assertIn("needs: candidate-build", replay)
         self.assertIn("artifact-ids: ${{ needs.candidate-build.outputs.executable-id }}", replay)
         self.assertLess(freeze_inputs, replay.index("name: Replay selected Desk scenarios"))
-        self.assertIn("git worktree add --detach tape-base-source $env:PR_BASE", replay)
-        self.assertIn('"$env:TAPE_TOOLS/impact.py" --base $env:PR_BASE', replay)
+        self.assertIn("git -C $env:GITHUB_WORKSPACE worktree add --detach $source $env:PR_BASE", replay)
+        self.assertIn("$source = Join-Path $env:RUNNER_TEMP 'tape-base-source'", replay)
+        self.assertIn("working-directory: ${{ env.TAPE_SOURCE }}/desktop-frontend", replay)
+        self.assertIn("$env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'oracle-integration-cargo'", replay)
+        self.assertIn("import impact", replay)
         self.assertIn('"$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out', replay)
         self.assertIn("path: ${{ steps.replay-selected.outputs.report-path }}", replay)
         self.assertIn("candidate-report-sha256: ${{ steps.replay-selected.outputs.report-sha256 }}", replay)
@@ -951,7 +970,7 @@ class ReplayWorkflowTests(unittest.TestCase):
 
     def run_workflow_step(self, name, cwd, env, setup=""):
         block = re.search(rf"^      - name: {re.escape(name)}\n.*?^        run: \|\n"
-                          r"((?:^ {10}[^\n]*\n)+)", self.workflow, re.MULTILINE | re.DOTALL)
+                          + self.POWERSHELL_BLOCK, self.workflow, re.MULTILINE | re.DOTALL)
         script = cwd / "workflow-step.ps1"
         script.write_text("$ErrorActionPreference = 'Stop'\n" + dedent(setup) + dedent(block[1]), encoding="utf-8")
         with patch.dict("os.environ", env):
@@ -966,11 +985,18 @@ class ReplayWorkflowTests(unittest.TestCase):
         planted.parent.mkdir(parents=True)
         planted.write_bytes(b"stale report")
         runner_temp = scratch / "runner temp"
-        runner_temp.mkdir()
+        base = runner_temp / "tape-base-source"
+        base.mkdir(parents=True)
         outputs = scratch / "step-outputs"
-        wrapper = workspace / ".github/workflows/support/isolated-tape-replay.py"
+        wrapper_path = Path(".github/workflows/support/isolated-tape-replay.py")
+        candidate_wrapper = workspace / wrapper_path
+        candidate_wrapper.parent.mkdir(parents=True)
+        candidate_wrapper.write_text(
+            "from pathlib import Path\nPath(__file__).with_suffix('.ran').touch()\n", encoding="utf-8"
+        )
+        wrapper = base / wrapper_path
         wrapper.parent.mkdir(parents=True)
-        executable = workspace / "tape-build/khitmee-desktop.exe"
+        executable = base / "tape-build/khitmee-desktop.exe"
         executable.parent.mkdir()
         executable.touch()
         wrapper.write_text(dedent("""\
@@ -979,11 +1005,16 @@ class ReplayWorkflowTests(unittest.TestCase):
             import sys
 
             worktree, tools, exe, out = map(Path, sys.argv[1:5])
-            assert worktree.name == 'tape-base-source' and tools.resolve() == Path.cwd()
+            assert sys.flags.isolated
+            assert worktree.resolve() == Path.cwd()
+            assert tools == worktree / 'desktop-frontend/oracle/tapes'
+            assert Path(__file__).is_relative_to(worktree)
+            assert not Path.cwd().is_relative_to(Path(os.environ['GITHUB_WORKSPACE']))
             assert exe.name == 'khitmee-desktop.exe' and exe.is_file()
             assert exe.parent.name.startswith('oracle-tape-')
             assert not exe.resolve().is_relative_to(Path.cwd())
             assert os.environ['TAPE_ISOLATION_ACCOUNT'].startswith('Tape')
+            assert os.environ['TAPE_ISOLATION_PASSWORD']
             assert out.parent.resolve() == Path(os.environ['RUNNER_TEMP']).resolve()
             assert [p.name for p in out.iterdir()] == ['acl-probe']
             (out / 'acl-probe').unlink()
@@ -992,7 +1023,8 @@ class ReplayWorkflowTests(unittest.TestCase):
             sys.exit(int(os.environ['REPLAY_STATUS']))
             """), encoding="utf-8")
         env = {"RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(outputs), "PR_BASE": "base",
-               "TAPE_TOOLS": str(workspace), "SystemDrive": str(scratch), "GITHUB_WORKSPACE": str(workspace),
+               "TAPE_SOURCE": str(base), "TAPE_TOOLS": str(base / "desktop-frontend/oracle/tapes"),
+               "SystemDrive": str(scratch), "GITHUB_WORKSPACE": str(workspace),
                "RUNNER_TOOL_CACHE": str(scratch)}
         setup = """
             function Write-Output { param([string]$Message) }
@@ -1006,7 +1038,7 @@ class ReplayWorkflowTests(unittest.TestCase):
         for code, write_report, expected_return in ((2, "", 1), (3, "yes", 3), (2, "yes", 0)):
             with self.subTest(code=code, write_report=write_report):
                 outputs.write_bytes(b"")
-                result = self.run_workflow_step("Replay selected Desk scenarios", workspace,
+                result = self.run_workflow_step("Replay selected Desk scenarios", base,
                                                 {**env, "REPLAY_STATUS": str(code), "WRITE_REPORT": write_report}, setup)
                 self.assertEqual(result.returncode, expected_return, result.stdout + result.stderr)
                 recorded = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
@@ -1015,11 +1047,83 @@ class ReplayWorkflowTests(unittest.TestCase):
                     self.assertNotIn("report-path", recorded)
                     self.assertNotIn("report-sha256", recorded)
                 else:
+                    self.assertIn(f"Running trusted isolation wrapper from PR base base at {wrapper}", result.stdout)
                     report = Path(recorded["report-path"])
                     self.assertEqual(report.parent, Path(recorded["evidence-path"]))
                     self.assertEqual(recorded["report-sha256"].lower(), digest(report.read_bytes()))
-        self.assertEqual(len(list(runner_temp.iterdir())), 3)
+        self.assertEqual(len(list(runner_temp.glob("oracle-tape-replay-*"))), 3)
         self.assertEqual(planted.read_bytes(), b"stale report")
+        self.assertFalse(candidate_wrapper.with_suffix(".ran").exists())
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
+    def test_checkout_fails_closed_when_only_the_candidate_has_a_wrapper(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        workspace = scratch / "checkout"
+        runner_temp = scratch / "runner temp"
+        runner_temp.mkdir()
+        wrapper = workspace / ".github/workflows/support/isolated-tape-replay.py"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.touch()
+        env_file = scratch / "step-env"
+        result = self.run_workflow_step(
+            "Check out the exact PR base tooling", runner_temp,
+            {"RUNNER_TEMP": str(runner_temp), "GITHUB_WORKSPACE": str(workspace),
+             "PR_BASE": "base", "GITHUB_ENV": str(env_file)},
+            """
+            function git {
+              New-Item -Type Directory -Path $args[5] | Out-Null
+              $global:LASTEXITCODE = 0
+            }
+            """,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("The PR base lacks the trusted isolation wrapper.", result.stderr)
+        self.assertFalse(env_file.exists())
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
+    def test_wrapper_only_diff_selects_all_with_the_previous_base_selector(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        workspace = scratch / "checkout"
+        workspace.mkdir()
+        desktop = workspace / "desktop-frontend"
+        repo_desktop = Path(__file__).resolve().parents[2]
+        tools = desktop / "oracle/tapes"
+        tools.mkdir(parents=True)
+        shutil.copyfile(repo_desktop / "oracle/tapes/tape.py", tools / "tape.py")
+        selector = (repo_desktop / "oracle/tapes/impact.py").read_text(encoding="utf-8")
+        (tools / "impact.py").write_text(
+            selector.replace('    ".github/workflows/support/*": {ALL},\n', ""), encoding="utf-8"
+        )
+        for directory in ("e2e", "oracle/crawler/scenarios"):
+            shutil.copytree(repo_desktop / directory, desktop / directory, ignore=shutil.ignore_patterns("__pycache__"))
+        wrapper = workspace / ".github/workflows/support/isolated-tape-replay.py"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text("# base wrapper\n", encoding="utf-8")
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(workspace), "-c", "user.email=tape@example.invalid",
+                 "-c", "user.name=Tape Test", "-c", "commit.gpgsign=false", *args],
+                text=True, stderr=subprocess.PIPE,
+            ).strip()
+
+        git("init")
+        git("add", ".")
+        git("commit", "-m", "Base")
+        base = git("rev-parse", "HEAD")
+        wrapper.write_text("# candidate wrapper\n", encoding="utf-8")
+        git("commit", "-am", "Change only the wrapper")
+        trusted = scratch / "trusted base"
+        git("worktree", "add", "--detach", str(trusted), base)
+        result = self.run_workflow_step(
+            "Freeze the replay selection from the base revision", trusted,
+            {"PR_BASE": base, "GITHUB_SHA": git("rev-parse", "HEAD"),
+             "TAPE_TOOLS": str(trusted / "desktop-frontend/oracle/tapes")},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        selection = json.loads((trusted / "tape-selection.json").read_text(encoding="utf-8"))
+        self.assertEqual(selection["expected"], sorted(load_scenarios(SCENARIO_DIRS)))
+        self.assertFalse(selection["no_impact"])
 
     def test_isolated_launcher_forwards_replay_settings_without_runner_environment(self):
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -1072,7 +1176,7 @@ class ReplayWorkflowTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to parse Windows workflow steps")
     def test_powershell_steps_parse(self):
-        run_blocks = re.findall(r"^        run: \|\n((?:^ {10}[^\n]*\n)+)", self.workflow, re.MULTILINE)
+        run_blocks = re.findall(r"^        run: \|\n" + self.POWERSHELL_BLOCK, self.workflow, re.MULTILINE)
         self.assertEqual(len(run_blocks), self.workflow.count("        run: |\n"))
         script = Path(self.enterContext(TemporaryDirectory())) / "workflow-steps.ps1"
         script.write_text("\n\n".join(dedent(block) for block in run_blocks), encoding="utf-8")
