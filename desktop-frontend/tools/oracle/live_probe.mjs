@@ -347,7 +347,6 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
     },
   };
   const result = { native: {}, web: {} };
-  await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
   const documents = otherInvoices.slice(0, 5);
   if (documents.length !== 5) {
     result.native.network_error = result.web.network_error = 'five distinct invoices must appear in both lists';
@@ -358,6 +357,9 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   result.native_uncached_documents = result.native.uncached_samples ? documents : [];
   Object.assign(result.native, await performanceProbe(native, document));
   Object.assign(result.web, await performanceProbe(web, document));
+  // A failed cold Home can leave widget requests running on the bench after
+  // its Edge context closes. Keep this separate from the route journeys.
+  await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
   return result;
 }
 
