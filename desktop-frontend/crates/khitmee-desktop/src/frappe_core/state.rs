@@ -16,6 +16,13 @@ use std::rc::Rc;
 pub(crate) struct LineState {
     pub(crate) item: CatalogItem,
     pub(crate) qty: f64,
+    pub(crate) valuation_rate: Option<f64>,
+}
+
+impl LineState {
+    pub(crate) fn counter_rate(&self, transfer: bool) -> Option<f64> {
+        if transfer { self.valuation_rate } else { Some(self.item.rate) }
+    }
 }
 
 #[derive(Default)]
@@ -117,12 +124,16 @@ impl PilotState {
         !self.counter_draft_locked()
             && self.counter_boot_mode == Some(mode)
             && !self.lines.is_empty()
-            && self.lines.iter().all(|line| self.by_code.contains_key(&line.item.item_code))
+            && self.lines.iter().all(|line| {
+                line.qty.is_finite() && line.qty > 0.0
+                    && self.by_code.contains_key(&line.item.item_code)
+            })
             && !self.warehouse.is_empty()
             && match mode {
                 "sales" => !self.customer.is_empty() && !self.price_list.is_empty(),
                 "transfer" => !self.target_warehouse.is_empty()
                     && self.warehouse != self.target_warehouse
+                    && self.lines.iter().all(|line| line.valuation_rate.is_some())
                     && (self.transfer_mode != "receive" || !self.outgoing_stock_entry.trim().is_empty()),
                 _ => false,
             }
@@ -162,11 +173,12 @@ impl PilotState {
         self.client_voucher_id = new_client_voucher_id();
     }
 
-    pub(crate) fn counter_totals(&self) -> (f64, f64) {
-        (
-            self.lines.iter().map(|line| line.qty).sum(),
-            self.lines.iter().map(|line| line.qty * line.item.rate).sum(),
-        )
+    pub(crate) fn counter_totals(&self, transfer: bool) -> (f64, Option<f64>) {
+        let total_qty = self.lines.iter().map(|line| line.qty).sum();
+        let amount = self.lines.iter().map(|line| {
+            line.counter_rate(transfer).map(|rate| line.qty * rate)
+        }).sum();
+        (total_qty, amount)
     }
 
     pub(crate) fn clear_counter_submission(&mut self) {
