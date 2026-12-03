@@ -10,6 +10,7 @@ on:
       - 'desktop-frontend/**'
       - 'tools/verify/packs/desktop/**'
       - '.github/workflows/desktop-oracle-tapes.yml'
+      - '.github/workflows/support/isolated-tape-replay.py'
       - '.github/workflows/desktop-build.yml'
   push:
     branches: [main, feat/desktop-polish]
@@ -17,6 +18,7 @@ on:
       - 'desktop-frontend/**'
       - 'tools/verify/packs/desktop/**'
       - '.github/workflows/desktop-oracle-tapes.yml'
+      - '.github/workflows/support/isolated-tape-replay.py'
       - '.github/workflows/desktop-build.yml'
 
 permissions:
@@ -42,7 +44,67 @@ jobs:
       - name: Test candidate tape tools
         run: python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"
 
+  candidate-build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      executable-id: ${{ steps.executable.outputs.artifact-id }}
+    env:
+      CARGO_BUILD_JOBS: '2'
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      TAPE_TOOLS: ${{ github.event_name == 'pull_request' && 'tape-base-source/desktop-frontend/oracle/tapes' || 'desktop-frontend/oracle/tapes' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Check out the base artifact tools
+        if: github.event_name == 'pull_request'
+        run: git worktree add --detach tape-base-source $env:PR_BASE
+
+      - name: Reuse the Windows desktop artifact when available
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $artifactArgs = @('--head', $env:GITHUB_SHA)
+          if ($env:PR_NUMBER) {
+            $artifactArgs = @('--head', $env:PR_HEAD, '--base', $env:PR_BASE, '--pr', $env:PR_NUMBER)
+          }
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ci_artifact.py" desktop --out tape-build --wait 240 @artifactArgs
+          if ($LASTEXITCODE -eq 0) {
+            "TAPE_EXE=$((Resolve-Path 'tape-build/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+          } else {
+            Write-Host 'Using the dev build fallback.'
+            exit 0
+          }
+
+      - name: Build the dev fallback
+        if: env.TAPE_EXE == ''
+        working-directory: desktop-frontend
+        run: |
+          $build = Join-Path $env:GITHUB_WORKSPACE "$env:TAPE_TOOLS/build_ci.ps1"
+          & $build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "TAPE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+
+      - name: Publish the candidate executable
+        id: executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-executable-${{ github.run_attempt }}
+          path: ${{ env.TAPE_EXE }}
+          if-no-files-found: error
+          retention-days: 1
+
   replay:
+    needs: candidate-build
     runs-on: windows-2022
     timeout-minutes: 60
     outputs:
@@ -54,8 +116,6 @@ jobs:
       PYTHONUTF8: '1'
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-      PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
       TAPE_TOOLS: ${{ github.event_name == 'pull_request' && 'tape-base-source/desktop-frontend/oracle/tapes' || 'desktop-frontend/oracle/tapes' }}
       KHITMEE_ORACLE_ERPNEXT_VERSION: ${{ vars.KHITMEE_ORACLE_ERPNEXT_VERSION }}
       KHITMEE_ORACLE_FRAPPE_VERSION: ${{ vars.KHITMEE_ORACLE_FRAPPE_VERSION }}
@@ -135,11 +195,15 @@ jobs:
         if: github.event_name == 'pull_request' && env.TAPE_BASELINE == '' && env.TAPE_BASE_EXE == ''
         working-directory: tape-base-source/desktop-frontend
         run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'oracle-integration-target'
           ./oracle/tapes/build_ci.ps1
-          "TAPE_BASE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+          "TAPE_BASE_EXE=$((Resolve-Path "$env:CARGO_TARGET_DIR/debug/khitmee-desktop.exe").Path)" >> $env:GITHUB_ENV
 
       - name: Install replay dependencies
-        run: python -I -m pip install Pillow scikit-image
+        run: |
+          python -I -m pip install Pillow scikit-image
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Join-Path $env:ProgramFiles 'OpenSSL/bin') >> $env:GITHUB_PATH
 
       - name: Replay the integration base when its baseline is unavailable
         id: replay-base
@@ -167,30 +231,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Reuse the Windows desktop artifact when available
+      - name: Require the candidate executable artifact
         env:
-          GH_TOKEN: ${{ github.token }}
+          EXECUTABLE_ID: ${{ needs.candidate-build.outputs.executable-id }}
         run: |
-          $artifactArgs = @('--head', $env:GITHUB_SHA)
-          if ($env:PR_NUMBER) {
-            $artifactArgs = @('--head', $env:PR_HEAD, '--base', $env:PR_BASE, '--pr', $env:PR_NUMBER)
-          }
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ci_artifact.py" desktop --out tape-build --wait 240 @artifactArgs
-          if ($LASTEXITCODE -eq 0) {
-            "TAPE_EXE=$((Resolve-Path 'tape-build/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
-          } else {
-            Write-Host 'Using the dev build fallback.'
-            exit 0
-          }
+          if ($env:EXECUTABLE_ID -notmatch '^[0-9]+$') { throw 'The candidate build did not publish its executable.' }
 
-      - name: Build the dev fallback
-        if: env.TAPE_EXE == ''
-        working-directory: desktop-frontend
-        run: |
-          $build = Join-Path $env:GITHUB_WORKSPACE "$env:TAPE_TOOLS/build_ci.ps1"
-          & $build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "TAPE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+      - name: Download the candidate executable from the build job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.candidate-build.outputs.executable-id }}
+          merge-multiple: true
+          path: tape-build
 
       - name: Replay selected Desk scenarios
         id: replay-selected
@@ -201,8 +253,46 @@ jobs:
           $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-replay-$([guid]::NewGuid())")).FullName
           "evidence-path=$out" >> $env:GITHUB_OUTPUT
           $report = Join-Path $out 'report.json'
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $env:TAPE_EXE --renderer software @selection
-          if ($LASTEXITCODE -notin @(0, 1, 2)) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path 'tape-build/khitmee-desktop.exe').Path
+          if ($env:PR_BASE) {
+            $account = 'Tape' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+            $password = 'aA0!' + [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            Write-Output "::add-mask::$password"
+            $user = New-LocalUser -Name $account -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+            function Set-ReplayAcl([string]$Path, [string[]]$Arguments) {
+              & icacls.exe $Path @Arguments | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "Could not protect the replay path: $Path" }
+            }
+            try {
+              $users = Get-LocalGroup -SID 'S-1-5-32-545'
+              if (!(Get-LocalGroupMember -Group $users | Where-Object SID -eq $user.SID)) {
+                Add-LocalGroupMember -Group $users -Member $user
+              }
+              $sid = "*$($user.SID.Value)"
+              foreach ($protected in @((Split-Path $env:GITHUB_WORKSPACE), $env:GITHUB_WORKSPACE,
+                  'tape-base-source', (Split-Path $env:RUNNER_TEMP), $env:RUNNER_TEMP, $out,
+                  $env:USERPROFILE, $env:RUNNER_TOOL_CACHE)) {
+                Set-ReplayAcl $protected @('/deny', "${sid}:(OI)(CI)(F)")
+              }
+              $staging = (New-Item -ItemType Directory -Path "$env:SystemDrive\oracle-tape-$([guid]::NewGuid())").FullName
+              Set-ReplayAcl $staging @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', "${sid}:(OI)(CI)(RX)")
+              $isolatedExe = Join-Path $staging 'khitmee-desktop.exe'
+              Copy-Item -LiteralPath $exe -Destination $isolatedExe
+              New-Item -ItemType File -Path (Join-Path $out 'acl-probe') | Out-Null
+              $env:TAPE_ISOLATION_ACCOUNT = $account
+              $env:TAPE_ISOLATION_SID = $user.SID.Value
+              $env:TAPE_ISOLATION_PASSWORD = $password
+              python -E -s -B -X utf8 .github/workflows/support/isolated-tape-replay.py tape-base-source $env:TAPE_TOOLS $isolatedExe $out --corpus corpus --renderer software @selection
+              $replayStatus = $LASTEXITCODE
+            } finally {
+              Remove-Item Env:TAPE_ISOLATION_PASSWORD -ErrorAction SilentlyContinue
+              Remove-LocalUser -SID $user.SID
+            }
+          } else {
+            python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $exe --renderer software
+            $replayStatus = $LASTEXITCODE
+          }
+          if ($replayStatus -notin @(0, 1, 2)) { exit $replayStatus }
           if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'The selected replay did not produce report.json.' }
           if ($env:PR_BASE) {
             # Bind the downloaded bytes to this invocation without changing the base replay CLI.
@@ -220,7 +310,7 @@ jobs:
         run: |
           $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-flakes-$([guid]::NewGuid())")).FullName
           "evidence-path=$out" >> $env:GITHUB_OUTPUT
-          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $env:TAPE_EXE --renderer software --repeat 5
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe tape-build/khitmee-desktop.exe --renderer software --repeat 5
           exit $LASTEXITCODE
 
       - name: Upload the candidate report for adjudication
