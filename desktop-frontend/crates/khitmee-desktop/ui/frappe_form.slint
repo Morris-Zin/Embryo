@@ -290,6 +290,7 @@ component FormHeaderAction inherits FocusScope {
     height: Theme.control-height-sm;
     accessible-role: button;
     accessible-label: root.accessible-name;
+    accessible-action-default => { root.clicked(); }
     key-pressed(event) => {
         if event.text == Key.Return || event.text == " " {
             root.clicked();

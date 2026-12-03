@@ -74,6 +74,8 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
       return result.elements;
     },
     click: (element) => call('click_element', { elementHandle: element.handle }),
+    activate: (element) => call('invoke_accessibility_action', { elementHandle: element.handle, action: 'Default_' }),
+    scroll: (position, deltaY) => call('dispatch_pointer_scroll', { windowHandle, position, deltaY }),
     key: (text, eventType = 'PressAndRelease') => call('dispatch_key_event', { windowHandle, text, eventType }),
     async screenshot() {
       const result = await call('take_screenshot', { windowHandle, imageMimeType: 'image/png' });

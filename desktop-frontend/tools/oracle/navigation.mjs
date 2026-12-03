@@ -1,5 +1,6 @@
 import { eventually, requireElement } from './slint_session.mjs';
 import { deskRoute } from './desk_session.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const listRoute = '/app/sales-invoice';
 const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
@@ -116,18 +117,36 @@ export async function nativeAction(slint, action) {
     return;
   }
   const elements = await slint.elements();
-  const control = { back: 'Back', forward: 'Forward', breadcrumb: 'Back to list' }[action.op];
+  if (action.op === 'breadcrumb') {
+    return slint.activate(requireElement(elements, 'Back to list', labelIs('Back to list')));
+  }
+  const control = { back: 'Back', forward: 'Forward' }[action.op];
   if (control) return slint.click(requireElement(elements, control, labelIs(control)));
   if (action.op === 'sidebar' || action.op === 'link') {
-    const target = await eventually(async () => (await slint.elements()).find((element) =>
+    const find = async () => (await slint.elements()).find((element) =>
       element.accessibleRole === 'Button' && element.accessibleLabel === action.title &&
-      (element.absolutePosition?.y ?? 0) >= 48),
-    `native ${action.op} control ${action.title}`, 8000);
+      (element.absolutePosition?.y ?? 0) >= 48);
+    let target;
+    if (action.op === 'link') {
+      await eventually(async () => (await slint.elements()).some((element) =>
+        ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters'].includes(element.accessibleLabel)),
+      'native workspace content', 8000);
+      const { width, height } = slint.properties.size;
+      const position = { x: Math.floor(width / 2), y: Math.floor(height / 2) };
+      // Playwright scrolls a clicked workspace link into view. Slint exposes
+      // only the visible controls, so walk the workspace viewport to find it.
+      for (let index = 0; index < 8 && !(target = await find()); index += 1) {
+        await slint.scroll(position, -Math.floor(height / 2));
+        await delay(120);
+      }
+    }
+    target ??= await eventually(find, `native ${action.op} control ${action.title}`, 8000);
     return slint.click(target);
   }
   if (action.op === 'row') {
-    return slint.click(requireElement(elements, 'matching Sales Invoice row',
-      (element) => isRow(element) && element.accessibleLabel === action.document));
+    const row = await eventually(async () => (await slint.elements()).find((element) =>
+      isRow(element) && element.accessibleLabel === action.document), 'matching Sales Invoice row', 8000);
+    return slint.click(row);
   }
   throw new Error(`unsupported native navigation class ${action.op}`);
 }

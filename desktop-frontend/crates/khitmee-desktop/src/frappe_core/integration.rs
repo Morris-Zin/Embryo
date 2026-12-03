@@ -25,7 +25,7 @@ use crate::frappe_write::{
 use crate::*;
 use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
-use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceSidebarItem};
+use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceShortcut, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
 use slint::{ComponentHandle, SharedString};
 use std::cell::{Cell, RefCell};
@@ -1477,7 +1477,29 @@ fn handle_workspace_async_message(
                     return;
                 }
                 let result = match result {
-                    Ok(page) => Ok(page),
+                    Ok(mut page) => {
+                        let state = state.borrow();
+                        let links = frappe_sidebar_nav_items(
+                            state.frappe_boot.as_ref(), &page.name, "", |_| slint::Image::default(),
+                        );
+                        for (link, doctype) in links {
+                            let Some(doctype) = doctype else { continue };
+                            if page.shortcuts.iter().any(|shortcut| shortcut.link_to == doctype && shortcut.label == link.label.as_str()) {
+                                continue;
+                            }
+                            page.shortcuts.push(WorkspaceShortcut {
+                                label: link.label.to_string(),
+                                link_to: doctype,
+                                shortcut_type: "DocType".into(),
+                                color: String::new(),
+                                stats_filter: String::new(),
+                                format: String::new(),
+                                count_text: String::new(),
+                                doc_view: "List".into(),
+                            });
+                        }
+                        Ok(page)
+                    },
                     Err(err) => {
                         expired = err.session_expired;
                         Err(err.message)
