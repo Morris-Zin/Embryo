@@ -2201,5 +2201,32 @@
       "obligation": "shard",
       "ok": false
     }
-  }
+  },
+  "progress_log": [
+    {
+      "at": "2026-12-03T12:00Z",
+      "integration_head": "4a71b0ad",
+      "merged": [
+        168,
+        161,
+        170
+      ],
+      "closed": [
+        169
+      ],
+      "replay": "94/95 (coverage_calendar_controls)",
+      "live_laws_pass": [
+        "route_roundtrip",
+        "idle_quiet",
+        "nav_differential",
+        "user_settings_shared",
+        "data_parity"
+      ],
+      "in_flight": [
+        "perf/measure-first",
+        "a11y v2 (#172 rebase)",
+        "fix/calendar-controls"
+      ]
+    }
+  ]
 }
