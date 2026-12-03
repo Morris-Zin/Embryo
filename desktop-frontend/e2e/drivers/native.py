@@ -560,7 +560,8 @@ class NativeDriver:
         panel = self.sidebar_elements("module-panel")[0]
         origin, size = panel["absolutePosition"], panel["size"]
         self.screenshot(path)
-        return 0, origin["y"], origin["x"] + size["width"], origin["y"] + size["height"]
+        top = origin.get("y", 0)
+        return 0, top, origin.get("x", 0) + size["width"], top + size["height"]
 
     def click_breadcrumb(self, index):
         breadcrumb = self.breadcrumb()
