@@ -165,14 +165,27 @@ async function measureJourneys(probe, document) {
   };
 }
 
-async function nativeInput(config, slint) {
+async function nativeInput(config, slint, damage = []) {
   const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
   await slint.click(requireElement(await slint.elements(), 'shell search', (element) => element.accessibleLabel === 'Search or jump to'));
   const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
+  const reports = async () => (await fs.readFile(config.renderLog, 'utf8'))
+    .split('\n').filter((line) => line.startsWith('average frames per second:'));
   try {
     for (const character of 'inv2026') {
+      let reportOffset;
+      if (config.renderLog) {
+        const before = (await reports()).length;
+        reportOffset = await eventually(async () => {
+          const count = (await reports()).length;
+          return count > before ? count : null;
+        }, 'next lazy-renderer report');
+        // Send the key shortly before the next one-second report so that it
+        // describes the input frame before the search debounce can fire.
+        await delay(710);
+      }
       const offset = (await readNativeTrace(config.nativeTrace)).length;
       await exec(config.python, [counterScript, '--key', String(config.pid), character], { timeout: 8000 });
       const elapsed = await eventually(async () => {
@@ -182,6 +195,10 @@ async function nativeInput(config, slint) {
         return key && frame ? { ms: frame.ms - key.ms } : null;
       }, 'native Awesomebar glyph frame');
       values.push(elapsed.ms);
+      if (config.renderLog) {
+        const report = await eventually(async () => (await reports())[reportOffset], 'renderer input damage');
+        damage.push({ character, report });
+      }
     }
   } finally {
     await slint.key('\x1b');
@@ -338,7 +355,14 @@ async function repeatTrace(config, slint) {
     });
     journeys.push(samples);
   }
-  return { journeys, input_samples: await probe.input() };
+  const input_damage = [];
+  const result = { journeys, input_damage };
+  try {
+    result.input_samples = await nativeInput(config, slint, input_damage);
+  } catch (error) {
+    result.input_error = error.message.split('\n')[0];
+  }
+  return result;
 }
 
 async function perf(config, slint, page, edge, nativeSample, edgeSample) {

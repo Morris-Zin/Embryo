@@ -45,7 +45,10 @@ def main() -> int:
 	parser.add_argument("--base-url", required=True)
 	parser.add_argument("--seconds", type=int, default=60)
 	parser.add_argument("--action-file", type=Path)
+	parser.add_argument("--input-damage", action="store_true", help="capture Slint dirty regions during repeat-trace input")
 	args = parser.parse_args()
+	if args.input_damage and args.mode != "repeat-trace":
+		parser.error("--input-damage requires repeat-trace")
 	args.out = args.out.resolve()
 	args.out.parent.mkdir(parents=True, exist_ok=True)
 	with timing_lease() if args.mode in {"idle", "perf", "repeat-trace"} else nullcontext():
@@ -277,10 +280,13 @@ def run(args, native_url, *, settings_seeded=None):
 		command.append("/app/home")
 	actions = json.loads(args.action_file.read_text(encoding="utf-8")) if args.action_file else []
 	timeout = args.seconds + 70 if idle else DRIVER_BUDGETS[args.mode]
-	with subprocess.Popen(
+	render_log = args.out.with_suffix(".renderer.log") if args.input_damage else None
+	if render_log:
+		env["SLINT_DEBUG_PERFORMANCE"] = "refresh_lazy,console"
+	with (render_log.open("wb") if render_log else nullcontext(subprocess.DEVNULL)) as native_log, subprocess.Popen(
 		command, cwd=ROOT / "desktop-frontend", env=env,
 		stdin=subprocess.DEVNULL,
-		stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+		stdout=native_log, stderr=native_log,
 	) as process:
 		try:
 			config = {
@@ -294,6 +300,8 @@ def run(args, native_url, *, settings_seeded=None):
 				config.update(edgePort=int(shared_port), edgeJob=os.environ["KHITMEE_VERIFY_EDGE_JOB"])
 			if args.mode in {"perf", "idle", "repeat-trace"}:
 				config["nativeTrace"] = str(trace)
+			if render_log:
+				config["renderLog"] = str(render_log)
 			if args.mode == "perf" and not shared_port:
 				sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "perf"))
 				from edge_job import EdgeJob
