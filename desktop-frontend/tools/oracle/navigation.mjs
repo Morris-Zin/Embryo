@@ -15,9 +15,10 @@ export async function nativeObservation(slint) {
   const back = requireElement(elements, 'shell back button', labelIs('Back'));
   const shellX = (back.absolutePosition?.x ?? 0) - 8;
   const crumbY = searchY - 9;
+  const crumbEnd = searchX > shellX + 80 ? searchX : Number.POSITIVE_INFINITY;
   const inCrumb = (element) => {
     const { x = 0, y = 0 } = element.absolutePosition || {};
-    return y === crumbY && x >= shellX + 80 && x < searchX && clean(element.accessibleLabel);
+    return y === crumbY && x >= shellX + 80 && x < crumbEnd && clean(element.accessibleLabel);
   };
   const workspaceButton = elements.find((element) => element.accessibleRole === 'Button' && inCrumb(element));
   const crumbText = elements.find((element) => element.accessibleRole === 'Text' && inCrumb(element));

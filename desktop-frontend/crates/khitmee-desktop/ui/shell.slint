@@ -6,6 +6,7 @@ import { Theme } from "theme.slint";
 import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 import { DeskNotificationBell } from "notifications.slint";
 import { DeskBreadcrumb, DeskButton, DeskDropdownMenu, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
+import { DeskTokens } from "generated/desk_tokens.slint";
 
 component ShellBarButton inherits DeskButton {
     in property <string> label;
@@ -43,6 +44,7 @@ export component AppShell inherits FocusScope {
     in property <string> breadcrumb: "";
     in property <string> doctype-crumb;
     in property <bool> show-workspace-crumb: false;
+    in property <bool> compact-head: false;
     callback doctype-clicked();
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
@@ -98,6 +100,7 @@ export component AppShell inherits FocusScope {
         }
         Text {
             x: 48px; y: 12px; width: 180px; height: 24px;
+            visible: !root.compact-head;
             text: "Khitmee ERPNext";
             color: Theme.text;
             font-family: Theme.font-family;
@@ -311,25 +314,27 @@ export component AppShell inherits FocusScope {
         width: root.width - root.sidebar-width;
         height: 48px;
         dark: Theme.dark;
+        fill: root.compact-head ? transparent : DeskTokens.style("page-head", "default", Theme.dark).fill;
+        show-bottom-rule: !root.compact-head;
 
         ShellBarButton {
-            x: 8px; y: 9px;
+            x: root.compact-head ? -62px : 8px; y: 9px;
             label: "‹";
             accessible-name: "Back";
             enabled: root.can-go-back;
             clicked => { root.navigate-back(); }
         }
         ShellBarButton {
-            x: 40px; y: 9px;
+            x: root.compact-head ? -30px : 40px; y: 9px;
             label: "›";
             accessible-name: "Forward";
             enabled: root.can-go-forward;
             clicked => { root.navigate-forward(); }
         }
         HorizontalLayout {
-            x: 80px;
+            x: root.compact-head ? 16px : 80px;
             y: 0px;
-            width: max(120px, parent.width - 80px - 302px);
+            width: root.compact-head ? 220px : max(120px, parent.width - 80px - 302px);
             height: 48px;
             spacing: 0px;
             for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
@@ -360,7 +365,7 @@ export component AppShell inherits FocusScope {
                 horizontal-stretch: 1;
             }
         }
-        Rectangle {
+        if !root.compact-head: Rectangle {
             x: parent.width - 286px;
             y: 9px;
             width: 192px;
@@ -384,15 +389,25 @@ export component AppShell inherits FocusScope {
                 overflow: elide;
             }
         }
+        if root.compact-head: ShellBarButton {
+            x: -154px;
+            y: 9px;
+            label: "";
+            variant: "secondary";
+            leading-icon: @image-url("icons/search.svg");
+            show-leading-icon: true;
+            accessible-name: "Search or jump to";
+            clicked => { root.open-awesomebar(); }
+        }
         ShellBarButton {
-            x: parent.width - 86px;
+            x: root.compact-head ? -122px : parent.width - 86px;
             y: 9px;
             label: "⟳";
             accessible-name: "Reload";
             clicked => { root.reload(); }
         }
         DeskNotificationBell {
-            x: parent.width - self.width - root.notification-inset;
+            x: root.compact-head ? -88px - self.width : parent.width - self.width - root.notification-inset;
             y: 8px;
         }
     }

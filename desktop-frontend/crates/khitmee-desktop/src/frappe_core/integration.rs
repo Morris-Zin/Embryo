@@ -686,8 +686,15 @@ fn open_report_async(
     desk: &mut FullDeskControllers,
     name: &str,
     builder: bool,
-    filters: serde_json::Map<String, serde_json::Value>,
+    mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
+    if !builder && name == "General Ledger" {
+        // Desk derives this checkbox from the boot setting. The report uses it to order entries.
+        let disabled = state.frappe_boot.as_ref().is_some_and(|boot| {
+            frappe_boolish(boot["sysdefaults"].get("disable_include_dimensions"))
+        });
+        filters.entry("include_dimensions").or_insert_with(|| serde_json::json!(if disabled { 0 } else { 1 }));
+    }
     desk.report.begin_route_load(if builder { format!("{name} Report") } else { name.to_owned() }, builder);
     let Some(client) = state.erp_client.clone() else {
         desk.report.state_mut().is_loading = false;
@@ -2765,13 +2772,14 @@ pub fn bind_full_desk_callbacks(
         move |key| {
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
-            let key = key.to_string();
-            if let Some(index) = state_ref.frappe_collapsed_sections.iter().position(|item| item == &key) {
-                state_ref.frappe_collapsed_sections.remove(index);
-            } else {
-                state_ref.frappe_collapsed_sections.push(key);
+            let sections = app.get_frappe_form_sections();
+            if let Some(section) = sections.iter().find(|section| section.key == key && section.collapsible) {
+                state_ref.frappe_section_overrides.insert(
+                    (app.get_frappe_doctype_title().to_string(), key.to_string()),
+                    !section.collapsed,
+                );
+                repaint_frappe_form(&app, &mut state_ref);
             }
-            repaint_frappe_form(&app, &mut state_ref);
         }
     });
     app.on_frappe_tag_added({

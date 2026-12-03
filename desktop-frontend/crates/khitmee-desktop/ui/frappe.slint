@@ -485,6 +485,7 @@ component FrappePageSizeButton inherits Rectangle {
 }
 
 export component FrappeListView inherits Rectangle {
+    in property <bool> compact-head: false;
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
@@ -670,6 +671,7 @@ export component FrappeListView inherits Rectangle {
         width: parent.width;
         height: 49px;
         dark: Theme.dark;
+        structural-paint: root.compact-head;
     }
 
     HorizontalLayout {
@@ -679,13 +681,14 @@ export component FrappeListView inherits Rectangle {
         height: 32px;
         spacing: 8px;
 
+        if root.compact-head: Rectangle { horizontal-stretch: 1; }
         FrappeListViewSwitcher {
             width: 350px;
             height: 32px;
             active-view: root.active-view;
             view-selected(view) => { root.view-selected(view); }
         }
-        Rectangle { horizontal-stretch: 1; }
+        if !root.compact-head: Rectangle { horizontal-stretch: 1; }
         FrappeButton {
             width: 28px;
             height: 28px;
@@ -713,7 +716,7 @@ export component FrappeListView inherits Rectangle {
 
     DeskFilterBar {
         x: 16px;
-        y: 52px;
+        y: root.compact-head ? 60px : 52px;
         width: root.width - 32px;
         height: 36px;
         dark: Theme.dark;
@@ -1088,6 +1091,7 @@ export component FrappeListView inherits Rectangle {
 }
 
 export component FrappeTreeView inherits Rectangle {
+    in property <bool> compact-head: false;
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> tree-title;
@@ -1119,6 +1123,7 @@ export component FrappeTreeView inherits Rectangle {
         width: parent.width;
         height: 49px;
         dark: Theme.dark;
+        structural-paint: root.compact-head;
     }
 
     HorizontalLayout {
@@ -1227,9 +1232,9 @@ export component FrappeTreeView inherits Rectangle {
 
     tree-scroll := Flickable {
         x: root.tree-left;
-        y: 99px;
+        y: root.compact-head ? 112px : 99px;
         width: root.tree-width;
-        height: max(120px, root.height - 99px);
+        height: max(120px, root.height - self.y);
         content-width: self.width;
         content-height: max(self.height, root.nodes.length * 32px + 20px);
         interactive: true;

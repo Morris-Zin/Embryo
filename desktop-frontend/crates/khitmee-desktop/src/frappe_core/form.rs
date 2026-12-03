@@ -1601,9 +1601,29 @@ pub(crate) fn delete_frappe_form_comment(
     );
 }
 
+const CURRENCY_SECTION_DEPENDENCY: &str = "eval:doc.currency && doc.currency != erpnext.get_currency(doc.company)";
+
+fn section_collapses_by_default(
+    section: &serde_json::Value,
+    document: &serde_json::Value,
+    company_currency: Option<&(String, String)>,
+) -> bool {
+    let Some(expression) = section["collapsible_depends_on"].as_str().map(str::trim).filter(|value| !value.is_empty()) else {
+        return true;
+    };
+    if expression == CURRENCY_SECTION_DEPENDENCY {
+        return company_currency.is_some_and(|(company, currency)| {
+            document["company"].as_str() == Some(company.as_str()) &&
+                document["currency"].as_str() == Some(currency.as_str())
+        });
+    }
+    !frappe_eval_condition_expression(expression.trim_start_matches("eval:").trim(), document)
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct FormExtras {
     hide_empty_read_only_fields: bool,
+    company_currency: Option<(String, String)>,
     connection_counts: HashMap<(String, String), i64>,
     connection_activity: Option<serde_json::Value>,
     link_titles: HashMap<String, (String, String)>,
@@ -1814,6 +1834,14 @@ fn load_form_extras(
     known_currencies: &[String],
     mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
+    if frappe_fields(meta).iter().any(|field| {
+        field.get("collapsible_depends_on").and_then(|value| value.as_str()) == Some(CURRENCY_SECTION_DEPENDENCY)
+    }) {
+        if let Some(company) = document["company"].as_str().filter(|company| !company.is_empty()) {
+            extras.company_currency = client.company_currency(company)
+                .map(|currency| (company.to_owned(), currency));
+        }
+    }
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if let Some(dashboard) = meta.get("__dashboard") {
@@ -2364,11 +2392,13 @@ fn apply_frappe_form(
             .and_then(|value| value.as_str())
             .filter(|label| !label.trim().is_empty());
         if rendered_section_count > 0 {
-            section_breaks.push(FrappeSectionBreak {
-                x: base_x - 29.0,
-                y: cursor_y,
-                width: content_width + 60.0,
-            });
+            if !section_meta.as_ref().is_some_and(|section| frappe_boolish(section.get("hide_border"))) {
+                section_breaks.push(FrappeSectionBreak {
+                    x: base_x - 29.0,
+                    y: cursor_y,
+                    width: content_width + 60.0,
+                });
+            }
             cursor_y += 12.0;
         }
         rendered_section_count += 1;
@@ -2382,9 +2412,18 @@ fn apply_frappe_form(
         let section_collapsible = section_meta
             .as_ref()
             .is_some_and(|section| frappe_boolish(section.get("collapsible")));
-        let section_collapsed = section_collapsible
-            && !section_key.is_empty()
-            && state.frappe_collapsed_sections.iter().any(|key| key == &section_key);
+        let section_collapsed = section_collapsible && !section_key.is_empty()
+            && section_label.is_some()
+            && state.frappe_section_overrides.get(&(doctype.clone(), section_key.clone())).copied()
+                .unwrap_or_else(|| {
+                    let missing_required_value = columns.iter().flatten().any(|field| {
+                        frappe_boolish(field.get("reqd")) &&
+                            field["fieldname"].as_str().is_some_and(|name| document[name].is_null())
+                    });
+                    !missing_required_value && section_meta.as_ref().is_some_and(|section| {
+                        section_collapses_by_default(section, &document, extras.company_currency.as_ref())
+                    })
+                });
         if let Some(label) = section_label {
             let section_description = section_meta
                 .as_ref()
