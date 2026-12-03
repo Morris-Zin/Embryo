@@ -798,7 +798,7 @@ impl ErpClient {
             .into_iter::<Value>()
             .next()
             .transpose()?
-            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()))
+            .ok_or_else(|| ErpError("Desk boot data was empty".to_owned()).into())
     }
 
     pub fn awesomebar_hook_results(&self, query: &str) -> ErpResult<Vec<AwesomebarResult>> {
