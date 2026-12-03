@@ -1,3 +1,4 @@
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from random import Random
@@ -79,7 +80,8 @@ class TestExportLedgerSnapshot(TestCase):
 		for key, (value, previous) in expected.items():
 			self.assertEqual(report._matched_sles[key], {"stock_value": value, "qty": "-1"})
 			self.assertEqual(report._sle_predecessors[key], None if previous is None else {"stock_value": previous})
-		self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+		if os.name != "nt":  # Windows has no POSIX permission bits to assert
+			self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 		snapshot.close()
 		self.assertFalse(self.path.exists())
 
