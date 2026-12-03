@@ -123,7 +123,43 @@ frappe.query_reports["Fast Gross Profit"] = {
 	tree: true,
 	name_field: "parent",
 	parent_field: "parent_invoice",
-	initial_depth: 3,
+	after_datatable_render: function (datatable) {
+		const depth = 3;
+		const body = datatable.bodyRenderer;
+		const rendered = body?.hyperlist?._config;
+		const visible = body?.visibleRowIndices;
+		const rows = datatable.datamanager?.getRows?.();
+		const cellManager = datatable.cellmanager;
+		const scroller = datatable.bodyScrollable;
+
+		// The initial render already opened these rows. A second pass is needed
+		// if it would change the tree, the rendered window, or a focused cell.
+		if (
+			datatable.options?.treeView &&
+			rendered &&
+			cellManager &&
+			!cellManager.$focusedCell &&
+			scroller instanceof Element &&
+			Array.isArray(rows) &&
+			Array.isArray(visible) &&
+			rows.length === visible.length &&
+			rows.every((row, index) => {
+				const meta = row?.meta;
+				return (
+					meta?.isTreeNodeClose === false &&
+					Number.isFinite(meta.indent) &&
+					typeof meta.isLeaf === "boolean" &&
+					meta.indent <= depth &&
+					(meta.isLeaf || meta.indent < depth) &&
+					visible[index] === meta.rowIndex
+				);
+			})
+		) {
+			const viewport = getComputedStyle(scroller);
+			if (rendered.width === viewport.width && rendered.height === viewport.height) return;
+		}
+		datatable.rowmanager.setTreeDepth(depth);
+	},
 	formatter: function (value, row, column, data, default_formatter) {
 		if (column.fieldname == "sales_invoice" && column.options == "Item" && data && data.indent == 0) {
 			column._options = "Sales Invoice";
