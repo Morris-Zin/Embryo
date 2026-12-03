@@ -58,14 +58,14 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
       const [handle] = elementHandles;
       return handle ? { handle } : null;
     },
-    async elements(id) {
+    async elements(id, { shallow = false } = {}) {
       if (id) {
         const { elementHandles } = await structured('find_elements_by_id', {
           windowHandle, elementsId: id,
         });
         const results = await Promise.all(elementHandles.map((elementHandle) =>
-          structured('get_element_tree', { elementHandle, maxElements: 1000 })));
-        if (results.some((result) => result.truncated)) throw new Error('native oracle subtree was truncated');
+          structured('get_element_tree', { elementHandle, maxElements: shallow ? 1 : 1000 })));
+        if (!shallow && results.some((result) => result.truncated)) throw new Error('native oracle subtree was truncated');
         return results.flatMap((result) => result.elements);
       }
       const result = await structured('get_element_tree', { elementHandle: root, maxElements: 1000 });

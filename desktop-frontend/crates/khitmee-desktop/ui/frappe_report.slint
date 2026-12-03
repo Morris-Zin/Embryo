@@ -918,46 +918,60 @@ export component FrappeReportPanel inherits Rectangle {
                             }
                         }
 
-                        // Aligned data cells with tree indentation & currency/number right-alignment.
-                        // First-column cells are rendered by the frozen overlay outside the ScrollView.
-                        for cell in root.cells: Rectangle {
-                            visible: cell.column-index != 0;
-                            x: root.column-x(cell.column-index);
-                            y: cell.row-index * root.row-pitch;
-                            width: root.width-at(cell.column-index);
-                            height: root.row-pitch;
-                            background: transparent;
-
-                            if cell.column-index == 0 && cell.indent > 0: Rectangle {
-                                x: -10px;
-                                y: parent.height / 2;
-                                width: 6px;
-                                height: 1px;
-                                background: FrappeTokens.border;
-                            }
-
-                            if cell.is-link: TouchArea {
-                                clicked => { root.cell-link-clicked(cell.link-doctype, cell.link-name); }
-                            }
-
-                            Text {
+                        // Keep rows in blocks while preserving their position in the scrollable grid.
+                        for block in floor((root.rows.length + 7) / 8): row-block := Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: root.natural-grid-width;
+                            height: grid-scroll.content-height;
+                            for offset in min(8, root.rows.length - block * 8): Rectangle {
+                                property <int> row-offset: block * 8 + offset;
                                 x: 0px;
-                                y: 0px;
-                                width: parent.width;
-                                height: parent.height;
-                                text: cell.text;
-                                accessible-role: text;
-                                accessible-label: cell.text;
-                                accessible-description: "Row " + (cell.row-index + 1) + ", Column " + (cell.column-index + 1);
-                                color: cell.is-link
-                                    ? Design.accent-blue
-                                    : (cell.bold ? FrappeTokens.text-strong : FrappeTokens.text);
-                                font-family: Design.font-family;
-                                font-size: 13px;
-                                font-weight: cell.bold ? 600 : 420;
-                                horizontal-alignment: cell.numeric ? right : left;
-                                vertical-alignment: center;
-                                overflow: elide;
+                                y: root.rows[self.row-offset].row-index * root.row-pitch;
+                                width: root.natural-grid-width;
+                                height: root.row-pitch;
+
+                                for column in root.columns.length: Rectangle {
+                                    property <ReportGridCell> cell: root.cells[parent.row-offset * root.columns.length + column];
+                                    visible: cell.column-index != 0;
+                                    x: root.column-x(cell.column-index);
+                                    y: 0px;
+                                    width: root.width-at(cell.column-index);
+                                    height: root.row-pitch;
+                                    background: transparent;
+
+                                    if cell.column-index == 0 && cell.indent > 0: Rectangle {
+                                        x: -10px;
+                                        y: parent.height / 2;
+                                        width: 6px;
+                                        height: 1px;
+                                        background: FrappeTokens.border;
+                                    }
+
+                                    if cell.is-link: TouchArea {
+                                        clicked => { root.cell-link-clicked(cell.link-doctype, cell.link-name); }
+                                    }
+
+                                    Text {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: cell.text;
+                                        accessible-role: text;
+                                        accessible-label: cell.text;
+                                        accessible-description: "Row " + (cell.row-index + 1) + ", Column " + (cell.column-index + 1);
+                                        color: cell.is-link
+                                            ? Design.accent-blue
+                                            : (cell.bold ? FrappeTokens.text-strong : FrappeTokens.text);
+                                        font-family: Design.font-family;
+                                        font-size: 13px;
+                                        font-weight: cell.bold ? 600 : 420;
+                                        horizontal-alignment: cell.numeric ? right : left;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
                             }
                         }
                     }

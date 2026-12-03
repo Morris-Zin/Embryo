@@ -2,15 +2,19 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { eventually, requireElement } from './slint_session.mjs';
 import { nativeAction, nativeObservation, waitForRoute } from './navigation.mjs';
+import { serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 
 const route = '/app/sales-invoice';
 const doctype = 'Sales Invoice';
 
-async function savedList(page) {
-  return page.evaluate(async (doctype) => {
-    const { message } = await frappe.call('frappe.model.utils.user_settings.get', { doctype });
-    return (typeof message === 'string' ? JSON.parse(message) : message)?.List || {};
-  }, doctype);
+async function savedList(context, baseUrl) {
+  const url = new URL('/api/method/frappe.model.utils.user_settings.get', baseUrl);
+  url.searchParams.set('doctype', doctype);
+  const response = await context.request.get(url.href);
+  if (!response.ok()) throw new Error('Desk user settings request failed');
+  const { message } = await response.json();
+  await response.dispose();
+  return (typeof message === 'string' ? JSON.parse(message) : message)?.List || {};
 }
 
 function effective(request, fields) {
@@ -73,11 +77,17 @@ function writtenPreferences(settings) {
   return Object.fromEntries(['sort_by', 'sort_order', 'filters'].map((key) => [key, settings[key]]));
 }
 
-export async function settingsProbe(config, slint, page) {
+export async function settingsProbe(config, slint, initialPage) {
   const trace = config.nativeListTrace;
-  const reload = () => page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 });
+  const initialContext = initialPage.context();
+  const open = (page) => page.goto(new URL(route, config.baseUrl).href, {
+    waitUntil: 'domcontentloaded', timeout: 20000,
+  });
   const initialNative = await nativeList(slint, trace);
-  const initialWeb = await webList(page, reload);
+  const initialWeb = await webList(initialPage, () => open(initialPage));
+  // Drain Desk's boot-time settings writes before the native edit.
+  await initialPage.evaluate(() => frappe.after_ajax());
+  await initialPage.close();
 
   const beforeNative = await nativeRequests(trace);
   const nativeId = requireElement(await slint.elements(), 'native ID header',
@@ -91,43 +101,52 @@ export async function settingsProbe(config, slint, page) {
   await slint.key('0');
   const nativeWrite = await nativeList(slint, trace, beforeFilter.length);
   const nativeFilters = [...initialNative.filters, [doctype, 'name', 'like', '%0%']];
-  const nativeSaved = writtenPreferences(await savedList(page));
-  const webObserved = await webList(page, reload);
+  const nativeSaved = writtenPreferences(await savedList(initialContext, config.baseUrl));
+  const context = await initialContext.browser().newContext({
+    viewport: { width: 1366, height: 768 }, storageState: verifiedStorage(config.baseUrl),
+  });
+  try {
+    await serializeDeskReads(context, config.baseUrl);
+    const page = await context.newPage();
+    const webObserved = await webList(page, () => open(page));
 
-  const webId = page.locator('.list-row-head:visible [data-sort-by="name"]:visible').first();
-  await webList(page, () => webId.click({ timeout: 5000 }));
-  const webWrite = await webList(page, () => page.evaluate((doctype) => {
-    // Use the same FilterArea controller invoked by Desk's filter controls.
-    return cur_list.filter_area.add([[doctype, 'docstatus', '=', 1]]);
-  }, doctype));
-  const webFilters = [...webObserved.filters, [doctype, 'docstatus', '=', 1]];
-  const webSaved = await eventually(async () => {
-    const saved = writtenPreferences(await savedList(page));
-    return saved.sort_by === webWrite.sort_by && saved.sort_order === webWrite.sort_order &&
-      saved.filters?.some((filter) => filter[1] === 'docstatus') && saved;
-  }, 'Desk to save the selected sort', 7000);
+    const webId = page.locator('.list-row-head:visible [data-sort-by="name"]:visible').first();
+    await webList(page, () => webId.click({ timeout: 5000 }));
+    const webWrite = await webList(page, () => page.evaluate((doctype) => {
+      // Use the same FilterArea controller invoked by Desk's filter controls.
+      return cur_list.filter_area.add([[doctype, 'docstatus', '=', 1]]);
+    }, doctype));
+    const webFilters = [...webObserved.filters, [doctype, 'docstatus', '=', 1]];
+    const webSaved = await eventually(async () => {
+      const saved = writtenPreferences(await savedList(context, config.baseUrl));
+      return saved.sort_by === webWrite.sort_by && saved.sort_order === webWrite.sort_order &&
+        saved.filters?.some((filter) => filter[1] === 'docstatus') && saved;
+    }, 'Desk to save the selected sort', 7000);
 
-  await nativeAction(slint, { op: 'sidebar', title: 'Selling' });
-  await waitForRoute(() => nativeObservation(slint), '/app/selling', 'native');
-  const beforeRestore = await nativeRequests(trace);
-  await nativeAction(slint, { op: 'link', title: 'Sales Invoice' });
-  const nativeObserved = await nativeList(slint, trace, beforeRestore.length);
-  return {
-    schema: 2, doctype, route,
-    initial: { native_observed: initialNative, web_observed: initialWeb },
-    directions: {
-      native_to_web: {
-        expected_write: { sort_by: 'name', sort_order: 'asc', filters: nativeFilters },
-        saved: nativeSaved, writer_observed: nativeWrite, reader_observed: webObserved,
+    await nativeAction(slint, { op: 'sidebar', title: 'Selling' });
+    await waitForRoute(() => nativeObservation(slint), '/app/selling', 'native');
+    const beforeRestore = await nativeRequests(trace);
+    await nativeAction(slint, { op: 'link', title: 'Sales Invoice' });
+    const nativeObserved = await nativeList(slint, trace, beforeRestore.length);
+    return {
+      schema: 2, doctype, route,
+      initial: { native_observed: initialNative, web_observed: initialWeb },
+      directions: {
+        native_to_web: {
+          expected_write: { sort_by: 'name', sort_order: 'asc', filters: nativeFilters },
+          saved: nativeSaved, writer_observed: nativeWrite, reader_observed: webObserved,
+        },
+        web_to_native: {
+          expected_write: { sort_by: 'name', sort_order: 'desc', filters: webFilters },
+          saved: webSaved, writer_observed: webWrite, reader_observed: nativeObserved,
+        },
       },
-      web_to_native: {
-        expected_write: { sort_by: 'name', sort_order: 'desc', filters: webFilters },
-        saved: webSaved, writer_observed: webWrite, reader_observed: nativeObserved,
-      },
-    },
-    restore: { restored_exactly: false },
-    a11y: await a11yProbe(config, slint, page),
-  };
+      restore: { restored_exactly: false },
+      a11y: await a11yProbe(config, slint, page),
+    };
+  } finally {
+    await context.close();
+  }
 }
 
 function webDom() {

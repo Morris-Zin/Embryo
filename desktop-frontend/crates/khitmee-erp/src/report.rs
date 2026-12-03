@@ -925,6 +925,9 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     for (row_idx, raw_row) in raw_rows.iter().enumerate() {
         let is_last = row_idx + 1 == total_raw_count;
         if let Some(obj) = raw_row.as_object() {
+            if obj.is_empty() {
+                continue;
+            }
             let indent = obj
                 .get("indent")
                 .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0) as u64)))

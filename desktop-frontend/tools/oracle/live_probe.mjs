@@ -400,7 +400,7 @@ async function main() {
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
     page = await context.newPage();
     if (config.mode === 'idle') await openDesk(page, config.baseUrl, home);
-    else await openCaptureRoute(page, config.baseUrl, list);
+    else if (config.mode !== 'settings') await openCaptureRoute(page, config.baseUrl, list);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.
       // Observe and time the application with its own request behavior.

@@ -6,16 +6,17 @@ const hasId = (item, id) => item.typeNamesAndIds?.some((entry) => entry.id === '
 const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 
 async function captureGrid() {
-  const [scroll, frozen] = await Promise.all([
-    slint.elements('FrappeReportPanel::grid-scroll'),
+  const [grid, body, frozen] = await Promise.all([
+    slint.elements('FrappeReportPanel::grid-scroll', { shallow: true }),
+    slint.elements('FrappeReportPanel::row-block'),
     slint.elements('FrappeReportPanel::frozen-rows'),
   ]);
-  const area = scroll.find((item) => hasId(item, 'grid-scroll'));
+  const area = grid.find((item) => hasId(item, 'grid-scroll'));
   if (!area?.size.height) throw new Error('native report grid has no scrollable body');
   const { x, y } = area.absolutePosition;
   const bottom = y + area.size.height;
   const right = x + area.size.width;
-  const cells = [...scroll, ...frozen].flatMap((item) => {
+  const cells = [...body, ...frozen].flatMap((item) => {
     const match = /^Row (\d+), Column (\d+)$/.exec(item.accessibleDescription);
     const point = item.absolutePosition;
     if (!match || item.computedOpacity === 0 || !item.size?.width ||
