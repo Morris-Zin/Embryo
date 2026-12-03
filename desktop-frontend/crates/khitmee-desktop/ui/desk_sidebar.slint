@@ -21,6 +21,15 @@ export struct DeskSidebarModule {
     active: bool,
 }
 
+component SidebarFocusTarget inherits ActionHitTarget {
+    Rectangle {
+        width: parent.width; height: parent.height;
+        border-radius: Theme.radius-sm;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Theme.info;
+    }
+}
+
 component SidebarButton inherits Rectangle {
     in property <string> label;
     in property <string> visible-label: root.label;
@@ -70,7 +79,7 @@ component SidebarButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    hit := ActionHitTarget {
+    hit := SidebarFocusTarget {
         width: parent.width;
         height: parent.height;
         label: root.label;
@@ -80,7 +89,7 @@ component SidebarButton inherits Rectangle {
     }
 }
 
-export component DeskNavigation inherits Rectangle {
+export component DeskNavigation inherits FocusScope {
     in property <[DeskSidebarModule]> dock;
     in property <[DeskSidebarRow]> rows;
     in property <string> title;
@@ -107,7 +116,9 @@ export component DeskNavigation inherits Rectangle {
         activated => { root.header-menu = false; root.user-menu = false; }
     }
 
-    background: Theme.surface-muted;
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    Rectangle { width: parent.width; height: parent.height; background: Theme.surface-muted; }
     Rectangle {
         width: 57px;
         height: parent.height;
@@ -288,7 +299,7 @@ export component DeskAppGrid inherits Rectangle {
                 font-size: Theme.font-size-13;
                 overflow: elide;
             }
-            app-touch := ActionHitTarget {
+            app-touch := SidebarFocusTarget {
                 width: parent.width; height: parent.height;
                 label: app.label;
                 activated => { root.selected(app.name); }
