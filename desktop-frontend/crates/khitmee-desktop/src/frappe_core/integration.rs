@@ -1564,6 +1564,7 @@ fn handle_workspace_async_message(
                 && matches!(desk.router.current(), Route::Home { .. })
             {
                 let _ = desk.workspace.finish_select_workspace(Ok(page));
+                app.set_workspace_widgets_loading(false);
                 sync_workspace_to_ui(app, &desk);
             }
         }
@@ -1574,6 +1575,7 @@ fn handle_workspace_async_message(
                 && !desk.workspace.workspace.current_page.as_ref().is_some_and(|current| current.name == page.name)
             {
                 let _ = desk.workspace.finish_select_workspace(Ok(page));
+                app.set_workspace_widgets_loading(true);
                 sync_workspace_to_ui(app, &desk);
                 crate::runtime::perf_trace::data_applied(app.window());
             }
@@ -1618,6 +1620,7 @@ fn handle_workspace_async_message(
                 if !expired {
                     let loaded = desk_ref.workspace.finish_select_workspace(result).is_ok();
                     if loaded {
+                        app.set_workspace_widgets_loading(false);
                         let workspace = desk_ref.workspace.workspace.active_workspace.clone();
                         desk_services::record_recent_route(&mut desk_ref, Route::Home { workspace });
                     }
@@ -3221,6 +3224,9 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |name, doctype| {
             let app = app.unwrap();
+            if app.get_workspace_widgets_loading() {
+                return;
+            }
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             let target = desk_ref

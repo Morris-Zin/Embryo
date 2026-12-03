@@ -496,6 +496,7 @@ export component FrappeWorkspaceView inherits Rectangle {
     in property <string> user-display: "Administrator";
     in property <string> server-display: "";
     in property <bool> loading: false;
+    in property <bool> widgets-loading: false;
     in property <string> error-message: "";
     in property <[WorkspaceSidebarEntry]> sidebar-items;
     in property <[WorkspaceShortcutTile]> shortcuts;
@@ -975,12 +976,12 @@ export component FrappeWorkspaceView inherits Rectangle {
                         dark: Theme.dark;
                         accessible-role: button;
                         accessible-label: card.label;
-                        accessible-enabled: true;
+                        accessible-enabled: !root.widgets-loading;
                         accessible-action-default => { root.number-card-clicked(card.name, card.document-type); }
 
                         card-focus := FocusScope {
                             key-pressed(event) => {
-                                if event.text == Key.Return || event.text == " " {
+                                if !root.widgets-loading && (event.text == Key.Return || event.text == " ") {
                                     root.number-card-clicked(card.name, card.document-type);
                                     return accept;
                                 }
@@ -988,6 +989,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             }
                         }
                         TouchArea {
+                            enabled: !root.widgets-loading;
                             mouse-cursor: pointer;
                             clicked => {
                                 card-focus.focus();
