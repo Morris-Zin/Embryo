@@ -164,7 +164,9 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 		if filters or fixed_invoice_page or invoice else nullcontext((base_url, None))
 	)
 	with gateway as (native_url, wait_for_data):
-		return _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page)
+		return _capture_native(
+			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters,
+		)
 
 
 def _native_invoice_page_values(elements: list[dict]) -> list[str]:
@@ -221,7 +223,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 	return values
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page):
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -229,6 +231,8 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	screen = screen_env["KHITMEE_INITIAL_SCREEN"]
 	env = native_environment()
 	env.update(screen_env)
+	if report_filters:
+		env["KHITMEE_REPORT_FILTERS"] = json.dumps(report_filters)
 	if screen == "frappe-form" and route.startswith("/app/sales-invoice/") and screen_env.get("KHITMEE_FRAPPE_DOCUMENT"):
 		# Open the named row through the authenticated router. The legacy form
 		# startup screen can lose its document while async login restores the route.

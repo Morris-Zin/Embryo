@@ -27,8 +27,9 @@ python desktop-frontend/tools/oracle/calibrate_visual_ssim.py --viewer $viewer -
 ```
 
 `capture_pair.py` captures the matching native client area and Edge viewport
-for live comparisons. Native launches use isolated profiles and only stop the
-process they launched.
+for live comparisons. For General Ledger it supplies the same one-day filters
+to both renderers at startup and verifies a populated synchronous response.
+Native launches use isolated profiles and only stop the process they launched.
 
 `live_probe.py` provides navigation, performance and idle evidence. Navigation
 replays each ordered sequence in one native session and one Edge context.
