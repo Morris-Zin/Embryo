@@ -613,7 +613,7 @@ def _unique_lease_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
-def _strict_file_identity(status: os.stat_result) -> tuple[int, ...]:
+def _strict_file_identity(status: os.stat_result, *, compare_path_to_handle: bool = False) -> tuple[int, ...]:
     if (
         not stat.S_ISREG(status.st_mode)
         or getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -621,20 +621,29 @@ def _strict_file_identity(status: os.stat_result) -> tuple[int, ...]:
         or not 0 < status.st_size <= _MAX_LEASE_RECORD_BYTES
     ):
         raise LeaseConflictError("lease metadata must be a bounded, single-link regular file")
-    return status.st_dev, status.st_ino, status.st_size, status.st_ctime_ns, status.st_mtime_ns
+    timestamp = status.st_ctime_ns
+    if compare_path_to_handle and sys.platform == "win32":
+        # Windows CPython can report creation time via lstat and change time via
+        # fstat for the same file. Older versions use ctime for creation time.
+        timestamp = getattr(status, "st_birthtime_ns", timestamp)
+    return status.st_dev, status.st_ino, status.st_size, timestamp, status.st_mtime_ns
 
 
 def _strict_lease_record(lease_path: Path) -> tuple[dict[str, Any], str, tuple[int, ...]]:
     try:
-        identity = _strict_file_identity(lease_path.lstat())
+        path_status = lease_path.lstat()
+        path_identity = _strict_file_identity(path_status, compare_path_to_handle=True)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(lease_path, flags), "rb") as handle:
             opened = os.fstat(handle.fileno())
-            if _strict_file_identity(opened) != identity:
+            if _strict_file_identity(opened, compare_path_to_handle=True) != path_identity:
                 raise LeaseConflictError("lease metadata changed while opening it")
             raw = handle.read(_MAX_LEASE_RECORD_BYTES + 1)
-            if len(raw) != opened.st_size or _strict_file_identity(os.fstat(handle.fileno())) != identity:
+            if (
+                len(raw) != opened.st_size
+                or _strict_file_identity(os.fstat(handle.fileno())) != _strict_file_identity(opened)
+            ):
                 raise LeaseConflictError("lease metadata changed while reading it")
         record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_lease_fields)
     except FileNotFoundError:
@@ -656,7 +665,7 @@ def _strict_lease_record(lease_path: Path) -> tuple[dict[str, Any], str, tuple[i
         or not 0 < record["acquired_at"] <= record["renewed_at"] < record["expires_at"]
     ):
         raise LeaseConflictError("lease metadata is corrupt")
-    return record, hashlib.sha256(raw).hexdigest(), identity
+    return record, hashlib.sha256(raw).hexdigest(), _strict_file_identity(path_status)
 
 
 def _receipt_holder_evidence(lease: dict[str, Any]) -> str:
