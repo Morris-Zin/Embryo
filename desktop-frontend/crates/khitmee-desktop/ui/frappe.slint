@@ -887,7 +887,7 @@ export component FrappeListView inherits Rectangle {
         ActionHitTarget {
             width: parent.width; height: parent.height;
             accessible-role: checkbox;
-            label: "Select all rows";
+            label: "Select All";
             accessible-checked: root.all-rows-selected;
             enabled: root.row-count > 0 && !root.loading;
             activated => { root.select-all-rows(); }
@@ -903,7 +903,13 @@ export component FrappeListView inherits Rectangle {
         y: root.table-top;
         width: root.width-at(index);
         height: 30px;
-        ActionHitTarget { width: parent.width; height: parent.height; label: column.label; activated => { root.sort-column(index); } }
+        ActionHitTarget {
+            x: index == 0 ? 30px : 0px;
+            width: parent.width - self.x;
+            height: parent.height;
+            label: column.label;
+            activated => { root.sort-column(index); }
+        }
         Text {
             x: index == 0 ? 30px : 0px;
             width: parent.width - (index == 0 ? 30px : 0px);
