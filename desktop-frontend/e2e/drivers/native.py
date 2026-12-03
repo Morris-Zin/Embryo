@@ -679,6 +679,17 @@ class NativeDriver:
     def grid_action(self, table, label, operation, row=1, field=None, value=None):
         if operation == "add":
             self.click_form_control(label + " Add Row", "Button")
+        elif operation == "link":
+            if (self.route(), table, field, value) != (
+                "/app/delivery-note/new", "items", "item_code", self.context["document"],
+            ):
+                raise ActionError("Item selection requires a disposable Delivery Note")
+            self.click_form_control(label + " Add Row", "Button")
+            self.click_form_control(f"Edit {label} row {row}", "Button")
+            self.click_current(lambda: self.named_action("Search Item Code", {"Button"}))
+            self.input("Search Item", value)
+            self.click_current(lambda: self.named_action(value, {"ListItem"}))
+            self.click_current(lambda: self.named_action("Done", {"Button"}, require_enabled=True))
         elif operation == "inline":
             field_label = {
                 "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",

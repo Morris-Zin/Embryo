@@ -7,7 +7,7 @@ The JSON scenarios drive live ERPNext Desk in Microsoft Edge and the Windows des
 Use a seeded test bench at `http://127.0.0.1:18087` and acquire the `khitmee-perf` lease when sharing the bench with other shards. The default credential file and desktop executable are in `E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64`. Use the packaged app or pass `--native-exe` for a newer build with Slint MCP enabled. The runner terminates only the process it starts.
 
 ```powershell
-python -m pip install playwright pillow numpy scipy
+python -m pip install playwright pillow numpy scipy tzdata
 python desktop-frontend/e2e/run.py --target both --scenario all
 python desktop-frontend/e2e/run.py --target both --scenario form_header_visual
 python desktop-frontend/e2e/run.py matrix
@@ -21,6 +21,8 @@ Each attempt creates a fresh `E2E-*` Item. The grid and Select scenarios use sto
 `form_grid` checks persisted barcode order and deletion. `form_quick_entry` opens Quick Entry from the Customer list and the Item’s UOM Link. `form_connections` uses a disposable Customer to check navigation from Connections. `form_lifecycle` uses a disposable Sales Order for totals, submission, cancellation and amendment. The runner identifies Sales Orders by a unique purchase order reference and checks the document name prefix before cancellation.
 
 `form_grid_totals` uses a disposable Sales Order with a 10% tax row to verify amounts and totals after inline Quantity and Rate edits, before Save. It requires a Tax account and the Khitmee Ops transaction preview endpoint on the bench.
+
+`form_new_delivery_note` opens a new Delivery Note, selects a disposable customer and item, and saves a draft. It checks the persisted company, currencies' exchange rates, price list, and posting date against the seeded 18087 oracle defaults. Cleanup checks the customer, item, and draft status before deleting the Delivery Note.
 
 ## Evidence
 

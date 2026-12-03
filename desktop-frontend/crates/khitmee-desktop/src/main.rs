@@ -1907,6 +1907,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_field_edited({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |key, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1925,6 +1926,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "Data".to_owned());
+            if crate::frappe_core::integration::desk_writes::edit_transaction_header(
+                &app, &state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
+            ) {
+                return;
+            }
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
             }

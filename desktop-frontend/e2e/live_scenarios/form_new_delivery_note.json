@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "name": "form_new_delivery_note",
+  "steps": [
+    "open_route /app/delivery-note",
+    "click_control Add Delivery Note",
+    {
+      "action": "choose_link",
+      "field": "customer",
+      "label": "Customer",
+      "target": "Customer",
+      "query": "{customer}",
+      "choice": "{customer}"
+    },
+    {
+      "action": "grid_action",
+      "table": "items",
+      "label": "Items",
+      "operation": "link",
+      "field": "item_code",
+      "value": "{document}"
+    },
+    "click_action Save",
+    {
+      "assert": "server_state",
+      "check": {"kind": "new_delivery_note", "customer": "{customer}"},
+      "value": {
+        "company": "Khit Me Distribution",
+        "currency": "USD",
+        "conversion_rate": 1,
+        "plc_conversion_rate": 1,
+        "selling_price_list": "Standard Selling",
+        "posting_date": "{site_today}",
+        "docstatus": 0,
+        "items": ["{document}"]
+      }
+    }
+  ]
+}

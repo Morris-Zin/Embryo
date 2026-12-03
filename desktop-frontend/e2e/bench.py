@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import unescape
 from http.cookiejar import CookieJar
 import json
@@ -14,6 +14,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
+from zoneinfo import ZoneInfo
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,16 @@ class Bench:
 
     def check(self, name, check):
         kind = check["kind"]
+        if kind == "new_delivery_note":
+            rows = self.delivery_notes_for_customer(check["customer"])
+            if len(rows) != 1:
+                return None
+            doc = self.get("Delivery Note", rows[0]["name"])
+            fields = ("company", "currency", "conversion_rate", "plc_conversion_rate",
+                      "selling_price_list", "posting_date", "docstatus")
+            return {key: doc.get(key) for key in fields} | {
+                "items": [row["item_code"] for row in doc["items"]],
+            }
         if kind == "field":
             return self.get(check.get("doctype", "Item"), check.get("document", name)).get(check["field"])
         if kind == "grid_values":
@@ -193,6 +204,27 @@ class Bench:
         return self.rows("ToDo", [
             ["reference_type", "=", "Item"], ["reference_name", "=", name], *filters,
         ])
+
+    def delivery_notes_for_customer(self, customer):
+        return self.rows("Delivery Note", [["customer", "=", customer]], ("name",))
+
+    @contextmanager
+    def delivery_note_draft(self, customer, item):
+        if not re.fullmatch(r"e2e-[a-f0-9]{12}", customer, flags=re.IGNORECASE):
+            raise ValueError("Expected a disposable Delivery Note customer")
+        if self.delivery_notes_for_customer(customer):
+            raise RuntimeError("The disposable customer already has a Delivery Note")
+        try:
+            html = self.request("GET", "/app", raw=True)
+            boot_text = html.split("frappe.boot = ", 1)[1]
+            boot, _ = json.JSONDecoder().raw_decode(boot_text.lstrip())
+            yield datetime.now(ZoneInfo(boot["time_zone"]["user"])).date().isoformat()
+        finally:
+            for row in self.delivery_notes_for_customer(customer):
+                doc = self.get("Delivery Note", row["name"])
+                if doc["docstatus"] != 0 or [line["item_code"] for line in doc["items"]] != [item]:
+                    raise RuntimeError("Delivery Note does not match the disposable draft")
+                self.delete("Delivery Note", row["name"])
 
     def remove_assignment(self, name):
         for row in self.assignments(name, ["allocated_to", "=", "Administrator"]):

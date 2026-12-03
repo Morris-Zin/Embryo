@@ -1,4 +1,5 @@
 use super::*;
+use super::super::form::set_edited_field;
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
@@ -452,6 +453,9 @@ pub(super) fn choose_form_link(
 ) {
     let Some(client) = state.erp_client.clone() else { return };
     let reference = active_frappe_doctype(state).to_owned();
+    let draft = state.frappe_current_document_payload.clone()
+        .filter(|doc| state.frappe_current_document.is_empty() && super::super::transaction_defaults::triggers(doc, &key));
+    let boot = state.frappe_boot.clone().unwrap_or_default();
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
         .and_then(|payload| extract_doctype_meta(payload, &reference))
         .map(|meta| {
@@ -472,11 +476,24 @@ pub(super) fn choose_form_link(
         let fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
             values.get(source).cloned().map(|value| (destination, value, only_empty))
         }).collect();
-        Ok((key, name.to_owned(), fetched))
+        let defaults = if let Some(mut draft) = draft {
+            if set_edited_field(&mut draft, &key, "Link", name) {
+                super::super::transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                Some(draft)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        Ok((key, name.to_owned(), fetched, defaults))
     }, move |app, state, _, result: Result<_, String>| {
         match result {
-            Ok((key, name, fetched)) => {
+            Ok((key, name, fetched, defaults)) => {
                 edit_frappe_form_field(app, state, &key, "Link", &name);
+                if let Some(defaults) = defaults {
+                    state.frappe_current_document_payload = Some(defaults);
+                }
                 if let Some(doc) = state.frappe_current_document_payload.as_mut() {
                     for (field, value, only_empty) in fetched {
                         if (!only_empty || !value_is_truthy(doc.get(&field))) && doc[&field] != value {
@@ -488,9 +505,47 @@ pub(super) fn choose_form_link(
                 let name = state.frappe_current_document.clone();
                 refresh_frappe_form(app, state, &name);
             }
-            Err(error) => show_alert(error, "red"),
+            Err(error) => {
+                show_frappe_form_error(app, "Update field", &error);
+                show_alert(error, "red");
+            }
         }
     });
+}
+
+pub(crate) fn edit_transaction_header(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
+    key: &str, fieldtype: &str, text: &str,
+) -> bool {
+    use super::super::transaction_defaults;
+
+    let Some(mut doc) = state.frappe_current_document_payload.clone().filter(|doc| {
+        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key)
+    }) else {
+        return false;
+    };
+    if app.get_frappe_form_busy() || !set_edited_field(&mut doc, key, fieldtype, text) {
+        return true;
+    }
+    let Some(client) = state.erp_client.clone() else { return false };
+    let boot = state.frappe_boot.clone().unwrap_or_default();
+    let key = key.to_owned();
+    spawn_form_operation(app, desk, move || {
+        transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key).map(|()| doc)
+    }, move |app, state, _, result| {
+        match result {
+            Ok(doc) => {
+                state.frappe_current_document_payload = Some(doc);
+                state.frappe_form_dirty = true;
+                refresh_frappe_form(app, state, "");
+            }
+            Err(error) => {
+                repaint_frappe_form(app, state);
+                show_frappe_form_error(app, "Update field", &error);
+            }
+        }
+    });
+    true
 }
 
 pub(super) fn start_quick_entry(app: &AppWindow, desk: &mut FullDeskControllers) {

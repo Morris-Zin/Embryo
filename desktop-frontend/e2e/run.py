@@ -257,7 +257,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                 if scenario["name"] == "form_quick_entry":
                     context["stock_uom"] = bench.item_defaults["stock_uom"]
                 order_scenario = scenario["name"] in {"form_lifecycle", "form_grid_totals"}
-                if order_scenario or scenario["name"] == "form_connections":
+                if order_scenario or scenario["name"] in {"form_connections", "form_new_delivery_note"}:
                     context["customer"] = cleanup.enter_context(
                         bench.customer_fixture(context["document"].lower()),
                     )
@@ -266,6 +266,10 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                         context["document"].lower(), context["document"], context["customer"],
                         tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
                     ))
+                if scenario["name"] == "form_new_delivery_note":
+                    context["site_today"] = cleanup.enter_context(
+                        bench.delivery_note_draft(context["customer"], context["document"]),
+                    )
                 if scenario["name"] == "calendar_event":
                     todo = cleanup.enter_context(bench.todo_fixture(context["document"].lower()))
                     context["calendar_todo"] = todo["name"]
