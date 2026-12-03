@@ -520,9 +520,8 @@ impl WorkspaceController {
         self.awesomebar.close_palette();
     }
 
-    pub fn query_awesomebar(&mut self, query: &str) -> Vec<AwesomebarResult> {
+    pub fn query_awesomebar(&mut self, query: &str) {
         self.awesomebar.set_query(query);
-        self.awesomebar.visible_results.clone()
     }
 
     pub fn install_awesomebar_catalog(&mut self, catalog: AwesomebarCatalog) {

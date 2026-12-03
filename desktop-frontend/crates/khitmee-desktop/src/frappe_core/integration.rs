@@ -2079,26 +2079,41 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
-    app.set_awesomebar_query(desk.workspace.awesomebar.query.clone().into());
-    app.set_awesomebar_searching(desk.workspace.awesomebar.searching);
-    app.set_awesomebar_global_mode(desk.workspace.awesomebar.global_mode);
-    app.set_awesomebar_selected_index(desk.workspace.awesomebar.selected_index as i32);
-    app.set_awesomebar_items(slint_model(
-        desk.workspace
-            .awesomebar_view_models()
-            .into_iter()
-            .map(|item| AwesomebarItem {
-                title: item.title.into(),
-                subtitle: item.subtitle.into(),
-                kind_label: item.kind_label.into(),
-                route_type: item.route_type.into(),
-                doctype: item.doctype.into(),
-                target: item.target.into(),
-                selected: item.selected,
-            })
-            .collect(),
-    ));
-    app.set_awesomebar_open(desk.workspace.awesomebar.open);
+    let search = &desk.workspace.awesomebar;
+    // A TextInput edit has already updated the two-way query binding.
+    if app.get_awesomebar_query().as_str() != search.query {
+        app.set_awesomebar_query(search.query.as_str().into());
+    }
+    app.set_awesomebar_searching(search.searching);
+    app.set_awesomebar_global_mode(search.global_mode);
+    app.set_awesomebar_selected_index(search.selected_index as i32);
+    let items = desk.workspace.awesomebar_view_models().into_iter().map(|item| AwesomebarItem {
+        title: item.title.into(),
+        subtitle: item.subtitle.into(),
+        kind_label: item.kind_label.into(),
+        route_type: item.route_type.into(),
+        doctype: item.doctype.into(),
+        target: item.target.into(),
+        selected: item.selected,
+    });
+    let model = app.get_awesomebar_items();
+    if let Some(rows) = model.as_any().downcast_ref::<VecModel<AwesomebarItem>>() {
+        // Keep repeater instances and their text layout for unchanged rows.
+        let count = items.len();
+        for index in (count..rows.row_count()).rev() {
+            rows.remove(index);
+        }
+        for (index, item) in items.enumerate() {
+            match rows.row_data(index) {
+                Some(current) if current != item => rows.set_row_data(index, item),
+                Some(_) => {}
+                None => rows.push(item),
+            }
+        }
+    } else {
+        app.set_awesomebar_items(slint_model(items.collect()));
+    }
+    app.set_awesomebar_open(search.open);
 }
 
 fn apply_report_columns(app: &AppWindow, columns: impl Iterator<Item = crate::frappe_report::GridColumnDto>) {
