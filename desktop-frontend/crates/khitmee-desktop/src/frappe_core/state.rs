@@ -71,7 +71,7 @@ pub(crate) struct PilotState {
     pub(crate) frappe_active_doctype: usize,
     pub(crate) desk_loads: super::integration::DeskLoads,
     pub(crate) frappe_metadata: super::route_cache::MetadataCache,
-    pub(crate) frappe_boot: Option<serde_json::Value>,
+    pub(crate) frappe_boot: Option<std::sync::Arc<serde_json::Value>>,
     pub(crate) frappe_active_workspace: String,
     pub(crate) frappe_icon_sprites: HashMap<String, String>,
     pub(crate) frappe_icon_cache: HashMap<String, slint::Image>,
