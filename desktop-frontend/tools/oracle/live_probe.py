@@ -198,6 +198,7 @@ def prepare_user_settings_probe(base_url: str, original: dict) -> None:
 			"`tabSales Invoice`.`grand_total`",
 		],
 		"page_length": 100,
+		"active_layout_name": "",
 	})
 	user_settings_save(base_url, "Sales Invoice", {"List": list_settings, "last_view": "List"})
 

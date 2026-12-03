@@ -907,6 +907,7 @@ fn snapshot_active_view(app: &AppWindow, state: &PilotState, desk: &mut FullDesk
                 .list_route_filters
                 .clone(),
             saved_filters: state.frappe_list_saved_filters.clone(),
+            layout_columns: state.frappe_list_layout_columns.clone(),
             sort_field: state.frappe_sort_field.clone(),
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
@@ -941,6 +942,7 @@ fn restore_list_view(state: &mut PilotState, desk: &mut FullDeskControllers, doc
     state.frappe_filters = view.filters;
     state.frappe_list_preferences_doctype = doctype.to_owned();
     state.frappe_list_saved_filters = view.saved_filters;
+    state.frappe_list_layout_columns = view.layout_columns;
     state.frappe_sort_field = view.sort_field;
     state.frappe_sort_ascending = view.sort_ascending;
     state.frappe_page_size = view.page_size;
@@ -1376,6 +1378,7 @@ fn clear_route_cache(state: &mut PilotState) {
     state.frappe_boot = None;
     state.frappe_list_preferences_doctype.clear();
     state.frappe_list_saved_filters = None;
+    state.frappe_list_layout_columns = None;
     state.frappe_metadata.clear();
     state.frappe_currency_symbols.clear();
     state.frappe_icon_sprites.clear();

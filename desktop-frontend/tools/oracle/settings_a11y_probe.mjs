@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { eventually, requireElement } from './slint_session.mjs';
-import { nativeAction, openNativeHome } from './navigation.mjs';
+import { nativeAction, nativeObservation, waitForRoute } from './navigation.mjs';
 
 const route = '/app/sales-invoice';
 const doctype = 'Sales Invoice';
@@ -107,9 +107,10 @@ export async function settingsProbe(config, slint, page) {
       saved.filters?.some((filter) => filter[1] === 'docstatus') && saved;
   }, 'Desk to save the selected sort', 7000);
 
-  await openNativeHome(slint);
+  await nativeAction(slint, { op: 'sidebar', title: 'Selling' });
+  await waitForRoute(() => nativeObservation(slint), '/app/selling', 'native');
   const beforeRestore = await nativeRequests(trace);
-  await nativeAction(slint, { op: 'link', title: 'Sales Invoices' });
+  await nativeAction(slint, { op: 'link', title: 'Sales Invoice' });
   const nativeObserved = await nativeList(slint, trace, beforeRestore.length);
   return {
     schema: 2, doctype, route,
