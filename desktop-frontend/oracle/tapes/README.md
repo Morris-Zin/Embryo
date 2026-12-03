@@ -51,6 +51,14 @@ the explicit scenario assertions. Independent reads can occur in any order.
 Web Desk's user-settings and route-history housekeeping are excluded from the
 application write comparison.
 
+Use `--repeat N` to replay the same selection N times with fresh child processes
+and state for each run. `--workers` caps parallel scenarios within each replay.
+For N greater than one, each `run-NN/report.json` retains its original verdicts,
+and `repeat-summary.json` lists every scenario below 100% pass. Any FAIL or
+BLOCKED result makes repeat mode exit nonzero. The scheduled
+**Desktop Oracle Tapes** workflow runs the entire committed corpus five times
+nightly on the default branch. It can also be run manually on a chosen branch.
+
 Use a disposable copy of the corpus to record native-only reads from a live
 oracle. Supply an absolute credentials file path.
 
@@ -71,10 +79,17 @@ For a single-step HTTP probe, use `replay_server.py --corpus DIR --scenario NAME
 
 ## CI and freshness
 
-PRs freeze the impacted scenario IDs from the exact base inventory and also
-replay new candidate IDs. Every selected ID needs one result. A rename counts
-as a removal and an addition. A no-impact plan still validates the base
-revision, oracle, and corpus digest. To retire a scenario, first land an
+PRs use the exact base revision's selector and replay harness. The harness reads
+candidate scenario JSON and drives the candidate executable. The workflow freezes
+the selection and baseline before the candidate build or replay. A separate job
+checks the candidate report with the same base revision's ratchet. Candidate
+tooling changes run their tests on a separate runner and take effect for replay
+after landing on the base branch.
+
+The selector freezes impacted IDs from the base inventory and includes new
+candidate IDs. Every selected ID needs one result. A rename counts as a removal
+and an addition. Desktop changes with no selected IDs fail the gate. A no-impact
+plan still validates the base revision, oracle, and corpus digest. To retire a scenario, first land an
 owner-reviewed `desktop-frontend/oracle/tapes/tape-removals.json` entry keyed
 by scenario ID with a `reason` and `scenario_hash` (the canonical scenario
 SHA-256 in its tape). A later PR can remove that definition and the ratchet
@@ -83,9 +98,21 @@ prints the approved reason. The deletion PR cannot approve its own removal.
 Pushes to the desktop integration branch and main select the whole matrix and
 publish a revision-keyed baseline artifact.
 The PR gate fails when a base PASS becomes FAIL or BLOCKED, or when a scenario
-adds an unmatched write occurrence. It prints improvements. If the exact base
-artifact is unavailable, the job replays the base executable using its own
-scenario definitions with the current harness and corpus. The offline gate
+adds an unmatched write occurrence. It prints improvements.
+
+To quarantine a confirmed flake, first land a CODEOWNER-reviewed entry in
+`desktop-frontend/oracle/tapes/tape-quarantine.json` keyed by scenario ID.
+Each entry has an `owner` accountable for the fix, a `reason` with the failure
+evidence, and an `expires` date in YYYY-MM-DD format. The rule expires at the
+start of that date in UTC. The ratchet reads the record from the exact base
+revision, so a PR cannot approve its own quarantine. It still replays the
+scenario and prints both statuses, the owner, the reason, and the expiry.
+Active records waive the status change between PASS and FAIL. Missing evidence,
+PASS to BLOCKED regressions, and new unmatched writes are still gated.
+The nightly job counts quarantined results in its stability report.
+
+If the exact base artifact is unavailable, the job replays the base executable using its own
+scenario definitions with the base harness and corpus. The offline gate
 exports `desktop-frontend/oracle/tapes/corpus/` from the exact PR base SHA
 or pushed SHA. The owner reviews the synthetic site provenance and commits
 the corpus and `manifest.sha256` to main before the first desktop integration

@@ -31,6 +31,8 @@ SAFE_HEADERS = {"content-type", "location", "content-language"}
 DESK_PAGES = {"/app/desktop", "/app/modules", "/app/user-profile"}
 ACCOUNT_BALANCES = "/api/method/erpnext.accounts.utils.get_account_balances_coa"
 SESSION_WIZARD_READS = {
+    "/api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values",
+    "/api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs",
     "/api/method/frappe.desk.page.setup_wizard.setup_wizard.load_user_details",
     "/api/method/frappe.desk.page.setup_wizard.setup_wizard.load_languages",
 }
@@ -47,6 +49,10 @@ def retry_busy_request(driver, route):
                 route.abort()
             return
         if response.status != 429 or attempt == 7:
+            try:
+                driver.route_bodies[route.request] = response.body()
+            except Exception:
+                pass
             try:
                 route.fulfill(response=response)
             except driver.playwright_error as error:
@@ -99,8 +105,9 @@ class RecordingBench(Bench):
 
 
 class Traffic:
-    def __init__(self, page, url, store, secrets, *, account_tree=False):
+    def __init__(self, page, url, store, secrets, *, account_tree=False, driver=None):
         self.page = page
+        self.driver = driver
         parsed = urlsplit(url)
         self.origin = (parsed.scheme, parsed.hostname, parsed.port)
         self.store = store
@@ -120,7 +127,6 @@ class Traffic:
         parsed = urlsplit(request.url)
         if parsed.scheme not in {"http", "https"} or parsed.path.startswith("/assets/"):
             return
-        self.last_change = time.monotonic()
         row = {"request": request_key(request.method, request.url, request.post_data_buffer or b"",
                                       request.headers.get("content-type", ""), self.secrets)}
         if (parsed.scheme, parsed.hostname, parsed.port) != self.origin:
@@ -128,6 +134,8 @@ class Traffic:
             row["host"] = parsed.hostname
         self.rows.append(row)
         self.pending[request] = row
+        if not self.background_key(row["request"]):
+            self.last_change = time.monotonic()
 
     def response(self, response):
         request = response.request
@@ -139,14 +147,17 @@ class Traffic:
         if row is None:
             return
         row["response_capture"] = self.responses.pop(request, None)
-        self.last_change = time.monotonic()
+        row["request_capture"] = request
+        if not self.background_key(row["request"]):
+            self.last_change = time.monotonic()
 
     def fail(self, request):
         row = self.pending.pop(request, None)
         self.responses.pop(request, None)
         if row is not None:
             row["failure"] = "browser request failed"
-            self.last_change = time.monotonic()
+            if not self.background_key(row["request"]):
+                self.last_change = time.monotonic()
 
     def settle(self, timeout=25):
         deadline = time.monotonic() + timeout
@@ -161,10 +172,13 @@ class Traffic:
                 raise RuntimeError(f"Desk network did not settle: {paths}")
             self.page.wait_for_timeout(50)
 
-    def background(self, request, allow_tree_reads=False):
-        path = urlsplit(request.url).path
+    def background_key(self, key, allow_tree_reads=False):
+        path = key["path"]
         return (path.startswith("/socket.io/") or path == ACCOUNT_BALANCES or path in SESSION_WIZARD_READS
-                or allow_tree_reads and read_request(self.pending[request]["request"]))
+                or allow_tree_reads and read_request(key))
+
+    def background(self, request, allow_tree_reads=False):
+        return self.background_key(self.pending[request]["request"], allow_tree_reads)
 
     def drain(self):
         rows, self.rows = self.rows, []
@@ -175,6 +189,7 @@ class Traffic:
                 self.responses.pop(request, None)
         for row in rows:
             capture = row.pop("response_capture", None)
+            request_object = row.pop("request_capture", None)
             if capture is None:
                 continue
             if row["request"]["path"].startswith("/socket.io/"):
@@ -198,7 +213,16 @@ class Traffic:
                 if self.account_tree and media.startswith("text/html"):
                     row["navigation"] = "HTML captured in bootstrap"
                     continue
-                body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
+                try:
+                    body = b"" if 300 <= response.status < 400 or response.status == 204 else response.body()
+                except Exception:
+                    body = (self.driver.route_bodies.pop(request_object, None)
+                            if self.driver is not None else None)
+                    if body is None:
+                        raise
+                else:
+                    if self.driver is not None:
+                        self.driver.route_bodies.pop(request_object, None)
                 row["response"] = {
                     "status": response.status, "headers": headers,
                     "body": self.store.put("http", response_body(body, media, self.secrets)),
@@ -213,7 +237,7 @@ class Traffic:
                     row["failure"] = "browser navigation body unavailable"
                     continue
                 self.errors.append(f"Could not capture HTTP response at {row['request']['path']} "
-                                   f"({type(error).__name__})")
+                                   f"({type(error).__name__}: {str(error).splitlines()[0] if str(error) else 'no detail'})")
         if self.errors:
             raise RuntimeError(self.errors[0])
         return rows
@@ -306,8 +330,17 @@ def prepare_fixture(bench, cleanup, scenario, context):
             context["document"].lower(), context["document"], context["customer"],
             tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
         ))
+    if scenario["name"] == "calendar_event":
+        todo = cleanup.enter_context(bench.todo_fixture(context["document"].lower()))
+        context["calendar_todo"] = todo["name"]
+        context["calendar_description"] = todo["description"]
+    if scenario["name"] == "kanban_move_card":
+        kanban = cleanup.enter_context(bench.kanban_fixture(context["document"].lower()))
+        context["kanban_board"] = kanban["board"]
+        context["kanban_open_card"] = kanban["open_card"]
+        context["kanban_closed_card"] = kanban["closed_card"]
     fixtures = context.setdefault("fixtures", {})
-    for key in ("customer", "order"):
+    for key in ("customer", "order", "calendar_todo", "kanban_open_card", "kanban_closed_card"):
         if key in context:
             fixtures[key] = context[key]
 
@@ -326,7 +359,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
         cleanup.callback(driver.close)
         driver.page.add_init_script(path=INSPECT)
         account_tree = scenario["name"] == "oracle_app_account_view_tree"
-        traffic = Traffic(driver.page, credentials.url, store, secrets, account_tree=account_tree)
+        traffic = Traffic(driver.page, credentials.url, store, secrets, account_tree=account_tree, driver=driver)
         settle_timeout = 30 if account_tree else NETWORK_SETTLE_TIMEOUT
 
         # Account Tree loads many documents concurrently. Let Chromium own that
@@ -362,7 +395,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
             "schema": SCHEMA, "oracle_key": digest(canonical_json(oracle)), "name": scenario["name"],
             "scenario_hash": digest(canonical_json(scenario)),
             "archetype": scenario_archetype(scenario["name"], scenario), "viewport": VIEWPORT,
-            "context": context, "bootstrap": bootstrap, "steps": rows,
+            "context": context, "bootstrap": bootstrap, "native_extra": [], "steps": rows,
         }))
 
 
