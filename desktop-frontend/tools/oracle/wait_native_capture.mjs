@@ -28,8 +28,11 @@ await eventually(async () => {
   if (parts[0] === 'query-report') return reportFields.every(([label]) => elements.some(reportField(label)));
   if (parts[1] === 'view' && parts[2] === 'tree') return labels.includes('Show all including disabled');
   if (parts[1]) {
-    const form = await nativeObservation(slint).catch(() => null);
-    return form?.selected === parts[1] && labels.includes('Back to list');
+    // The form exposes the loaded invoice identity directly. The workspace
+    // breadcrumb can move when shell chrome changes, independently of loading.
+    return labels.includes('Back to list') && elements.some((element) =>
+      element.accessibleRole === 'Text' && element.accessibleValue === parts[1] &&
+      element.typeNamesAndIds?.some(({ id }) => id === 'FrappeFormView::document-title'));
   }
   const observation = await nativeObservation(slint).catch(() => null);
   return observation?.route === '/app/sales-invoice' && elements.some((element) =>
