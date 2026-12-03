@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use khitmee_erp::{views::retry_when_busy, write_path::value_is_truthy, ErpClient};
 use serde_json::{json, Value};
 
@@ -47,6 +48,20 @@ fn rpc(client: &ErpClient, method: &str, args: Value) -> Result<Value, String> {
         .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))
 }
 
+fn new_document_clock() -> DateTime<Utc> {
+    if std::env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("headless-"))
+        && std::env::var_os("SLINT_MCP_PORT").is_some()
+    {
+        if let Some(stamp) = std::env::var("KHITMEE_TAPE_TRANSACTION_CLOCK")
+            .ok()
+            .and_then(|clock| DateTime::parse_from_rfc3339(&clock).ok())
+        {
+            return stamp.with_timezone(&Utc);
+        }
+    }
+    std::time::SystemTime::now().into()
+}
+
 pub(super) fn initialize(
     client: &ErpClient,
     meta: &Value,
@@ -57,7 +72,7 @@ pub(super) fn initialize(
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     let user = &boot["user"];
     let defaults = &user["defaults"];
-    let now = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
+    let now = new_document_clock();
     let timezone = |key: &str| {
         boot["time_zone"][key]
             .as_str()

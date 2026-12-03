@@ -110,9 +110,12 @@ class HeadlessDriver(NativeDriver):
             "KHITMEE_ERP_URL": self.credentials.url, "KHITMEE_ERP_USER": self.credentials.user,
             "KHITMEE_ERP_PASS": self.credentials.password, "NO_PROXY": "127.0.0.1,localhost",
             "KHITMEE_STATE_DIR": str(self.diagnostics.parent),
+            "APPDATA": str(self.diagnostics.parent / "appdata"),
         })
         if self.calendar_fixture_clock:
             env["KHITMEE_TAPE_CALENDAR_CLOCK"] = self.calendar_fixture_clock
+        if clock := self.context.get("transaction_clock"):
+            env["KHITMEE_TAPE_TRANSACTION_CLOCK"] = clock
         width, height = self.viewport
         atomic_write(self.diagnostics.parent / "desktop-state.json", canonical_json({
             "schema_version": 1, "last_route": "/app", "sidebar_collapsed": False, "theme": "light",
