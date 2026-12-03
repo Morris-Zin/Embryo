@@ -120,6 +120,23 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaises(ScenarioError):
             parse_step({"action": "open_list_row"}, 1)
 
+    def test_coverage_declarations_are_validated(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "coverage_case.json"
+            path.write_text(json.dumps({
+                "schema": 1, "name": "coverage_case",
+                "coverage": [{"archetype": "calendar", "control": "button", "action": "next"}],
+                "steps": ["open_route /app/item"],
+            }), encoding="utf-8")
+            self.assertEqual(load_scenarios(temporary)["coverage_case"]["coverage"][0]["control"], "button")
+            path.write_text(json.dumps({
+                "schema": 1, "name": "coverage_case",
+                "coverage": [{"archetype": "calendar", "control": "button/menu", "action": "next"}],
+                "steps": ["open_route /app/item"],
+            }), encoding="utf-8")
+            with self.assertRaises(ScenarioError):
+                load_scenarios(temporary)
+
     def test_extended_control_vocabulary_validates(self):
         self.assertEqual(parse_step("focus_field customer", 1), {"action": "focus_field", "field": "customer"})
         self.assertEqual(parse_step("add_filter customer Acme Corporation", 1), {
@@ -351,6 +368,27 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["archetypes"]["list"]["native_pass"], 0)
         self.assertEqual(written, payload)
         self.assertIn("| list | route/open_route | matrix_case | PASS | FAIL |", markdown)
+
+    def test_write_matrix_expands_declared_coverage_entries(self):
+        scenario = {
+            "steps": [{"action": "open_route", "route": "/app/item/view/calendar"}],
+            "coverage": [
+                {"archetype": "calendar", "control": "button", "action": "next"},
+                {"archetype": "calendar", "control": "button", "action": "previous"},
+            ],
+        }
+        reports = {
+            "matrix_case": {
+                "scenario_data": scenario,
+                "web": {"status": "PASS", "steps": []},
+                "native": {"status": "PASS", "steps": []},
+            }
+        }
+        with TemporaryDirectory() as temporary:
+            payload = write_matrix(reports, {"run": "offline", "targets": ("web", "native")}, Path(temporary))
+        self.assertEqual([row["control_action"] for row in payload["rows"]], ["button/next", "button/previous"])
+        self.assertEqual(payload["summary"]["total"], 2)
+        self.assertEqual(payload["summary"]["archetypes"]["calendar"]["both_pass"], 2)
 
 
 class DriverTests(unittest.TestCase):

@@ -474,30 +474,37 @@ def table_cell(value):
     return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
+def scenario_coverage_entries(name, scenario):
+    declared = scenario.get("coverage") or []
+    if declared:
+        return [(entry["archetype"], entry["control"], entry["action"]) for entry in declared]
+    control, action = scenario_control_action(name, scenario)
+    return [(scenario_archetype(name, scenario), control, action)]
+
+
 def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
     matrix_directory.mkdir(parents=True, exist_ok=True)
     rows = []
     counts = {}
     for name, report in reports.items():
         scenario = report.get("scenario_data", {})
-        archetype = scenario_archetype(name, scenario)
-        control, action = scenario_control_action(name, scenario)
-        row = {"scenario": name, "archetype": archetype, "control_action": f"{control}/{action}"}
-        bucket = counts.setdefault(archetype, {"total": 0, "web_pass": 0, "native_pass": 0, "both_pass": 0})
-        bucket["total"] += 1
-        for target in metadata["targets"]:
-            outcome = report[target]
-            reason, shot = failure_details(outcome)
-            row[target] = {
-                "status": outcome["status"],
-                "failure_reason": reason,
-                "screenshot": matrix_relative(shot, matrix_directory),
-            }
-            if outcome["status"] == "PASS":
-                bucket[f"{target}_pass"] += 1
-        if all(report[target]["status"] == "PASS" for target in metadata["targets"]):
-            bucket["both_pass"] += 1
-        rows.append(row)
+        for archetype, control, action in scenario_coverage_entries(name, scenario):
+            row = {"scenario": name, "archetype": archetype, "control_action": f"{control}/{action}"}
+            bucket = counts.setdefault(archetype, {"total": 0, "web_pass": 0, "native_pass": 0, "both_pass": 0})
+            bucket["total"] += 1
+            for target in metadata["targets"]:
+                outcome = report[target]
+                reason, shot = failure_details(outcome)
+                row[target] = {
+                    "status": outcome["status"],
+                    "failure_reason": reason,
+                    "screenshot": matrix_relative(shot, matrix_directory),
+                }
+                if outcome["status"] == "PASS":
+                    bucket[f"{target}_pass"] += 1
+            if all(report[target]["status"] == "PASS" for target in metadata["targets"]):
+                bucket["both_pass"] += 1
+            rows.append(row)
     summary = {
         "total": len(rows),
         "web_pass": sum(row["web"]["status"] == "PASS" for row in rows) if "web" in metadata["targets"] else 0,

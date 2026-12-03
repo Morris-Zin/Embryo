@@ -234,6 +234,15 @@ def validate_scenario(data: dict[str, Any], path: Path) -> dict[str, Any]:
     cleanup = data.get("cleanup", [])
     if not isinstance(cleanup, list) or not all(isinstance(item, dict) for item in cleanup):
         raise ScenarioError(f"{path}: cleanup must be a list of objects")
+    coverage = data.get("coverage", [])
+    if not isinstance(coverage, list):
+        raise ScenarioError(f"{path}: coverage must be a list of objects")
+    for entry in coverage:
+        if not isinstance(entry, dict) or set(entry) != {"archetype", "control", "action"}:
+            raise ScenarioError(f"{path}: coverage entries need archetype, control, and action")
+        if not all(isinstance(entry[key], str) and entry[key] and "/" not in entry[key]
+                   for key in ("archetype", "control", "action")):
+            raise ScenarioError(f"{path}: coverage archetype, control, and action must be non-empty strings")
     out = dict(data)
     out["steps"] = [parse_step(step, index) for index, step in enumerate(data["steps"])]
     return out
