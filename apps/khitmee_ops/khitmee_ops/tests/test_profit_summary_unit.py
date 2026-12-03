@@ -600,6 +600,24 @@ class TestPrecisionAndOrdering(unittest.TestCase):
 		self.assertEqual(data[-1]["gross_profit_%"], 40.0)
 
 
+	def test_empty_summary_totals_preserve_stock_numeric_types(self):
+		groups = {"Group": {"group_id": "Group", "qty": 1.0, "base_amount": 0.0, "buying_amount": 0.0}}
+		for group_by, field in (("Warehouse", "warehouse"), ("Monthly", "monthly")):
+			with self.subTest(group_by=group_by):
+				filters = {"group_by": group_by, "currency": "USD"}
+				empty, = query.format_summary_groups({}, filters)
+				populated = query.format_summary_groups(groups, filters)[-1]
+				self.assertEqual(empty[field], "Total")
+				for amount in ("selling_amount", "buying_amount"):
+					self.assertEqual(empty[amount], 0)
+					self.assertIs(type(empty[amount]), int)
+					self.assertEqual(populated[amount], 0.0)
+					self.assertIs(type(populated[amount]), float)
+				for amount in ("gross_profit", "gross_profit_%"):
+					self.assertEqual(empty[amount], 0.0)
+					self.assertIs(type(empty[amount]), float)
+
+
 class TestTriggersAndStore(unittest.TestCase):
 	def test_trigger_ddl_names_conditions_and_dirty_range_insert_are_frozen(self):
 		self.assertEqual(
