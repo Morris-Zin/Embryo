@@ -450,6 +450,14 @@ class NativeDriver:
     def click(self, element):
         self.mcp.call("click_element", elementHandle=element["handle"])
 
+    def click_resolved(self, resolve):
+        try:
+            self.click(resolve())
+        except ActionError as error:
+            if "Element handle for click refers to element that was destroyed" not in str(error):
+                raise
+            self.click(resolve())
+
     def click_sidebar(self, label):
         self.click(self.find(re.escape(label), "Button"))
 
@@ -536,13 +544,7 @@ class NativeDriver:
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
-        pattern = re.escape(label)
-        try:
-            self.click(self.find(pattern))
-        except ActionError as error:
-            if "Element handle for click refers to element that was destroyed" not in str(error):
-                raise
-            self.click(self.find(pattern))
+        self.click_resolved(lambda: self.find(re.escape(label)))
 
     def select_field(self, field, label, value):
         pattern = re.escape(label)
@@ -662,13 +664,15 @@ class NativeDriver:
         raise ActionError(f"Native grid expansion is not exposed for {field} row {index}")
 
     def toggle_tree_node(self, index):
-        rows = until(lambda: [element for element in self.tree()
-                              if element.get("accessibleRole") == "ListItem"
-                              and element.get("accessibleDescription") != "Tree root"])
-        rows = rows or []
-        if index >= len(rows):
-            raise ActionError(f"Native tree has {len(rows)} accessible rows")
-        self.click(rows[index])
+        def node():
+            rows = until(lambda: [element for element in self.tree()
+                                  if element.get("accessibleRole") == "ListItem"
+                                  and element.get("accessibleDescription") != "Tree root"]) or []
+            if index >= len(rows):
+                raise ActionError(f"Native tree has {len(rows)} accessible rows")
+            return rows[index]
+
+        self.click_resolved(node)
 
     def move_kanban_card(self, card, column):
         raise ActionError(f"Native Kanban card movement is not exposed for {card} to {column}")
