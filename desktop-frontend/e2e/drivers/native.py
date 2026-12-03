@@ -463,11 +463,12 @@ class NativeDriver:
                 continue
             yield {**properties, "handle": handle}
 
-    def named_action(self, name, roles, timeout=7):
+    def named_action(self, name, roles, timeout=7, *, require_enabled=False):
         allowed_roles = {role.casefold() for role in roles}
         element = until(lambda: next(
             (item for item in self.named_controls(name)
              if (item.get("accessibleRole") or "").casefold() in allowed_roles and item.get("accessibleEnabled") is not False
+             and (not require_enabled or item.get("accessibleEnabled") is True)
              and item.get("computedOpacity") != 0
              and item.get("size", {}).get("width") and item.get("size", {}).get("height")),
             None,
@@ -637,7 +638,7 @@ class NativeDriver:
             self.press("Enter")
             # Transaction grids recalculate on commit. Wait for the edited
             # cell to return to an actionable state before the next step.
-            self.form_control("Edit " + name, "Button")
+            self.named_action(f"Edit {label} row {row}", {"Button"}, require_enabled=True)
         else:
             self.click_form_control(f"Edit {label} row {row}", "Button")
             if operation == "move_up":
@@ -707,13 +708,17 @@ class NativeDriver:
             order = self.context.get("order", "")
             if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
                 raise ActionError("Lifecycle actions require the disposable Sales Order")
-            self.click_current(lambda: self.named_action(action_name + " document", {"Button"}, timeout=45))
+            self.click_current(lambda: self.named_action(
+                action_name + " document", {"Button"}, timeout=45, require_enabled=True,
+            ))
             return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
             "Remove assignment": "Remove Administrator",
         }
-        self.click_current(lambda: self.named_action(labels[action_name], {"Button"}))
+        self.click_current(lambda: self.named_action(
+            labels[action_name], {"Button"}, require_enabled=action_name == "Save",
+        ))
 
     def add_tag(self, tag):
         self.click(self.find("Add Tags", "Button"))
