@@ -1,0 +1,60 @@
+# ADR 0009 candidate overlay. Apply after the sale-posting overlay.
+services:
+  db:
+    mem_limit: 544m
+  cashier:
+    mem_limit: 240m
+  backend:
+    mem_limit: 208m
+  scheduler:
+    mem_limit: 88m
+  sale-posting:
+    mem_limit: 192m
+  counter-read:
+    image: ${CUSTOM_IMAGE:-frappe/erpnext}:${CUSTOM_TAG:-v16.60.0}
+    pull_policy: ${PULL_POLICY:-missing}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: linux/amd64
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 224m
+    cpu_shares: 1024
+    environment:
+      PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+      GUNICORN_CMD_ARGS: ${COUNTER_READ_GUNICORN_ARGS:-}
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "1048576"
+      MALLOC_TRIM_THRESHOLD_: "8388608"
+    command:
+      - /home/frappe/frappe-bench/env/bin/gunicorn
+      - --chdir=/home/frappe/frappe-bench/sites
+      - --bind=0.0.0.0:8000
+      - --threads=2
+      - --workers=1
+      - --worker-class=gthread
+      - --worker-tmp-dir=/dev/shm
+      - --timeout=120
+      - --keep-alive=65
+      - --preload
+      - --max-requests=1500
+      - --max-requests-jitter=300
+      - frappe.app:application
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+
+  frontend:
+    mem_limit: 16m
+    environment:
+      KHITMEE_WRITE_ADMISSION_EXPERIMENT: "1"
+    depends_on:
+      - backend
+      - cashier
+      - counter-read
+      - websocket
+    volumes:
+      - ./nginx-admission-http.conf:/opt/khitmee/nginx-admission-http.conf:ro
+      - ./nginx-admission-server.conf:/opt/khitmee/nginx-admission-server.conf:ro

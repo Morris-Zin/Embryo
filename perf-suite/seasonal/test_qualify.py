@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 
@@ -176,6 +177,65 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertLess(up.index("guest_cgroup_setup.sh"), up.index("compose up -d --remove-orphans"))
 
 
+
+    def test_adr0009_overlays_follow_the_adr0004_guest_topology(self):
+        source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
+        self.assertIn("adr-2gb-guest|adr0009-control|adr0009-write-admission", source)
+        block = source[source.index("SEASONAL_COMPOSE_FILES=("):source.index("DEPLOY_COMPOSE_ARGS=()")]
+        self.assertLess(block.index("khitmee-ops-guest.yaml"), block.index("khitmee-sale-posting-guest.yaml"))
+        self.assertLess(block.index("khitmee-sale-posting-guest.yaml"), block.index("khitmee-write-admission-guest.yaml"))
+        self.assertLess(block.index("khitmee-write-admission-guest.yaml"), block.index("compose-observability.yaml"))
+
+    def test_supervisor_shares_posting_cutoff_between_deployment_and_k6(self):
+        import shutil
+
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("requires bash")
+        source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
+        block = source[source.index("SEASONAL_STEADY_TARGET_RATE=0"):source.index("export KHITMEE_VOUCHER_WRITE_CAP")]
+        driver = (
+            'set -eu\nRUNTIME_PROFILE="$1"\nSTEADY_RATE="$2"\n'
+            'SEASONAL_BACKGROUND_SALE_MIN_LINES="$3"\nSEASONAL_STEADY_TARGET_RATE=125\n'
+            + block
+            + '''sh -c 'printf "%s %s" "$SEASONAL_STEADY_TARGET_RATE" "$SEASONAL_BACKGROUND_SALE_MIN_LINES"'\n'''
+        )
+        for profile, steady, cutoff, expected in (
+            ("adr0009-control", "", "100", "0 100"),
+            ("adr0009-write-admission", "", "100", "0 100"),
+            ("adr0009-write-admission", "100", "100", "100 0"),
+            ("adr-2gb-guest", "", "", "0 0"),
+            ("adr-2gb-guest", "", "100", None),
+            ("adr0009-control", "", "50", None),
+        ):
+            with self.subTest(profile=profile, steady=steady, cutoff=cutoff):
+                result = subprocess.run(
+                    [bash, "-c", driver, "posting-mode", profile, steady, cutoff],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 2 if expected is None else 0, result.stderr)
+                if expected is not None:
+                    self.assertEqual(result.stdout, expected)
+        self.assertIn('--background-sale-min-lines "$SEASONAL_BACKGROUND_SALE_MIN_LINES"', source)
+
+    def test_deployer_fails_closed_on_mismatched_background_flag(self):
+        import deploy_candidate
+
+        for cutoff, flag, matches in (
+            (0, 0, True), (100, 1, True), (0, 1, False),
+            (100, 0, False), (100, None, False), (100, True, False),
+        ):
+            with self.subTest(cutoff=cutoff, flag=flag):
+                response = subprocess.CompletedProcess(
+                    [], 0, stdout="POSTING_MODE_EVIDENCE " + json.dumps(flag), stderr="",
+                )
+                with patch.object(deploy_candidate, "run", return_value=response):
+                    if matches:
+                        evidence = deploy_candidate.verify_posting_mode(["docker", "compose"], "bench-site", cutoff)
+                        self.assertEqual(evidence, {"background_sale_min_lines": cutoff, "khitmee_background_sales": flag})
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "background posting flag does not match"):
+                            deploy_candidate.verify_posting_mode(["docker", "compose"], "bench-site", cutoff)
 
     def test_fixture_repin_manifest_and_final_result_evidence(self):
         source = (ROOT / "qualify_2gb.sh").read_text(encoding="utf-8")
@@ -488,6 +548,7 @@ class QualifyEntryPointTests(unittest.TestCase):
                 result = module.cmd_finish(args)
                 csv_text = (artifact / "request-attribution.csv").read_text(encoding="utf-8")
                 summary = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["http_429_count"], 0)
                 cashier_nginx = json.loads(native_nginx[0])
                 cashier_gunicorn = native_gunicorn[0]
                 nginx_429 = json.dumps(dict(cashier_nginx, status="429"))
@@ -547,6 +608,7 @@ class QualifyEntryPointTests(unittest.TestCase):
                 gunicorn_lines = native_gunicorn[1:]
                 self.assertEqual(module.cmd_finish(args), 1)
                 unmatched = json.loads((artifact / "attribution-summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(unmatched["http_429_count"], 1)
                 self.assertNotIn("no nginx upstream address", " ".join(unmatched["collection_problems"]))
                 self.assertIn("nginx_only", (artifact / "request-attribution.csv").read_text(encoding="utf-8"))
 
@@ -695,14 +757,13 @@ class QualifyEntryPointTests(unittest.TestCase):
         (artifact / "k6.log").write_bytes(log)
         summary = b'{"metrics":{}}\n'
         (artifact / "k6-summary.json").write_bytes(summary)
+        resource = self.resource_module()
+
         def proof(restart=0, oom=False):
-            return {
-                "measurement_passed": True,
-                "within_budget": True,
-                "budget_problems": [],
-                "workload_memory_limit_total_mib": 1728,
-                "services": [{"service": "backend", "id": "abc123", "restart_count": restart, "oom_killed": oom, "started_at": "2026-01-01T00:00:00.000000001Z", "pid": 100}],
-            }
+            measured = self.collect_fake_resource_proof(resource)
+            backend = next(row for row in measured["services"] if row["service"] == "backend")
+            backend.update(restart_count=restart, oom_killed=oom)
+            return measured
         for name, value in {
             "resource-proof-before.json": proof(),
             "resource-proof-after.json": proof(restart_after, oom_after),
@@ -795,6 +856,510 @@ class QualifyEntryPointTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+    def test_steady_oracle_evidence_must_match_the_candidate_and_fixture(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            (artifact / "oracle-before-command.exit").write_text("0\n")
+            receipt_path = artifact / "oracle-evidence.json"
+            receipt = json.loads(receipt_path.read_text())
+            receipt["order_scope"] = "source-ledger-matched"
+            deployment = json.loads((artifact / "candidate-deployment.json").read_text())
+            fixture = json.loads((artifact / "fixture-restore.json").read_text())
+
+            def oracle_problems():
+                decision = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                return [problem for problem in decision["qualification_evidence_problems"] if "oracle evidence" in problem]
+
+            self.assertEqual(oracle_problems(), ["oracle evidence does not match the deployed application commit"])
+            receipt["app_commit_sha"] = deployment["app_commit_sha"]
+            receipt["fixture_sha256"] = "0" * 64
+            receipt_path.write_text(json.dumps(receipt))
+            self.assertEqual(oracle_problems(), ["oracle evidence does not match the restored fixture"])
+            receipt["fixture_sha256"] = fixture["fixture_sha256"]
+            receipt_path.write_text(json.dumps(receipt))
+            self.assertEqual(oracle_problems(), [])
+
+    def test_steady_oracle_requires_a_successful_opening_capture(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            receipt_path = artifact / "oracle-evidence.json"
+            receipt = json.loads(receipt_path.read_text())
+            receipt["app_commit_sha"] = json.loads((artifact / "candidate-deployment.json").read_text())["app_commit_sha"]
+            receipt["fixture_sha256"] = json.loads((artifact / "fixture-restore.json").read_text())["fixture_sha256"]
+            receipt["order_scope"] = "source-ledger-matched"
+            receipt_path.write_text(json.dumps(receipt))
+            status = artifact / "oracle-before-command.exit"
+            for value in (None, "1\n", "0\n"):
+                with self.subTest(value=value):
+                    if value is not None:
+                        status.write_text(value)
+                    result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertEqual(result["oracle_evidence_ok"], value == "0\n")
+                    self.assertEqual(
+                        "opening stock-oracle capture command missing or exited nonzero"
+                        in result["qualification_evidence_problems"],
+                        value != "0\n",
+                    )
+
+    def test_steady_oracle_rejects_serial_diagnostic_order(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            (artifact / "oracle-before-command.exit").write_text("0\n")
+            receipt_path = artifact / "oracle-evidence.json"
+            receipt = json.loads(receipt_path.read_text())
+            receipt["app_commit_sha"] = json.loads((artifact / "candidate-deployment.json").read_text())["app_commit_sha"]
+            receipt["fixture_sha256"] = json.loads((artifact / "fixture-restore.json").read_text())["fixture_sha256"]
+            for scope in (None, "explicit-serial-diagnostic", "source-ledger-matched"):
+                with self.subTest(scope=scope):
+                    if scope is not None:
+                        receipt["order_scope"] = scope
+                    receipt_path.write_text(json.dumps(receipt))
+                    decision = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertEqual(decision["oracle_evidence_ok"], scope == "source-ledger-matched")
+
+    def test_adr0006_amendment_requires_matching_operator_and_workload_evidence(self):
+        module = self.decision_module()
+        problem = 'k6 ADR 0006 large-sale amendment does not match the requested steady run'
+        with tempfile.TemporaryDirectory() as root:
+            self.write_decision_artifact(root)
+            artifact = Path(root)
+            for requested, reported, rate, preflight, accepted in (
+                (False, None, 100, False, True),
+                (False, True, 100, False, False),
+                (True, None, 100, False, False),
+                (True, True, 100, False, True),
+                (True, True, 125, False, True),
+                (True, True, 125, True, False),
+                (True, True, None, False, False),
+            ):
+                with self.subTest(requested=requested, reported=reported, rate=rate, preflight=preflight):
+                    config = {"steady_target_rate": rate}
+                    if reported is not None:
+                        config["adr0006_large_sale_amendment"] = reported
+                    event = {"event": "config", "config": config}
+                    (artifact / "k6.log").write_text(f"KHITMEE_SEASONAL_EVENT {json.dumps(event)}\n")
+                    result = module.decide(
+                        artifact, 0, "run-1", "acceptance", preflight, steady_rate=rate,
+                        adr0006_large_sale_amendment=requested,
+                    )
+                    self.assertEqual(result["requested_adr0006_large_sale_amendment"], requested)
+                    self.assertEqual(problem not in result["qualification_evidence_problems"], accepted)
+
+    def test_steady_export_comparison_must_cover_the_measured_csv_and_window(self):
+        module = self.decision_module()
+        digest = "a" * 64
+        actor = "exporter@example.invalid"
+        start = {"event": "export_start", "export_cycle": "cold-1", "actor_user": actor, "at": "2026-11-29T15:00:01Z"}
+        complete = {
+            "event": "export_complete", "export_cycle": "cold-1", "sha256": digest,
+            "cold_enqueue": True, "body_bytes": 1234, "row_count": 50, "company": "Khit Me Distribution",
+            "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
+            "actor_user": actor, "at": "2026-11-29T15:45:00Z",
+        }
+        scheduled = {"event": "scheduled_load_start", "at": "2026-11-29T15:00:00Z"}
+        measured_start = {"event": "measured_window_start", "at": "2026-11-29T14:59:55Z"}
+        measured_end = {"event": "measured_window_end", "at": "2026-11-29T16:00:30Z"}
+        events = [measured_start, scheduled, start, complete, measured_end]
+        receipt = {
+            "schema_version": "original-export-csv-verification-v1",
+            "passed": True, "header_exact": True, "row_count_exact": True,
+            "stock_actor_user": actor,
+            "logical_comparison": {"passed": True, "currency_precision": 3},
+            "actual_csv": {"sha256": digest, "bytes": 1234, "data_rows": 50},
+            "expected_csv": {"sha256": "b" * 64, "bytes": 1230, "data_rows": 50},
+            "filters": {
+                "company": "Khit Me Distribution", "group_by": "Invoice",
+                "from_date": "2025-11-27", "to_date": "2026-11-26",
+            },
+        }
+        self.assertEqual(module.cold_export_parity_ok(receipt, events), (True, ""))
+        for bad_receipt in (
+            {},
+            {**receipt, "logical_comparison": {"passed": False}},
+            {**receipt, "logical_comparison": {"passed": True, "currency_precision": 2}},
+            {**receipt, "actual_csv": {"sha256": "b" * 64}},
+            {**receipt, "expected_csv": {}},
+            {**receipt, "stock_actor_user": ""},
+            {**receipt, "stock_actor_user": "other@example.invalid"},
+            {**receipt, "filters": {**receipt["filters"], "company": "Other Company"}},
+            {**receipt, "filters": {**receipt["filters"], "to_date": "2026-11-25"}},
+            {**receipt, "filters": {**receipt["filters"], "warehouse": "Other Warehouse"}},
+        ):
+            self.assertFalse(module.cold_export_parity_ok(bad_receipt, events)[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [*events, start])[0])
+        for overrides in (
+            {"export_cycle": "warm"}, {"cold_enqueue": False}, {"body_bytes": 1233}, {"row_count": 49},
+            {"at": "2026-11-29T16:00:01Z"}, {"actor_user": "other@example.invalid"},
+        ):
+            self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, scheduled, start, {**complete, **overrides}, measured_end])[0])
+        early = {**start, "at": "2026-11-29T14:59:59Z"}
+        self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, scheduled, early, complete, measured_end])[0])
+        self.assertFalse(module.cold_export_parity_ok(receipt, [measured_start, start, complete, measured_end])[0])
+        for short_or_invalid_date in ("2026-11-25", "2026-11-31"):
+            matching_receipt = {**receipt, "filters": {**receipt["filters"], "to_date": short_or_invalid_date}}
+            matching_complete = {**complete, "window_to_date": short_or_invalid_date}
+            self.assertFalse(
+                module.cold_export_parity_ok(matching_receipt, [measured_start, scheduled, start, matching_complete, measured_end])[0]
+            )
+        self.assertEqual(
+            module.cold_export_parity_ok(receipt, [*events[:-1], {**measured_end, "at": "2026-11-29T15:59:59Z"}]),
+            (False, "the measured window does not cover the scheduled hour"),
+        )
+        self.assertEqual(
+            module.cold_export_parity_ok(receipt, [{**measured_start, "at": "2026-11-29T15:00:01Z"}, *events[1:]]),
+            (False, "the measured window does not cover the scheduled hour"),
+        )
+
+    def test_requested_steady_rate_cannot_be_qualified_by_legacy_workload_evidence(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            result = module.decide(td, 0, "run-1", "acceptance", steady_rate=125)
+        self.assertEqual(result["qualified"], "NO-GO")
+        self.assertEqual(result["requested_steady_rate"], 125)
+        self.assertIn(
+            "k6 steady rate does not match the requested 125 vouchers/min",
+            result["qualification_evidence_problems"],
+        )
+
+    def test_steady_decision_checks_independent_voucher_receipt_despite_zero_workload_exit(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            artifact = Path(td)
+            path = artifact / "seasonal-verification.json"
+            for rate in (100, 125):
+                expected = rate * 60
+                config = {"steady_target_rate": rate, "run_id": "run-1", "run_prefix": "K6S-this-run"}
+                (artifact / "k6.log").write_text(
+                    "KHITMEE_SEASONAL_EVENT " + json.dumps({"event": "config", "config": config}) + "\n"
+                )
+                by_type = {
+                    name: {
+                        "started": count, "found": count, "confirmed": count,
+                        "missing": 0, "duplicates": 0, "unknown": 0,
+                    }
+                    for name, count in zip(module.EXPECTED_DOCTYPE, (rate * 48, rate * 6, rate * 3, rate * 3))
+                }
+                receipt = {
+                    "passed": True, "defects": [], "verifier": "independent-direct-mariadb-readonly",
+                    "run_id": "run-1", "run_prefix": "K6S-this-run", "started": expected,
+                    "completed": expected, "rejected": 0, "unknown": 0, "by_type": by_type,
+                }
+                cases = {
+                    "exact receipt": (receipt, True),
+                    "unreadable receipt": ([], False),
+                    "unconfirmed voucher": ({**receipt, "completed": expected - 1}, False),
+                    "boolean rejection count": ({**receipt, "rejected": False}, False),
+                    "wrong run": ({**receipt, "run_id": "run-2"}, False),
+                    "wrong database prefix": ({**receipt, "run_prefix": "K6S-other-run"}, False),
+                    "duplicate voucher": ({
+                        **receipt, "by_type": {**by_type, "sale": {**by_type["sale"], "duplicates": 1}},
+                    }, False),
+                    "missing type": ({**receipt, "by_type": {"sale": by_type["sale"]}}, False),
+                }
+                for label, (candidate, accepted) in cases.items():
+                    with self.subTest(rate=rate, case=label):
+                        path.write_text(json.dumps(candidate))
+                        result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=rate)
+                        self.assertIs(result["steady_voucher_reconciliation_ok"], accepted)
+                        if not accepted:
+                            self.assertEqual(result["qualified"], "NO-GO")
+                            self.assertTrue(any(
+                                problem.startswith("independent ") for problem in result["qualification_evidence_problems"]
+                            ))
+
+    def test_steady_forward_port_composes_exact_evidence_and_admission_checks(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            artifact = Path(td)
+            log_path = artifact / "k6.log"
+            summary_path = artifact / "k6-summary.json"
+            attribution_path = artifact / "attribution" / "attribution-summary.json"
+            verification_path = artifact / "seasonal-verification.json"
+
+            def read(path):
+                return json.loads(path.read_text())
+
+            def write(path, value):
+                path.write_text(json.dumps(value))
+
+            config = {
+                **json.loads(log_path.read_text().splitlines()[0].split("KHITMEE_SEASONAL_EVENT ", 1)[1])["config"],
+                "steady_target_rate": 100, "export_enabled": True, "background_sale_min_lines": 0,
+                "preauthenticated_actors": False, "manager_target_override": False,
+                "phases": [{"name": "baseline", "duration_seconds": 3600, "steady_schedule": {"total": 6000}}],
+            }
+            runner_events = []
+            by_type = {}
+            for name, count in zip(module.EXPECTED_DOCTYPE, (4800, 600, 300, 300)):
+                by_type[name] = {
+                    "started": count, "found": count, "confirmed": count,
+                    "missing": 0, "duplicates": 0, "unknown": 0,
+                }
+                for ordinal in range(count):
+                    start = {"client_voucher_id": f"K6S-run-1-{name}-{ordinal}", "type": name}
+                    runner_events.extend((dict(start, event="voucher_start"), dict(start, event="voucher_complete")))
+
+            export = {
+                "export_cycle": "job-1", "actor_user": "export@example.invalid", "company": "Test Company",
+                "window_scope": "full_year", "window_from_date": "2025-11-27", "window_to_date": "2026-11-26",
+            }
+            runner_events.extend([
+                {"event": "scheduled_load_start", "at": "2026-11-29T15:00:00Z"},
+                {"event": "measured_window_start", "at": "2026-11-29T15:00:00Z"},
+                dict(export, event="export_start", at="2026-11-29T15:00:01Z"),
+                dict(export, event="export_complete", at="2026-11-29T15:45:00Z", sha256="a" * 64,
+                     cold_enqueue=True, body_bytes=1234, row_count=50),
+                {"event": "measured_window_end", "at": "2026-11-29T16:00:00Z"},
+            ])
+
+            write(artifact / "csv-export-verification.json", {
+                "schema_version": "original-export-csv-verification-v1",
+                "passed": True, "header_exact": True, "row_count_exact": True,
+                "stock_actor_user": export["actor_user"],
+                "logical_comparison": {"passed": True, "currency_precision": 3},
+                "actual_csv": {"sha256": "a" * 64, "bytes": 1234, "data_rows": 50},
+                "expected_csv": {"sha256": "b" * 64, "bytes": 1230, "data_rows": 50},
+                "filters": {
+                    "company": export["company"], "group_by": "Invoice",
+                    "from_date": export["window_from_date"], "to_date": export["window_to_date"],
+                },
+            })
+            resource_start = 1795964400
+            with (artifact / "guest-resources.jsonl").open("w") as handle:
+                for seconds in range(0, 3601, 5):
+                    sample = {
+                        "at": resource_start + seconds, "cpu_usec": seconds * 500_000,
+                        "memory_bytes": 1024**3, "swap_bytes": 0, "oom": 0, "oom_kill": 0,
+                    }
+                    handle.write(json.dumps(sample) + "\n")
+            deployment = artifact / "candidate-deployment.json"
+            write(deployment, {
+                **read(deployment), "posting_mode": {"background_sale_min_lines": 0, "khitmee_background_sales": 0},
+            })
+            oracle = artifact / "oracle-evidence.json"
+            write(oracle, {
+                **read(oracle), "order_scope": "source-ledger-matched", "app_commit_sha": read(deployment)["app_commit_sha"],
+                "fixture_sha256": read(artifact / "fixture-restore.json")["fixture_sha256"],
+            })
+            for name in ("oracle-before-command.exit", "csv-export-verification.exit"):
+                (artifact / name).write_text("0\n")
+
+            attribution = {**read(attribution_path), "http_429_count": 0}
+            verification = {
+                **read(verification_path), "started": 6000, "completed": 6000, "by_type": by_type,
+                "verifier": "independent-direct-mariadb-readonly", "defects": [],
+            }
+
+            def write_run_evidence():
+                events = [{"event": "config", "config": config}, *runner_events]
+                log = "".join(f"KHITMEE_SEASONAL_EVENT {json.dumps(event)}\n" for event in events).encode()
+                log_path.write_bytes(log)
+                digest = hashlib.sha256(log).hexdigest()
+                write(attribution_path, {**attribution, "k6_log_sha256": digest})
+                write(verification_path, {**verification, "k6_log_sha256": digest})
+
+            def decision(**kwargs):
+                return module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100, **kwargs)
+
+            write_run_evidence()
+            self.assertEqual(decision()["qualified"], "GO", decision())
+            for count in (None, False, 1):
+                with self.subTest(http_429_count=count):
+                    original = read(attribution_path)
+                    write(attribution_path, {**original, "http_429_count": count})
+                    result = decision()
+                    self.assertEqual(result["qualified"], "NO-GO")
+                    self.assertFalse(result["attribution_collection_ok"])
+                    self.assertTrue(result["independent_database_correctness_ok"])
+                    write(attribution_path, original)
+            for path, database_ok in ((log_path, False), (summary_path, True)):
+                with self.subTest(mutated=path.name):
+                    original = path.read_bytes()
+                    path.write_bytes(original + b"\n")
+                    result = decision()
+                    self.assertEqual(result["qualified"], "NO-GO")
+                    self.assertFalse(result["attribution_collection_ok"])
+                    self.assertIs(result["independent_database_correctness_ok"], database_ok)
+                    self.assertTrue(result["steady_voucher_reconciliation_ok"])
+                    path.write_bytes(original)
+            config["adr0006_large_sale_amendment"] = True
+            write_run_evidence()
+            amended = decision(adr0006_large_sale_amendment=True)
+            self.assertEqual(amended["qualified"], "NO-GO")
+            self.assertEqual(len(amended["qualification_evidence_problems"]), 1, amended)
+            self.assertIn("diagnostic only", amended["qualification_evidence_problems"][0])
+
+    def test_steady_export_requires_a_successful_comparator_command(self):
+        from unittest.mock import patch
+
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            artifact = Path(td)
+            log = artifact / "k6.log"
+            log.write_text(log.read_text().replace('"profile":', '"steady_target_rate": 100, "profile":', 1))
+            status = artifact / "csv-export-verification.exit"
+            with patch.object(module, "cold_export_parity_ok", return_value=(True, "")) as compare:
+                for value in (None, "1\n"):
+                    if value is not None:
+                        status.write_text(value)
+                    result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertFalse(result["cold_export_parity_ok"])
+                    self.assertIn(
+                        "stock CSV comparator command missing or exited nonzero",
+                        result["qualification_evidence_problems"],
+                    )
+                compare.assert_not_called()
+                status.write_text("0\n")
+                result = module.decide(artifact, 0, "run-1", "acceptance", steady_rate=100)
+                self.assertTrue(result["cold_export_parity_ok"])
+                compare.assert_called_once()
+
+    def test_steady_acceptance_requires_synchronous_posting_config(self):
+        module = self.decision_module()
+        config = {
+            "profile": "acceptance",
+            "managers_enabled": True,
+            "export_enabled": True,
+            "steady_target_rate": 125,
+            "background_sale_min_lines": 0,
+            "preauthenticated_actors": False,
+            "manager_target_override": False,
+            "phases": [{"name": "baseline", "duration_seconds": 3600, "steady_schedule": {"total": 7500}}],
+        }
+        self.assertEqual(module.acceptance_config_ok(config), (True, []))
+        self.assertEqual(
+            module.acceptance_config_ok({**config, "background_sale_min_lines": 100}),
+            (False, ["steady acceptance requires synchronous voucher posting"]),
+        )
+        del config["background_sale_min_lines"]
+        self.assertFalse(module.acceptance_config_ok(config)[0])
+
+    def test_steady_acceptance_fails_without_per_client_sessions_and_joint_target(self):
+        module = self.decision_module()
+        config = {
+            "profile": "acceptance",
+            "managers_enabled": True,
+            "export_enabled": True,
+            "steady_target_rate": 125,
+            "background_sale_min_lines": 0,
+            "preauthenticated_actors": False,
+            "manager_target_override": False,
+            "phases": [{"name": "baseline", "duration_seconds": 3600, "steady_schedule": {"total": 7500}}],
+        }
+        self.assertEqual(module.acceptance_config_ok(config), (True, []))
+        for field, reason in (
+            ("preauthenticated_actors", "steady acceptance requires evidence of independent client sessions"),
+            ("manager_target_override", "steady acceptance requires evidence that managers used the cashier target"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(module.acceptance_config_ok({**config, field: True}), (False, [reason]))
+                missing = {key: value for key, value in config.items() if key != field}
+                self.assertEqual(module.acceptance_config_ok(missing), (False, [reason]))
+
+    def test_steady_decision_requires_deployed_synchronous_posting_receipt(self):
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            path = Path(td) / "candidate-deployment.json"
+            deployment = json.loads(path.read_text())
+            for mode, accepted in (
+                (None, False),
+                ({"background_sale_min_lines": 0, "khitmee_background_sales": 1}, False),
+                ({"background_sale_min_lines": 100, "khitmee_background_sales": 0}, False),
+                ({"background_sale_min_lines": 0, "khitmee_background_sales": False}, False),
+                ({"background_sale_min_lines": 0, "khitmee_background_sales": 0}, True),
+            ):
+                with self.subTest(mode=mode):
+                    path.write_text(json.dumps({**deployment, "posting_mode": mode}))
+                    result = module.decide(td, 0, "run-1", "acceptance", steady_rate=100)
+                    self.assertIs(result["steady_deployed_posting_mode_ok"], accepted)
+                    self.assertEqual(
+                        "steady qualification requires verified synchronous posting on the deployed site"
+                        in result["qualification_evidence_problems"],
+                        not accepted,
+                    )
+
+    def test_steady_guest_resources_cover_entire_window_and_check_counter_deltas(self):
+        import guest_resources
+
+        start = {"event": "measured_window_start", "at": "1970-01-01T00:00:11.500Z"}
+        end = {"event": "measured_window_end", "at": "1970-01-01T00:00:13.500Z"}
+        samples = [
+            {"at": 10.0, "memory_bytes": 200, "cpu_usec": 1000, "swap_bytes": 0, "oom": 2, "oom_kill": 1},
+            {"at": 11.0, "memory_bytes": 300, "cpu_usec": 2000, "swap_bytes": 0, "oom": 2, "oom_kill": 1},
+            {"at": 13.0, "memory_bytes": 500, "cpu_usec": 1002000, "swap_bytes": 32, "oom": 3, "oom_kill": 1},
+            {"at": 14.0, "memory_bytes": 470, "cpu_usec": 1502000, "swap_bytes": 0, "oom": 3, "oom_kill": 1},
+            {"at": 15.0, "memory_bytes": 900, "cpu_usec": 1602000, "swap_bytes": 0, "oom": 3, "oom_kill": 1},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "guest-resources.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in samples), encoding="utf-8")
+            self.assertEqual(guest_resources.summarize(path, [start, end]), {
+                "sample_count": 3,
+                "sample_window_seconds": 3.0,
+                "cpu_seconds": 1.5,
+                "sampled_peak_memory_bytes": 500,
+                "peak_swap_bytes": 32,
+                "oom_events": 1,
+                "oom_kills": 0,
+            })
+            with self.assertRaisesRegex(ValueError, "do not cover"):
+                guest_resources.summarize(path, [start, {**end, "at": "1970-01-01T00:00:16Z"}])
+            for field, value in (
+                ("at", float("nan")), ("at", True), ("memory_bytes", -1),
+                ("memory_bytes", float("inf")), ("swap_bytes", -1), ("cpu_usec", 1002000.5),
+                ("oom", -1), ("oom_kill", False),
+            ):
+                with self.subTest(field=field, value=value):
+                    invalid = [*samples[:2], {**samples[2], field: value}, *samples[3:]]
+                    path.write_text("".join(json.dumps(row) + "\n" for row in invalid), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, field):
+                        guest_resources.summarize(path, [start, end])
+            samples[2]["cpu_usec"] = 1000
+            path.write_text("".join(json.dumps(row) + "\n" for row in samples), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "counters reset"):
+                guest_resources.summarize(path, [start, end])
+
+    def test_captured_csv_must_match_the_measured_response_before_publication(self):
+        import hashlib
+        from unittest.mock import Mock, patch
+
+        import capture_export
+
+        csv_bytes = b"Invoice,Item\nINV-1,ITEM-1\n"
+        db = Mock(site_name="bench-loadtest.localhost")
+        db.query.return_value = [["424707e1-a0b3-44d8-8114-a083ca297f2f"]]
+        db.compose_base.return_value = ["docker", "compose"]
+        event = {
+            "event": "export_complete",
+            "cold_enqueue": True,
+            "export_log_name": "export-log-1",
+            "sha256": hashlib.sha256(csv_bytes).hexdigest(),
+            "body_bytes": len(csv_bytes),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "k6.log"
+            output = Path(td) / "measured-export.csv"
+            log.write_text("KHITMEE_SEASONAL_EVENT " + json.dumps(event) + "\n", encoding="utf-8")
+            with patch.object(capture_export.subprocess, "run", side_effect=lambda command, stdout, **kwargs: stdout.write(b"corrupt")):
+                with self.assertRaisesRegex(ValueError, "differs from the measured download"):
+                    capture_export.capture_export(db, log, output)
+            self.assertEqual(list(Path(td).iterdir()), [log])
+            with patch.object(capture_export.subprocess, "run", side_effect=lambda command, stdout, **kwargs: stdout.write(csv_bytes)) as run:
+                capture_export.capture_export(db, log, output)
+            self.assertEqual(output.read_bytes(), csv_bytes)
+            self.assertTrue(run.call_args.args[0][-1].endswith("/424707e1-a0b3-44d8-8114-a083ca297f2f.csv"))
 
     def test_windows_mount_materialization_uses_linux_modes_regresses_real_hash_mismatch(self):
         evidence = (ROOT / "fixtures" / "real" / "candidate-materialized-mode.txt").read_text(encoding="utf-8")
@@ -1335,14 +1900,32 @@ class QualifyEntryPointTests(unittest.TestCase):
             self.assertFalse(result["oracle_evidence_ok"])
             self.assertEqual(result["qualified"], "NO-GO")
 
+    def test_decision_cli_exit_code_matches_qualification_receipt(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        module = self.decision_module()
+        for oracle, expected_status in ((True, 0), (False, 7)):
+            with self.subTest(oracle=oracle), tempfile.TemporaryDirectory() as root:
+                self.write_decision_artifact(root, oracle=oracle)
+                with redirect_stdout(StringIO()):
+                    status = module.main([
+                        "--artifact-dir", root, "--workload-exit", "0",
+                        "--run-id", "run-1", "--seasonal-profile", "acceptance",
+                    ])
+                receipt = json.loads((Path(root) / "final-result.json").read_text(encoding="utf-8"))
+                self.assertEqual(status, expected_status)
+                self.assertEqual(status, receipt["exit_code"])
+
     def resource_module(self):
         spec = importlib.util.spec_from_file_location("resource_proof", ROOT / "resource_proof.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
-    def fake_guest_inspect(self, module, service, restart_count=0, include_restart=True):
-        memory = module.EXPECTED_MEMORY_MIB[service] * 1024**2
+    def fake_guest_inspect(self, module, service, restart_count=0, include_restart=True, *, runtime_profile="adr-2gb-guest"):
+        memory_limits = module.EXPECTED_MEMORY_MIB | module.PROFILE_MEMORY_OVERRIDES[runtime_profile]
+        memory = memory_limits[service] * 1024**2
         info = {
             "Id": (service.replace("-", "0") + "0" * 64)[:64],
             "Name": "/khitmee-perf-" + service + "-1",
@@ -1351,7 +1934,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             "HostConfig": {
                 "Memory": memory,
                 "NanoCpus": 0,
-                "CpuShares": module.EXPECTED_CPU_SHARES[service],
+                "CpuShares": module.EXPECTED_CPU_SHARES.get(service, 1024),
                 "CgroupParent": module.EXPECTED_CGROUP_PARENT,
             },
             "State": {"Running": service != "configurator", "Pid": 100 if service != "configurator" else 0, "StartedAt": "2026-01-01T00:00:00.000000001Z", "OOMKilled": False},
@@ -1360,10 +1943,15 @@ class QualifyEntryPointTests(unittest.TestCase):
             info["RestartCount"] = restart_count
         return info
 
-    def collect_fake_resource_proof(self, module, restart_count=0, omit_restart=False, extra_containers=()):
+    def collect_fake_resource_proof(
+        self, module, restart_count=0, omit_restart=False, extra_containers=(), *,
+        runtime_profile="adr-2gb-guest", omit_service=None,
+    ):
         containers = [
-            self.fake_guest_inspect(module, service, restart_count, not (omit_restart and service == "backend"))
-            for service in module.SERVICES
+            self.fake_guest_inspect(module, service, restart_count, not (omit_restart and service == "backend"),
+                                    runtime_profile=runtime_profile)
+            for service in module.EXPECTED_MEMORY_MIB | module.PROFILE_MEMORY_OVERRIDES[runtime_profile]
+            if service != omit_service
         ]
         containers.extend(extra_containers)
         original_inspect = module.inspect_containers
@@ -1381,7 +1969,7 @@ class QualifyEntryPointTests(unittest.TestCase):
         module.inspect_containers = lambda: containers
         module.cgroup_limits = fake_cgroup
         try:
-            return module.proof()
+            return module.proof(runtime_profile)
         finally:
             module.inspect_containers = original_inspect
             module.cgroup_limits = original_cgroup
@@ -1400,6 +1988,78 @@ class QualifyEntryPointTests(unittest.TestCase):
                 measured = self.collect_fake_resource_proof(resource, extra_containers=(extra,))
                 self.assertFalse(measured["measurement_passed"], measured["problems"])
                 self.assertIn(problem, " ".join(measured["measurement_problems"]))
+
+    def test_resource_proof_enforces_each_declared_profile_roster(self):
+        resource = self.resource_module()
+        for profile, extra_services, limit in (
+            ("adr-2gb-guest", set(), 1728),
+            ("adr0009-control", {"sale-posting"}, 1984),
+            ("adr0009-write-admission", {"sale-posting", "counter-read"}, 1936),
+        ):
+            with self.subTest(profile=profile):
+                exact = self.collect_fake_resource_proof(resource, runtime_profile=profile)
+                self.assertTrue(exact["passed"], exact["problems"])
+                self.assertEqual(exact["workload_memory_limit_total_mib"], limit)
+                roster = {row["service"] for row in exact["services"]}
+                self.assertEqual(roster, set(resource.SERVICES) | extra_services)
+                for service in sorted(extra_services):
+                    missing = self.collect_fake_resource_proof(resource, runtime_profile=profile, omit_service=service)
+                    self.assertFalse(missing["measurement_passed"])
+                    self.assertIn(f"missing container for service {service}", missing["problems"])
+                    duplicate = self.fake_guest_inspect(resource, service, runtime_profile=profile)
+                    doubled = self.collect_fake_resource_proof(
+                        resource, runtime_profile=profile, extra_containers=(duplicate,),
+                    )
+                    self.assertFalse(doubled["measurement_passed"])
+                    self.assertTrue(any(
+                        problem.startswith(f"multiple running containers for service {service}:")
+                        for problem in doubled["problems"]
+                    ))
+
+    def test_qualification_rejects_measured_diagnostics_and_falsely_relabeled_resource_evidence(self):
+        resource = self.resource_module()
+        module = self.decision_module()
+        with tempfile.TemporaryDirectory() as td:
+            self.write_decision_artifact(td)
+            artifact = Path(td)
+            before = artifact / "resource-proof-before.json"
+            after = artifact / "resource-proof-after.json"
+            frozen = json.loads(before.read_text())
+
+            def decide():
+                return module.decide(artifact, 0, "run-1", "acceptance")
+
+            self.assertTrue(decide()["qualified_passed"])
+            for profile, headroom in (("adr0009-control", 64), ("adr0009-write-admission", 112)):
+                observed = self.collect_fake_resource_proof(resource, runtime_profile=profile)
+                self.assertTrue(observed["passed"])
+                self.assertEqual(observed["os_headroom_mib"], headroom)
+                disguised = {**frozen, "services": observed["services"]}
+                for report in (observed, disguised):
+                    with self.subTest(profile=profile, relabeled=report is disguised):
+                        for path in (before, after):
+                            path.write_text(json.dumps(report))
+                        result = decide()
+                        self.assertTrue(result["qualification_resource_measurement_ok"])
+                        self.assertTrue(result["qualification_resource_budget_ok"])
+                        self.assertFalse(result["qualification_frozen_resource_envelope_ok"])
+                        self.assertEqual(result["qualified"], "NO-GO")
+                        self.assertIn("alternate profiles are diagnostic only", " ".join(result["qualification_evidence_problems"]))
+            before.write_text(json.dumps(frozen))
+            truncated = {**frozen, "services": frozen["services"][:-1]}
+            kernel_limits_disagree = {
+                **frozen,
+                "services": [
+                    {**row, "cgroup_memory_max_bytes": row["memory_limit_bytes"] + 1024**2}
+                    if row["running"] else row for row in frozen["services"]
+                ],
+            }
+            for report in (truncated, kernel_limits_disagree):
+                after.write_text(json.dumps(report))
+                result = decide()
+                self.assertTrue(result["qualification_resource_measurement_ok"])
+                self.assertFalse(result["qualification_frozen_resource_envelope_ok"])
+                self.assertEqual(result["qualified"], "NO-GO")
 
     def test_resource_proof_accepts_older_stopped_copy_of_running_service(self):
         resource = self.resource_module()
@@ -1446,6 +2106,39 @@ class QualifyEntryPointTests(unittest.TestCase):
             self.assertFalse(result["resource_window_ok"])
             self.assertEqual(result["qualified"], "NO-GO")
             self.assertIn("backend: restart count changed 0 -> 1", result["resource_window_problems"])
+
+    def test_guest_membership_checks_running_extras_and_allows_completed_configurator(self):
+        spec = importlib.util.spec_from_file_location("guest_attestation", ROOT / "guest_attestation.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        parent = "/sys/fs/cgroup/khitmeeperf.slice"
+        names = [*module.SERVICES, "counter-read", "configurator"]
+        inspected = {
+            name: {
+                "Id": name, "Config": {"Labels": {"com.docker.compose.service": name}},
+                "State": {"Running": True, "Pid": index},
+            }
+            for index, name in enumerate(names, 1)
+        }
+        inspected["configurator"]["State"] = {"Running": False, "Status": "exited", "ExitCode": 0}
+        extra_pid = inspected["counter-read"]["State"]["Pid"]
+        with (
+            patch.object(module.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="\n".join(names))),
+            patch.object(module, "docker_json", side_effect=lambda command: [inspected[command[-1]]]),
+            patch.object(module, "container_cgroup", side_effect=lambda pid: f"{parent}/child-{pid}.scope") as cgroups,
+        ):
+            members, problems = module.service_membership("khitmee-perf", parent)
+            self.assertEqual(problems, [])
+            self.assertEqual({row["service"] for row in members}, set(names) - {"configurator"})
+            self.assertTrue(all(row["member"] for row in members))
+            cgroups.assert_any_call(extra_pid)
+            self.assertNotIn(0, [call.args[0] for call in cgroups.call_args_list])
+
+            cgroups.side_effect = lambda pid: "/sys/fs/cgroup/other.scope" if pid == extra_pid else f"{parent}/child.scope"
+            inspected["configurator"]["State"]["ExitCode"] = 1
+            _, problems = module.service_membership("khitmee-perf", parent)
+            self.assertIn("counter-read is not inside the attested parent cgroup", problems)
+            self.assertIn("configurator stopped before membership attestation", problems)
 
     def test_oversized_guest_memory_is_diagnostic_under_one_sided_window(self):
         spec = importlib.util.spec_from_file_location("guest_attestation", ROOT / "guest_attestation.py")
@@ -1549,6 +2242,14 @@ class QualifyEntryPointTests(unittest.TestCase):
 class Adr0008BackgroundPostingTests(unittest.TestCase):
     def fixture(self, name):
         return json.loads((ROOT / "fixtures" / "real" / name).read_text(encoding="utf-8"))
+
+    def modern_large_sale_summary(self):
+        summary = self.fixture("adr0008-k6-summary.json")
+        summary["metrics"] = {
+            key.replace("line_count:200}", "line_count:200,basket_class:large}"): metric
+            for key, metric in summary["metrics"].items()
+        }
+        return summary
 
     def evaluator_module(self):
         import sys
@@ -1674,6 +2375,78 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
             self.assertEqual(gate.status, "FAIL", gate)
             self.assertIn("margin", gate.detail)
             self.assertIn("without events", gate.detail)
+
+    def test_large_basket_latency_checks_every_segment_of_a_core_phase(self):
+        evaluator = self.evaluator_module()
+        events = self.complete_large_latency_events()
+        for event in events:
+            if event.get("client_voucher_id") == "K6S-test-margin-large-0":
+                event["segment"] = "first"
+        summary = self.modern_large_sale_summary()
+        for metric_name, threshold in (("acceptance_latency", 1500.0), ("confirmation_latency", 10000.0)):
+            remaining_key = f"{metric_name}{{phase:margin,segment:margin,voucher_type:sale,line_count:200,basket_class:large}}"
+            first_key = remaining_key.replace("segment:margin", "segment:first")
+            summary["metrics"][remaining_key]["values"]["count"] = 3
+            first_values = {"count": 1, "p(95)": threshold}
+            summary["metrics"][first_key] = {"type": "trend", "values": first_values}
+            gate = evaluator.large_basket_latency_gate(
+                "Large-basket latency", {"events": events}, summary, metric_name, threshold,
+            )
+            self.assertEqual(gate.status, "PASS", gate)
+            for invalid in (threshold + 1, None, -1, float("nan"), float("inf"), True, "100", 10**400):
+                first_values["p(95)"] = invalid
+                gate = evaluator.large_basket_latency_gate(
+                    "Large-basket latency", {"events": events}, summary, metric_name, threshold,
+                )
+                self.assertEqual(gate.status, "FAIL", gate)
+                self.assertIn("margin/first/sale/200-lines", gate.detail)
+            first_values["p(95)"] = threshold
+            duplicate_key = first_key.replace("phase:margin,segment:first", "segment:first,phase:margin")
+            summary["metrics"][duplicate_key] = summary["metrics"][first_key]
+            gate = evaluator.large_basket_latency_gate(
+                "Large-basket latency", {"events": events}, summary, metric_name, threshold,
+            )
+            self.assertEqual(gate.status, "FAIL", gate)
+            self.assertIn("duplicate large-sale metric group", gate.detail)
+
+    def test_large_basket_latency_gates_reconcile_overload_groups(self):
+        evaluator = self.evaluator_module()
+        events = self.complete_large_latency_events()
+        client_id = "K6S-test-overload-large-0"
+        events.extend([
+            {"event": "voucher_start", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id},
+            {"event": "sale_accepted", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "acceptance_observed": True, "acceptance_latency_ms": 500.0},
+            {"event": "sale_terminal", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "terminal_status": "posted", "confirmation_latency_ms": 1000.0},
+        ])
+        summary = self.modern_large_sale_summary()
+        for metric_name, p95 in (("acceptance_latency", 500.0), ("confirmation_latency", 1000.0)):
+            summary["metrics"][f"{metric_name}{{phase:overload,segment:overload_1,voucher_type:sale,line_count:200,basket_class:large}}"] = {
+                "type": "trend", "values": {"count": 1, "p(95)": p95}
+            }
+        for gate_name, metric_name, threshold in (
+            ("Large-basket acceptance p95", "acceptance_latency", 1500.0),
+            ("Large-basket confirmation p95", "confirmation_latency", 10000.0),
+        ):
+            gate = evaluator.large_basket_latency_gate(gate_name, {"events": events}, summary, metric_name, threshold)
+            self.assertEqual(gate.status, "PASS", gate)
+
+    def test_large_basket_latency_gates_fail_when_overload_samples_lack_basket_tag(self):
+        evaluator = self.evaluator_module()
+        events = self.complete_large_latency_events()
+        client_id = "K6S-test-overload-large-0"
+        events.extend([
+            {"event": "voucher_start", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id},
+            {"event": "sale_accepted", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "acceptance_observed": True, "acceptance_latency_ms": 500.0},
+            {"event": "sale_terminal", "type": "sale", "phase": "overload", "segment": "overload_1", "line_count": 200, "client_voucher_id": client_id, "terminal_status": "posted", "confirmation_latency_ms": 1000.0},
+        ])
+        for metric_name, threshold in (("acceptance_latency", 1500.0), ("confirmation_latency", 10000.0)):
+            summary = self.modern_large_sale_summary()
+            untagged_key = f"{metric_name}{{phase:overload,segment:overload_1,voucher_type:sale,line_count:200}}"
+            summary["metrics"][untagged_key] = {"type": "trend", "values": {"count": 1, "p(95)": 500.0}}
+            gate = evaluator.large_basket_latency_gate("Large-basket latency", {"events": events}, summary, metric_name, threshold)
+            self.assertEqual(gate.status, "FAIL", gate)
+            self.assertIn("missing required tags", gate.detail)
+            self.assertIn("basket_class", gate.detail)
 
     def test_large_basket_latency_gates_fail_plan_expected_group_without_events(self):
         evaluator = self.evaluator_module()
@@ -1838,6 +2611,97 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         header_result = csv_export_compare.compare_csv_text(expected, header_changed, currency_precision=2)
         self.assertFalse(header_result["passed"])
         self.assertIn("header_mismatch", {row["kind"] for row in header_result["mismatches"]})
+
+
+class FreshStockCsvTests(unittest.TestCase):
+    def test_receipt_records_the_parsed_bytes_even_if_path_is_replaced(self):
+        import csv_export_compare
+        from hashlib import sha256
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stock = root / "stock.csv"
+            candidate = root / "measured.csv"
+            replacement = root / "replacement.csv"
+            compared_bytes = b"Item,Amount\r\nItem A,1\r\nTotal,1\r\n"
+            stock.write_bytes(compared_bytes)
+            candidate.write_bytes(compared_bytes)
+            replacement.write_bytes(b"Item,Amount\r\nItem B,2\r\nTotal,2\r\n")
+            compare_rows = csv_export_compare.compare_file_rows
+
+            def compare_then_replace(*args):
+                result = compare_rows(*args)
+                replacement.replace(candidate)
+                return result
+
+            with patch.object(csv_export_compare, "compare_file_rows", side_effect=compare_then_replace):
+                receipt = csv_export_compare.compare_csv_files(stock, candidate, {})
+            self.assertTrue(receipt["passed"])
+            self.assertEqual(receipt["actual_csv"]["sha256"], sha256(compared_bytes).hexdigest())
+            self.assertNotEqual(receipt["actual_csv"]["sha256"], sha256(candidate.read_bytes()).hexdigest())
+
+    def test_programmatic_comparison_rejects_a_shared_input(self):
+        import csv_export_compare
+
+        with tempfile.TemporaryDirectory() as td:
+            stock = Path(td) / "stock.csv"
+            stock.write_text("Item,Amount\nItem A,1\nTotal,1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "independent CSV"):
+                csv_export_compare.compare_csv_files(stock, stock, {})
+
+    def test_fresh_stock_csv_receipt_accepts_reordering_but_rejects_a_missing_duplicate(self):
+        import csv_export_compare
+        from hashlib import sha256
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stock = root / "stock.csv"
+            candidate = root / "measured-export.csv"
+            filters = root / "stock-filters.json"
+            output = root / "csv-export-verification.json"
+            filters.write_text(json.dumps({
+                "company": "Khit Me Distribution",
+                "from_date": "2025-11-30",
+                "to_date": "2026-11-29",
+                "group_by": "Invoice",
+                "actor_user": "exporter@example.invalid",
+            }), encoding="utf-8")
+            header = b"Item,Amount\r\n"
+            detail = b'"Item\r\nname",1.234\r\n'
+            other = b"Total Care,2.00\r\n"
+            stock.write_bytes(header + detail + other + detail + b"Total,4.468\r\n")
+            candidate.write_bytes(header + other + detail + detail + b"Total,4.469\r\n")
+            args = [
+                "--stock", str(stock), "--candidate", str(candidate),
+                "--stock-filters", str(filters), "--output", str(output),
+            ]
+            self.assertEqual(csv_export_compare.main(args), 1)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["logical_comparison"]["currency_precision"], 3)
+            self.assertEqual(receipt["logical_comparison"]["mismatches"][0]["kind"], "total_row_mismatch")
+            args.extend(("--currency-precision", "2"))
+            self.assertEqual(csv_export_compare.main(args), 0)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertTrue(receipt["passed"])
+            self.assertFalse(receipt["exact_bytes"])
+            self.assertEqual(receipt["stock_actor_user"], "exporter@example.invalid")
+            self.assertNotIn("actor_user", receipt["filters"])
+            self.assertEqual(receipt["expected_csv"]["sha256"], sha256(stock.read_bytes()).hexdigest())
+            self.assertEqual(receipt["actual_csv"], {
+                "sha256": sha256(candidate.read_bytes()).hexdigest(),
+                "bytes": len(candidate.read_bytes()),
+                "data_rows": 4,
+            })
+
+            candidate.write_bytes(header + other + detail + b"Total,4.469\r\n")
+            self.assertEqual(csv_export_compare.main(args), 1)
+            receipt = json.loads(output.read_text(encoding="utf-8"))
+            self.assertFalse(receipt["passed"])
+            self.assertFalse(receipt["row_count_exact"])
+            self.assertEqual(receipt["logical_comparison"]["mismatches"], [
+                {"kind": "detail_rows_missing", "rows": [["Item\r\nname", "1.234"]], "count": 1},
+            ])
 
 
 if __name__ == "__main__":
