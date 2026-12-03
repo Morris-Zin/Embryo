@@ -392,16 +392,7 @@ def _only_pull_request(records: list[dict[str, Any]], pr: dict[str, Any]) -> boo
     return _same_pull_request(records[0], pr)
 
 
-def _current_rule_edit_run(
-    client: Any, pr: dict[str, Any], created_at: datetime, changed_at: datetime,
-) -> dict[str, Any]:
-    workflow_path = "actions/workflows/verify-rule-edit.yml"
-    workflow = _api_get(client, workflow_path)
-    if workflow["path"] != RULE_EDIT_WORKFLOW or workflow["state"] != "active":
-        raise DoctorEvidenceError("the registered rule-edit workflow is unavailable")
-    workflow_id = workflow["id"]
-    if type(workflow_id) is not int or workflow_id < 1:
-        raise DoctorEvidenceError("the registered rule-edit workflow has no identity")
+def _latest_rule_edit_run(client: Any, pr: dict[str, Any], workflow_id: int) -> dict[str, Any] | None:
     head_sha = pr["head"]["sha"]
     query = urllib.parse.urlencode({"event": "pull_request_target", "head_sha": head_sha})
     runs = _api_get_paginated(
@@ -416,21 +407,42 @@ def _current_rule_edit_run(
             or run["repository"]["id"] != pr["base"]["repo"]["id"]
         ):
             raise DoctorEvidenceError("the rule-edit workflow has ambiguous run provenance")
-        if not _only_pull_request(run["pull_requests"], pr):
+        associations = run["pull_requests"]
+        if not isinstance(associations, list) or len(associations) != 1:
+            raise DoctorEvidenceError("the rule-edit result has an ambiguous PR association")
+        association = associations[0]
+        if association["number"] != pr["number"]:
             continue
+        if association["id"] != pr["id"]:
+            raise DoctorEvidenceError("the rule-edit run has a contradictory PR identity")
         if run["head_repository"]["id"] != pr["head"]["repo"]["id"]:
             raise DoctorEvidenceError("the rule-edit run's head repository differs")
         number = run["run_number"]
         if type(number) is not int or number < 1 or number in matched:
             raise DoctorEvidenceError("the latest rule-edit run cannot be determined")
         matched[number] = run
-    if not matched:
+    return matched[max(matched)] if matched else None
+
+
+def _current_rule_edit_run(
+    client: Any, pr: dict[str, Any], created_at: datetime, changed_at: datetime,
+) -> dict[str, Any]:
+    workflow = _api_get(client, "actions/workflows/verify-rule-edit.yml")
+    if workflow["path"] != RULE_EDIT_WORKFLOW or workflow["state"] != "active":
+        raise DoctorEvidenceError("the registered rule-edit workflow is unavailable")
+    workflow_id = workflow["id"]
+    if type(workflow_id) is not int or workflow_id < 1:
+        raise DoctorEvidenceError("the registered rule-edit workflow has no identity")
+    head_sha = pr["head"]["sha"]
+    run = _latest_rule_edit_run(client, pr, workflow_id)
+    if run is None:
         return {"problem": "no trusted rule-edit run for the current PR, base, and head"}
-    run = matched[max(matched)]
     run_id, attempt, suite_id = run["id"], run["run_attempt"], run["check_suite_id"]
     if any(type(value) is not int or value < 1 for value in (run_id, attempt, suite_id)):
         raise DoctorEvidenceError("the latest rule-edit attempt has no stable identity")
     run_identity = {"run_id": run_id, "run_attempt": attempt, "suite_id": suite_id}
+    if not _only_pull_request(run["pull_requests"], pr):
+        return {**run_identity, "problem": "the latest rule-edit run does not match the current PR, base, and head"}
     started = _parse_time(run["run_started_at"])
     if started is None or started < created_at or started <= changed_at:
         return {**run_identity, "problem": "the latest rule-edit attempt predates a current PR change"}
@@ -473,7 +485,16 @@ def _current_rule_edit_run(
     ):
         raise DoctorEvidenceError("the rule-edit check does not match the trusted attempt")
     current = _api_get(client, f"actions/runs/{run_id}")
-    if any(current[key] != run[key] for key in ("id", "run_attempt", "check_suite_id", "status", "conclusion")):
+    latest = _latest_rule_edit_run(client, pr, workflow_id)
+    freshness_fields = (
+        "id", "run_number", "run_attempt", "check_suite_id", "workflow_id", "event", "head_sha",
+        "status", "conclusion", "run_started_at",
+    )
+    if latest is None or any(
+        any(candidate[key] != run[key] for key in freshness_fields)
+        or not _only_pull_request(candidate["pull_requests"], pr)
+        for candidate in (current, latest)
+    ):
         return {**run_identity, "problem": "the rule-edit workflow changed during collection"}
     return {
         **run_identity, "workflow_id": workflow_id, "check_id": check_id, "app_id": GITHUB_ACTIONS_APP,

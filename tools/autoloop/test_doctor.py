@@ -495,6 +495,38 @@ class RuleEditProducerTests(unittest.TestCase):
         self.assertEqual(finding.status, FindingStatus.PENDING)
         self.assertIn("predates", finding.repair)
 
+    def test_newer_run_for_the_same_pr_with_stale_base_blocks_earlier_success(self):
+        rest = deepcopy(self.rest)
+        previous = rest[self.runs]["workflow_runs"][0]
+        newer = deepcopy(previous)
+        newer.update(id=71, run_number=15, status="in_progress", conclusion=None)
+        newer["pull_requests"][0]["base"]["sha"] = SHA_D
+        rest[self.runs] = {"total_count": 2, "workflow_runs": [previous, newer]}
+        finding = self.finding(rest=rest)
+        self.assertEqual(finding.status, FindingStatus.PENDING)
+        self.assertEqual(finding.observed["rule_edit_guard"]["run_id"], 71)
+        self.assertIn("current PR, base, and head", finding.repair)
+
+    def test_new_run_dispatched_while_joining_the_old_job_blocks_success(self):
+        rest = deepcopy(self.rest)
+        previous = rest[self.runs]["workflow_runs"][0]
+        newer = {**previous, "id": 71, "run_number": 15, "status": "in_progress", "conclusion": None}
+        actual_request = FakeClient._request_json
+        run_lists = 0
+
+        def request(client, url, **kwargs):
+            nonlocal run_lists
+            if url.endswith(self.runs):
+                run_lists += 1
+                if run_lists > 1:
+                    return {"total_count": 2, "workflow_runs": [previous, newer]}
+            return actual_request(client, url, **kwargs)
+
+        with mock.patch.object(FakeClient, "_request_json", request):
+            finding = self.finding(rest=rest)
+        self.assertEqual(finding.status, FindingStatus.PENDING)
+        self.assertIn("changed during collection", finding.repair)
+
 
 class ParentLandingTests(unittest.TestCase):
     def test_merged_parent_landing_collects_pin_landing_and_reachability(self):
