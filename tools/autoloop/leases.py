@@ -16,8 +16,10 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import secrets
 import socket
+import stat
 import sys
 import time
 from typing import Any, ClassVar
@@ -587,3 +589,150 @@ def release_lease(
             raise LeaseConflictError(f"lease token mismatch or missing token for {resource!r}")
         lease_path.unlink(missing_ok=True)
         return True
+
+
+_LEASE_GENERATION_FIELDS = (
+    "resource", "resource_hash", "owner", "pid", "host", "pid_namespace",
+    "process_start_ns", "acquired_at", "token", "reclaimed_previous",
+)
+_LEASE_RECORD_FIELDS = frozenset((*_LEASE_GENERATION_FIELDS, "renewed_at", "expires_at"))
+_MAX_LEASE_RECORD_BYTES = 65536
+
+
+def lease_generation(lease: dict[str, Any]) -> str:
+    """Identify an acquisition from its private acquire result, even after renewal."""
+    facts = {key: lease[key] for key in _LEASE_GENERATION_FIELDS}
+    facts["resource"] = resource_lease_key(facts["resource"])
+    return hashlib.sha256(b"autoloop-lease-generation-v1\0" + json_file_bytes(facts)).hexdigest()
+
+
+def _unique_lease_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate lease fields")
+    return fields
+
+
+def _strict_file_identity(status: os.stat_result) -> tuple[int, ...]:
+    if (
+        not stat.S_ISREG(status.st_mode)
+        or getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        or status.st_nlink != 1
+        or not 0 < status.st_size <= _MAX_LEASE_RECORD_BYTES
+    ):
+        raise LeaseConflictError("lease metadata must be a bounded, single-link regular file")
+    return status.st_dev, status.st_ino, status.st_size, status.st_ctime_ns, status.st_mtime_ns
+
+
+def _strict_lease_record(lease_path: Path) -> tuple[dict[str, Any], str, tuple[int, ...]]:
+    try:
+        identity = _strict_file_identity(lease_path.lstat())
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(lease_path, flags), "rb") as handle:
+            opened = os.fstat(handle.fileno())
+            if _strict_file_identity(opened) != identity:
+                raise LeaseConflictError("lease metadata changed while opening it")
+            raw = handle.read(_MAX_LEASE_RECORD_BYTES + 1)
+            if len(raw) != opened.st_size or _strict_file_identity(os.fstat(handle.fileno())) != identity:
+                raise LeaseConflictError("lease metadata changed while reading it")
+        record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_lease_fields)
+    except FileNotFoundError:
+        raise LeaseConflictError("no lease exists to receipt") from None
+    except (ValueError, RecursionError):
+        raise LeaseConflictError("lease metadata is corrupt") from None
+
+    if (
+        not isinstance(record, dict)
+        or record.keys() != _LEASE_RECORD_FIELDS
+        or any(not isinstance(record[key], str) or not record[key] for key in (
+            "resource", "resource_hash", "owner", "host", "pid_namespace", "token"
+        ))
+        or not re.fullmatch(r"[0-9a-f]{24}", record["token"])
+        or type(record["reclaimed_previous"]) is not bool
+        or any(type(record[key]) is not float or not math.isfinite(record[key]) for key in (
+            "acquired_at", "renewed_at", "expires_at"
+        ))
+        or not 0 < record["acquired_at"] <= record["renewed_at"] < record["expires_at"]
+    ):
+        raise LeaseConflictError("lease metadata is corrupt")
+    return record, hashlib.sha256(raw).hexdigest(), identity
+
+
+def _receipt_holder_evidence(lease: dict[str, Any]) -> str:
+    pid = lease["pid"]
+    start = lease["process_start_ns"]
+    if pid is None and start is None:
+        return "token-only"
+    if type(pid) is not int or pid <= 0 or type(start) is not int or start <= 0:
+        raise LeaseConflictError("lease has no verifiable process generation")
+    namespace = _pid_namespace()
+    host = lease["host"]
+    if (
+        namespace == "wsl:unknown"
+        or lease["pid_namespace"] != namespace
+        or host != socket.gethostname()
+        or is_pid_alive(pid, host, start) is not True
+        or get_process_start_ns(pid) != start
+    ):
+        raise LeaseConflictError("lease holder's local PID and process start could not be verified")
+    return "local-pid-start-observed"
+
+
+def release_lease_with_receipt(
+    resource: str,
+    owner: str,
+    *,
+    token: str,
+    generation: str,
+    lock_dir: Path | None = None,
+    timeout_s: float = 10.0,
+) -> dict[str, Any]:
+    """Authenticate and observe one release at the cooperative local authority.
+
+    The receipt is unsigned. PID evidence describes a local observation of the
+    recorded PID and process start. A token-only holder claims no process.
+    """
+    if not owner or not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{24}", token):
+        raise LeaseConflictError("an owner and original lease token are required")
+    if not isinstance(generation, str) or not re.fullmatch(r"[0-9a-f]{64}", generation):
+        raise LeaseConflictError("the expected lease generation must be a lowercase SHA-256")
+    resource_key = resource_lease_key(resource)
+    lease_path, mutex_path = _lease_paths(resource_key, lock_dir)
+    with acquire_mutex(mutex_path, timeout_s=timeout_s):
+        lease, lease_sha256, identity = _strict_lease_record(lease_path)
+        if (
+            resource_lease_key(lease["resource"]) != resource_key
+            or lease["resource_hash"] != resource_key_hash(resource_key)
+        ):
+            raise LeaseConflictError("lease metadata has the wrong resource scope")
+        if (
+            owner != lease["owner"]
+            or not secrets.compare_digest(token, lease["token"])
+            or not secrets.compare_digest(generation, lease_generation(lease))
+        ):
+            raise LeaseConflictError("lease owner, token, or generation does not match")
+        holder_evidence = _receipt_holder_evidence(lease)
+        if _strict_file_identity(lease_path.lstat()) != identity:
+            raise LeaseConflictError("lease metadata changed before release")
+        validated_at = time.time()
+        if not lease["renewed_at"] <= validated_at < lease["expires_at"]:
+            raise LeaseConflictError("lease is expired or the authority clock moved backwards")
+        lease_path.unlink()
+        released_at = time.time()
+        if not validated_at <= released_at < lease["expires_at"]:
+            raise LeaseConflictError("lease was removed without a valid release observation window")
+        return {
+            "schema_version": "autoloop-lease-release-v1",
+            "released": True,
+            "resource_key": resource_key,
+            "owner": owner,
+            "generation": generation,
+            "lease_sha256": lease_sha256,
+            "holder_evidence": holder_evidence,
+            "acquired_at": lease["acquired_at"],
+            "renewed_at": lease["renewed_at"],
+            "expires_at": lease["expires_at"],
+            "validated_at": validated_at,
+            "released_at": released_at,
+        }

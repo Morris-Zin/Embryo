@@ -79,6 +79,7 @@ from autoloop.leases import (
     acquire_lease,
     lease_status,
     release_lease,
+    release_lease_with_receipt,
     renew_lease,
     resource_lease_key,
     resource_lock_dir,
@@ -1366,6 +1367,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lease.add_argument("--ttl", type=float, default=300.0)
     p_lease.add_argument("--holder-pid", type=int, default=None)
     p_lease.add_argument("--token", default=None)
+    p_lease.add_argument(
+        "--receipt-generation",
+        help="Require an exact acquisition generation and print a credential-free release receipt",
+    )
 
     # lint
     p_lint = sub.add_parser("lint", help="Run full-tree static rules from .autoloop/rules/*.py")
@@ -1874,6 +1879,8 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         elif cmd == "lease":
+            if args.receipt_generation is not None and args.action != "release":
+                raise LeaseError("--receipt-generation requires lease release")
             lock_dir = resource_lock_dir()
             resource = args.resource
             if args.compose_project is not None or args.docker_host is not None:
@@ -1898,7 +1905,12 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == "release":
                 if not args.token:
                     raise LeaseError("lease release requires --token")
-                _emit({"released": release_lease(resource, args.owner, token=args.token, lock_dir=lock_dir)})
+                if args.receipt_generation is None:
+                    _emit({"released": release_lease(resource, args.owner, token=args.token, lock_dir=lock_dir)})
+                else:
+                    _emit(release_lease_with_receipt(
+                        resource, args.owner, token=args.token, generation=args.receipt_generation, lock_dir=lock_dir,
+                    ))
             else:
                 _emit({**lease_status(resource, lock_dir=lock_dir), "resource": args.resource})
         elif cmd == "lint":
