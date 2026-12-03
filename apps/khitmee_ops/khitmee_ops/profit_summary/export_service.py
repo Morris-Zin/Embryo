@@ -1069,7 +1069,7 @@ class _InvoiceExportTiming:
 @contextmanager
 def _invoice_export_execution(filters, export_uuid):
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import invoice_export_preloads
-	from khitmee_ops.khitmee_ops.report.fast_gross_profit.invoice_batches import EXPORT_TIMING
+	from khitmee_ops.khitmee_ops.report.fast_gross_profit.invoice_batches import EXPORT_DIRECT_CSV, EXPORT_TIMING
 
 	if (filters.get("group_by") or "Invoice") != "Invoice":
 		yield None
@@ -1077,10 +1077,12 @@ def _invoice_export_execution(filters, export_uuid):
 	config = getattr(frappe, "conf", {})
 	timing = _InvoiceExportTiming(frappe.db) if os.environ.get("KHITMEE_PROFIT_EXPORT_TIMING") == "1" else None
 	token = EXPORT_TIMING.set(timing)
+	direct_token = EXPORT_DIRECT_CSV.set(config.get("khitmee_export_direct_csv_projection") is True)
 	try:
 		with invoice_export_preloads(reuse_rounding_method=config.get("khitmee_export_reuse_rounding_method") is True):
 			yield timing
 	finally:
+		EXPORT_DIRECT_CSV.reset(direct_token)
 		EXPORT_TIMING.reset(token)
 		if timing:
 			print("PROFIT_EXPORT_TIMING", json.dumps({"export_uuid": export_uuid, "phases": timing.phases}), flush=True)
@@ -1088,12 +1090,14 @@ def _invoice_export_execution(filters, export_uuid):
 
 def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None, ledger_snapshot=None):
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import (
+		_InvoiceCsvRows,
 		_copy_report_filters,
 		flag_restricted_adjustment,
 		invoice_total_row,
 	)
 	from khitmee_ops.khitmee_ops.report.fast_gross_profit.invoice_batches import (
 		EXPORT_INVOICE_BATCH_SIZE,
+		EXPORT_DIRECT_CSV,
 		EXPORT_TIMING,
 		invoice_detail_columns,
 		iter_invoice_detail_batches,
@@ -1109,6 +1113,8 @@ def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None,
 		options = {} if export_scope is None else {"export_scope": export_scope}
 		if ledger_snapshot is not None:
 			options["ledger_snapshot"] = ledger_snapshot
+			if invoice_ids is None and export_scope is None and EXPORT_DIRECT_CSV.get():
+				options["_direct_csv"] = True
 		timing = EXPORT_TIMING.get()
 		for columns, data in iter_invoice_detail_batches(
 			filters, invoice_ids=invoice_ids, batch_size=EXPORT_INVOICE_BATCH_SIZE, **options
@@ -1119,16 +1125,29 @@ def _write_invoice_csv(filters, path, invoice_ids, export_scope, heartbeat=None,
 				if fieldnames is None:
 					writer.writerow(_column_headers(columns))
 					fieldnames = _column_fieldnames(columns)
-				for row in data:
+				direct = data if isinstance(data, _InvoiceCsvRows) else None
+				rows = direct.rows if direct is not None else data
+				if direct is not None:
+					plan = [(direct.source_fields.get(name), name == "currency") for name in fieldnames]
+					batch_start_row = row_count
+				selling_field = "base_amount" if direct is not None else "selling_amount"
+				for row in rows:
 					if heartbeat is not None:
 						heartbeat.raise_if_failed()
 					if row.get("indent") == 1:
 						if row.get("restricted_adjustment"):
 							incomplete_total = True
 						else:
-							total_base_amount += row.get("selling_amount") or 0.0
+							total_base_amount += row.get(selling_field) or 0.0
 							total_buying_amount += row.get("buying_amount") or 0.0
-					writer.writerow(_row_values(row, fieldnames))
+					if direct is None:
+						writer.writerow(_row_values(row, fieldnames))
+					else:
+						writer.writerow([
+							_csv_value(direct.currency if currency else row.get(field) if field is not None else None)
+							for field, currency in plan
+						])
+						rows[row_count - batch_start_row] = None
 					row_count += 1
 				csv_file.flush()
 		with timing.measure("final", "build", sql=True) if timing else nullcontext():

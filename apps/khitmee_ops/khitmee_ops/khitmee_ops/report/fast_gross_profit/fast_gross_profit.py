@@ -11,7 +11,8 @@ from collections import OrderedDict
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from functools import partial
-from typing import Literal, TypedDict
+from types import NoneType
+from typing import Literal, NamedTuple, TypedDict
 
 try:
 	import frappe
@@ -1123,7 +1124,60 @@ def _cached_single_value(doctype, fieldname):
 	return frappe.get_cached_value(doctype, doctype, fieldname)
 
 
-def format_invoice_rows_inplace(columns, gross_profit_data, filters, group_wise_columns, data):
+class _InvoiceCsvRows(NamedTuple):
+	rows: list
+	source_fields: dict[str, str]
+	currency: str | None
+
+
+def _direct_invoice_csv_rows(rows, filters, invoice_columns, column_names):
+	if type(rows) is not list or not rows:
+		return None
+	sources = {"indent": "indent", "parent_invoice": "parent_invoice"}
+	for source in invoice_columns:
+		destination = column_names.get(source)
+		if type(destination) is not str or destination in {"currency", "restricted_adjustment"}:
+			return None
+		sources[destination] = source
+	if (sources.get("indent"), sources.get("selling_amount"), sources.get("buying_amount")) != (
+		"indent",
+		"base_amount",
+		"buying_amount",
+	):
+		return None
+
+	row_type = frappe._dict
+	if (
+		getattr(row_type, "__getattr__", None) is not dict.get
+		or row_type.__getattribute__ is not dict.__getattribute__
+		or row_type.get is not dict.get
+	):
+		return None
+	total_base_amount = total_buying_amount = 0
+	seen = set()
+	for row in rows:
+		if type(row) is not row_type or id(row) in seen:
+			return None
+		seen.add(id(row))
+		indent = row.indent
+		adjustment = row.get("restricted_adjustment")
+		if type(indent) not in (float, int, NoneType) or (adjustment is not None and adjustment is not False):
+			return None
+		if indent == 1:
+			base, buying = row.base_amount, row.buying_amount
+			if type(base) not in (float, int, NoneType) or type(buying) not in (float, int, NoneType):
+				return None
+			total_base_amount += base or 0.0
+			total_buying_amount += buying or 0.0
+
+	# Keep the existing batch Total and its currency defaults access before writing.
+	invoice_total_row(filters, total_base_amount, total_buying_amount)
+	return _InvoiceCsvRows(rows, sources, filters.currency)
+
+
+def format_invoice_rows_inplace(
+	columns, gross_profit_data, filters, group_wise_columns, data, *, _direct_csv=False
+):
 	"""Format Invoice-mode rows in place with upstream Gross Profit's exact output shape."""
 	column_names = standard_gross_profit.get_column_names()
 
@@ -1139,10 +1193,15 @@ def format_invoice_rows_inplace(columns, gross_profit_data, filters, group_wise_
 		del columns[5]
 		columns.insert(1, columns.pop(5))
 
+	invoice_columns = group_wise_columns.get("invoice")
+	if _direct_csv:
+		direct = _direct_invoice_csv_rows(gross_profit_data.si_list, filters, invoice_columns, column_names)
+		if direct is not None:
+			return direct
+
 	total_base_amount = 0
 	total_buying_amount = 0
 	incomplete_total = False
-	invoice_columns = group_wise_columns.get("invoice")
 	for src in gross_profit_data.si_list:
 		if src.indent == 1:
 			if src.get("restricted_adjustment"):
@@ -1169,6 +1228,7 @@ def format_invoice_rows_inplace(columns, gross_profit_data, filters, group_wise_
 	if incomplete_total:
 		flag_restricted_adjustment(total)
 	data.append(total)
+	return None
 
 
 RESTRICTED_ADJUSTMENT_MESSAGE = "Amounts withheld: linked return is outside your access"
@@ -1229,7 +1289,7 @@ def _normalise_invoice_ids(invoice_ids):
 	return tuple(dict.fromkeys(str(invoice) for invoice in invoice_ids if invoice))
 
 
-def _render_detail_result(gross_profit_data, filters):
+def _render_detail_result(gross_profit_data, filters, *, _direct_csv=False):
 	"""Render stock columns plus a trailing adjustment column for restricted actors.
 
 	Invoice dictionaries carry its key only when amounts are withheld. Grouped
@@ -1242,7 +1302,16 @@ def _render_detail_result(gross_profit_data, filters):
 	restricted = bool(gross_profit_data._get_linked_return_match_conditions())
 
 	if filters.group_by == "Invoice":
-		format_invoice_rows_inplace(columns, gross_profit_data, filters, group_wise_columns, data)
+		direct = format_invoice_rows_inplace(
+			columns,
+			gross_profit_data,
+			filters,
+			group_wise_columns,
+			data,
+			_direct_csv=_direct_csv and not restricted,
+		)
+		if direct is not None:
+			return columns, direct
 	else:
 		standard_gross_profit.get_data_when_not_grouped_by_invoice(
 			gross_profit_data, filters, group_wise_columns, data
@@ -1320,7 +1389,8 @@ def run_detail_gross_profit(
 	invoice_row_limit: int | None = None,
 	export_scope=None,
 	ledger_snapshot=None,
-) -> tuple[list[dict], list]:
+	_direct_csv: bool = False,
+) -> tuple[list[dict], list | _InvoiceCsvRows]:
 	"""Run the low-level detail report directly; this never delegates to ``query_profit``."""
 	if standard_gross_profit is None:
 		raise ImportError("Fast Gross Profit must run inside a bench with ERPNext installed")
@@ -1344,6 +1414,8 @@ def run_detail_gross_profit(
 	gross_profit_data = FastGrossProfitGenerator(report_filters, **options)
 	if export_scope is not None:
 		export_scope.include(row.parent for row in gross_profit_data.si_list if row.get("parent"))
+	if _direct_csv and export_scope is None and getattr(ledger_snapshot, "ready", False) is True:
+		return _render_detail_result(gross_profit_data, report_filters, _direct_csv=True)
 	return _render_detail_result(gross_profit_data, report_filters)
 
 
