@@ -85,6 +85,17 @@ def structural_sample(foreground="#171717"):
 
 
 class GenerationTests(unittest.TestCase):
+    def test_structural_wrapper_preserves_caller_label_and_accessible_name(self):
+        sample = structural_sample()
+        sample["children"][0]["tag"] = "label"
+        specs = {theme: {"components": {"data": {"default": {"structure": sample}}}} for theme in THEMES}
+        source, _, _ = structure_components(specs, ("data",), ())
+        self.assertIn('text: root.label != "" ? root.label : "Hello";', source)
+        self.assertIn('accessible-label: accessible-name != "" ? accessible-name : label;', source)
+        self.assertIn("label: root.label;", source)
+        self.assertIn("accessible-name: root.accessible-name;", source)
+        self.assertIn("semantic-role: root.semantic-role;", source)
+
     def test_structural_generation_emits_nested_layout_text_and_icon_assets(self):
         specs = {
             theme: {"components": {"page-head": {"default": {"structure": structural_sample(

@@ -3198,6 +3198,51 @@ pub fn bind_full_desk_callbacks(
             dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
         }
     });
+    app.on_frappe_select_row({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move |name| {
+            if let Some(app) = weak.upgrade() {
+                super::list::toggle_list_selection(&app, &mut state.borrow_mut(), Some(name.as_str()));
+            }
+        }
+    });
+    app.on_frappe_select_all_rows({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                super::list::toggle_list_selection(&app, &mut state.borrow_mut(), None);
+            }
+        }
+    });
+    app.on_frappe_filter_by_cell({
+        let weak = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |field, value| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let doctype = active_frappe_doctype(&state).to_owned();
+            let overrides = state.frappe_list_route_filters.as_ref().or(state.frappe_list_saved_filters.as_ref());
+            let mut filters = overrides.cloned().unwrap_or_else(|| {
+                state.frappe_metadata.get(&doctype)
+                    .and_then(|metadata| super::boot::frappe_root_meta_ref(metadata, &doctype))
+                    .map(super::list::frappe_parse_list_js)
+                    .into_iter()
+                    .flat_map(|config| config.filters)
+                    .map(|(key, operator, value)| serde_json::json!([doctype, key, operator, value]))
+                    .collect()
+            });
+            filters.retain(|row| row[0].as_str() != Some(doctype.as_str()) || row[1].as_str() != Some(field.as_str()));
+            filters.push(serde_json::json!([doctype, field.as_str(), "=", value.as_str()]));
+            state.frappe_filters.remove(field.as_str());
+            apply_list_route_filters(&mut state, &mut desk.borrow_mut(), filters);
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
     app.on_frappe_list_visible_rows({
         let weak = app.as_weak();
         let state = state.clone();

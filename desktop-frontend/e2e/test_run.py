@@ -14,7 +14,7 @@ from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
-from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
+from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -113,6 +113,14 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("form_save", scenarios)
         self.assertIn("oracle_app_account_view_dashboard", scenarios)
         self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)
+
+    def test_live_matrix_adds_navigation_for_view_types_without_tapes(self):
+        recorded = load_scenarios(SCENARIO_DIRS)
+        live = load_scenarios(LIVE_SCENARIO_DIRS)
+        self.assertEqual(
+            {scenario_archetype(name, live[name]) for name in live.keys() - recorded.keys()},
+            {"calendar", "kanban", "print", "workspace"},
+        )
 
     def test_open_list_row_can_select_a_generic_fixture_by_name(self):
         self.assertEqual(parse_step({"action": "open_list_row", "name": "{fixtures.customer}"}, 1), {
@@ -624,6 +632,20 @@ class DriverTests(unittest.TestCase):
         ]
         with patch.object(native, "window_tree", return_value=tree):
             self.assertTrue(native.window_authenticated("window"))
+
+    def test_native_reads_shell_when_list_exhausts_tree_budget(self):
+        native = NativeDriver(Credentials("http://bench.invalid", "erp-user", "password"), None, CONTEXT)
+        native.mcp = Mock()
+        native.mcp.data.side_effect = [
+            {"rootElementHandle": "root"},
+            {"elements": [{"handle": "row", "accessibleLabel": "STE-00001"}], "truncated": True},
+            {"elementHandles": ["shell"]},
+            {},
+            {"elements": [{"handle": "account", "accessibleLabel": "erp-user"}]},
+        ]
+
+        self.assertTrue(native.window_authenticated("window"))
+        native.mcp.data.assert_any_call("get_element_tree", elementHandle="shell", maxElements=1000)
 
     def test_native_waits_past_unauthenticated_windows(self):
         native = NativeDriver.__new__(NativeDriver)

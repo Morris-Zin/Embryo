@@ -1,5 +1,6 @@
 import "fonts/Inter-VariableFont.ttf";
 import { Design, FrappeTokens, Theme } from "theme.slint";
+import { ActionHitTarget } from "design-system.slint";
 import { DeskButton, DeskFilterBar, DeskIndicatorPill, DeskListHeader, DeskListRow, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
 import { DeskTreeRowPaint } from "generated/desk_live.slint";
 export { FrappeTokens }
@@ -45,6 +46,7 @@ export struct FrappeFilterField {
 
 export struct FrappeListRow {
     name: string,
+    selected: bool,
     y: length,
     status: string,
     modified-text: string,
@@ -67,6 +69,8 @@ export struct FrappeListCell {
     row-index: int,
     column-index: int,
     text: string,
+    filter-field: string,
+    filter-value: string,
     numeric: bool,
     strong: bool,
     pill: bool,
@@ -246,9 +250,6 @@ component FrappeInput inherits Rectangle {
     border-color: input.has-focus ? FrappeTokens.focus : FrappeTokens.border;
     background: root.filled ? FrappeTokens.control-bg : (read-only ? FrappeTokens.muted-bg : FrappeTokens.surface);
     forward-focus: input;
-    accessible-role: text-input;
-    accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
-    accessible-enabled: root.enabled;
 
     input := TextInput {
         x: 9px;
@@ -261,7 +262,12 @@ component FrappeInput inherits Rectangle {
         font-size: 14px;
         font-weight: root.value-font-weight;
         vertical-alignment: center;
-        accessible-role: none;
+        accessible-role: text-input;
+        @testable in-out property <bool> test-keyboard-focused: self.has-focus;
+        accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
+        accessible-placeholder-text: root.placeholder-text;
+        accessible-value: root.text;
+        accessible-enabled: root.enabled;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
     }
@@ -361,10 +367,11 @@ export component FrappeShell inherits Rectangle {
         x: 65px; y: 50px + index * 30px; width: 207px; height: 28px;
         dark: Theme.dark;
         visual-state: item.active ? "checked" : item-touch.has-hover ? "hover" : "default";
-        accessible-role: button;
-        accessible-label: item.label;
-        accessible-enabled: true;
-        item-touch := TouchArea { clicked => { root.nav-selected(index); } }
+        item-touch := ActionHitTarget {
+            width: parent.width; height: parent.height;
+            label: item.label;
+            activated => { root.nav-selected(index); }
+        }
         Image { x: 8px; y: 6px; width: 16px; height: 16px; source: item.icon; }
         Text { x: item.level == 1 ? 39px : 32px; width: item.level == 1 ? 165px : 176px; height: 28px; text: item.label; color: item.active ? FrappeTokens.text-strong : FrappeTokens.text; font-family: "Inter"; font-size: Theme.font-size-14; font-weight: item.active || item.section ? 500 : 420; vertical-alignment: center; overflow: elide; }
         if item.section: Text { x: 190px; width: 14px; height: 28px; text: "›"; color: FrappeTokens.text; font-size: Theme.font-size-13; horizontal-alignment: center; vertical-alignment: center; }
@@ -397,11 +404,7 @@ component FrappeListSwitcherTab inherits Rectangle {
     background: root.active ? FrappeTokens.surface : transparent;
     border-width: root.active ? 1px : 0px;
     border-color: FrappeTokens.border;
-    accessible-role: button;
-    accessible-label: root.label + " View";
-    accessible-enabled: true;
-
-    TouchArea { clicked => { root.clicked(); } }
+    ActionHitTarget { width: parent.width; height: parent.height; label: root.label + " View"; activated => { root.clicked(); } }
     Text {
         x: 8px;
         width: parent.width - 16px;
@@ -467,10 +470,7 @@ component FrappePageSizeButton inherits Rectangle {
     height: 26px;
     border-radius: 7px;
     background: root.value == root.active-value ? FrappeTokens.surface : transparent;
-    accessible-role: button;
-    accessible-label: root.label + " rows per page";
-    accessible-enabled: true;
-    TouchArea { clicked => { root.selected(root.value); } }
+    ActionHitTarget { width: parent.width; height: parent.height; label: root.label + " rows per page"; activated => { root.selected(root.value); } }
     Text {
         width: parent.width;
         height: parent.height;
@@ -655,6 +655,10 @@ export component FrappeListView inherits Rectangle {
     callback filter-field-edited(string, string);
     callback sort-column(int);
     callback open-row(string);
+    callback select-row(string);
+    callback select-all-rows();
+    callback filter-by-cell(string, string);
+    in property <bool> all-rows-selected;
     callback load-more();
     callback add-clicked();
     callback refresh-clicked();
@@ -760,10 +764,13 @@ export component FrappeListView inherits Rectangle {
                     y: 0px;
                     width: 150px;
                     height: 28px;
-                    accessible-role: checkbox;
-                    accessible-label: filter.label;
-                    accessible-enabled: true;
-                    TouchArea { clicked => { root.filter-field-edited(filter.key, filter.checked ? "" : "1"); } }
+                    ActionHitTarget {
+                        width: parent.width; height: parent.height;
+                        accessible-role: checkbox;
+                        label: filter.label;
+                        accessible-checked: filter.checked;
+                        activated => { root.filter-field-edited(filter.key, filter.checked ? "" : "1"); }
+                    }
                     Rectangle {
                         x: 2px; y: 7px; width: 14px; height: 14px;
                         border-radius: 3px;
@@ -876,17 +883,33 @@ export component FrappeListView inherits Rectangle {
         border-radius: 3px;
         border-width: 1px;
         border-color: FrappeTokens.checkbox-border;
-        background: FrappeTokens.surface;
+        background: root.all-rows-selected ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
+        ActionHitTarget {
+            width: parent.width; height: parent.height;
+            accessible-role: checkbox;
+            label: "Select All";
+            accessible-checked: root.all-rows-selected;
+            enabled: root.row-count > 0 && !root.loading;
+            activated => { root.select-all-rows(); }
+        }
+        if root.all-rows-selected: Image {
+            width: parent.width; height: parent.height;
+            source: @image-url("icons/check.svg");
+            colorize: white;
+        }
     }
     for column[index] in root.columns: Rectangle {
         x: 16px + root.column-x(index);
         y: root.table-top;
         width: root.width-at(index);
         height: 30px;
-        accessible-role: button;
-        accessible-label: column.label;
-        accessible-enabled: true;
-        TouchArea { clicked => { root.sort-column(index); } }
+        ActionHitTarget {
+            x: index == 0 ? 30px : 0px;
+            width: parent.width - self.x;
+            height: parent.height;
+            label: column.label;
+            activated => { root.sort-column(index); }
+        }
         Text {
             x: index == 0 ? 30px : 0px;
             width: parent.width - (index == 0 ? 30px : 0px);
@@ -940,13 +963,32 @@ export component FrappeListView inherits Rectangle {
             height: 41px;
             dark: Theme.dark;
             structural-paint: true;
-            visual-state: row-touch.has-hover ? "hover" : "default";
-            background: row-touch.has-hover ? FrappeTokens.muted-bg : transparent;
-            row-touch := TouchArea { clicked => { root.open-row(row.name); } }
-            Rectangle { x: 8px; y: 13px; width: 14px; height: 14px; border-radius: 4px; border-width: 1px; border-color: FrappeTokens.checkbox-border; background: FrappeTokens.surface; }
-            accessible-role: list-item;
-            accessible-label: row.name;
-            accessible-enabled: true;
+            visual-state: row-pointer.has-hover || row-touch.has-hover ? "hover" : "default";
+            background: row-pointer.has-hover || row-touch.has-hover ? FrappeTokens.muted-bg : transparent;
+            row-pointer := TouchArea { clicked => { root.open-row(row.name); } }
+            row-touch := ActionHitTarget {
+                x: 25px; width: max(0px, root.width-at(0) - self.x); height: parent.height;
+                accessible-role: list-item;
+                label: row.name;
+                activated => { root.open-row(row.name); }
+            }
+            Rectangle {
+                x: 8px; y: 13px; width: 14px; height: 14px;
+                border-radius: 4px; border-width: 1px; border-color: FrappeTokens.checkbox-border;
+                background: row.selected ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
+                ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    accessible-role: checkbox;
+                    label: "Select " + row.name;
+                    accessible-checked: row.selected;
+                    activated => { root.select-row(row.name); }
+                }
+                if row.selected: Image {
+                    width: parent.width; height: parent.height;
+                    source: @image-url("icons/check.svg");
+                    colorize: white;
+                }
+            }
         }
         for cell in root.cells: Rectangle {
             x: root.column-x(cell.column-index) + (cell.column-index == 0 ? 30px : 1px);
@@ -982,6 +1024,11 @@ export component FrappeListView inherits Rectangle {
                 horizontal-alignment: cell.numeric ? right : left;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if cell.filter-field != "" && cell.text != "": ActionHitTarget {
+                width: parent.width; height: parent.height;
+                label: cell.text;
+                activated => { root.filter-by-cell(cell.filter-field, cell.filter-value); }
             }
         }
         for row in root.rows: Rectangle {
@@ -1246,10 +1293,12 @@ export component FrappeTreeView inherits Rectangle {
             height: 32px;
             dark: Theme.dark;
             state: node-touch.has-hover ? "hover" : "default";
-            accessible-role: list-item;
-            accessible-label: node.title;
-            accessible-enabled: true;
-            node-touch := TouchArea { clicked => { root.open-node(node.value); } }
+            node-touch := ActionHitTarget {
+                width: parent.width; height: parent.height;
+                accessible-role: list-item;
+                label: node.title;
+                activated => { root.open-node(node.value); }
+            }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: -9px; width: 1px; height: 41px; background: FrappeTokens.border; }
             if node.depth > 0: Rectangle { x: 10px + (node.depth - 1) * 24px; y: 16px; width: 14px; height: 1px; background: FrappeTokens.border; }
             Rectangle {
@@ -1258,10 +1307,13 @@ export component FrappeTreeView inherits Rectangle {
                 width: 22px;
                 height: 32px;
                 visible: node.expandable;
-                accessible-role: button;
-                accessible-label: (node.expanded ? "Collapse " : "Expand ") + node.value;
-                accessible-enabled: true;
-                TouchArea { clicked => { root.toggle-node(node.value); } }
+                ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: (node.expanded ? "Collapse " : "Expand ") + node.value;
+                    accessible-expandable: true;
+                    accessible-expanded: node.expanded;
+                    activated => { root.toggle-node(node.value); }
+                }
                 Image {
                     x: 2px;
                     y: 8px;

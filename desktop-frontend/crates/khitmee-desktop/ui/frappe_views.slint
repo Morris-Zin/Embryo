@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
+import { ActionHitTarget, Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
 import { DeskDropdownMenu, DeskModal } from "generated/desk_chrome.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
@@ -194,9 +194,12 @@ component MenuButton inherits Rectangle {
     accessible-role: combobox;
     accessible-label: root.accessible-name;
     accessible-value: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-expand => { if root.enabled && !popup.is-open { popup.show(); } }
     accessible-action-default => { if root.enabled { popup.show(); } }
 
     focus := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if root.enabled && (event.text == Key.Return || event.text == " ") {
                 popup.show();
@@ -243,12 +246,14 @@ component MenuButton inherits Rectangle {
                     height: 30px;
                     border-radius: Theme.radius-md;
                     background: item-touch.has-hover || item == root.selected ? Theme.surface-hover : transparent;
-                    accessible-role: button;
-                    accessible-label: item;
-                    accessible-action-default => { root.picked(index, item); }
-                    item-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.picked(index, item); }
+                    item-touch := ActionHitTarget {
+                        width: parent.width;
+                        height: parent.height;
+                        label: item;
+                        activated => {
+                            popup.close();
+                            root.picked(index, item);
+                        }
                     }
                     ViewLabel {
                         x: Theme.spacing-2;
