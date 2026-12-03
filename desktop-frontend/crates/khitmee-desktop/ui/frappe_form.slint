@@ -340,6 +340,7 @@ export component FrappeFormView inherits Rectangle {
     in property <string> module-title;
     in property <string> doctype-title;
     in property <string> document-title;
+    in property <string> page-title: root.document-title;
     in property <string> document-name;
     in property <string> status-text;
     in property <bool> dirty: false;
@@ -482,7 +483,7 @@ export component FrappeFormView inherits Rectangle {
                     horizontal-stretch: 0;
                     text: root.document-title;
                     accessible-role: text;
-                    accessible-label: root.document-title;
+                    accessible-label: root.page-title;
                     accessible-value: root.document-name;
                     color: FrappeTokens.text-strong;
                     font-family: Theme.font-family;
@@ -639,9 +640,16 @@ export component FrappeFormView inherits Rectangle {
                     source: section.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
                     colorize: Theme.text-subtle;
                 }
-                if section.collapsible: TouchArea {
-                    x: 0px; y: 0px; width: min(420px, parent.width); height: 28px; mouse-cursor: pointer;
-                    clicked => { root.section-toggled(section.key); }
+                if section.collapsible: Rectangle {
+                    x: 0px; y: 0px; width: min(420px, parent.width); height: 28px;
+                    accessible-role: button;
+                    accessible-label: (section.collapsed ? "Expand " : "Collapse ") + section.label;
+                    accessible-enabled: true;
+                    accessible-action-default => { root.section-toggled(section.key); }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.section-toggled(section.key); }
+                    }
                 }
                 Text {
                     x: section.collapsible ? 20px : 0px; y: 0px; width: parent.width; height: 24px; text: section.label;

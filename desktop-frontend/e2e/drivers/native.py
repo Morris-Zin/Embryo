@@ -512,7 +512,14 @@ class NativeDriver:
             raise ActionError(f"Native input {pattern!r} holds {actual!r}, expected {value!r}")
 
     def set_field(self, field, value):
-        self.input(re.escape({"description": "Description"}[field]), value, body=True)
+        label = {"description": "Description"}[field]
+        pattern = re.escape(label)
+        try:
+            self.form_control(pattern, "TextInput")
+        except ActionError:
+            # Desk's web driver opens a collapsed section before editing its field.
+            self.click(self.form_control(re.escape(f"Expand {label}"), "Button"))
+        self.input(pattern, value, body=True)
 
     def control_shown(self, label):
         expected = {label}

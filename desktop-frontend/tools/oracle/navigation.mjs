@@ -16,8 +16,12 @@ export async function nativeObservation(slint) {
     const heading = requireElement(elements, 'loaded document heading', (element) =>
       hasId(element, 'FrappeFormView', 'document-title') && clean(element.accessibleLabel));
     const doctype = clean(formCrumb.accessibleValue);
-    const title = clean(heading.accessibleLabel);
     const selected = clean(heading.accessibleValue);
+    const accessibleTitle = clean(heading.accessibleLabel);
+    const documentSuffix = ` - ${selected}`;
+    const title = selected && accessibleTitle.endsWith(documentSuffix)
+      ? accessibleTitle.slice(0, -documentSuffix.length)
+      : accessibleTitle;
     if (!selected && title !== `New ${doctype}`) throw new Error('native form has not loaded the document');
     const slug = encodeURIComponent(doctype.toLowerCase().replaceAll(' ', '-'));
     return {
