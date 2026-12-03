@@ -1,6 +1,5 @@
 """Run the base replay with a Windows logon boundary at the candidate launch."""
 
-import base64
 import ctypes
 from ctypes import wintypes as win
 import hashlib
@@ -215,9 +214,11 @@ class Launcher:
         }}
         exit 0
         """
-        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+        probe_script = self.root / "verify-permissions.ps1"
+        probe_script.write_text(script, encoding="utf-8-sig")
         powershell = self.system_root / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        probe = self.start([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {})
+        probe = self.start([str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-File", str(probe_script)], {})
         try:
             if probe.wait(timeout=30) != 0:
                 raise RuntimeError("The replay isolation permission probe failed.")
@@ -225,7 +226,8 @@ class Launcher:
             if probe.poll() is None:
                 probe.terminate()
                 probe.wait(timeout=5)
-        print("Isolated account can write scratch and cannot write workspace, base tooling, or evidence.", flush=True)
+        print("Isolated account can write scratch. Workspace, base tooling, evidence, and executable are write-protected.",
+              flush=True)
 
 
 def main():
@@ -239,7 +241,7 @@ def main():
         sys.path.insert(0, str(tools))
         import replay
 
-        launcher.verify_permissions([Path.cwd() / "tape-selection.json", tools / "replay.py", out / "acl-probe"])
+        launcher.verify_permissions([Path.cwd() / "tape-selection.json", tools / "replay.py", out / "acl-probe", executable])
         (out / "acl-probe").unlink()
         replay.subprocess = SimpleNamespace(Popen=launcher.popen)
         sys.argv = [str(tools / "replay.py"), "--native-exe", str(executable), "--out", str(out), *sys.argv[5:]]

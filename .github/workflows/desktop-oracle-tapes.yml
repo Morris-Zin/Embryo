@@ -269,7 +269,9 @@ jobs:
                 Add-LocalGroupMember -Group $users -Member $user
               }
               $sid = "*$($user.SID.Value)"
-              foreach ($protected in @($env:GITHUB_WORKSPACE, 'tape-base-source', $env:RUNNER_TEMP, $out, $env:USERPROFILE, $env:RUNNER_TOOL_CACHE)) {
+              foreach ($protected in @((Split-Path $env:GITHUB_WORKSPACE), $env:GITHUB_WORKSPACE,
+                  'tape-base-source', (Split-Path $env:RUNNER_TEMP), $env:RUNNER_TEMP, $out,
+                  $env:USERPROFILE, $env:RUNNER_TOOL_CACHE)) {
                 Set-ReplayAcl $protected @('/deny', "${sid}:(OI)(CI)(F)")
               }
               $staging = (New-Item -ItemType Directory -Path "$env:SystemDrive\oracle-tape-$([guid]::NewGuid())").FullName
