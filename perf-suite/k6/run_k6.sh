@@ -243,6 +243,11 @@ if [[ "$SCENARIO" == "seasonal" || "$SCENARIO" == "seasonal_preflight" ]]; then
 fi
 
 K6_STATUS=0
+SERIES_K6_DIR="${QUALIFICATION_SERIES_K6_DIR:-}"
+if [[ -n "$SERIES_K6_DIR" && ( "$SCENARIO" != seasonal || "$USE_DOCKER" != 1 ) ]]; then
+  echo "Steady series requires the actual remote seasonal k6 container." >&2
+  exit 7
+fi
 if [[ "$USE_DOCKER" == "1" ]]; then
   K6_IMAGE="${K6_IMAGE:-grafana/k6:latest}"
   K6_REMOTE_GENERATOR=0
@@ -259,6 +264,11 @@ PY
     if [[ "$REMOTE_CHECK" == "1" ]]; then
       K6_REMOTE_GENERATOR=1
     fi
+  fi
+
+  if [[ -n "$SERIES_K6_DIR" && "$K6_REMOTE_GENERATOR" != 1 ]]; then
+    echo "Steady series requires an off-guest Docker generator." >&2
+    exit 7
   fi
 
   NETWORK=""
@@ -351,6 +361,19 @@ PY
     chmod -R a+rX "$REMOTE_STAGE/perf-suite" 2>/dev/null || true
     chmod 777 "$REMOTE_STAGE/perf-suite/results" 2>/dev/null || true
 
+    if [[ -n "$SERIES_K6_DIR" ]]; then
+      if ! SERIES_K6_DAEMON="$(k6_docker info --format '{{.ID}}')" ||
+         ! SERIES_K6_NETWORK="$(k6_docker network inspect --format '{{.Id}} {{.Name}}' "$NETWORK")" ||
+         [[ -z "$SERIES_K6_DAEMON" ]] ||
+         ! [[ "$SERIES_K6_NETWORK" =~ ^([a-f0-9]{64})\ ([a-zA-Z0-9_.-]+)$ ]]; then
+        echo "Cannot establish the original k6 daemon and network for this slot." >&2
+        rm -rf "$REMOTE_STAGE"
+        exit 7
+      fi
+      SERIES_K6_NETWORK_ID="${BASH_REMATCH[1]}"
+      SERIES_K6_NETWORK_NAME="${BASH_REMATCH[2]}"
+    fi
+
     if ! CONTAINER_ID="$(k6_docker "${CREATE_CMD[@]}")"; then
       echo "Failed to create remote k6 container" >&2
       rm -rf "$REMOTE_STAGE"
@@ -367,6 +390,18 @@ PY
     K6_STATUS=${PIPESTATUS[0]}
     k6_docker cp "$CONTAINER_ID:$CONTAINER_SUMMARY" "$K6_SUMMARY" >"$RESULT_DIR/${RUN_ID}-remote-copy-back.log" 2>&1
     COPY_BACK_STATUS=$?
+    if [[ -n "$SERIES_K6_DIR" && "$K6_STATUS" == 0 ]]; then
+      if ! FINAL_K6_DAEMON="$(k6_docker info --format '{{.ID}}')" ||
+         ! FINAL_K6_NETWORK="$(k6_docker network inspect --format '{{.Id}} {{.Name}}' "$NETWORK")" ||
+         [[ "$FINAL_K6_DAEMON" != "$SERIES_K6_DAEMON" || "$FINAL_K6_NETWORK" != "$SERIES_K6_NETWORK" ]] ||
+         ! k6_docker inspect --type container "$CONTAINER_ID" |
+           "$PYTHON_BIN" -B "$PERF_ROOT/seasonal/k6_runtime_receipt.py" \
+             "$RUN_ID" "$CONTAINER_ID" "$SERIES_K6_DAEMON" "$SERIES_K6_NETWORK_ID" "$SERIES_K6_NETWORK_NAME" \
+             >"$SERIES_K6_DIR/k6-runtime.json"; then
+        echo "Cannot bind the completed k6 container to its original Docker daemon and network." >&2
+        K6_STATUS=7
+      fi
+    fi
     k6_docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
     rm -rf "$REMOTE_STAGE"
     set -e

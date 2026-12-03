@@ -135,8 +135,9 @@ closing stock Oracle commands. In addition to those existing arguments, pass
 `--steady-rate 100 --series-plan /owner/series/steady-series-plan.json --series-slot 1`
 for the first example slot. Use the rate specified by the plan for each
 remaining slot. The runner reserves each slot once under the existing leases
-before restoring the fixture. Any failed or interrupted slot stays reserved
-and cannot be replaced inside the same series. The original result directories
+before restoring the fixture. Admission waits for the exclusive reservation
+and its directory entries to sync. An admitted slot stays reserved after
+failure or interruption. Use an owner filesystem that supports directory sync. The original result directories
 and closure receipts are written alongside the plan.
 
 Keep the original plan, slot reservations, and raw run directories in the
@@ -154,7 +155,10 @@ python3 -B perf-suite/seasonal/qualification_decision.py \
 Replay from the exact protected harness. The original workload evaluator and
 per-run qualification decision must both pass again on the sealed raw files.
 The series checks distinct restored lifetimes, unchanged application, fixture,
-image and environment scope, and the original release of the two leases. A
-series pass establishes five passing frozen hours at each rate. Full
+image and environment scope, the actual remote k6 image, network and target,
+and the original release of both leases. It checks the complete measured
+hour from the original k6 schedule marker and runs the stock CSV comparator
+against the retained bytes. A series pass establishes five passing frozen hours
+at each rate. Full
 qualification still requires the separate overload and recovery evidence and
 the comparison against the immutable resource baseline.

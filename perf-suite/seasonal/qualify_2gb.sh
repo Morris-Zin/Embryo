@@ -577,6 +577,9 @@ if [[ -n "$STEADY_RATE" ]]; then
     >"$ARTIFACT_DIR/guest-resources.jsonl" 2>"$ARTIFACT_DIR/guest-resources.stderr" &
   GUEST_SAMPLER_PID=$!
 fi
+# Only the explicit series path needs the additional stopped-container evidence.
+export QUALIFICATION_SERIES_K6_DIR=""
+if [[ "$SERIES_INPUTS_RECORDED" == 1 ]]; then export QUALIFICATION_SERIES_K6_DIR="$ARTIFACT_DIR"; fi
 set +e
 run_bash_script "$PERF_ROOT/k6/run_k6.sh" "$K6_SCENARIO" | tee "$ARTIFACT_DIR/workload.log"
 WORKLOAD_STATUS=${PIPESTATUS[0]}

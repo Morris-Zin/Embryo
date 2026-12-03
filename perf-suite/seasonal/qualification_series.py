@@ -2,17 +2,21 @@
 
 import argparse
 from collections import Counter
+import csv
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
 
+from csv_export_compare import PINNED_EXPORT_CURRENCY_PRECISION, compare_csv_files
 from guest_resources import event_time
+from k6_runtime_receipt import SCHEMA as K6_RUNTIME_SCHEMA, instant
 from resource_proof import SERVICES
 import verify_run
 
@@ -33,7 +37,7 @@ RAW_FILES = (
     'guest-attestation-before.json', 'guest-attestation-after.json',
     'oracle-evidence.json', 'load-generator-attestation.json',
     'attribution/attribution-summary.json', 'environment-attestation.json',
-    'k6.log', 'k6-summary.json', 'container-stats.csv', 'guest-resources.jsonl',
+    'k6.log', 'k6-summary.json', 'k6-runtime.json', 'container-stats.csv', 'guest-resources.jsonl',
     'resource-proof-after.exit', 'oracle-command.exit', 'oracle-before-command.exit',
     'csv-export-verification.exit', 'csv-export-verification.json',
     'measured-export.csv', 'stock-export.csv', 'stock-export-filters.json',
@@ -93,9 +97,21 @@ def read_object(path):
     return record
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_object(path, value):
+    data = canonical(value) + b'\n'
     with path.open('xb') as handle:
-        handle.write(canonical(value) + b'\n')
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    sync_directory(path.parent)
 
 
 def git(*args):
@@ -174,6 +190,9 @@ def record_inputs(artifact, seed_manifest, fixture_manifest, slot):
     inputs = started_inputs(seed_manifest, boot_digest(), source, time.monotonic_ns(), reservation)
     # The reserved slot stays consumed even if the workload fails or is interrupted.
     write_object(path, reservation)
+    # Persist the directory entries for both the reservation store and the
+    # run evidence directory before acknowledging admission to the launcher.
+    sync_directory(artifact.parent)
     write_object(artifact / 'series-inputs.json', inputs)
 
 
@@ -246,6 +265,52 @@ def service_cohort(proof):
     return rows, canonical({service: {field: row[field] for field in fields} for service, row in rows.items()})
 
 
+def measured_hour(events):
+    measured_start = event_time(events, 'measured_window_start')
+    scheduled_start = event_time(events, 'scheduled_load_start')
+    measured_end = event_time(events, 'measured_window_end')
+    marker = next(row for row in events if row.get('event') == 'scheduled_load_start')
+    require(type(marker.get('total_duration_seconds')) is int and marker['total_duration_seconds'] == 3600
+            and measured_start <= scheduled_start and measured_end >= scheduled_start + 3600,
+            'actual k6 window does not cover the full scheduled hour')
+    return measured_start, measured_end
+
+
+def runtime_cohort(artifact, measured_window, generator_id, rtt):
+    runtime = read_object(file_path(artifact, 'k6-runtime.json'))
+    fields = ('image_id', 'network_id', 'network_mode', 'target_sha256', 'host_header_sha256')
+    require(set(runtime) == {'schema_version', 'run_id', 'container_id', 'daemon_id', 'started_at', 'finished_at', *fields}
+            and runtime['schema_version'] == K6_RUNTIME_SCHEMA and runtime['run_id'] == artifact.name
+            and runtime['daemon_id'] == generator_id and hex_id(runtime['container_id'])
+            and isinstance(runtime['image_id'], str) and runtime['image_id'].startswith('sha256:')
+            and hex_id(runtime['image_id'][7:]) and hex_id(runtime['network_id'])
+            and isinstance(runtime['network_mode'], str) and runtime['network_mode']
+            and hex_id(runtime['target_sha256']) and hex_id(runtime['host_header_sha256']),
+            'remote k6 runtime scope is missing or unbound')
+    require(instant(runtime['started_at']).timestamp() <= measured_window[0]
+            and measured_window[1] <= instant(runtime['finished_at']).timestamp(),
+            'actual measured hour is outside the observed remote k6 container lifetime')
+    require(type(rtt) in (int, float) and 0 <= rtt < float('inf'), 'effective k6 simulated RTT is missing or invalid')
+    return runtime['container_id'], tuple(runtime[name] for name in fields) + (rtt,)
+
+
+def replay_export(artifact, hashes):
+    csv_proof = read_object(file_path(artifact, 'csv-export-verification.json'))
+    stock_filters = read_object(file_path(artifact, 'stock-export-filters.json'))
+    require(stock_filters.pop('actor_user', None) == csv_proof.get('stock_actor_user')
+            and stock_filters == csv_proof.get('filters'), 'stock CSV filters differ from the original comparison')
+    stock_path = file_path(artifact, 'stock-export.csv')
+    candidate_path = file_path(artifact, 'measured-export.csv')
+    try:
+        replayed = compare_csv_files(stock_path, candidate_path, stock_filters, PINNED_EXPORT_CURRENCY_PRECISION)
+    except (OSError, ValueError, ArithmeticError, csv.Error, sqlite3.Error) as exc:
+        raise ValueError('original stock CSV comparator could not replay the retained files') from exc
+    require(replayed['passed'] is True and all(replayed[name] == csv_proof.get(name) for name in replayed)
+            and replayed['actual_csv']['sha256'] == hashes['measured-export.csv']
+            and replayed['expected_csv']['sha256'] == hashes['stock-export.csv'],
+            'original stock CSV comparator did not match the raw export on replay')
+
+
 def checked_run(artifact, entry, source, decide, workload_judge):
     run_id = artifact.name
     rate = int(RUN_ID.fullmatch(run_id)[2])
@@ -279,8 +344,7 @@ def checked_run(artifact, entry, source, decide, workload_judge):
             and isinstance(phases[0], dict) and phases[0].get('name') == phases[0].get('phase') == 'baseline'
             and phases[0].get('start_seconds') == 0 and phases[0].get('duration_seconds') == 3600,
             'raw workload is not the exact single-rate hour')
-    measured_window = (event_time(events['events'], 'measured_window_start'),
-                       event_time(events['events'], 'measured_window_end'))
+    measured_window = measured_hour(events['events'])
     prefix = config.get('run_prefix')
     require(isinstance(prefix, str) and prefix and all(voucher.startswith(prefix) for voucher in events['started'])
             and events['started'].keys() == events['completed'].keys(),
@@ -290,16 +354,7 @@ def checked_run(artifact, entry, source, decide, workload_judge):
                 and sum(item.get('event') == event for item in events['events']) == rate * 60,
                 'missing or duplicate workload events')
 
-    csv_proof = read_object(file_path(artifact, 'csv-export-verification.json'))
-    stock_filters = read_object(file_path(artifact, 'stock-export-filters.json'))
-    require(stock_filters.pop('actor_user', None) == csv_proof.get('stock_actor_user')
-            and stock_filters == csv_proof.get('filters'), 'stock CSV filters differ from the original comparison')
-    require(not (artifact / 'stock-export.csv').samefile(artifact / 'measured-export.csv'),
-            'stock and candidate exports are not independent inputs')
-    for key, name in (('actual_csv', 'measured-export.csv'), ('expected_csv', 'stock-export.csv')):
-        csv_file = file_path(artifact, name)
-        require(csv_proof.get(key, {}).get('sha256') == closure['files'][name]
-                and csv_proof[key].get('bytes') == csv_file.stat().st_size, 'raw export bytes differ from the stock comparison')
+    replay_export(artifact, closure['files'])
     require(workload_judge(artifact, run_id), 'original workload evaluator did not pass on replay')
     replayed = decide(artifact, saved['workload_exit'], run_id, 'acceptance', steady_rate=rate)
     require(replayed['qualified_passed'] is True and replayed['exit_code'] == 0, 'original protected judge did not pass on replay')
@@ -313,26 +368,32 @@ def checked_run(artifact, entry, source, decide, workload_judge):
     rows, geometry = service_cohort(read_object(file_path(artifact, 'resource-proof-before.json')))
     _, after_geometry = service_cohort(read_object(file_path(artifact, 'resource-proof-after.json')))
     require(after_geometry == geometry, 'service image or resource geometry changed within a run')
-    service_ids = tuple(rows[key].get('id') for key in ('backend', 'db'))
-    require(len(set(service_ids)) == 2 and all(hex_id(value) for value in service_ids),
-            'fresh backend and database generations are missing')
+    service_ids = tuple(rows[key].get('id') for key in SERVICES)
+    require(all(hex_id(value) for value in service_ids) and len(set(service_ids)) == len(SERVICES),
+            'fresh protected service generations are missing')
     environment = read_object(file_path(artifact, 'environment-attestation.json'))
     generator = read_object(file_path(artifact, 'load-generator-attestation.json'))
     guest = environment.get('guest_assignment') or {}
-    generator_ids = [(generator.get(key) or {}).get('daemon_id')
-                     for key in ('guest_daemon_identity', 'generator_daemon_identity')]
+    guest_daemon = generator.get('guest_daemon_identity') or {}
+    remote_daemon = generator.get('generator_daemon_identity') or {}
+    daemon_ids = [guest_daemon.get('daemon_id'), remote_daemon.get('daemon_id')]
+    runtime_keys = ('name', 'server_version', 'operating_system', 'kernel_version')
     require(all(isinstance(value, str) and value for value in
-                [guest.get('host_identity'), guest.get('vm_identity'), *generator_ids])
-            and generator_ids[0] != generator_ids[1], 'guest and generator cohort identity is incomplete')
+                [guest.get('host_identity'), guest.get('vm_identity'), *daemon_ids,
+                 *(remote_daemon.get(key) for key in runtime_keys)])
+            and daemon_ids[0] != daemon_ids[1], 'guest and generator cohort identity is incomplete')
+    generator_id, generator_scope = runtime_cohort(artifact, measured_window, daemon_ids[1],
+                                                   config.get('simulated_rtt_ms'))
+    daemon_scope = tuple(remote_daemon[key] for key in runtime_keys)
     require(raw_hashes(artifact) == closure['files'] and hash_file(seal_path) == entry['seal_sha256'],
             'sealed raw evidence changed during replay')
     cohort = (RUN_ID.fullmatch(run_id)[1], replayed['app_commit_sha'], replayed['app_tree_hash'],
               replayed['fixture_sha256'], restore.get('fixture_manifest_sha256'), inputs['seed_manifest_sha256'],
-              guest['host_identity'], guest['vm_identity'], *generator_ids,
-              canonical(config.get('actors')), canonical(config.get('report_windows')), geometry)
+              guest['host_identity'], guest['vm_identity'], *daemon_ids, daemon_scope,
+              canonical(config.get('actors')), canonical(config.get('report_windows')), geometry, generator_scope)
     return {
         'run_id': run_id, 'rate': rate, 'slot': entry['slot'], 'seal_sha256': entry['seal_sha256'], 'cohort': cohort,
-        'ids': (prefix, epoch['nonce'], events['k6_log_sha256'], *service_ids),
+        'ids': (prefix, epoch['nonce'], events['k6_log_sha256'], *service_ids, generator_id),
         'boot_sha256': inputs['boot_sha256'], 'window': (times[0], times[-1]),
         'measured_window': measured_window, 'samples': replayed['guest_resources'],
     }
@@ -342,8 +403,8 @@ def verify_independence(runs):
     require(len({run['cohort'] for run in runs}) == 1, 'runs mix candidate, fixture, seed, profile, guest or generator')
     require(all(len(set(values)) == 10 for values in zip(*(run['ids'] for run in runs), strict=True)),
             'runs reuse a workload, restore epoch or service generation')
-    generations = [generation for run in runs for generation in run['ids'][-2:]]
-    require(len(set(generations)) == 20, 'a prior backend or database generation was reused')
+    generations = [generation for run in runs for generation in run['ids'][3:]]
+    require(len(set(generations)) == len(generations), 'a prior service or generator generation was reused')
     measured = sorted(run['measured_window'] for run in runs)
     require(all(right[0] >= left[1] for left, right in zip(measured, measured[1:])), 'measured run windows overlap')
     for boot in {run['boot_sha256'] for run in runs}:

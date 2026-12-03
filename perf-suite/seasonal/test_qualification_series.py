@@ -5,11 +5,14 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from csv_export_compare import PINNED_EXPORT_CURRENCY_PRECISION, compare_csv_files
+from k6_runtime_receipt import project as project_k6_runtime
 from qualification_decision import PINNED_ACCEPTANCE_FIXTURE_SHA256, decide, main
 import qualification_series as series
 import test_qualify
@@ -72,7 +75,9 @@ def make_arm(root, slot, rate, *, reused_db=None):
         write(proof_path, proof)
     update(artifact / 'environment-attestation.json',
            guest_assignment={'host_identity': 'approved-guest-host', 'vm_identity': 'approved-vm'})
-    update(artifact / 'load-generator-attestation.json', guest_daemon_identity={'daemon_id': 'guest-daemon'})
+    update(artifact / 'load-generator-attestation.json', guest_daemon_identity={'daemon_id': 'guest-daemon'},
+           generator_daemon_identity={'daemon_id': 'remote-daemon', 'name': 'builder', 'server_version': '29.1',
+                                      'operating_system': 'Ubuntu 24.04', 'kernel_version': '6.8.0'})
     for name in series.RELEASE_FILES:
         write(artifact / name, {'released': True})
     for name in ('oracle-before-command.exit', 'csv-export-verification.exit'):
@@ -82,6 +87,7 @@ def make_arm(root, slot, rate, *, reused_db=None):
     prefix = f'K6S-{run_id}-'
     config = {'run_id': run_id, 'run_prefix': prefix, 'profile': 'acceptance', 'managers_enabled': True,
               'export_enabled': True, 'steady_target_rate': rate, 'total_duration_seconds': 3600,
+              'simulated_rtt_ms': 50,
               'regular_vouchers_per_minute': {100: 88, 125: 110}[rate], 'background_sale_min_lines': 0,
               'preauthenticated_actors': False, 'manager_target_override': False,
               'phases': [{'name': 'baseline', 'phase': 'baseline', 'start_seconds': 0, 'duration_seconds': 3600,
@@ -100,14 +106,22 @@ def make_arm(root, slot, rate, *, reused_db=None):
     for name in ('stock-export.csv', 'measured-export.csv'):
         (artifact / name).write_bytes(csv_bytes)
     write(artifact / 'stock-export-filters.json', {**filters, 'actor_user': actor})
-    csv_identity = {'sha256': csv_digest, 'bytes': len(csv_bytes), 'data_rows': 2}
-    write(artifact / 'csv-export-verification.json', {
-        'schema_version': 'original-export-csv-verification-v1', 'passed': True, 'header_exact': True,
-        'row_count_exact': True, 'stock_actor_user': actor, 'expected_csv': csv_identity, 'actual_csv': csv_identity,
-        'logical_comparison': {'passed': True, 'currency_precision': 3}, 'filters': filters,
-    })
+    csv_proof = compare_csv_files(artifact / 'stock-export.csv', artifact / 'measured-export.csv',
+                                  filters, PINNED_EXPORT_CURRENCY_PRECISION)
+    write(artifact / 'csv-export-verification.json', {**csv_proof, 'stock_actor_user': actor})
+    k6_id = hex_hash(f'{slot}/k6')
+    observed = {
+        'Id': k6_id, 'Image': 'sha256:' + hex_hash('grafana/k6'),
+        'Config': {'Env': [f'RUN_ID={run_id}', 'TARGET_URL=http://provisional.invalid:18086',
+                           'HOST_HEADER=bench-loadtest.localhost', 'PERF_PASSWORD=never-retain']},
+        'HostConfig': {'NetworkMode': 'bridge'},
+        'State': {'Running': False, 'Status': 'exited', 'ExitCode': 0,
+                  'StartedAt': (start_time - timedelta(seconds=1)).isoformat(),
+                  'FinishedAt': (start_time + timedelta(hours=1, seconds=1)).isoformat()},
+    }
+    write(artifact / 'k6-runtime.json', project_k6_runtime([observed], run_id, k6_id, 'remote-daemon', hex_hash('k6-net'), 'bridge'))
     events = [{'event': 'config', 'config': config},
-              {'event': 'scheduled_load_start', 'at': measured},
+              {'event': 'scheduled_load_start', 'at': measured, 'total_duration_seconds': 3600},
               {'event': 'measured_window_start', 'at': measured},
               dict(export, event='export_start', at=(start_time + timedelta(seconds=1)).isoformat()),
               dict(export, event='export_complete', at=(start_time + timedelta(minutes=40)).isoformat(),
@@ -301,6 +315,67 @@ class SeriesReceiptTests(unittest.TestCase):
             csv.write_bytes(original_csv)
             close.write_bytes(original_close)
 
+    def test_rejects_changed_remote_generator_image_and_route_even_when_resealed(self):
+        entry = self.entries[-1]
+        artifact = self.root / entry['run_id']
+        runtime = artifact / 'k6-runtime.json'
+        close = artifact / 'steady-run-closure.json'
+        original_runtime, original_close = runtime.read_bytes(), close.read_bytes()
+        try:
+            for field, value in (('image_id', 'sha256:' + hex_hash('other-k6')),
+                                 ('network_id', hex_hash('other-network')),
+                                 ('target_sha256', hex_hash('other-target'))):
+                with self.subTest(field=field):
+                    runtime.write_bytes(original_runtime)
+                    update(runtime, **{field: value})
+                    changed = seal(artifact, entry['slot'], read(close)['closed_ns'])
+                    self.write_manifest([*self.entries[:-1], changed])
+                    with self.assertRaisesRegex(ValueError, 'runs mix'):
+                        self.replay()
+        finally:
+            runtime.write_bytes(original_runtime)
+            close.write_bytes(original_close)
+
+    def test_rejects_reused_redis_queue_container_with_new_rehashes(self):
+        first, entry = self.entries[:2]
+        original = self.root / first['run_id'] / 'resource-proof-before.json'
+        used = next(row['id'] for row in read(original)['services'] if row['service'] == 'redis-queue')
+        artifact = self.root / entry['run_id']
+        paths = [artifact / name for name in ('resource-proof-before.json', 'resource-proof-after.json', 'steady-run-closure.json')]
+        original_bytes = [path.read_bytes() for path in paths]
+        try:
+            for path in paths[:2]:
+                proof = read(path)
+                redis_queue = next(row for row in proof['services'] if row['service'] == 'redis-queue')
+                redis_queue['id'] = used
+                write(path, proof)
+            changed = seal(artifact, entry['slot'], read(paths[-1])['closed_ns'])
+            self.write_manifest([first, changed, *self.entries[2:]])
+            with self.assertRaisesRegex(ValueError, 'reuse'):
+                self.replay()
+        finally:
+            for path, original_bytes_value in zip(paths, original_bytes, strict=True):
+                path.write_bytes(original_bytes_value)
+
+    def test_rejects_stock_csv_discrepancy_despite_rehashed_positive_receipt(self):
+        entry = self.entries[0]
+        artifact = self.root / entry['run_id']
+        stock = artifact / 'stock-export.csv'
+        receipt = artifact / 'csv-export-verification.json'
+        close = artifact / 'steady-run-closure.json'
+        original_bytes = {path: path.read_bytes() for path in (stock, receipt, close)}
+        try:
+            stock.write_bytes(original_bytes[stock].replace(b'SI-0001,1.000', b'SI-0001,2.000'))
+            update(receipt, expected_csv={'sha256': series.hash_file(stock), 'bytes': stock.stat().st_size,
+                                          'data_rows': 2})
+            changed = seal(artifact, entry['slot'], read(close)['closed_ns'])
+            self.write_manifest([changed, *self.entries[1:]])
+            with self.assertRaisesRegex(ValueError, 'stock CSV comparator'):
+                self.replay()
+        finally:
+            for path, original in original_bytes.items():
+                path.write_bytes(original)
+
     def test_refuses_nonindependent_restore_even_if_run_and_log_names_differ(self):
         runs = [{'cohort': ('same',), 'ids': (f'run-{n}', f'nonce-{n}', f'log-{n}', f'backend-{n}', 'same-db'),
                  'window': (n * 20, n * 20 + 15), 'boot_sha256': 'same-boot',
@@ -311,3 +386,103 @@ class SeriesReceiptTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReservationDurabilityTests(unittest.TestCase):
+    def make_plan(self, root):
+        artifact = root / 'qualify-adr-2gb-guest-cap2-100-20261129T010000Z'
+        artifact.mkdir()
+        write(artifact / 'app-tree.json', {'app_commit_sha': CANDIDATE})
+        seed, fixture = root / 'seed.json', root / 'fixture.manifest.json'
+        seed.write_bytes(SEED_CONTENT)
+        fixture.write_bytes(COMPANION_CONTENT)
+        write(root / series.PLAN_FILE, {
+            'schema_version': series.PLAN_SCHEMA, 'harness_commit': SOURCE['commit'],
+            'candidate_commit_sha': CANDIDATE, 'rates': RATES, 'seed_manifest_sha256': SEED_SHA256,
+            'fixture_manifest_sha256': COMPANION_SHA256,
+        })
+        reservation = root / 'steady-series-reservations/01.json'
+        calls = [reservation, reservation.parent, root, artifact / 'series-inputs.json', artifact]
+        return artifact, seed, fixture, calls
+
+    def test_syncs_exclusive_reservation_and_evidence_in_order_before_workload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact, seed, fixture, expected = self.make_plan(root)
+            calls = []
+            original_fsync = os.fsync
+
+            def observe(fd):
+                path = Path(os.readlink(f'/proc/self/fd/{fd}'))
+                calls.append(path)
+                if not path.is_dir():
+                    self.assertIsInstance(read(path), dict)
+                original_fsync(fd)
+
+            with patch.object(series, 'harness_identity', return_value=SOURCE), patch.object(os, 'fsync', side_effect=observe):
+                series.record_inputs(artifact, seed, fixture, 1)
+            self.assertEqual(calls, expected)
+
+    def test_every_sync_failure_blocks_same_slot_retry_without_erasing_reservation(self):
+        for failure_at in range(5):
+            with self.subTest(failure_at=failure_at), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                artifact, seed, fixture, expected = self.make_plan(root)
+                original_fsync = os.fsync
+
+                def fail(fd):
+                    if Path(os.readlink(f'/proc/self/fd/{fd}')) == expected[failure_at]:
+                        raise OSError('injected sync failure')
+                    original_fsync(fd)
+
+                with patch.object(series, 'harness_identity', return_value=SOURCE):
+                    with patch.object(os, 'fsync', side_effect=fail), self.assertRaisesRegex(OSError, 'injected sync failure'):
+                        series.record_inputs(artifact, seed, fixture, 1)
+                    self.assertEqual(read(expected[0])['run_id'], artifact.name)
+                    with self.assertRaises(FileExistsError):
+                        series.record_inputs(artifact, seed, fixture, 1)
+
+    def test_k6_projection_retains_no_password_or_target_path(self):
+        identifier = hex_hash('remote-k6')
+        runtime = {'Id': identifier, 'Image': 'sha256:' + hex_hash('k6-image'), 'HostConfig': {'NetworkMode': 'bridge'},
+                   'State': {'Running': False, 'Status': 'exited', 'ExitCode': 0,
+                             'StartedAt': '2026-11-29T00:00:00Z', 'FinishedAt': '2026-11-29T01:01:00Z'},
+                   'Config': {'Env': ['RUN_ID=expected', 'TARGET_URL=https://localhost/still-private',
+                                      'HOST_HEADER=private-site', 'PERF_PASSWORD=private-password']}}
+        projected = project_k6_runtime([runtime], 'expected', identifier, 'remote-daemon', hex_hash('network'), 'bridge')
+        self.assertEqual(projected['target_sha256'], hex_hash('https://localhost/still-private'))
+        for private in ('still-private', 'private-site', 'private-password', 'PERF_PASSWORD'):
+            self.assertNotIn(private, json.dumps(projected))
+        runtime['Config']['Env'].append('RUN_ID=late-duplicate')
+        with self.assertRaisesRegex(ValueError, 'unbound remote k6'):
+            project_k6_runtime([runtime], 'expected', identifier, 'remote-daemon', hex_hash('network'), 'bridge')
+
+    def test_k6_scope_joins_effective_rtt_and_the_actual_container_lifetime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = {'schema_version': 'seasonal-k6-runtime-v1', 'run_id': root.name, 'container_id': hex_hash('k6'),
+                       'image_id': 'sha256:' + hex_hash('k6-image'), 'daemon_id': 'remote-daemon',
+                       'network_id': hex_hash('network'), 'network_mode': 'bridge', 'target_sha256': hex_hash('target'),
+                       'host_header_sha256': hex_hash('site'), 'started_at': '2026-11-29T00:00:00Z',
+                       'finished_at': '2026-11-29T01:00:05Z'}
+            path = root / 'k6-runtime.json'
+            write(path, runtime)
+            window = (series.instant('2026-11-29T00:00:03Z').timestamp(),
+                      series.instant('2026-11-29T01:00:03Z').timestamp())
+            _, rtt_50 = series.runtime_cohort(root, window, 'remote-daemon', 50)
+            _, rtt_60 = series.runtime_cohort(root, window, 'remote-daemon', 60)
+            self.assertNotEqual(rtt_50, rtt_60)
+            with self.assertRaisesRegex(ValueError, 'RTT'):
+                series.runtime_cohort(root, window, 'remote-daemon', None)
+            update(path, finished_at='2026-11-29T00:59:58Z')
+            with self.assertRaisesRegex(ValueError, 'container lifetime'):
+                series.runtime_cohort(root, window, 'remote-daemon', 50)
+
+    def test_full_process_lifetime_does_not_substitute_for_the_actual_scheduled_hour(self):
+        events = [
+            {'event': 'measured_window_start', 'at': '2026-11-29T00:00:00Z'},
+            {'event': 'scheduled_load_start', 'at': '2026-11-29T00:45:00Z', 'total_duration_seconds': 3600},
+            {'event': 'measured_window_end', 'at': '2026-11-29T01:01:00Z'},
+        ]
+        with self.assertRaisesRegex(ValueError, 'actual k6 window'):
+            series.measured_hour(events)
