@@ -43,8 +43,8 @@ services:
       - frappe.app:application
 
   frontend:
-    volumes:
-      - ../seasonal/nginx-attribution.conf.template:/templates/nginx/frappe.conf.template:ro
+    environment:
+      KHITMEE_SEASONAL_ATTRIBUTION: "1"
 
   queue:
     environment:

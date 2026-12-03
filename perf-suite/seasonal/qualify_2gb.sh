@@ -16,7 +16,6 @@ DEFAULT_ACTORS="/srv/khitmee-lab/operator/year-actors/8f17a82b728ccb5b5720c805ac
 DEFAULT_MANIFEST="/srv/khitmee-lab/operator/year-actors/8f17a82b728ccb5b5720c805ac84f0e0986fd497b204652e782296ee2b81e20a/seed_manifest.json"
 
 RUNTIME_PROFILE="adr-2gb-guest"
-RUNTIME_PROFILE_EXPLICIT=0
 SEASONAL_PROFILE_VALUE="${SEASONAL_PROFILE:-smoke}"
 FIXTURE="$DEFAULT_FIXTURE"
 FIXTURE_SHA="$PINNED_FIXTURE_SHA"
@@ -27,9 +26,13 @@ OWNER="seasonal_harness"
 APP_TREE="$REPO_ROOT"
 APP_REF=""
 PREFLIGHT_ONLY=0
+ORACLE_BEFORE_COMMAND=""
 ORACLE_COMMAND=""
 CGROUP_PARENT="/sys/fs/cgroup/khitmeeperf.slice"
 ENVIRONMENT_ATTESTATION=""
+STEADY_RATE=""
+ADR0006_LARGE_SALE_AMENDMENT=0
+WRITE_CAP=2
 
 usage() {
   cat <<'EOF'
@@ -39,6 +42,11 @@ One-command isolated 2 GiB seasonal qualification on the KhitmeeERPNext WSL stac
 
 Options:
   --seasonal-profile smoke|acceptance           Workload length (default smoke)
+  --steady-rate 100|125                         One restored acceptance hour at this total voucher rate
+  --adr0006-large-sale-amendment                Diagnostic only: apply ≤4 s p95 for 200-line sales on both clocks
+  --runtime-profile adr-2gb-guest|adr0009-control|adr0009-write-admission
+                                               Only adr-2gb-guest can qualify under the frozen resource envelope
+  --write-cap 2|3                               Write slots for ADR 0009 admission (default 2)
   --fixture PATH                                Pinned cold-volume fixture archive
   --fixture-sha SHA256                          Expected archive digest for diagnostic alternate fixtures; qualification remains pinned
   --fixture-manifest PATH                       Archive manifest (default companion beside --fixture)
@@ -48,9 +56,19 @@ Options:
   --app-tree PATH                               Clean git checkout containing apps/khitmee_ops (default this checkout)
   --app-ref REF                                 Commit/ref inside --app-tree to deploy (default HEAD)
   --preflight                                   Run one idle end-to-end request of each class, then stop before load
-  --oracle-command CMD                          Paired stock-oracle command; must write oracle-evidence.json in the artifact dir
+  --oracle-before-command CMD                   Capture opening stock state after deployment and before load
+                                               Required for a steady run to qualify
+  --oracle-command CMD                          Paired stock-oracle command; writes oracle-evidence.json in the artifact dir
+                                                Steady evidence must report order_scope=source-ledger-matched
+                                               Steady receipts include app_commit_sha and fixture_sha256 from the oracle run
+                                               For steady runs, write the native export and its filters to
+                                               ORACLE_STOCK_CSV and ORACLE_STOCK_CSV_FILTERS (filters and actor_user)
+                                               Use stock_export_from_checkpoint.py with a fresh native detail checkpoint
   --cgroup-parent PATH                          ADR parent cgroup to attest (default /sys/fs/cgroup/khitmeeperf.slice)
   --environment-attestation PATH                Owner-attested host environment JSON
+
+Set SEASONAL_BACKGROUND_SALE_MIN_LINES=100 for a queued ADR 0009 comparison.
+The default and all --steady-rate runs use synchronous posting.
 
 Owner environment attestation procedure:
   1. Copy perf-suite/seasonal/environment-attestation.example.json outside the repo.
@@ -67,10 +85,15 @@ EOF
 
 while (($#)); do
   case "$1" in
-    --runtime-profile) RUNTIME_PROFILE="${2:?}"; RUNTIME_PROFILE_EXPLICIT=1; shift 2 ;;
-    --runtime-profile=*) RUNTIME_PROFILE="${1#*=}"; RUNTIME_PROFILE_EXPLICIT=1; shift ;;
+    --runtime-profile) RUNTIME_PROFILE="${2:?}"; shift 2 ;;
+    --runtime-profile=*) RUNTIME_PROFILE="${1#*=}"; shift ;;
     --seasonal-profile) SEASONAL_PROFILE_VALUE="${2:?}"; shift 2 ;;
     --seasonal-profile=*) SEASONAL_PROFILE_VALUE="${1#*=}"; shift ;;
+    --steady-rate) STEADY_RATE="${2:?}"; shift 2 ;;
+    --steady-rate=*) STEADY_RATE="${1#*=}"; shift ;;
+    --adr0006-large-sale-amendment) ADR0006_LARGE_SALE_AMENDMENT=1; shift ;;
+    --write-cap) WRITE_CAP="${2:?}"; shift 2 ;;
+    --write-cap=*) WRITE_CAP="${1#*=}"; shift ;;
     --fixture) FIXTURE="${2:?}"; shift 2 ;;
     --fixture=*) FIXTURE="${1#*=}"; shift ;;
     --fixture-sha) FIXTURE_SHA="${2:?}"; shift 2 ;;
@@ -88,6 +111,8 @@ while (($#)); do
     --app-ref) APP_REF="${2:?}"; shift 2 ;;
     --app-ref=*) APP_REF="${1#*=}"; shift ;;
     --preflight) PREFLIGHT_ONLY=1; shift ;;
+    --oracle-before-command) ORACLE_BEFORE_COMMAND="${2:?}"; shift 2 ;;
+    --oracle-before-command=*) ORACLE_BEFORE_COMMAND="${1#*=}"; shift ;;
     --oracle-command) ORACLE_COMMAND="${2:?}"; shift 2 ;;
     --oracle-command=*) ORACLE_COMMAND="${1#*=}"; shift ;;
     --cgroup-parent) CGROUP_PARENT="${2:?}"; shift 2 ;;
@@ -99,11 +124,52 @@ while (($#)); do
   esac
 done
 
-if [[ "$RUNTIME_PROFILE_EXPLICIT" == "1" && "$RUNTIME_PROFILE" != "adr-2gb-guest" ]]; then
-  echo "--runtime-profile values gunicorn-1x12/gunicorn-2x1 are legacy topology overrides; ADR 0004 qualification fixes the 2gb-guest topology" >&2
+case "$RUNTIME_PROFILE" in
+  adr-2gb-guest|adr0009-control|adr0009-write-admission) ;;
+  gunicorn-1x12|gunicorn-2x1)
+    echo "Gunicorn profiles are legacy topology overrides; select an ADR 0004/0009 guest profile" >&2
+    exit 2 ;;
+  *) echo "invalid runtime profile: $RUNTIME_PROFILE" >&2; exit 2 ;;
+esac
+case "$WRITE_CAP" in
+  2) ;;
+  3) [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]] || { echo "write cap 3 requires ADR 0009 write admission" >&2; exit 2; } ;;
+  *) echo "write cap must be 2 or 3" >&2; exit 2 ;;
+esac
+if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 && ( -z "$STEADY_RATE" || "$PREFLIGHT_ONLY" == 1 ) ]]; then
+  echo "ADR 0006 large-sale amendment requires a measured --steady-rate hour" >&2
   exit 2
 fi
-case "$RUNTIME_PROFILE" in adr-2gb-guest) ;; *) echo "invalid runtime profile" >&2; exit 2 ;; esac
+export SEASONAL_ADR0006_LARGE_SALE_AMENDMENT="$ADR0006_LARGE_SALE_AMENDMENT"
+SEASONAL_STEADY_TARGET_RATE=0
+SEASONAL_BACKGROUND_SALE_MIN_LINES="${SEASONAL_BACKGROUND_SALE_MIN_LINES:-0}"
+if [[ -n "$STEADY_RATE" ]]; then
+  case "$STEADY_RATE" in
+    100) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=88 ;;
+    125) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=110 ;;
+    *) echo "steady rate must be 100 or 125 total vouchers/min" >&2; exit 2 ;;
+  esac
+  if [[ "${SEASONAL_PREAUTHENTICATE_ACTORS:-0}" == 1 ]]; then
+    echo "steady qualification requires an independent session for each active client" >&2
+    exit 2
+  fi
+  if [[ "${SEASONAL_MANAGER_TARGET_URL:-}" =~ [^[:space:]] ]]; then
+    echo "steady qualification requires managers to use the same benchmark target as cashiers" >&2
+    exit 2
+  fi
+  SEASONAL_PROFILE_VALUE=acceptance
+  export SEASONAL_REGULAR_VOUCHERS_PER_MINUTE SEASONAL_BASELINE_DURATION=60m SEASONAL_BASELINE_ONLY=1
+  SEASONAL_STEADY_TARGET_RATE="$STEADY_RATE"
+  SEASONAL_BACKGROUND_SALE_MIN_LINES=0
+  export SEASONAL_EXPORT_TIMEOUT_SECONDS=3500
+fi
+case "$SEASONAL_BACKGROUND_SALE_MIN_LINES" in
+  0) ;;
+  100) [[ "$RUNTIME_PROFILE" == adr0009-* ]] || { echo "queued posting requires an ADR 0009 runtime profile" >&2; exit 2; } ;;
+  *) echo "SEASONAL_BACKGROUND_SALE_MIN_LINES must be 0 or 100" >&2; exit 2 ;;
+esac
+export SEASONAL_STEADY_TARGET_RATE SEASONAL_BACKGROUND_SALE_MIN_LINES
+export KHITMEE_VOUCHER_WRITE_CAP="$WRITE_CAP"
 case "$SEASONAL_PROFILE_VALUE" in smoke|acceptance) ;; *) echo "invalid seasonal profile" >&2; exit 2 ;; esac
 [[ -f "$FIXTURE" ]] || { echo "pinned fixture missing: $FIXTURE" >&2; exit 2; }
 if [[ -z "$FIXTURE_MANIFEST" ]]; then
@@ -116,13 +182,16 @@ fi
 [[ -f "$FIXTURE_MANIFEST" ]] || { echo "pinned fixture manifest missing: $FIXTURE_MANIFEST" >&2; exit 2; }
 [[ -f "$ACTORS" ]] || { echo "actor environment missing: $ACTORS" >&2; exit 2; }
 [[ -f "$MANIFEST" ]] || { echo "seed manifest missing: $MANIFEST" >&2; exit 2; }
-[[ "${WSL_DISTRO_NAME:-}" == "KhitmeeERPNext" ]] || { echo "run inside WSL distro KhitmeeERPNext" >&2; exit 2; }
+if [[ -n "${WSL_DISTRO_NAME:-}" && "$WSL_DISTRO_NAME" != "KhitmeeERPNext" ]]; then
+  echo "run inside the dedicated Linux guest or WSL distro KhitmeeERPNext" >&2
+  exit 2
+fi
 command -v docker >/dev/null && docker info >/dev/null 2>&1 || { echo "Docker is unavailable" >&2; exit 2; }
 
 # Lease operations must share the Windows-side autoloop lock directory. WSL's
 # native /tmp lock directory is a different coordination domain and must not be
 # used for khitmee-perf when this checkout is on a /mnt/<drive> filesystem.
-if [[ "$REPO_ROOT" == /mnt/* ]]; then
+if [[ "${WSL_DISTRO_NAME:-}" == "KhitmeeERPNext" || "$REPO_ROOT" == /mnt/* ]]; then
   command -v wslpath >/dev/null 2>&1 || { echo "NO-GO: wslpath is unavailable; cannot use Windows lease interop" >&2; exit 2; }
   WINDOWS_PYTHON="$(command -v python.exe 2>/dev/null || true)"
   [[ -n "$WINDOWS_PYTHON" ]] || { echo "NO-GO: python.exe is unavailable in WSL; cannot use Windows lease interop" >&2; exit 2; }
@@ -139,9 +208,13 @@ lease_cli() {
 }
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-RUN_ID="qualify-${RUNTIME_PROFILE}-${SEASONAL_PROFILE_VALUE}-${STAMP}"
+RUN_ID="qualify-${RUNTIME_PROFILE}-cap${WRITE_CAP}-${STEADY_RATE:-$SEASONAL_PROFILE_VALUE}-${STAMP}"
 ARTIFACT_DIR="$PERF_ROOT/results/${RUN_ID}"
-mkdir -p "$ARTIFACT_DIR"
+mkdir -p "$PERF_ROOT/results"
+if ! mkdir "$ARTIFACT_DIR"; then
+  echo "Could not create a fresh qualification evidence directory: $ARTIFACT_DIR" >&2
+  exit 2
+fi
 exec > >(tee -a "$ARTIFACT_DIR/qualify.log") 2>&1
 
 echo "[$STAMP] seasonal qualification run $RUN_ID"
@@ -183,6 +256,7 @@ echo "Candidate app tree evidence: $APP_TREE_METADATA"
 PERF_LEASE_TOKEN=""
 TIMING_LEASE_TOKEN=""
 RENEW_PID=""
+GUEST_SAMPLER_PID=""
 TEMP_SCRIPT_PATHS=()
 
 run_bash_script() {
@@ -203,8 +277,17 @@ run_bash_script() {
   fi
 }
 
+stop_guest_sampler() {
+  if [[ -n "$GUEST_SAMPLER_PID" ]]; then
+    kill "$GUEST_SAMPLER_PID" >/dev/null 2>&1 || true
+    wait "$GUEST_SAMPLER_PID" >/dev/null 2>&1 || true
+    GUEST_SAMPLER_PID=""
+  fi
+}
+
 cleanup() {
   status=$?
+  stop_guest_sampler
   if [[ -n "$RENEW_PID" ]]; then
     kill "$RENEW_PID" >/dev/null 2>&1 || true
     wait "$RENEW_PID" >/dev/null 2>&1 || true
@@ -305,8 +388,18 @@ SEASONAL_COMPOSE_FILES=(
   "$DOCKER_DIR/profile-2gb-guest.yaml"
   "$DOCKER_DIR/khitmee-ops-2gb.yaml"
   "$DOCKER_DIR/khitmee-ops-guest.yaml"
-  "$SCRIPT_DIR/compose-observability.yaml"
 )
+DEPLOY_SERVICES=()
+if [[ "$RUNTIME_PROFILE" == adr0009-* ]]; then
+  SEASONAL_COMPOSE_FILES+=("$DOCKER_DIR/khitmee-sale-posting-guest.yaml")
+  DEPLOY_SERVICES+=(--extra-service sale-posting)
+fi
+if [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]]; then
+  SEASONAL_COMPOSE_FILES+=("$DOCKER_DIR/khitmee-write-admission-guest.yaml")
+  DEPLOY_SERVICES+=(--extra-service counter-read)
+  export COUNTER_READ_GUNICORN_ARGS="--access-logfile=- --access-logformat='%({x-k6-request-id}i)s|%({x-k6-endpoint-class}i)s|%(m)s|%(U)s|%(q)s|%(s)s|%(D)s|%(p)s'"
+fi
+SEASONAL_COMPOSE_FILES+=("$SCRIPT_DIR/compose-observability.yaml")
 for compose_file in "${SEASONAL_COMPOSE_FILES[@]}"; do
   [[ -f "$compose_file" ]] || { echo "missing seasonal compose file $compose_file" >&2; exit 2; }
 done
@@ -333,7 +426,8 @@ python3 -B "$SCRIPT_DIR/deploy_candidate.py" \
   --artifact-dir "$ARTIFACT_DIR" \
   --site "$SITE_NAME_VALUE" \
   --compose-project "$PROJECT" \
-  "${DEPLOY_COMPOSE_ARGS[@]}" \
+  --background-sale-min-lines "$SEASONAL_BACKGROUND_SALE_MIN_LINES" \
+  "${DEPLOY_COMPOSE_ARGS[@]}" "${DEPLOY_SERVICES[@]}" \
   >"$ARTIFACT_DIR/candidate-deployment.stdout" 2>"$ARTIFACT_DIR/candidate-deployment.stderr" || {
     cat "$ARTIFACT_DIR/candidate-deployment.stderr" >&2
     exit 2
@@ -348,7 +442,7 @@ done
 curl -fsS --max-time 10 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null
 
 echo "Verifying effective container resource limits"
-python3 -B "$SCRIPT_DIR/resource_proof.py" --output "$ARTIFACT_DIR/resource-proof-before.json" || true
+python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-before.json" || true
 RESOURCE_MEASUREMENT_OK="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("measurement_passed") is True)' "$ARTIFACT_DIR/resource-proof-before.json" 2>/dev/null || printf False)"
 if [[ "$RESOURCE_MEASUREMENT_OK" != "True" ]]; then
   echo "NO-GO: cannot prove effective container resource limits; refusing workload" >&2
@@ -395,16 +489,39 @@ if grep -q $'\r' "$STATS_COLLECTOR_SOURCE"; then
   export STATS_COLLECTOR="$STATS_COLLECTOR_LF"
 fi
 
-if [[ -f "$ARTIFACT_DIR/lease-renew.failed" ]]; then
-  echo "INVALID: lease renewal failed before workload; exclusive host/perf use cannot be proven" >&2
-  exit 6
-fi
-
 echo "Attesting k6 load-generator placement"
 python3 -B "$SCRIPT_DIR/load_generator_attestation.py"   --runtime "$K6_RUNTIME"   --docker-host "${K6_DOCKER_HOST:-}"   --output "$ARTIFACT_DIR/load-generator-attestation.json"   >"$ARTIFACT_DIR/load-generator-attestation.stdout" 2>&1 || true
 
 echo "Validating owner host-environment attestation"
 python3 -B "$SCRIPT_DIR/environment_attestation.py"   --attestation "$ENVIRONMENT_ATTESTATION"   --guest-evidence "$ARTIFACT_DIR/guest-attestation-before.json"   --generator-evidence "$ARTIFACT_DIR/load-generator-attestation.json"   --output "$ARTIFACT_DIR/environment-attestation.json"   >"$ARTIFACT_DIR/environment-attestation.stdout" 2>&1 || true
+
+run_oracle_command() {
+  local artifact_prefix="$1" command="$2" candidate_csv="${3:-}"
+  local status=0
+  ORACLE_RUN_ID="$RUN_ID" \
+  ORACLE_ARTIFACT_DIR="$ARTIFACT_DIR" \
+  ORACLE_APP_COMMIT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("app_commit_sha", ""))' "$APP_TREE_METADATA" 2>/dev/null || true)" \
+  ORACLE_FIXTURE_SHA256="$FIXTURE_SHA" \
+  ORACLE_CANDIDATE_CSV="$candidate_csv" \
+  ORACLE_STOCK_CSV="$ARTIFACT_DIR/stock-export.csv" \
+  ORACLE_STOCK_CSV_FILTERS="$ARTIFACT_DIR/stock-export-filters.json" \
+  bash -c "$command" >"$ARTIFACT_DIR/$artifact_prefix.log" 2>&1 || status=$?
+  printf '%s\n' "$status" >"$ARTIFACT_DIR/$artifact_prefix.exit"
+  return "$status"
+}
+
+if [[ -n "$ORACLE_BEFORE_COMMAND" && "$PREFLIGHT_ONLY" != 1 ]]; then
+  echo "Capturing opening stock-oracle evidence"
+  if ! run_oracle_command oracle-before-command "$ORACLE_BEFORE_COMMAND"; then
+    echo "NO-GO: opening stock-oracle capture failed. See oracle-before-command.log for details." >&2
+    exit 4
+  fi
+fi
+
+if [[ -f "$ARTIFACT_DIR/lease-renew.failed" ]]; then
+  echo "INVALID: lease renewal failed before workload; exclusive host/perf use cannot be proven" >&2
+  exit 6
+fi
 
 K6_SCENARIO="seasonal"
 if [[ "$PREFLIGHT_ONLY" == "1" ]]; then
@@ -413,13 +530,19 @@ if [[ "$PREFLIGHT_ONLY" == "1" ]]; then
 else
   echo "Running seasonal $SEASONAL_PROFILE_VALUE workload"
 fi
+if [[ -n "$STEADY_RATE" ]]; then
+  python3 -B "$SCRIPT_DIR/guest_resources.py" --parent "$CGROUP_PARENT" \
+    >"$ARTIFACT_DIR/guest-resources.jsonl" 2>"$ARTIFACT_DIR/guest-resources.stderr" &
+  GUEST_SAMPLER_PID=$!
+fi
 set +e
 run_bash_script "$PERF_ROOT/k6/run_k6.sh" "$K6_SCENARIO" | tee "$ARTIFACT_DIR/workload.log"
 WORKLOAD_STATUS=${PIPESTATUS[0]}
 set -e
+stop_guest_sampler
 
 set +e
-python3 -B "$SCRIPT_DIR/resource_proof.py" --output "$ARTIFACT_DIR/resource-proof-after.json"
+python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-after.json"
 RESOURCE_PROOF_AFTER_STATUS=$?
 set -e
 printf '%s\n' "$RESOURCE_PROOF_AFTER_STATUS" >"$ARTIFACT_DIR/resource-proof-after.exit"
@@ -434,24 +557,36 @@ cp -a "$PERF_ROOT/results/${RUN_ID}-attribution" "$ARTIFACT_DIR/attribution" 2>/
 
 python3 -B "$SCRIPT_DIR/foreign_load.py" --output "$ARTIFACT_DIR/foreign-load-end.json" >"$ARTIFACT_DIR/foreign-load-end.stdout" 2>&1 || true
 
-if [[ -n "$ORACLE_COMMAND" ]]; then
-  echo "Running paired stock-oracle evidence command"
-  set +e
-  ORACLE_RUN_ID="$RUN_ID" \
-  ORACLE_ARTIFACT_DIR="$ARTIFACT_DIR" \
-  ORACLE_APP_COMMIT_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("app_commit_sha", ""))' "$APP_TREE_METADATA" 2>/dev/null || true)" \
-  ORACLE_FIXTURE_SHA256="$FIXTURE_SHA" \
-  bash -c "$ORACLE_COMMAND" >"$ARTIFACT_DIR/oracle-command.log" 2>&1
-  ORACLE_STATUS=$?
-  set -e
-  printf '%s\n' "$ORACLE_STATUS" >"$ARTIFACT_DIR/oracle-command.exit"
+MEASURED_EXPORT_CSV=""
+if [[ -n "$STEADY_RATE" && "$PREFLIGHT_ONLY" != "1" ]]; then
+  if python3 -B "$SCRIPT_DIR/capture_export.py" --docker-dir "$DOCKER_DIR" --site "$SITE_NAME_VALUE" \
+    --k6-log "$ARTIFACT_DIR/k6.log" --output "$ARTIFACT_DIR/measured-export.csv" \
+    >"$ARTIFACT_DIR/measured-export.log" 2>&1; then
+    MEASURED_EXPORT_CSV="$ARTIFACT_DIR/measured-export.csv"
+  fi
 fi
 
+if [[ -n "$ORACLE_COMMAND" ]]; then
+  echo "Running paired stock-oracle evidence command"
+  if run_oracle_command oracle-command "$ORACLE_COMMAND" "$MEASURED_EXPORT_CSV" &&
+    [[ -n "$MEASURED_EXPORT_CSV" ]]; then
+    CSV_COMPARISON_STATUS=0
+    python3 -B "$SCRIPT_DIR/csv_export_compare.py" \
+      --stock "$ARTIFACT_DIR/stock-export.csv" --candidate "$MEASURED_EXPORT_CSV" \
+      --stock-filters "$ARTIFACT_DIR/stock-export-filters.json" \
+      --output "$ARTIFACT_DIR/csv-export-verification.json" \
+      >"$ARTIFACT_DIR/csv-export-verification.log" 2>&1 || CSV_COMPARISON_STATUS=$?
+    printf '%s\n' "$CSV_COMPARISON_STATUS" >"$ARTIFACT_DIR/csv-export-verification.exit"
+  fi
+fi
+
+DECISION_ARGS=()
+if [[ "$PREFLIGHT_ONLY" == "1" ]]; then DECISION_ARGS+=(--preflight); fi
+if [[ -n "$STEADY_RATE" ]]; then DECISION_ARGS+=(--steady-rate "$STEADY_RATE"); fi
+if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 ]]; then DECISION_ARGS+=(--adr0006-large-sale-amendment); fi
 python3 -B "$SCRIPT_DIR/qualification_decision.py" \
   --artifact-dir "$ARTIFACT_DIR" \
   --workload-exit "$WORKLOAD_STATUS" \
   --run-id "$RUN_ID" \
   --seasonal-profile "$SEASONAL_PROFILE_VALUE" \
-  $([[ "$PREFLIGHT_ONLY" == "1" ]] && printf '%s' '--preflight' || true)
-FINAL_EXIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["exit_code"])' "$ARTIFACT_DIR/final-result.json" 2>/dev/null || printf '%s' "$WORKLOAD_STATUS")"
-exit "$FINAL_EXIT"
+  "${DECISION_ARGS[@]}"

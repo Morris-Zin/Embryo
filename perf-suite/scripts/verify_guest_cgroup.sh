@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_NAME="${PROJECT_NAME:-khitmee-perf}" EXPECTED_COUNT="${EXPECTED_COUNT:-}" EXPECT_SALE_POSTING="${EXPECT_SALE_POSTING:-0}" python3 - <<'PY'
+PROJECT_NAME="${PROJECT_NAME:-khitmee-perf}" EXPECTED_COUNT="${EXPECTED_COUNT:-}" EXPECT_WRITE_ADMISSION="${EXPECT_WRITE_ADMISSION:-0}" EXPECT_SALE_POSTING="${EXPECT_SALE_POSTING:-0}" python3 - <<'PY'
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,8 @@ import time
 
 project_name = os.environ.get("PROJECT_NAME", "khitmee-perf")
 sale_posting = os.environ.get("EXPECT_SALE_POSTING") == "1"
-expected_count = int(os.environ.get("EXPECTED_COUNT") or (11 if sale_posting else 10))
+write_admission = os.environ.get("EXPECT_WRITE_ADMISSION") == "1"
+expected_count = int(os.environ.get("EXPECTED_COUNT") or (10 + sale_posting + write_admission))
 slice_name = "khitmeeperf.slice"
 slice_path = Path("/sys/fs/cgroup") / slice_name
 expected_cpu_max = "200000 100000"
@@ -35,6 +36,15 @@ expected_services = {
 
 if sale_posting:
     expected_services["sale-posting"] = {"memory_mib": 256, "weight": 100, "shares": 1024}
+
+if write_admission:
+    expected_services["db"]["memory_mib"] = 544
+    expected_services["cashier"]["memory_mib"] = 240
+    expected_services["backend"]["memory_mib"] = 208
+    expected_services["scheduler"]["memory_mib"] = 88
+    expected_services["frontend"]["memory_mib"] = 16
+    expected_services["sale-posting"]["memory_mib"] = 192
+    expected_services["counter-read"] = {"memory_mib": 224, "weight": 100, "shares": 1024}
 
 
 def fail(message):

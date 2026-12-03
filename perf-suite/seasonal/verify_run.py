@@ -16,7 +16,10 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
 
+from background_posting import LARGE_BASKET_MIN_LINES
+
 EVENT_PREFIX = "KHITMEE_SEASONAL_EVENT "
+BACKGROUND_SALE_EVENTS = {"sale_accepted", "sale_status_poll", "sale_terminal"}
 EXPECTED_DOCTYPE = {
     "sale": "Sales Invoice",
     "transfer": "Stock Entry",
@@ -257,24 +260,35 @@ class Reconciler:
     def __init__(self, events, db_rows):
         self.events = events
         self.db_rows = db_rows
+        config = events.get("config", {})
+        self.background_sale_min_lines = config.get("background_sale_min_lines", LARGE_BASKET_MIN_LINES)
+        if type(self.background_sale_min_lines) is not int or self.background_sale_min_lines < 0:
+            raise ValueError("background_sale_min_lines must be a nonnegative integer")
+        if config.get("steady_target_rate") and self.background_sale_min_lines:
+            raise ValueError("steady run must declare synchronous sale posting")
         self.defects = []
         self.warnings = []
         self.by_type = defaultdict(lambda: {"started": 0, "found": 0, "missing": 0, "duplicates": 0, "confirmed": 0, "unknown": 0})
         self.sale_acceptances = defaultdict(list)
         self.sale_terminals = defaultdict(list)
         self.voucher_terminal_events = defaultdict(list)
-        for event in events.get("events", []):
-            client_id = str(event.get("client_voucher_id") or "")
-            if not client_id:
-                continue
-            if event.get("event") == "sale_accepted":
-                self.sale_acceptances[client_id].append(event)
-            elif event.get("event") == "sale_terminal":
-                self.sale_terminals[client_id].append(event)
-            elif event.get("event") in {"voucher_complete", "voucher_reject", "voucher_unknown"}:
-                self.voucher_terminal_events[client_id].append(event)
         self.background_rows = []
         self.background_defects = []
+        starts = events["started"]
+        for event in events.get("events", []):
+            kind = event.get("event")
+            client_id = str(event.get("client_voucher_id") or "")
+            if kind in BACKGROUND_SALE_EVENTS and not self.is_background_sale(starts.get(client_id, {})):
+                self.background_defect("unexpected_background_sale_event", client_id, f"{kind} has no queued sale start")
+                continue
+            if not client_id:
+                continue
+            if kind == "sale_accepted":
+                self.sale_acceptances[client_id].append(event)
+            elif kind == "sale_terminal":
+                self.sale_terminals[client_id].append(event)
+            elif kind in {"voucher_complete", "voucher_reject", "voucher_unknown"}:
+                self.voucher_terminal_events[client_id].append(event)
 
     def defect(self, kind, client_id, detail):
         self.defects.append({"kind": kind, "client_voucher_id": client_id, "detail": detail})
@@ -283,8 +297,15 @@ class Reconciler:
         self.defect(kind, client_id, detail)
         self.background_defects.append({"kind": kind, "client_voucher_id": client_id, "detail": detail})
 
+    def is_background_sale(self, start):
+        return (
+            self.background_sale_min_lines > 0
+            and start.get("type") == "sale"
+            and int(start.get("line_count") or 0) >= self.background_sale_min_lines
+        )
+
     def background_sale_evidence(self, client_id, start):
-        if str(start.get("type") or "") != "sale" or int(start.get("line_count") or 0) < 100:
+        if not self.is_background_sale(start):
             return None
         accepts = self.sale_acceptances.get(client_id, [])
         terminals = self.sale_terminals.get(client_id, [])

@@ -228,6 +228,68 @@ class SeasonalVerifierTests(unittest.TestCase):
         self.assertTrue(outcome["passed"], outcome)
         self.assertEqual(outcome["by_type"]["sale"]["confirmed"], 1)
 
+    def test_verifier_reconciles_large_sales_in_the_declared_posting_mode(self):
+        client_id = "K6S-test-baseline-sale_large-m0-s0"
+        name = "SI-0001"
+
+        class Querier:
+            def query(self, sql):
+                if "`tabKhitmee Idempotency Log`" in sql:
+                    return [[f"cashier@example.invalid:sale:{client_id}", "Sales Invoice", name]]
+                if "`tabPurchase Receipt`" in sql or "`tabPurchase Invoice`" in sql:
+                    return []
+                if "`tabSales Invoice Item`" in sql:
+                    return [[name, "200"]]
+                if "`tabStock Ledger Entry`" in sql:
+                    return [[name, "200", "-200"]]
+                if "`tabGL Entry`" in sql:
+                    return [[name, "4", "0"]]
+                raise AssertionError(sql)
+
+        queued_events = [
+            {"event": "sale_accepted", "client_voucher_id": client_id},
+            {"event": "sale_status_poll", "client_voucher_id": client_id},
+            {"event": "sale_terminal", "client_voucher_id": client_id, "terminal_status": "posted"},
+        ]
+        synchronous = {"steady_target_rate": 100, "background_sale_min_lines": 0}
+        queued = {"steady_target_rate": 0, "background_sale_min_lines": 100}
+        cases = [
+            ("steady", synchronous, [], set(), 0),
+            ("synchronous comparison", {**synchronous, "steady_target_rate": 0}, [], set(), 0),
+            ("queued", queued, queued_events, set(), 1),
+            ("historical queued evidence", {}, queued_events, set(), 1),
+            ("queued without queue events", queued, [], {"acceptance_event_count", "terminal_event_count"}, 1),
+        ]
+        cases.extend(
+            (event["event"], synchronous, [event], {"unexpected_background_sale_event"}, 0)
+            for event in queued_events
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "k6.log"
+            for label, mode, lifecycle, defects, background_rows in cases:
+                with self.subTest(label=label):
+                    config = {"run_id": "test", "run_prefix": "K6S-test-", **mode}
+                    events = [
+                        {"event": "config", "config": config},
+                        start_event(client_id, line_count=200),
+                        *lifecycle,
+                        complete_event(client_id, name, line_count=200),
+                    ]
+                    path.write_text("".join(verify_run.EVENT_PREFIX + json.dumps(event) + "\n" for event in events))
+                    outcome = verify_run.verify(verify_run.parse_events(path), Querier())
+                    self.assertEqual({item["kind"] for item in outcome["defects"]}, defects)
+                    self.assertEqual(outcome["passed"], not defects)
+                    self.assertEqual(outcome["by_type"]["sale"]["confirmed"], 1)
+                    self.assertEqual(len(outcome["background_posting"]["rows"]), background_rows)
+
+    def test_verifier_requires_explicit_synchronous_mode_for_steady_run(self):
+        for cutoff_setting in ({}, {"background_sale_min_lines": 100}):
+            with self.subTest(cutoff_setting=cutoff_setting):
+                config = {"steady_target_rate": 125, **cutoff_setting}
+                events = events_bundle([start_event("cid-sale", line_count=200)], config=config)
+                with self.assertRaisesRegex(ValueError, "steady run must declare synchronous sale posting"):
+                    verify_run.Reconciler(events, passing_sale_rows()).reconcile()
+
     def test_reconciler_detects_duplicate_purchase_receipt_identity(self):
         events = events_bundle([
             start_event("cid-pr", "purchase_receipt", 50),
@@ -372,6 +434,52 @@ class SeasonalVerifierTests(unittest.TestCase):
 
 
 class SeasonalEvaluatorTests(unittest.TestCase):
+    def test_steady_backlog_flags_sustained_growth_before_the_final_samples(self):
+        from datetime import datetime, timezone
+
+        def backlog_gate(backlog, wait_ms=1600):
+            events = []
+
+            def confirmed_at(scheduled, finished):
+                client_id = f"sale-{len(events)}"
+                events.extend([
+                    {**start_event(client_id), "scheduled_at_ms": scheduled},
+                    {
+                        **complete_event(client_id, f"SI-{client_id}"),
+                        "scheduled_to_confirmation_ms": finished - scheduled,
+                        "at": datetime.fromtimestamp(finished / 1000, tz=timezone.utc).isoformat(),
+                    },
+                ])
+
+            confirmed_at(0, 100)
+            for index, count in enumerate(backlog, 1):
+                boundary = index * 300000
+                for offset in range(count):
+                    confirmed_at(boundary - wait_ms - offset, boundary + 100)
+            _, gate = evaluate_seasonal.steady_schedule_gates(events_bundle(events, {"steady_target_rate": 100}))
+            return gate
+
+        for growth in ([1, 2, 3, 4], [1, 2, 2, 3]):
+            with self.subTest(backlog=growth):
+                self.assertEqual(backlog_gate([*growth, *([0] * 8)]).status, "FAIL")
+        self.assertEqual(backlog_gate([1, 1, 1, 4, *([0] * 8)]).status, "PASS")
+        self.assertEqual(backlog_gate([1, 2, 3, 4, *([0] * 8)], wait_ms=500).status, "PASS")
+
+    def test_steady_backlog_requires_latency_to_match_the_two_clocks(self):
+        start = {**start_event("sale-1"), "scheduled_at_ms": 1795964400000.25}
+        complete = {
+            **complete_event("sale-1", "SI-1"),
+            "scheduled_to_confirmation_ms": 1599.75,
+            "at": "2026-11-29T15:00:01.600Z",
+        }
+        bundle = events_bundle([start, complete], {"steady_target_rate": 100})
+        _, gate = evaluate_seasonal.steady_schedule_gates(bundle)
+        self.assertEqual(gate.status, "PASS", gate)
+        complete["scheduled_to_confirmation_ms"] = 1499
+        _, gate = evaluate_seasonal.steady_schedule_gates(bundle)
+        self.assertEqual(gate.status, "FAIL", gate)
+        self.assertIn("inconsistent", gate.observed)
+
     def test_login_lifecycle_reports_attempts_and_cost(self):
         bundle = events_bundle([
             {"event": "auth_login_begin", "actor_user": "cashier@test.invalid"},
@@ -449,6 +557,21 @@ class SeasonalEvaluatorTests(unittest.TestCase):
                 self.assertIn("reject", gate.detail + gate.observed)
                 self.assertIn("100", gate.detail + gate.observed)
 
+    def test_manager_latency_rejects_an_invalid_sample_alongside_valid_samples(self):
+        cases = (
+            ("manager_summary", "duration_ms", evaluate_seasonal.summary_gate),
+            ("manager_detail", "first_50_duration_ms", evaluate_seasonal.detail_gate),
+        )
+        for kind, field, score in cases:
+            events = self.manager_core_events()
+            self.assertEqual(score(events_bundle(events), True).status, "PASS")
+            observed = next(event for event in events if event["event"] == kind)
+            for value in (None, -1, float("inf"), float("nan"), True, "100", 10**400):
+                with self.subTest(kind=kind, value=value):
+                    malformed = {**observed, field: value}
+                    gate = score(events_bundle([*events, malformed]), True)
+                    self.assertEqual(gate.status, "FAIL", gate)
+
     def test_normal_manager_core_phases_pass_reliability_and_latency(self):
         bundle = events_bundle(self.manager_core_events())
         self.assertEqual(evaluate_seasonal.summary_gate(bundle, True).status, "PASS")
@@ -490,7 +613,7 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         self.assertIn("errors{endpoint_class:${endpointClass},phase:${phase}}", scenario)
         self.assertIn("endpoint_class: 'manager_summary'", (ROOT / "lib/seasonal_runtime.js").read_text(encoding="utf-8"))
         for worker in ("summaryWarehouseReader", "summaryMonthlyReader", "invoiceDetailReader", "fullYearExportWorker"):
-            start = scenario.index(f"export function {worker}()")
+            start = scenario.index(f"export function {worker}(")
             body = scenario[start:scenario.index(chr(10) + "}" + chr(10), start)]
             self.assertIn("const iterationPhase = currentPhase();", body)
             self.assertIn("}, iterationPhase);", body)
@@ -859,6 +982,78 @@ class SeasonalEvaluatorTests(unittest.TestCase):
         missing_gate = evaluate_seasonal.voucher_latency_gate(events_bundle(missing_50))
         self.assertEqual(missing_gate.status, "FAIL", missing_gate)
         self.assertIn("sale/50-lines: no data (n=0)", missing_gate.observed)
+
+    def test_steady_cashier_latency_requires_every_confirmation_sample(self):
+        events = [
+            complete_event(f"sale-{size}", "SI", "sale", size) for size in (10, 50, 200)
+        ] + [
+            complete_event(kind, "V", kind, 50) for kind in ("transfer", "purchase_receipt", "purchase_invoice")
+        ]
+        for event in events:
+            event["scheduled_to_confirmation_ms"] = 100
+        suspect = complete_event("another-50", "SI2", "sale", 50)
+        suspect["scheduled_to_confirmation_ms"] = 100
+        bundle = events_bundle([*events, suspect], {"steady_target_rate": 100})
+        for scheduled, field in ((False, "duration_ms"), (True, "scheduled_to_confirmation_ms")):
+            self.assertEqual(evaluate_seasonal.voucher_latency_gate(bundle, scheduled).status, "PASS")
+            for value in (None, -1, float("inf"), float("nan"), True):
+                with self.subTest(field=field, value=value):
+                    suspect[field] = value
+                    gate = evaluate_seasonal.voucher_latency_gate(bundle, scheduled)
+                    self.assertEqual(gate.status, "FAIL", gate)
+                    self.assertIn("sale/50-lines", gate.detail)
+            suspect[field] = 100
+
+    def test_adr0006_amendment_checks_both_clocks_for_only_200_line_sales(self):
+        for rate in (100, 125):
+            with self.subTest(rate=rate):
+                sales = [complete_event(f"sale-{size}", "SI", "sale", size) for size in (10, 50, 200)]
+                others = [
+                    complete_event(kind, "V", kind, 50)
+                    for kind in ("transfer", "purchase_receipt", "purchase_invoice")
+                ]
+                for event in [*sales, *others]:
+                    event["duration_ms"] = 100
+                    event["scheduled_to_confirmation_ms"] = 100
+                large = sales[-1]
+                large.update(duration_ms=4000, scheduled_to_confirmation_ms=4000, http_submit_to_confirmation_ms=4000)
+                bundle = events_bundle([*sales, *others], {"steady_target_rate": rate})
+
+                def amended_gate(scheduled):
+                    return evaluate_seasonal.voucher_latency_gate(
+                        bundle, scheduled, adr0006_large_sale_amendment=True,
+                    )
+
+                for scheduled in (False, True):
+                    self.assertEqual(evaluate_seasonal.voucher_latency_gate(bundle, scheduled).status, "FAIL")
+                    self.assertEqual(amended_gate(scheduled).status, "PASS")
+                for scheduled, field in ((False, "http_submit_to_confirmation_ms"), (True, "scheduled_to_confirmation_ms")):
+                    for value in (4000.01, None):
+                        large[field] = value
+                        self.assertEqual(amended_gate(scheduled).status, "FAIL")
+                    large[field] = 4000
+                sales[1]["duration_ms"] = 1500
+                self.assertIn("sale/50-lines", amended_gate(False).detail)
+                others[0]["scheduled_to_confirmation_ms"] = 1500
+                self.assertIn("transfer", amended_gate(True).detail)
+
+    def test_workload_evaluator_requires_explicit_matching_amendment(self):
+        config = {
+            "steady_target_rate": 100,
+            "adr0006_large_sale_amendment": True,
+            "managers_enabled": True,
+        }
+        with self.assertRaisesRegex(ValueError, "ADR 0006"):
+            evaluate_seasonal.evaluate_events(events_bundle([], config), {})
+        for change in ({"steady_target_rate": 0}, {"managers_enabled": False}, {"adr0006_large_sale_amendment": False}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "ADR 0006"):
+                evaluate_seasonal.evaluate_events(
+                    events_bundle([], {**config, **change}), {}, adr0006_large_sale_amendment=True,
+                )
+        with self.assertRaisesRegex(ValueError, "ADR 0006"):
+            evaluate_seasonal.evaluate_events(
+                events_bundle([], config), {}, cashier_only=True, adr0006_large_sale_amendment=True,
+            )
 
     def test_cashier_only_cli_verdict_uses_shared_actor_gate(self):
         config = {
@@ -1297,6 +1492,14 @@ console.log(JSON.stringify({
 
 
 class SeasonalStaticContractTests(unittest.TestCase):
+    def test_seasonal_duration_materialization_uses_trend_aggregations(self):
+        scenario = (ROOT / "scenarios/seasonal.js").read_text(encoding="utf-8")
+        self.assertIn("corePhase ? ['p(95)<=1500'] : ['max>=0']", scenario)
+        self.assertIn("corePhase ? ['p(95)<=10000'] : ['max>=0']", scenario)
+        self.assertRegex(scenario, r"settings\.adr0006LargeSaleAmendment\s*\? \['max>=0'\] : \['p\(95\)<1500'\]")
+        self.assertIn("thresholds[`http_reqs{endpoint_class:${endpointClass}}`] = ['count>=0']", scenario)
+        self.assertIn("'p(95)', 'count'", scenario)
+
     def test_detail_terminal_survives_a_failing_export_fallback(self):
         node = shutil.which("node") or shutil.which("node.exe")
         if not node:
@@ -1474,9 +1677,14 @@ console.log(JSON.stringify({
         self.assertIn("let lastPendingAge = finiteNumberOrNull(acceptanceMessage.pending_age_seconds);", runtime)
         self.assertIn("let lastPendingAgeObserved = lastPendingAge !== null;", runtime)
         self.assertIn("pending_age_observed", runtime)
-        self.assertIn("sale_terminal_failure{terminal_status:failed,error_code:", scenario)
-        self.assertIn("acceptance_latency{phase:${phase},voucher_type:sale,line_count:200}", scenario)
-        self.assertIn("confirmation_latency{phase:${phase},voucher_type:sale,line_count:200}", scenario)
+        self.assertIn("segment:${segment.name}", scenario)
+        self.assertIn("basket_class:large", scenario)
+        self.assertIn("sale_status_polls{${largeSaleTags}}", scenario)
+        self.assertIn("sale_status_unresolved{${largeSaleTags}}", scenario)
+        self.assertIn("sale_terminal_failure{${largeSaleTags},terminal_status:failed,error_code:${code}}", scenario)
+        self.assertIn("acceptance_latency{${largeSaleTags}}", scenario)
+        self.assertIn("confirmation_latency{${largeSaleTags}}", scenario)
+        self.assertIn("plan.segments.forEach((segment)", scenario)
 
         start = runtime.index("function moneyText")
         end = runtime.index("function responseHeader", start)

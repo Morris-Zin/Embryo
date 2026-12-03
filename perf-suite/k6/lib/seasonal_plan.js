@@ -143,6 +143,15 @@ export function seasonalSettings(env) {
   if (!overloadMultipliers.length) {
     throw new Error('SEASONAL_OVERLOAD_MULTIPLIERS must contain at least one multiplier greater than 1');
   }
+  const steadyTargetRate = envNumber(env, 'SEASONAL_STEADY_TARGET_RATE', 0);
+  const preauthenticateActors = String(env.SEASONAL_PREAUTHENTICATE_ACTORS || '0').toLowerCase() === '1';
+  const managerTargetUrl = String(env.SEASONAL_MANAGER_TARGET_URL || '').trim();
+  if (steadyTargetRate && preauthenticateActors) {
+    throw new Error('Steady qualification requires an independent session for each active client');
+  }
+  if (steadyTargetRate && managerTargetUrl) {
+    throw new Error('Steady qualification requires managers to use the same benchmark target as cashiers');
+  }
   return {
     profile,
     runId: String(env.RUN_ID || 'local-run'),
@@ -170,8 +179,13 @@ export function seasonalSettings(env) {
     detailReportName: env.SEASONAL_DETAIL_REPORT || 'Fast Gross Profit',
     requireRetryEvidence: String(env.SEASONAL_REQUIRE_RETRY_EVIDENCE || '1').toLowerCase() !== '0',
     baselineOnly: String(env.SEASONAL_BASELINE_ONLY || '0').toLowerCase() === '1',
+    steadyTargetRate,
+    adr0006LargeSaleAmendment: [100, 125].includes(steadyTargetRate)
+      && env.SEASONAL_ADR0006_LARGE_SALE_AMENDMENT === '1',
+    preauthenticateActors,
+    managerTargetUrl,
     regularVouchersPerMinute: envNumber(env, 'SEASONAL_REGULAR_VOUCHERS_PER_MINUTE', 88),
-    backgroundSaleMinLines: Math.max(1, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 100))),
+    backgroundSaleMinLines: steadyTargetRate ? 0 : Math.max(0, Math.floor(envNumber(env, 'SEASONAL_BACKGROUND_SALE_MIN_LINES', 0))),
     saleStatusPollIntervalMs: Math.max(100, envNumber(env, 'SEASONAL_SALE_STATUS_POLL_INTERVAL_MS', 1000)),
     saleStatusTimeoutMs: Math.max(1000, envNumber(env, 'SEASONAL_SALE_STATUS_TIMEOUT_MS', 45000)),
   };
@@ -323,6 +337,40 @@ function ratioMultiplied(left, right) {
 function regularRateRatio(settings) {
   const target = decimalToRatio(String(settings.regularVouchersPerMinute));
   return ratioReduced(target[0], target[1] * 88);
+}
+
+export function steadyVoucherSchedule(settings, segment, template) {
+  const target = settings.steadyTargetRate;
+  if (!target) {
+    return null;
+  }
+  if (![100, 125].includes(target) || settings.profile !== 'acceptance' ||
+      !settings.baselineOnly || segment.durationSeconds !== 3600 ||
+      !settings.enableManagers || !settings.enableExport) {
+    throw new Error('Steady qualification requires an isolated 60-minute acceptance phase at 100 or 125/min, with managers and export enabled');
+  }
+  const cycles = 60 / segment.scaleDen;
+  if (!Number.isInteger(cycles)) {
+    throw new Error('Steady qualification requires whole cycles of the arrival template');
+  }
+  const regularIterations = cycles * template.length;
+  const contentionIterations = cycles * segment.scaleNum;
+  const counts = { sale_small: contentionIterations * CONTENTION_SALES_PER_BURST, sale_medium: 0, sale_large: 0,
+    transfer: contentionIterations * CONTENTION_TRANSFERS_PER_BURST, purchase_receipt: 0, purchase_invoice: 0 };
+  for (const { mixKey } of template) {
+    if (mixKey === 'purchase_cycle') {
+      counts.purchase_receipt += cycles;
+      counts.purchase_invoice += cycles;
+    } else {
+      counts[mixKey] += cycles;
+    }
+  }
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  if (total !== target * 60 || counts.sale_small !== total * 0.60 ||
+      counts.sale_medium !== total * 0.16 || counts.sale_large !== total * 0.04) {
+    throw new Error(`Invalid steady voucher schedule: expected ${target * 60} and 75/20/5 sale baskets at 80% sales; got ${total} ${JSON.stringify(counts)}`);
+  }
+  return { total, counts, regularIterations, contentionIterations };
 }
 
 export function buildSegments(settings) {
@@ -687,9 +735,12 @@ export function makeClientVoucherId(settings, work) {
 
 export function buildSeasonalPlan(env, context) {
   const settings = seasonalSettings(env);
+  const explicitSeed = settings.seed;
   if (!settings.seed) {
     settings.seed = String((context.raw && context.raw.seed_id) || 'seedless-manifest');
   }
+  // Keep the default workload tied to the run, but let paired arms share their inputs.
+  settings.workloadSeed = explicitSeed || `${settings.runId}:${settings.seed}`;
   const manifestErrors = validateSeasonalManifest(context);
   if (manifestErrors.length) {
     throw new Error(`Seasonal benchmark seed manifest is insufficient: ${manifestErrors.join('; ')}`);
@@ -697,11 +748,13 @@ export function buildSeasonalPlan(env, context) {
   const built = buildSegments(settings);
   const segments = built.segments.map((segment) => {
     const template = buildVoucherTemplate(settings.seed, segment);
+    const steadySchedule = steadyVoucherSchedule(settings, segment, template);
     const regularRate = scaledArrivalRate(88, segment);
     const contentionRate = scaledArrivalRate(1, segment);
     const searchRate = scaledArrivalRate(BASE_SEARCHES_PER_MINUTE, segment);
     return Object.assign({}, segment, {
       template,
+      steadySchedule,
       contentionTemplate: buildContentionTemplate(segment),
       regularRate,
       contentionRate,
@@ -731,10 +784,15 @@ export function publicPlanConfig(plan) {
     profile: plan.settings.profile,
     run_id: plan.settings.runId,
     seed: plan.settings.seed,
+    workload_seed: plan.settings.workloadSeed,
     run_prefix: plan.runPrefix,
     managers_enabled: plan.settings.enableManagers,
     export_enabled: plan.settings.enableExport,
     regular_vouchers_per_minute: plan.settings.regularVouchersPerMinute,
+    steady_target_rate: plan.settings.steadyTargetRate,
+    adr0006_large_sale_amendment: plan.settings.adr0006LargeSaleAmendment,
+    preauthenticated_actors: plan.settings.preauthenticateActors,
+    manager_target_override: Boolean(plan.settings.managerTargetUrl),
     background_sale_min_lines: plan.settings.backgroundSaleMinLines,
     sale_status_poll_interval_ms: plan.settings.saleStatusPollIntervalMs,
     sale_status_timeout_ms: plan.settings.saleStatusTimeoutMs,
@@ -755,6 +813,7 @@ export function publicPlanConfig(plan) {
       search_rate: segment.searchRate,
       template_iterations_per_block: segment.template.length,
       arrival_bounds: segment.arrivalBounds,
+      steady_schedule: segment.steadySchedule,
       voucher_template: segment.template.map((entry) => [entry.minute, entry.mixKey]),
       contention_template: segment.contentionTemplate,
     })),
