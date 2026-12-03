@@ -33,6 +33,7 @@ from verify.packs.desktop.protocol import (
 	parse_route,
 )
 from verify.packs.desktop.visual import VisualCalibration
+from verify.packs.desktop.visual_reference_world import REFERENCE_WORLDS, ReferenceCaptureWorld
 from verify.packs.desktop.worlds import (
 	FakeDesktopPairWorld,
 	FakeDataRegressionWorld,
@@ -247,6 +248,20 @@ class DesktopNativeTelemetryTests(unittest.TestCase):
 
 
 class DesktopVisualLawTests(unittest.TestCase):
+	def test_font_antialiasing_alone_passes_cross_renderer_law(self):
+		world = ReferenceCaptureWorld()
+		ctx = LawContext(world, lambda strategy: world.visual_reference_request)
+		visual_ssim(ctx)
+		self.assertTrue(ctx.commit())
+
+	def test_reference_mutations_fail_cross_renderer_law(self):
+		for world_type in REFERENCE_WORLDS:
+			with self.subTest(mutation=world_type.mutation):
+				world = world_type()
+				ctx = LawContext(world, lambda strategy: world.visual_reference_request)
+				with self.assertRaisesRegex(AssertionError, "cross-renderer score .* < threshold"):
+					visual_ssim(ctx)
+
 	def test_visual_law_accepts_deterministic_fake_pair(self):
 		world = FakeDesktopPairWorld()
 		request = CaptureRequest(DeskRoute("list", doctype="Sales Invoice"), 1366, 768, "light")
@@ -271,7 +286,7 @@ class DesktopVisualLawTests(unittest.TestCase):
 
 	def test_committed_calibration_is_strict_and_fails_closed_when_unmeasured(self):
 		calibration = VisualCalibration.load()
-		with self.assertRaisesRegex(RuntimeError, "no measured web-vs-web SSIM calibration"):
+		with self.assertRaisesRegex(RuntimeError, "no measured cross-renderer SSIM calibration"):
 			calibration.threshold("/app", 1366, 768, "light")
 
 	def test_live_visual_matrix_reports_later_cells_after_capture_failure(self):

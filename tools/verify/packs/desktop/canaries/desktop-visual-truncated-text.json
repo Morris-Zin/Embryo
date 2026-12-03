@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-visual-truncated-text",
+  "description": "One text label is shortened to six characters plus an ellipsis.",
+  "law_ids": [
+    "desktop.visual_ssim"
+  ],
+  "world": "desktop.reference.truncated-text"
+}
