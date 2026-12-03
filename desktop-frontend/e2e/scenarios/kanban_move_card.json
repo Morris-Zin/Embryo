@@ -2,7 +2,8 @@
   "schema": 1,
   "name": "kanban_move_card",
   "steps": [
-    "open_route /app/todo/view/kanban/{kanban_board}",
+    "open_route /app/todo/view/kanban",
+    "click_control Close Error",
     {
       "assert": "control_shown",
       "value": "{kanban_open_card}"

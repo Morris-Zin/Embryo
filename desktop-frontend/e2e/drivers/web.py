@@ -27,7 +27,7 @@ DESK_MARKERS = {
     "report": ".report-wrapper, .frappe-report, .datatable, .report-view",
     "query-report": ".query-report, .report-wrapper, .report-summary, .datatable",
     "print": ".print-preview, .print-format, .print-wrapper, .print-preview-wrapper, .preview-beta-wrapper, .print-preview-sidebar",
-    "kanban": ".kanban-board, .kanban-column",
+    "kanban": ".kanban-board, .kanban-column, .kn-board, .kn-column",
     "calendar": ".fc, .calendar",
     "dashboard": ".dashboard-view, .dashboard-charts",
     "tree": ".tree, .tree-node",
@@ -513,6 +513,8 @@ class WebDriver:
             self.page.locator(f'.document-link[data-doctype="{label}"]:visible .btn-new:visible').click()
         elif label == "Document actions":
             self.page.locator(".page-head:visible .menu-btn-group button").first.click()
+        elif label == "Close Error":
+            self.page.locator(".modal:visible .btn-close, .modal:visible .btn-modal-close").first.click()
         elif label == "Close Quick Entry":
             self.page.locator(".modal:visible .modal-header .btn-modal-close").first.click()
         elif label == "Close Email":
