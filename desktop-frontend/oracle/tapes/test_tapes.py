@@ -1,6 +1,7 @@
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -920,19 +921,26 @@ class ReplayWorkflowTests(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[3]
         self.workflow = (root / ".github/workflows/desktop-oracle-tapes.yml").read_text(encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("isolated_replay", root / ".github/workflows/support/isolated-tape-replay.py")
+        self.isolation = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.isolation)
 
     def test_pull_request_verdict_uses_frozen_inputs_and_base_executable_tools(self):
-        replay, verdict = self.workflow.split("\n  replay-verdict:\n")
+        build, remainder = self.workflow.split("\n  replay:\n")
+        replay, verdict = remainder.split("\n  replay-verdict:\n")
         freeze_inputs = replay.index("name: Freeze the verdict inputs before running candidate code")
-        self.assertLess(freeze_inputs, replay.index("name: Build the dev fallback"))
+        self.assertIn("name: Build the dev fallback", build)
+        self.assertNotIn("name: Build the dev fallback", replay)
+        self.assertIn("needs: candidate-build", replay)
+        self.assertIn("artifact-ids: ${{ needs.candidate-build.outputs.executable-id }}", replay)
         self.assertLess(freeze_inputs, replay.index("name: Replay selected Desk scenarios"))
         self.assertIn("git worktree add --detach tape-base-source $env:PR_BASE", replay)
         self.assertIn('"$env:TAPE_TOOLS/impact.py" --base $env:PR_BASE', replay)
         self.assertIn('"$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out', replay)
         self.assertIn("path: ${{ steps.replay-selected.outputs.report-path }}", replay)
         self.assertIn("candidate-report-sha256: ${{ steps.replay-selected.outputs.report-sha256 }}", replay)
-        self.assertIn("ready_for_review", replay)
-        self.assertNotIn("pull_request_target:", replay)
+        self.assertIn("ready_for_review", self.workflow)
+        self.assertNotIn("pull_request_target:", self.workflow)
         self.assertNotIn(": write", self.workflow)
         self.assertNotIn("secrets.", self.workflow)
         self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", verdict)
@@ -941,11 +949,11 @@ class ReplayWorkflowTests(unittest.TestCase):
         self.assertIn("desktop-frontend/oracle/tapes/ratchet.py --report candidate-report/report.json", verdict)
         self.assertIn("--selection verdict-inputs/tape-selection.json", verdict)
 
-    def run_workflow_step(self, name, cwd, env):
+    def run_workflow_step(self, name, cwd, env, setup=""):
         block = re.search(rf"^      - name: {re.escape(name)}\n.*?^        run: \|\n"
                           r"((?:^ {10}[^\n]*\n)+)", self.workflow, re.MULTILINE | re.DOTALL)
         script = cwd / "workflow-step.ps1"
-        script.write_text("$ErrorActionPreference = 'Stop'\n" + dedent(block[1]), encoding="utf-8")
+        script.write_text("$ErrorActionPreference = 'Stop'\n" + dedent(setup) + dedent(block[1]), encoding="utf-8")
         with patch.dict("os.environ", env):
             return subprocess.run(["pwsh", "-NoProfile", "-File", str(script)], cwd=cwd,
                                   capture_output=True, text=True)
@@ -960,24 +968,44 @@ class ReplayWorkflowTests(unittest.TestCase):
         runner_temp = scratch / "runner temp"
         runner_temp.mkdir()
         outputs = scratch / "step-outputs"
-        (workspace / "replay.py").write_text(dedent("""\
+        wrapper = workspace / ".github/workflows/support/isolated-tape-replay.py"
+        wrapper.parent.mkdir(parents=True)
+        executable = workspace / "tape-build/khitmee-desktop.exe"
+        executable.parent.mkdir()
+        executable.touch()
+        wrapper.write_text(dedent("""\
             import os
             from pathlib import Path
             import sys
 
-            out = Path(sys.argv[sys.argv.index('--out') + 1])
-            assert out.parent.resolve() == Path(os.environ['RUNNER_TEMP']).resolve() and not list(out.iterdir())
+            worktree, tools, exe, out = map(Path, sys.argv[1:5])
+            assert worktree.name == 'tape-base-source' and tools.resolve() == Path.cwd()
+            assert exe.name == 'khitmee-desktop.exe' and exe.is_file()
+            assert exe.parent.parent == Path(os.environ['SystemDrive'])
+            assert os.environ['TAPE_ISOLATION_ACCOUNT'].startswith('Tape')
+            assert out.parent.resolve() == Path(os.environ['RUNNER_TEMP']).resolve()
+            assert [p.name for p in out.iterdir()] == ['acl-probe']
+            (out / 'acl-probe').unlink()
             if os.environ['WRITE_REPORT']:
                 (out / 'report.json').write_bytes(b'fresh blocked report')
             sys.exit(int(os.environ['REPLAY_STATUS']))
             """), encoding="utf-8")
         env = {"RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(outputs), "PR_BASE": "base",
-               "TAPE_TOOLS": str(workspace), "TAPE_EXE": "mock.exe"}
+               "TAPE_TOOLS": str(workspace), "SystemDrive": str(scratch), "GITHUB_WORKSPACE": str(workspace),
+               "RUNNER_TOOL_CACHE": str(scratch)}
+        setup = """
+            function New-LocalUser { @{ SID = @{ Value = 'S-1-5-21-1' } } }
+            function Remove-LocalUser {}
+            function Get-LocalGroup { 'Users' }
+            function Get-LocalGroupMember { @{ SID = @{ Value = 'S-1-5-21-1' } } }
+            function Add-LocalGroupMember {}
+            function icacls.exe { $global:LASTEXITCODE = 0 }
+            """
         for code, write_report, expected_return in ((2, "", 1), (3, "yes", 3), (2, "yes", 0)):
             with self.subTest(code=code, write_report=write_report):
                 outputs.write_bytes(b"")
                 result = self.run_workflow_step("Replay selected Desk scenarios", workspace,
-                                                {**env, "REPLAY_STATUS": str(code), "WRITE_REPORT": write_report})
+                                                {**env, "REPLAY_STATUS": str(code), "WRITE_REPORT": write_report}, setup)
                 self.assertEqual(result.returncode, expected_return, result.stdout + result.stderr)
                 recorded = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
                 self.assertEqual(Path(recorded["evidence-path"]).parent.resolve(), runner_temp.resolve())
@@ -990,6 +1018,37 @@ class ReplayWorkflowTests(unittest.TestCase):
                     self.assertEqual(recorded["report-sha256"].lower(), digest(report.read_bytes()))
         self.assertEqual(len(list(runner_temp.iterdir())), 3)
         self.assertEqual(planted.read_bytes(), b"stale report")
+
+    def test_isolated_launcher_forwards_replay_settings_without_runner_environment(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        executable = root / "khitmee-desktop.exe"
+        with patch.dict("os.environ", {"SystemRoot": "C:/Windows", "ProgramFiles": "C:/Program Files"}):
+            launcher = self.isolation.Launcher(root, "TapeUser", "test-sid", "test-credential", executable)
+        seed = root / "desktop-state.json"
+        seed.write_bytes(b"viewport")
+        with (patch.object(self.isolation, "IsolatedProcess") as process,
+              patch.object(self.isolation.subprocess, "run") as acl):
+            launcher.popen([str(executable), "/app"],
+                           env={"SLINT_MCP_PORT": "1234", "GITHUB_OUTPUT": "runner-only", "KHITMEE_STATE_DIR": str(root)},
+                           cwd=root, stdout=None, stderr=None)
+        argv, env, scratch, account, _ = process.call_args.args
+        self.assertEqual(argv, [str(executable), "/app"])
+        self.assertEqual(account, "TapeUser")
+        self.assertEqual(launcher.launched, 1)
+        self.assertEqual(env["SLINT_MCP_PORT"], "1234")
+        self.assertNotIn("GITHUB_OUTPUT", env)
+        self.assertEqual(Path(env["KHITMEE_STATE_DIR"]), scratch)
+        self.assertEqual((scratch / seed.name).read_bytes(), b"viewport")
+        self.assertIn("*test-sid:(OI)(CI)(M)", acl.call_args.args[0])
+
+    def test_isolated_replay_rejects_a_tooling_tree_change(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        driver = root / "replay.py"
+        driver.write_bytes(b"base driver")
+        self.assertEqual(self.isolation.run_checked(root, lambda: 2), 2)
+        for changed in (driver, root / "unexpected.py"):
+            with self.subTest(changed=changed.name), self.assertRaisesRegex(RuntimeError, "worktree changed"):
+                self.isolation.run_checked(root, lambda: changed.write_bytes(b"modified"))
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
     def test_verdict_only_runs_the_base_ratchet_with_a_matching_report_hash(self):
