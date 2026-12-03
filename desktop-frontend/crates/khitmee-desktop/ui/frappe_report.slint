@@ -1,10 +1,12 @@
+import { Select } from "design-system.slint";
+import { DeskCheck } from "generated/desk_controls.slint";
 import { ScrollView } from "std-widgets.slint";
-import { Design } from "theme.slint";
+import { Design, Theme } from "theme.slint";
 import { FrappeTokens, FrappeShell, FrappeNavItem, FrappeDockItem } from "frappe.slint";
 
 // Native Slint 1.19.1 Query Report, Script Report, and Report Builder primitives.
 // Uses shared flex column geometry (width-at / column-x) across headers, virtualized
-// data cells, and the sticky total row — never detached absolute x coordinates.
+// data cells, and the sticky total row â€” never detached absolute x coordinates.
 
 export struct ReportFilterItem {
     fieldname: string,
@@ -14,6 +16,8 @@ export struct ReportFilterItem {
     checked: bool,
     mandatory: bool,
     options-text: string,
+    options: [string],
+    selected-index: int,
 }
 
 export struct ReportSummaryCard {
@@ -108,6 +112,7 @@ component ReportFilterTextInput inherits Rectangle {
     background: FrappeTokens.control-bg;
     forward-focus: input;
     accessible-role: text-input;
+    accessible-value: root.text;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
 
     input := TextInput {
@@ -147,7 +152,7 @@ component ReportFilterTextInput inherits Rectangle {
         Text {
             width: parent.width;
             height: parent.height;
-            text: "⌄";
+            text: "âŒ„";
             color: FrappeTokens.text;
             font-family: Design.font-family;
             font-size: 14px;
@@ -161,7 +166,7 @@ component ReportFilterTextInput inherits Rectangle {
         y: 0px;
         width: 18px;
         height: parent.height;
-        text: "📅";
+        text: "ðŸ“…";
         color: FrappeTokens.text;
         font-size: 11px;
         horizontal-alignment: center;
@@ -181,6 +186,9 @@ export component FrappeReportPanel inherits Rectangle {
     in property <bool> skip-total-row: false;
     in property <int> sort-column-index: -1;
     in property <bool> sort-ascending: true;
+    in property <bool> builder-ascending;
+    in property <bool> builder-has-more;
+    in property <int> builder-page-size: 20;
     in property <string> empty-message: "No records match the current report filters.";
 
     in property <[ReportFilterItem]> filters: [];
@@ -204,6 +212,8 @@ export component FrappeReportPanel inherits Rectangle {
     callback filter-toggled(string, bool);
     callback filter-select-clicked(string);
     callback sort-column(int);
+    callback builder-page-changed(int);
+    callback builder-load-more();
     callback cell-link-clicked(string, string);
 
     // Shared flex column geometry (computed directly from viewport width + column metadata).
@@ -396,28 +406,40 @@ export component FrappeReportPanel inherits Rectangle {
                     alignment: end;
 
                     ReportActionButton {
-                        text: root.width > 1120px ? "Switch View" : "View";
-                        clicked => { root.switch-view-clicked(); }
+                        text: root.report-type == "Report Builder" ? "Report View" : (root.width > 1120px ? "Switch View" : "View");
+                        clicked => {
+                            if root.report-type == "Report Builder" { report-views.show(); }
+                            else { root.switch-view-clicked(); }
+                        }
+                        report-views := PopupWindow {
+                            y: parent.height;
+                            width: 130px;
+                            height: 33px;
+                            close-policy: close-on-click;
+                            ReportActionButton { text: "List View"; clicked => { root.switch-view-clicked(); } }
+                        }
                     }
                     ReportActionButton {
-                        text: "↻ Refresh";
+                        text: "â†» Refresh";
                         enabled: !root.is-loading;
                         clicked => { root.refresh-clicked(); }
                     }
                     ReportActionButton {
-                        text: "Export CSV";
-                        enabled: root.row-count > 0;
-                        clicked => { root.export-csv-clicked(); }
-                    }
-                    ReportActionButton {
-                        text: "Export XLSX";
-                        enabled: root.row-count > 0;
-                        clicked => { root.export-xlsx-clicked(); }
-                    }
-                    ReportActionButton {
-                        text: "Print";
-                        enabled: root.row-count > 0;
-                        clicked => { root.print-clicked(); }
+                        text: "⋯";
+                        accessible-name: "Menu";
+                        clicked => { report-menu.show(); }
+                        report-menu := PopupWindow {
+                            x: parent.width - self.width;
+                            y: parent.height;
+                            width: 140px;
+                            height: 102px;
+                            close-policy: close-on-click;
+                            VerticalLayout {
+                                ReportActionButton { text: "Export CSV"; enabled: root.row-count > 0; clicked => { root.export-csv-clicked(); } }
+                                ReportActionButton { text: "Export XLSX"; enabled: root.row-count > 0; clicked => { root.export-xlsx-clicked(); } }
+                                ReportActionButton { text: "Print"; enabled: root.row-count > 0; clicked => { root.print-clicked(); } }
+                            }
+                        }
                     }
                     if root.run-in-header: ReportActionButton {
                         text: root.is-loading ? "Running..." : "Run";
@@ -437,138 +459,87 @@ export component FrappeReportPanel inherits Rectangle {
             }
         }
 
-        // 2. Dynamic Filter Bar
-        if root.filters.length > 0: Rectangle {
-            height: 62px;
+        if root.filters.length > 0 || root.report-type == "Report Builder": Rectangle {
             background: FrappeTokens.muted-bg;
+            property <int> per-row: max(1, floor((self.width - 32px) / 176px));
+            property <length> fields-height: ceil(root.filters.length / self.per-row) * 50px;
+            height: self.fields-height + 47px;
 
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 10px;
+            for filter[index] in root.filters: Rectangle {
+                x: 16px + mod(index, parent.per-row) * 176px;
+                y: 8px + floor(index / parent.per-row) * 50px;
+                width: min(166px, parent.width - 32px);
+                height: 46px;
 
-                filter-scroll := Flickable {
-                    horizontal-stretch: 1;
-                    height: 46px;
-                    content-width: max(self.width, root.filters.length * 176px);
-                    content-height: 46px;
-
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-
-                        for filter in root.filters: Rectangle {
-                            width: filter.fieldtype == "Check" ? 156px : 166px;
-                            height: 46px;
-                            background: transparent;
-
-                            if filter.fieldtype != "Check": VerticalLayout {
-                                spacing: 2px;
-                                HorizontalLayout {
-                                    spacing: 3px;
-                                    alignment: start;
-                                    Text {
-                                        text: filter.label;
-                                        color: FrappeTokens.text;
-                                        font-family: Design.font-family;
-                                        font-size: 11px;
-                                        font-weight: 500;
-                                        overflow: elide;
-                                    }
-                                    if filter.mandatory: Text {
-                                        text: "*";
-                                        color: Design.danger;
-                                        font-family: Design.font-family;
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                    }
-                                }
-                                ReportFilterTextInput {
-                                    text: filter.value;
-                                    placeholder-text: filter.fieldtype == "Date"
-                                        ? "YYYY-MM-DD"
-                                        : (filter.options-text != "" ? filter.options-text : filter.label);
-                                    accessible-name: filter.label;
-                                    show-chevron: filter.fieldtype == "Select" || filter.fieldtype == "Link";
-                                    show-date-hint: filter.fieldtype == "Date";
-                                    edited(val) => { root.filter-edited(filter.fieldname, val); }
-                                    accepted(val) => { root.filter-accepted(filter.fieldname, val); }
-                                    chevron-clicked => { root.filter-select-clicked(filter.fieldname); }
-                                }
-                            }
-
-                            if filter.fieldtype == "Check": HorizontalLayout {
-                                padding-top: 14px;
-                                spacing: 8px;
-                                alignment: start;
-
-                                Rectangle {
-                                    width: 16px;
-                                    height: 16px;
-                                    border-radius: 4px;
-                                    border-width: 1px;
-                                    border-color: FrappeTokens.checkbox-border;
-                                    background: filter.checked ? FrappeTokens.checkbox-checked-bg : FrappeTokens.surface;
-                                    accessible-role: checkbox;
-                                    accessible-label: filter.label;
-                                    accessible-enabled: true;
-                                    TouchArea {
-                                        clicked => { root.filter-toggled(filter.fieldname, !filter.checked); }
-                                    }
-                                    Text {
-                                        width: parent.width;
-                                        height: parent.height;
-                                        text: filter.checked ? "✓" : "";
-                                        color: FrappeTokens.surface;
-                                        font-family: Design.font-family;
-                                        font-size: 11px;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                Text {
-                                    text: filter.label;
-                                    color: FrappeTokens.text-strong;
-                                    font-family: Design.font-family;
-                                    font-size: 12px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
-                        }
+                if filter.fieldtype != "Check": VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: filter.label + (filter.mandatory ? " *" : "");
+                        color: FrappeTokens.text;
+                        font-family: Design.font-family;
+                        font-size: 11px;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+                    if filter.fieldtype == "Select" && filter.options.length > 0: Select {
+                        height: 30px;
+                        model: filter.options;
+                        selected-index: filter.selected-index;
+                        placeholder-text: filter.label;
+                        accessible-name: filter.label;
+                        accessible-description: filter.fieldname;
+                        selected(value) => { root.filter-accepted(filter.fieldname, value); }
+                    }
+                    if filter.fieldtype != "Select" || filter.options.length == 0: ReportFilterTextInput {
+                        text: filter.value;
+                        placeholder-text: filter.fieldtype == "Date" ? "YYYY-MM-DD"
+                            : filter.options-text != "" ? filter.options-text : filter.label;
+                        accessible-name: filter.label;
+                        accessible-description: filter.fieldname;
+                        show-date-hint: filter.fieldtype == "Date";
+                        edited(value) => { root.filter-edited(filter.fieldname, value); }
+                        accepted(value) => { root.filter-accepted(filter.fieldname, value); }
                     }
                 }
 
-                HorizontalLayout {
-                    horizontal-stretch: 0;
-                    spacing: 6px;
-                    padding-top: 12px;
-                    alignment: end;
-
-                    ReportActionButton {
-                        text: "Clear";
-                        enabled: !root.is-loading;
-                        clicked => { root.clear-filters-clicked(); }
-                    }
-                    if !root.run-in-header: ReportActionButton {
-                        text: root.is-loading ? "Running..." : "Run";
-                        primary: true;
-                        enabled: !root.is-loading;
-                        clicked => { root.run-report-clicked(); }
-                    }
+                if filter.fieldtype == "Check": DeskCheck {
+                    y: 17px;
+                    width: parent.width;
+                    height: 29px;
+                    dark: Theme.dark;
+                    text: filter.label;
+                    accessible-description: filter.fieldname;
+                    checked: filter.checked;
+                    toggled(value) => { root.filter-toggled(filter.fieldname, value); }
                 }
             }
 
-            Rectangle {
-                x: 0px;
-                y: parent.height - 1px;
-                width: parent.width;
-                height: 1px;
-                background: FrappeTokens.border;
+            HorizontalLayout {
+                x: 16px;
+                y: parent.fields-height + 9px;
+                width: parent.width - 32px;
+                height: 30px;
+                spacing: 6px;
+                alignment: end;
+
+                if root.report-type == "Report Builder": ReportActionButton {
+                    text: root.builder-ascending ? "↑" : "↓";
+                    accessible-name: root.builder-ascending ? "ascending" : "descending";
+                    enabled: !root.is-loading;
+                    clicked => { root.builder-page-changed(0); }
+                }
+                ReportActionButton {
+                    text: "Clear";
+                    accessible-name: "Clear all filters";
+                    enabled: !root.is-loading;
+                    clicked => { root.clear-filters-clicked(); }
+                }
+                if !root.run-in-header: ReportActionButton {
+                    text: root.is-loading ? "Running..." : "Run";
+                    primary: true;
+                    enabled: !root.is-loading;
+                    clicked => { root.run-report-clicked(); }
+                }
             }
         }
 
@@ -733,7 +704,7 @@ export component FrappeReportPanel inherits Rectangle {
                             width: parent.width;
                             height: parent.height;
                             text: root.sort-column-index == index
-                                ? (col.label + (root.sort-ascending ? " ↑" : " ↓"))
+                                ? (col.label + (root.sort-ascending ? " â†‘" : " â†“"))
                                 : col.label;
                             color: root.sort-column-index == index ? FrappeTokens.text-strong : FrappeTokens.text;
                             font-family: Design.font-family;
@@ -764,7 +735,7 @@ export component FrappeReportPanel inherits Rectangle {
                             width: root.width-at(0);
                             height: parent.height;
                             text: root.sort-column-index == 0
-                                ? (root.columns[0].label + (root.sort-ascending ? " ↑" : " ↓"))
+                                ? (root.columns[0].label + (root.sort-ascending ? " â†‘" : " â†“"))
                                 : root.columns[0].label;
                             color: root.sort-column-index == 0 ? FrappeTokens.text-strong : FrappeTokens.text;
                             font-family: Design.font-family;
@@ -1105,6 +1076,26 @@ export component FrappeReportPanel inherits Rectangle {
                 }
             }
         }
+        if root.report-type == "Report Builder": HorizontalLayout {
+            height: 39px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 6px;
+            for size in [20, 100, 500]: ReportActionButton {
+                text: "\{size}";
+                accessible-name: "\{size} rows per page";
+                primary: size == root.builder-page-size;
+                enabled: !root.is-loading;
+                clicked => { root.builder-page-changed(size); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.builder-has-more: ReportActionButton {
+                text: "Load More";
+                enabled: !root.is-loading;
+                clicked => { root.builder-load-more(); }
+            }
+        }
+
     }
 }
 
@@ -1121,6 +1112,9 @@ export component FrappeReportView inherits Rectangle {
     in property <bool> skip-total-row: false;
     in property <int> sort-column-index: -1;
     in property <bool> sort-ascending: true;
+    in property <bool> builder-ascending;
+    in property <bool> builder-has-more;
+    in property <int> builder-page-size: 20;
     in property <string> empty-message: "No records match the current report filters.";
 
     in property <[FrappeNavItem]> nav-items: [];
@@ -1147,6 +1141,8 @@ export component FrappeReportView inherits Rectangle {
     callback filter-toggled(string, bool);
     callback filter-select-clicked(string);
     callback sort-column(int);
+    callback builder-page-changed(int);
+    callback builder-load-more();
     callback cell-link-clicked(string, string);
 
     FrappeShell {
@@ -1175,6 +1171,11 @@ export component FrappeReportView inherits Rectangle {
             skip-total-row: root.skip-total-row;
             sort-column-index: root.sort-column-index;
             sort-ascending: root.sort-ascending;
+            builder-ascending: root.builder-ascending;
+            builder-page-size: root.builder-page-size;
+            builder-has-more: root.builder-has-more;
+            builder-page-changed(size) => { root.builder-page-changed(size); }
+            builder-load-more => { root.builder-load-more(); }
             empty-message: root.empty-message;
             filters: root.filters;
             summary-cards: root.summary-cards;

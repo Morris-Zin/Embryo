@@ -162,6 +162,8 @@ pub struct FilterRowDto {
     pub checked: bool,
     pub mandatory: bool,
     pub options_text: String,
+    pub options: Vec<String>,
+    pub selected_index: i32,
 }
 
 /// Plain Rust DTO mirroring `ReportSummaryCard` in `ui/frappe_report.slint`.
@@ -245,6 +247,7 @@ pub struct ReportViewState {
     pub sort_column: Option<usize>,
     pub sort_ascending: bool,
     pub default_currency: String,
+    pub builder_has_more: bool,
     pub is_loading: bool,
     pub error_message: Option<String>,
     pub status_message: Option<String>,
@@ -263,6 +266,7 @@ impl Default for ReportViewState {
             sort_column: None,
             sort_ascending: true,
             default_currency: "MMK".to_owned(),
+            builder_has_more: false,
             is_loading: false,
             error_message: None,
             status_message: None,
@@ -411,7 +415,13 @@ impl ReportController {
     }
 
     pub(crate) fn finish_run(&mut self, mut run: Self) {
-        if let Some(result) = run.state.result.take() {
+        if let Some(mut result) = run.state.result.take() {
+            if matches!(&run.state.mode, ReportMode::ReportBuilder(request) if request.start > 0) {
+                if let Some(previous) = self.state.result.as_mut() {
+                    result.rows.splice(..0, std::mem::take(&mut previous.rows));
+                }
+            }
+            self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
         }
         self.state.is_loading = false;
@@ -493,9 +503,16 @@ impl ReportController {
         self.builder_metadata = None;
     }
 
-    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value) {
+    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, settings: Option<&Value>) {
         if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
-            request.fields = fields;
+            let settings = settings.unwrap_or(&Value::Null);
+            request.fields = settings["fields"].as_array().map(|saved| saved.iter().filter_map(|row| {
+                if row[1].as_str() == Some(&request.doctype) {
+                    row[0].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            }).collect::<Vec<_>>()).filter(|saved| !saved.is_empty()).unwrap_or(fields);
             let sort_field = metadata["sort_field"].as_str()
                 .filter(|field| !field.is_empty()).unwrap_or("creation");
             let sort_order = if metadata["sort_order"].as_str()
@@ -505,8 +522,78 @@ impl ReportController {
             } else {
                 "desc"
             };
-            request.order_by = Some(format!("{sort_field} {sort_order}"));
+            request.order_by = Some(settings["order_by"].as_str()
+                .filter(|order| !order.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("`tab{}`.`{sort_field}` {sort_order}", request.doctype)));
+            request.filters = settings["filters"].as_array().cloned().map(Value::Array).unwrap_or_else(|| {
+                let list = crate::frappe_core::list::frappe_parse_list_js(&metadata);
+                Value::Array(list.filters.into_iter().map(|(key, operator, value)| {
+                    json!([request.doctype, key, operator, value])
+                }).collect())
+            });
+            self.state.filters = crate::frappe_core::boot::frappe_filter_definition(&metadata)
+                .into_iter()
+                .map(|(fieldname, label, fieldtype)| {
+                    let options = crate::frappe_core::boot::frappe_fields(&metadata)
+                        .iter().find(|field| field["fieldname"].as_str() == Some(&fieldname))
+                        .and_then(|field| field["options"].as_str()).unwrap_or_default().to_owned();
+                    let default_value = request.filters.as_array().into_iter().flatten()
+                        .find(|row| row[1].as_str() == Some(&fieldname) && row[2].as_str() == Some("="))
+                        .map(|row| value_to_text(&row[3])).unwrap_or_default();
+                    FilterState::from_def(ReportFilterDef {
+                        wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
+                        fieldname, label, fieldtype, options, default_value, mandatory: false,
+                    })
+                }).collect();
             self.builder_metadata = Some(metadata);
+        }
+    }
+
+    pub(crate) fn builder_page(&self) -> Option<(usize, bool, bool)> {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
+        let ascending = request.order_by.as_deref().is_some_and(|order| order.ends_with(" asc"));
+        Some((request.page_length, ascending, self.state.builder_has_more))
+    }
+
+    pub(crate) fn prepare_builder_page(&mut self, size: usize) -> bool {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return false };
+        if size > 0 {
+            request.page_length = size;
+        } else {
+            let Some(order) = request.order_by.as_mut() else { return false };
+            let (field, direction) = order.rsplit_once(' ').unwrap_or((order, "desc"));
+            *order = format!("{field} {}", if direction.eq_ignore_ascii_case("desc") { "asc" } else { "desc" });
+            self.state.sort_column = None;
+        }
+        true
+    }
+
+    pub(crate) fn for_builder_next_page(&self) -> Option<Self> {
+        if self.state.is_loading || !self.state.builder_has_more {
+            return None;
+        }
+        let mut run = self.for_run();
+        let ReportMode::ReportBuilder(request) = &mut run.state.mode else { return None };
+        request.start = self.state.result.as_ref()?.rows.len();
+        Some(run)
+    }
+
+    fn update_builder_filter(&mut self, fieldname: &str) {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
+        let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
+        let Some(rows) = request.filters.as_array_mut() else { return };
+        rows.retain(|row| row[1].as_str() != Some(fieldname));
+        let value = filter.value.trim();
+        if !value.is_empty() {
+            let (operator, value) = if filter.def.wildcard_filter {
+                ("like", json!(format!("%{value}%")))
+            } else if filter.def.fieldtype == "Check" {
+                ("=", json!(i32::from(filter.checked)))
+            } else {
+                ("=", json!(value))
+            };
+            rows.push(json!([request.doctype, fieldname, operator, value]));
         }
     }
 
@@ -521,6 +608,7 @@ impl ReportController {
         {
             filter.value = value;
         }
+        self.update_builder_filter(fieldname);
     }
 
     /// Toggles a `Check` filter by `fieldname`.
@@ -534,6 +622,7 @@ impl ReportController {
             filter.checked = checked;
             filter.value = if checked { "1".to_owned() } else { String::new() };
         }
+        self.update_builder_filter(fieldname);
     }
 
     /// Cycles a `Select` filter to its next defined option, returning the newly selected value.
@@ -559,6 +648,9 @@ impl ReportController {
 
     /// Resets all dynamic filters back to empty / unchecked.
     pub fn clear_filters(&mut self) {
+        if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
+            request.filters = json!([]);
+        }
         for filter in &mut self.state.filters {
             filter.value.clear();
             filter.checked = false;
@@ -590,6 +682,11 @@ impl ReportController {
         for filter in &self.state.filters {
             if filter.def.fieldtype == "Check" {
                 map.insert(filter.def.fieldname.clone(), json!(if filter.checked { 1 } else { 0 }));
+            } else if matches!(filter.def.fieldtype.as_str(), "MultiSelect" | "MultiSelectList") {
+                let values = filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).collect::<Vec<_>>();
+                if !values.is_empty() {
+                    map.insert(filter.def.fieldname.clone(), json!(values));
+                }
             } else if !filter.value.trim().is_empty() {
                 map.insert(
                     filter.def.fieldname.clone(),
@@ -628,6 +725,9 @@ impl ReportController {
         self.state.is_loading = false;
         match outcome {
             Ok(result) => {
+                if let ReportMode::ReportBuilder(request) = &self.state.mode {
+                    self.state.builder_has_more = result.rows.len() >= request.page_length;
+                }
                 self.apply_report_result(result);
                 Ok(())
             }
@@ -745,6 +845,8 @@ impl ReportController {
                 value: f.value.clone(),
                 checked: f.checked,
                 mandatory: f.def.mandatory,
+                options: f.select_options.clone(),
+                selected_index: f.select_options.iter().position(|value| value == &f.value).map_or(-1, |i| i as i32),
                 options_text: if f.def.fieldtype == "Link" && !f.def.options.is_empty() {
                     format!("Select {}", f.def.options)
                 } else if !f.select_options.is_empty() {

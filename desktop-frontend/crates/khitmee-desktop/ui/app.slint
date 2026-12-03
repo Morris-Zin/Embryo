@@ -245,6 +245,9 @@ export component AppWindow inherits Window {
     in property <bool> report-skip-total-row: false;
     in property <int> report-sort-column-index: -1;
     in property <bool> report-sort-ascending: true;
+    in property <bool> report-builder-ascending;
+    in property <bool> report-builder-has-more;
+    in property <int> report-builder-page-size: 20;
     in property <[ReportFilterItem]> report-filters: [];
     in property <[ReportSummaryCard]> report-summary-cards: [];
     in property <[ReportGridColumn]> report-columns: [];
@@ -447,6 +450,8 @@ export component AppWindow inherits Window {
     callback report-filter-toggled(string, bool);
     callback report-filter-select-clicked(string);
     callback report-sort-column(int);
+    callback report-builder-page-changed(int);
+    callback report-builder-load-more();
     callback report-cell-link-clicked(string, string);
     callback report-visible-rows(int, int);
     in property <int> report-row-count: 0;
@@ -967,6 +972,11 @@ export component AppWindow inherits Window {
         skip-total-row: root.report-skip-total-row;
         sort-column-index: root.report-sort-column-index;
         sort-ascending: root.report-sort-ascending;
+        builder-ascending: root.report-builder-ascending;
+        builder-page-size: root.report-builder-page-size;
+        builder-has-more: root.report-builder-has-more;
+        builder-page-changed(size) => { root.report-builder-page-changed(size); }
+        builder-load-more => { root.report-builder-load-more(); }
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         filters: root.report-filters;
