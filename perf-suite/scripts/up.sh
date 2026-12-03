@@ -17,6 +17,7 @@ The script never targets the live khitmee-erpnext project.
 Options:
   --profile PROFILE   Memory profile: 2gb, 2gb-adr, 2gb-guest, or 4gb (default: 2gb)
   --with-khitmee-ops  Sync and mount apps/khitmee_ops, then install it on the site
+  --with-write-admission  Select the ADR 0009 candidate (requires --with-sale-posting).
   --with-sale-posting  Run one dedicated sale consumer on 2gb-guest with khitmee_ops.
                        The site routing flag stays independent for draining accepted work.
   --with-optimus      Install the Optimus profiler app into the isolated bench
@@ -37,6 +38,7 @@ PROFILE="$DEFAULT_PROFILE"
 WITH_KHITMEE_OPS=0
 WITH_OPTIMUS=0
 WITH_SALE_POSTING=0
+WITH_WRITE_ADMISSION=0
 WITH_BINLOG=0
 SKIP_ASSET_PRECOMPRESS=0
 
@@ -53,6 +55,10 @@ while (($#)); do
       ;;
     --with-khitmee-ops)
       WITH_KHITMEE_OPS=1
+      shift
+      ;;
+    --with-write-admission)
+      WITH_WRITE_ADMISSION=1
       shift
       ;;
     --with-sale-posting)
@@ -93,6 +99,11 @@ esac
 
 if [[ "$WITH_SALE_POSTING" == "1" && ( "$PROFILE" != "2gb-guest" || "$WITH_KHITMEE_OPS" != "1" ) ]]; then
   echo "--with-sale-posting requires --profile 2gb-guest and --with-khitmee-ops" >&2
+  exit 2
+fi
+
+if [[ "$WITH_WRITE_ADMISSION" == "1" && "$WITH_SALE_POSTING" != "1" ]]; then
+  echo "--with-write-admission requires --with-sale-posting" >&2
   exit 2
 fi
 
@@ -195,6 +206,10 @@ fi
 
 if [[ "$WITH_SALE_POSTING" == "1" ]]; then
   COMPOSE_FILE_ARGS+=( -f "$DOCKER_DIR/khitmee-sale-posting-guest.yaml" )
+fi
+
+if [[ "$WITH_WRITE_ADMISSION" == "1" ]]; then
+  COMPOSE_FILE_ARGS+=( -f "$DOCKER_DIR/khitmee-write-admission-guest.yaml" )
 fi
 
 if [[ "$WITH_BINLOG" == "1" ]]; then
@@ -517,6 +532,9 @@ python_services=(backend scheduler)
 if [[ "$PROFILE" == "2gb-guest" ]]; then
   python_services+=(cashier)
 fi
+if [[ "$WITH_WRITE_ADMISSION" == "1" ]]; then
+  python_services+=(counter-read)
+fi
 if [[ "$PROFILE" == 2gb* ]]; then
   python_services+=(queue)
 else
@@ -533,6 +551,9 @@ compose up -d --remove-orphans
 wait_for_service_running backend 180
 if [[ "$PROFILE" == "2gb-guest" ]]; then
   wait_for_service_running cashier 180
+fi
+if [[ "$WITH_WRITE_ADMISSION" == "1" ]]; then
+  wait_for_service_running counter-read 180
 fi
 
 if [[ "$WITH_KHITMEE_OPS" == "1" ]]; then
@@ -664,7 +685,7 @@ warmup_read_only_http
 
 if [[ "$PROFILE" == "2gb-guest" ]]; then
   echo "Verifying whole-guest cgroup limits and container process membership..."
-  EXPECT_SALE_POSTING="$WITH_SALE_POSTING" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
+  EXPECT_SALE_POSTING="$WITH_SALE_POSTING" EXPECT_WRITE_ADMISSION="$WITH_WRITE_ADMISSION" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
 fi
 
 echo "$PROJECT_NAME is healthy at http://127.0.0.1:${PERF_HTTP_PORT} (site: $SITE_NAME, profile: $PROFILE)."
