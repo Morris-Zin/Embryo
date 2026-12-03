@@ -3,8 +3,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 from threading import Thread
 from types import SimpleNamespace
 import unittest
@@ -831,6 +834,16 @@ class RatchetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventories must both be nonempty"):
             self.selection({})
 
+    def test_desktop_and_tooling_changes_require_all_base_selected_results(self):
+        selection = self.selection(self.inventory, [APP + "src/main.rs", "desktop-frontend/oracle/tapes/impact.py"])
+        self.assertFalse(selection["no_impact"])
+        self.assertEqual(selection["expected"], ["other", "sale"])
+        for outcomes, missing in (({}, ("other", "sale")), ({"sale": self.result}, ("other",))):
+            with self.subTest(outcomes=outcomes):
+                self.assertEqual(compare(self.base, {"scenarios": outcomes}, selection)[0], [
+                    f"{name}: missing candidate result (deleted or not replayed)" for name in missing
+                ])
+
     def test_removal_requires_a_reason_bound_to_the_base_definition(self):
         head = {"other": self.other}
         record = {"scenario_hash": digest(canonical_json(self.sale)), "reason": "Legacy route retired"}
@@ -880,6 +893,44 @@ class ImpactTests(unittest.TestCase):
         self.assertNotIn("oracle_app_item_view_dashboard", form)
         self.assertEqual(selected(APP + "ui/shell.slint"), list(scenarios))
         self.assertEqual(selected("desktop-frontend/e2e/scenarios/removed.json"), list(scenarios))
+
+
+class ReplayWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[3]
+        self.workflow = (root / ".github/workflows/desktop-oracle-tapes.yml").read_text(encoding="utf-8")
+
+    def test_pull_request_verdict_uses_frozen_inputs_and_base_executable_tools(self):
+        replay, verdict = self.workflow.split("\n  replay-verdict:\n")
+        freeze_inputs = replay.index("name: Freeze the verdict inputs before running candidate code")
+        self.assertLess(freeze_inputs, replay.index("name: Build the dev fallback"))
+        self.assertLess(freeze_inputs, replay.index("name: Replay selected Desk scenarios"))
+        self.assertIn("git worktree add --detach tape-base-source $env:PR_BASE", replay)
+        self.assertIn('"$env:TAPE_TOOLS/impact.py" --base $env:PR_BASE', replay)
+        self.assertIn('"$env:TAPE_TOOLS/replay.py" --corpus corpus --out tape-results', replay)
+        self.assertIn("ready_for_review", replay)
+        self.assertNotIn("pull_request_target:", replay)
+        self.assertNotIn(": write", self.workflow)
+        self.assertNotIn("secrets.", self.workflow)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", verdict)
+        self.assertIn("artifact-ids: ${{ env.VERDICT_INPUTS_ID }}", verdict)
+        self.assertIn("desktop-frontend/oracle/tapes/ratchet.py --report candidate-report/report.json", verdict)
+        self.assertIn("--selection verdict-inputs/tape-selection.json", verdict)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to parse Windows workflow steps")
+    def test_powershell_steps_parse(self):
+        run_blocks = re.findall(r"^        run: \|\n((?:^ {10}[^\n]*\n)+)", self.workflow, re.MULTILINE)
+        self.assertEqual(len(run_blocks), self.workflow.count("        run: |\n"))
+        script = Path(self.enterContext(TemporaryDirectory())) / "workflow-steps.ps1"
+        script.write_text("\n\n".join(dedent(block) for block in run_blocks), encoding="utf-8")
+        command = """
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($env:TAPE_STEP_TEST, [ref]$null, [ref]$parseErrors)
+          if ($parseErrors) { $parseErrors | Out-String; exit 1 }
+        """
+        with patch.dict("os.environ", {"TAPE_STEP_TEST": str(script)}):
+            result = subprocess.run(["pwsh", "-NoProfile", "-Command", command], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
