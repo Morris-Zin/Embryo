@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import atexit
 import base64
 from contextlib import redirect_stderr, redirect_stdout
+from functools import cache
 import hashlib
 import io
 import itertools
@@ -32,6 +32,7 @@ from autoloop import (
     EXIT_POLICY_OR_INTEGRITY,
     EXIT_UNSAFE_ROLLBACK,
 )
+from autoloop._test_repo import RepoTemplate
 from autoloop.cli import cmd_bootstrap_repo, cmd_sync_skill, main as cli_main
 from autoloop.check_tools import doctor
 from autoloop.failures import normalize_failure
@@ -106,6 +107,29 @@ from autoloop.state import (
     submit_for_review,
 )
 from autoloop.static_rules import evaluate_file_map, lint_repo, load_rules_from_dir, load_working_tree_file_map
+
+
+def load_tests(loader, tests, pattern):
+    # unittest-parallel queues test-level jobs in discovery order. Start the
+    # long CLI workflows early so their tail overlaps the smaller scenarios.
+    long_workflows = {
+        "test_shards_run_trusted_tools_and_only_promote_individual_passes",
+        "test_cli_multi_shard_worktree_clean_check_all_shards_safeguard_and_refresh_base",
+        "test_round2_integrated_rollback",
+        "test_drop_unused_shard_revises_contract_and_releases_scope",
+        "test_two_shard_concurrent_run_checkpoint_stability_invalidation_and_deletion",
+    }
+    early = unittest.TestSuite()
+    remaining = unittest.TestSuite()
+    for suite in tests:
+        rest = unittest.TestSuite()
+        for test in suite:
+            if test.id().rsplit(".", 1)[-1] in long_workflows:
+                early.addTest(unittest.TestSuite([test]))
+            else:
+                rest.addTest(test)
+        remaining.addTest(rest)
+    return unittest.TestSuite([early, remaining])
 
 
 def _git(repo: Path, *args: str, env_extra: dict[str, str] | None = None) -> str:
@@ -198,19 +222,14 @@ class FakeGitHubClient:
         return list(self._check_runs.get(ref, []))
 
 
-_TEMPLATE_REPO_ROOT: Path | None = None
-_TEMPLATE_MAIN_SHA: str | None = None
+@cache
+def _get_template_repo() -> tuple[RepoTemplate, str]:
+    with tempfile.TemporaryDirectory(prefix="autoloop-tpl-") as base_tmp:
+        return _build_template_repo(Path(base_tmp))
 
 
-def _get_template_repo() -> Path:
-    global _TEMPLATE_REPO_ROOT, _TEMPLATE_MAIN_SHA
-    if _TEMPLATE_REPO_ROOT is not None and _TEMPLATE_REPO_ROOT.is_dir():
-        return _TEMPLATE_REPO_ROOT
-    base_tmp = Path(tempfile.mkdtemp(prefix="autoloop-tpl-"))
-    atexit.register(lambda p=base_tmp: shutil.rmtree(p, ignore_errors=True))
-    repo = base_tmp / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-b", "main")
+def _build_template_repo(repo: Path) -> tuple[RepoTemplate, str]:
+    _git(repo, "init", "--template=", "-b", "main")
     _git(repo, "config", "user.name", "Morris-Zin")
     _git(repo, "config", "user.email", "morris@example.com")
     _git(repo, "config", "core.autocrlf", "false")
@@ -236,21 +255,17 @@ def _get_template_repo() -> Path:
     # Create origin/main ref pointing at initial main
     main_sha = _git(repo, "rev-parse", "HEAD")
     _git(repo, "update-ref", "refs/remotes/origin/main", main_sha)
-    _TEMPLATE_REPO_ROOT = repo
-    _TEMPLATE_MAIN_SHA = main_sha
-    return repo
+    return RepoTemplate.read(repo), main_sha
 
 
 def _create_temp_repo(tmp_dir: Path) -> Path:
-    repo = tmp_dir / "repo"
-    shutil.copytree(_get_template_repo(), repo)
-    return repo
+    template, _ = _get_template_repo()
+    return template.copy_to(tmp_dir / "repo")
 
 
 def _template_main_sha() -> str:
-    _get_template_repo()
-    assert _TEMPLATE_MAIN_SHA is not None
-    return _TEMPLATE_MAIN_SHA
+    _, main_sha = _get_template_repo()
+    return main_sha
 
 
 def _ensure_parent(path: Path) -> Path:
@@ -1183,7 +1198,9 @@ class TestScenario6AllSevenEmbryoCoreRules(unittest.TestCase):
         return grouped
 
     def test_live_repo_has_zero_embryo_core_violations(self) -> None:
-        self.assertEqual(lint_repo(REPO_ROOT, rules_dir=_get_template_repo() / ".autoloop/rules"), [])
+        with tempfile.TemporaryDirectory() as temp:
+            rules = _create_temp_repo(Path(temp)) / ".autoloop/rules"
+            self.assertEqual(lint_repo(REPO_ROOT, rules_dir=rules), [])
 
     def test_rule1_no_frappe_init_in_preload(self) -> None:
         # Positive: *preload*.py calling frappe.init
@@ -1376,8 +1393,8 @@ class TestScenario6AllSevenEmbryoCoreRules(unittest.TestCase):
         from contextlib import redirect_stdout
 
         buf = io.StringIO()
-        with redirect_stdout(buf):
-            self.assertEqual(cli_main(["--repo", str(_get_template_repo()), "lint"]), 0)
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(buf):
+            self.assertEqual(cli_main(["--repo", str(_create_temp_repo(Path(temp))), "lint"]), 0)
             self.assertEqual(cli_main(["--repo", str(REPO_ROOT), "sync-skill", "--dry-run"]), 0)
             self.assertEqual(cli_main(["--repo", str(REPO_ROOT), "bootstrap-repo", "--dry-run"]), 0)
 
@@ -2738,8 +2755,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             changed_paths={"tools/test_real.py"},
         )
 
-    def test_round2_local_check_frozen_commands_lease_token_amended_checks_and_integrated_rollback(self) -> None:
-        # 1) Lease reacquisition without existing token MUST fail with LeaseConflictError
+    def test_round2_lease_reacquisition_requires_existing_token(self) -> None:
         l1 = acquire_lease("res:r2-tok", "worker-1", ttl_s=60.0, holder_pid=os.getpid(), lock_dir=self.lock_dir)
         with self.assertRaises(LeaseConflictError):
             acquire_lease("res:r2-tok", "worker-1", ttl_s=60.0, holder_pid=os.getpid(), lock_dir=self.lock_dir)
@@ -2749,7 +2765,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
         self.assertEqual(l2["token"], l1["token"])
         release_lease("res:r2-tok", "worker-1", token=l1["token"], lock_dir=self.lock_dir)
 
-        # 2) Staged rename from src/b.py -> .autoloop/runs/demo.json MUST be refused by BOTH rollback and check cleanliness guards
+    def test_round2_check_and_rollback_both_refuse_staged_rename_to_checkpoint(self) -> None:
         _write_lf(self.repo / ".autoloop/runs/demo.json", "{}\n")
         _git(self.repo, "add", ".autoloop/runs/demo.json")
         _git(self.repo, "mv", "-f", "src/b.py", ".autoloop/runs/demo.json")
@@ -2757,10 +2773,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
             assert_clean_worktree_for_rollback(self.repo, allow_paths={".autoloop/runs/demo.json"})
         with self.assertRaises(GuardError):
             assert_clean_worktree_for_check(self.repo, run_id="demo")
-        _git(self.repo, "reset", "--hard", "HEAD")
-        (self.repo / ".autoloop/runs/demo.json").unlink(missing_ok=True)
-
-        # 3) Local `check` runs FrozenContractV1 checks even under --skip-fast-check & rejects mutable tampering
+    def test_round2_local_check_enforces_frozen_commands_even_when_fast_check_is_skipped(self) -> None:
         run_chk = "run-r2-frozen-chk"
         init_run(self.repo, run_chk, "Frozen check", base_sha=self.main_sha, lock_dir=self.lock_dir)
         complete_grill(
@@ -2783,7 +2796,7 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
         with self.assertRaises(GuardError):
             verify_untampered(self.repo, run_chk, shard_id="s1")
 
-        # 4) Amending shard B's checks MUST reopen shard B to locked and block check --all-shards
+    def test_round2_amending_checks_reopens_shard(self) -> None:
         run_am = "run-r2-amend-chk"
         init_run(self.repo, run_am, "Amend checks", base_sha=self.main_sha, lock_dir=self.lock_dir)
         complete_grill(
@@ -2803,13 +2816,12 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
         self.assertEqual(st_am["shards"]["b"]["status"], "locked")
         self.assertFalse(st_am["shards"]["b"]["has_passed_individually"])
 
-        # 5) Integrated post-review safeguard failure in a SEPARATE linked integration worktree
+    def test_round2_integrated_rollback(self) -> None:
+        # Integrated post-review safeguard failure in a SEPARATE linked integration worktree
         # rolls back that integration worktree (leaving coordinator on main untouched!), AND
         # refuses explicit integrated retry before integration or when branch switched!
-        int_parent = self.tmp_path / "int_rb_repo"
-        int_parent.mkdir(parents=True, exist_ok=True)
-        int_repo = _create_temp_repo(int_parent)
-        int_main = _git(int_repo, "rev-parse", "HEAD")
+        int_repo = self.repo
+        int_main = self.main_sha
         run_int = "run-r2-int-rb"
         init_run(
             int_repo, run_int, "Int rollback", base_sha=int_main,
@@ -3091,8 +3103,8 @@ class TestScenario7ReviewFixRegressions(unittest.TestCase):
         from contextlib import redirect_stdout
 
         buf = io.StringIO()
-        with redirect_stdout(buf):
-            self.assertEqual(cli_main(["--repo", str(_get_template_repo()), "lint"]), 0)
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(buf):
+            self.assertEqual(cli_main(["--repo", str(_create_temp_repo(Path(temp))), "lint"]), 0)
             self.assertEqual(cli_main(["--repo", str(REPO_ROOT), "sync-skill", "--dry-run"]), 0)
             self.assertEqual(cli_main(["--repo", str(REPO_ROOT), "bootstrap-repo", "--dry-run"]), 0)
 
@@ -3992,19 +4004,33 @@ class StackFinalizeReviewStageTests(unittest.TestCase):
             "finalize": finalize,
         }
 
-    def test_stack_finalize_accepts_the_stage_the_configured_lifecycle_uses(self) -> None:
-        cases = [
-            ("cloud_only", True, False, "awaiting_cloud_review", ("cloud",)),
-            ("deep_only", False, True, "awaiting_deep_review", ("deep",)),
-            ("both_enabled", True, True, "awaiting_cloud_review", ("cloud", "deep")),
-            ("both_disabled", False, False, "awaiting_deep_review", ("deep",)),
-        ]
-        for name, cloud, deep, expected_status, expected_stages in cases:
-            with self.subTest(name=name):
-                case = self.prepare_oracle_finalize_case(name, cloud=cloud, deep=deep, stack=True)
-                self.assertEqual(case["submitted_status"], expected_status)
-                self.assertEqual(case["stages"], expected_stages)
-                self.assertEqual(case["finalize"]()["verdict"], "enrolled-pass")
+    def assert_oracle_finalize(
+        self, name: str, *, cloud: bool, deep: bool, stack: bool, status: str, stages: tuple[str, ...],
+    ) -> None:
+        case = self.prepare_oracle_finalize_case(name, cloud=cloud, deep=deep, stack=stack)
+        self.assertEqual(case["submitted_status"], status)
+        self.assertEqual(case["stages"], stages)
+        self.assertEqual(case["finalize"]()["verdict"], "enrolled-pass")
+
+    def test_stack_finalize_cloud_only(self) -> None:
+        self.assert_oracle_finalize(
+            "cloud_only", cloud=True, deep=False, stack=True, status="awaiting_cloud_review", stages=("cloud",),
+        )
+
+    def test_stack_finalize_deep_only(self) -> None:
+        self.assert_oracle_finalize(
+            "deep_only", cloud=False, deep=True, stack=True, status="awaiting_deep_review", stages=("deep",),
+        )
+
+    def test_stack_finalize_both_enabled(self) -> None:
+        self.assert_oracle_finalize(
+            "both_enabled", cloud=True, deep=True, stack=True, status="awaiting_cloud_review", stages=("cloud", "deep"),
+        )
+
+    def test_stack_finalize_both_disabled(self) -> None:
+        self.assert_oracle_finalize(
+            "both_disabled", cloud=False, deep=False, stack=True, status="awaiting_deep_review", stages=("deep",),
+        )
 
     def test_stack_finalize_requires_a_bound_deep_pass_when_both_stages_are_enabled(self) -> None:
         case = self.prepare_oracle_finalize_case(
@@ -4013,19 +4039,25 @@ class StackFinalizeReviewStageTests(unittest.TestCase):
         with self.assertRaisesRegex(GuardError, "missing deep PASS verdict bound to identity"):
             case["finalize"]()
 
-    def test_legacy_finalize_review_stage_behavior_unchanged(self) -> None:
-        cases = [
-            ("legacy_cloud_only", True, False, "awaiting_cloud_review", ("cloud",)),
-            ("legacy_deep_only", False, True, "awaiting_deep_review", ("deep",)),
-            ("legacy_both_enabled", True, True, "awaiting_cloud_review", ("cloud", "deep")),
-            ("legacy_both_disabled", False, False, "awaiting_deep_review", ("deep",)),
-        ]
-        for name, cloud, deep, expected_status, expected_stages in cases:
-            with self.subTest(name=name):
-                case = self.prepare_oracle_finalize_case(name, cloud=cloud, deep=deep, stack=False)
-                self.assertEqual(case["submitted_status"], expected_status)
-                self.assertEqual(case["stages"], expected_stages)
-                self.assertEqual(case["finalize"]()["verdict"], "enrolled-pass")
+    def test_legacy_finalize_cloud_only(self) -> None:
+        self.assert_oracle_finalize(
+            "legacy_cloud_only", cloud=True, deep=False, stack=False, status="awaiting_cloud_review", stages=("cloud",),
+        )
+
+    def test_legacy_finalize_deep_only(self) -> None:
+        self.assert_oracle_finalize(
+            "legacy_deep_only", cloud=False, deep=True, stack=False, status="awaiting_deep_review", stages=("deep",),
+        )
+
+    def test_legacy_finalize_both_enabled(self) -> None:
+        self.assert_oracle_finalize(
+            "legacy_both_enabled", cloud=True, deep=True, stack=False, status="awaiting_cloud_review", stages=("cloud", "deep"),
+        )
+
+    def test_legacy_finalize_both_disabled(self) -> None:
+        self.assert_oracle_finalize(
+            "legacy_both_disabled", cloud=False, deep=False, stack=False, status="awaiting_deep_review", stages=("deep",),
+        )
 
 
 class StackContractLifecycleStateTests(unittest.TestCase):

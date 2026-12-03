@@ -1189,6 +1189,11 @@ def unittest_parallel_include_patterns(root, suite="tools"):
 
 
 def unittest_parallel_command(root, suite="tools"):
+	workers = TOOLS_TEST_PARALLEL_WORKERS
+	if os.name == "nt" and suite == "tools":
+		# This suite spends much of its time waiting for native Git and Python children.
+		# Cap worker count to avoid oversubscription on larger Windows hosts.
+		workers = min(16, os.cpu_count() or workers)
 	command = [
 		sys.executable,
 		"-B",
@@ -1201,7 +1206,7 @@ def unittest_parallel_command(root, suite="tools"):
 		"--level",
 		"test",
 		"-j",
-		str(TOOLS_TEST_PARALLEL_WORKERS),
+		str(workers),
 		"-q",
 	]
 	if suite != "tools":

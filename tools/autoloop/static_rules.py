@@ -8,6 +8,7 @@ from hashlib import sha256
 import importlib.util
 from pathlib import Path
 import re
+from stat import S_ISREG
 import subprocess
 from typing import Any
 
@@ -142,11 +143,11 @@ def verify_rule_fixture(repo: Path, tree_ish: str, artifact: str, rule_id: str) 
 
 def load_working_tree_file_map(repo: Path, max_blob_bytes: int = 10_000_000) -> dict[str, bytes]:
     """Build a full repository file map from git tracked + untracked non-ignored files."""
-    from .guard import GuardError
+    from .guard import GuardError, _GIT_BIN
 
     raw = subprocess.check_output(
         [
-            "git",
+            _GIT_BIN,
             "-c",
             f"safe.directory={repo}",
             "ls-files",
@@ -163,12 +164,15 @@ def load_working_tree_file_map(repo: Path, max_blob_bytes: int = 10_000_000) -> 
         posix_rel = rel.replace("\\", "/")
         full_path = repo / posix_rel
         try:
-            if full_path.is_symlink() or not full_path.is_file():
+            try:
+                metadata = full_path.lstat()
+            except (FileNotFoundError, NotADirectoryError):
                 continue
-            stat = full_path.stat()
-            if stat.st_size > max_blob_bytes:
+            if not S_ISREG(metadata.st_mode):
+                continue
+            if metadata.st_size > max_blob_bytes:
                 raise GuardError(
-                    f"file {posix_rel!r} ({stat.st_size} bytes) exceeds max_blob_bytes ({max_blob_bytes}); cannot skip static lint"
+                    f"file {posix_rel!r} ({metadata.st_size} bytes) exceeds max_blob_bytes ({max_blob_bytes}); cannot skip static lint"
                 )
             file_map[posix_rel] = full_path.read_bytes()
         except GuardError:

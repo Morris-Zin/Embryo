@@ -433,6 +433,14 @@ def git_rev_parse(repo: Path, rev: str) -> str:
     return proc.stdout.decode("utf-8").strip()
 
 
+def _git_resolve_commit_pair(repo: Path, base: str, head: str) -> tuple[str, str]:
+    proc = _run_git(repo, ["rev-parse", "--revs-only", "--end-of-options", f"{base}^{{commit}}", f"{head}^{{commit}}", "--"])
+    commits = proc.stdout.decode("ascii").splitlines()
+    if len(commits) != 2 or any(not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) for oid in commits):
+        raise GuardError(f"failed to resolve base and head commits: {commits!r}")
+    return commits[0], commits[1]
+
+
 def git_merge_base(repo: Path, rev_a: str, rev_b: str) -> str:
     proc = _run_git(repo, ["merge-base", rev_a, rev_b], check=False)
     if proc.returncode != 0:
@@ -1923,8 +1931,7 @@ def verify_untampered(
     contract_shards_map = contract["shards"]
     target_repo = git_repo or repo
     eff_base = base_ref or run_data.get("base_sha") or contract.get("base_branch") or main_ref
-    base_sha = git_rev_parse(target_repo, eff_base)
-    head_sha = git_rev_parse(target_repo, head_ref)
+    base_sha, head_sha = _git_resolve_commit_pair(target_repo, eff_base, head_ref)
     mb_target = git_merge_base(target_repo, base_sha, head_sha)
     target_diff = git_diff_tree_entries(target_repo, mb_target, head_sha)
 
