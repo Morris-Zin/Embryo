@@ -70,6 +70,7 @@ frappe.printing.page.print.print.get_print_settings_to_show
 frappe.utils.print_format.download_pdf
 frappe.www.printview.get_html_and_style
 erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule
+erpnext.accounts.party.get_party_details
 erpnext.accounts.utils.get_account_balances_coa
 erpnext.accounts.utils.get_fiscal_year
 erpnext.accounts.doctype.account.account.get_children

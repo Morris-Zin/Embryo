@@ -680,9 +680,10 @@ class NativeDriver:
         if operation == "add":
             self.click_form_control(label + " Add Row", "Button")
         elif operation == "link":
-            if (self.route(), table, field, value) != (
-                "/app/delivery-note/new", "items", "item_code", self.context["document"],
-            ):
+            route = route_parts(self.route())
+            if route not in (["delivery-note", "new"], ["delivery-note", "New Delivery Note"]) or (
+                table, field, value
+            ) != ("items", "item_code", self.context["document"]):
                 raise ActionError("Item selection requires a disposable Delivery Note")
             self.named_action("Save document", {"Button"}, timeout=20, require_enabled=True)
             self.click_form_control(label + " Add Row", "Button")

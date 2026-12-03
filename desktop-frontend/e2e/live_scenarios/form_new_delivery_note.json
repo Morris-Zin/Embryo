@@ -15,7 +15,7 @@
     {
       "action": "grid_action",
       "table": "items",
-      "label": "Items",
+      "label": "Delivery Note Item",
       "operation": "link",
       "field": "item_code",
       "value": "{document}"
