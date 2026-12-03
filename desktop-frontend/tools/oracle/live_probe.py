@@ -258,7 +258,7 @@ def measure_native_startup(args):
 	pace_native_login()
 	output = args.out.with_suffix(".startup.json")
 	config = {
-		"mode": "cold-native", "startupPort": free_port(), "output": str(output),
+		"mode": "cold-native", "output": str(output),
 		"nativeExe": str(executable()), "baseUrl": args.base_url,
 	}
 	status = run_driver(config, timeout=80, env=native_environment())

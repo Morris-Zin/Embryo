@@ -49,6 +49,22 @@ python tools/verify run --pack verify.packs.desktop --tier pr --timeout-s 5400 -
 Idle and performance probes acquire the `khitmee-perf` lease for timing and
 release it after collection.
 
+The native cold probe launches directly into Home with Slint MCP disabled.
+On Windows its trace uses the OS process creation time, then a monotonic clock
+for main entry, first frame, Desk shell readiness and presentation, and Home
+data application and presentation. The trace also times navigation from route
+entry to its first frame and first frame containing the data. The software
+backend reports completion from the event queued after its synchronous redraw
+handler. This can include a local event-loop delay. The GPU backend uses Slint's
+after-render callback.
+
+The native input probe sends key messages to the owned probe window. The app
+times key dispatch through the first frame after the matching Awesomebar edit.
+The harness only drives input and reads timestamps. MCP startup, screenshots,
+accessibility polling, and transport are outside the measured intervals. The
+16 ms input budget, startup and route budgets, and required coverage are
+unchanged.
+
 
 ## Data and Home coverage
 

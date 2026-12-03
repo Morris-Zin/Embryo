@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { authenticate, connectEdge, deskRoute, openCaptureRoute, openHomeShell, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
-import { installWebRouteTiming, nativeRouteTiming, webRouteTiming } from '../perf/route_timing.mjs';
+import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
 import { a11yProbe, settingsProbe } from './settings_a11y_probe.mjs';
 
 const exec = promisify(execFile);
@@ -156,21 +156,23 @@ async function measureJourneys(probe, document) {
   };
 }
 
-async function nativeInput(slint) {
+async function nativeInput(config, slint) {
   const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
   await slint.click(requireElement(await slint.elements(), 'shell search', (element) => element.accessibleLabel === 'Search or jump to'));
   const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
   try {
-    for (const character of 'INV2026') {
-      const before = await slint.screenshot();
-      const start = performance.now();
-      await slint.key(character);
-      await eventually(async () => (await slint.elements()).some((element) => field(element) &&
-        String(element.accessibleValue || '').endsWith(character)), 'native Awesomebar glyph');
-      if (before.equals(await slint.screenshot())) throw new Error('native glyph produced no changed frame');
-      values.push(performance.now() - start);
+    for (const character of 'inv2026') {
+      const offset = (await readNativeTrace(config.nativeTrace)).length;
+      await exec(config.python, [counterScript, '--key', String(config.pid), character], { timeout: 8000 });
+      const elapsed = await eventually(async () => {
+        const events = (await readNativeTrace(config.nativeTrace)).slice(offset);
+        const key = events.find((entry) => entry.event === 'key_pressed' && entry.glyph === character);
+        const frame = events.find((entry) => entry.event === 'input_frame' && entry.glyph === character);
+        return key && frame ? { ms: frame.ms - key.ms } : null;
+      }, 'native Awesomebar glyph frame');
+      values.push(elapsed.ms);
     }
   } finally {
     await slint.key('\x1b');
@@ -184,13 +186,20 @@ async function webInput(page) {
   await field.click({ timeout: 8000 });
   const values = [];
   try {
-    for (const character of 'INV2026') {
-      const before = await field.screenshot({ timeout: 8000 });
-      const start = performance.now();
+    for (const character of 'inv2026') {
+      await field.evaluate((element) => {
+        window.khitmeeInputTiming = new Promise((resolve) => {
+          element.addEventListener('keydown', () => {
+            const start = performance.now();
+            element.addEventListener('input', () => {
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now() - start)));
+            }, { once: true });
+          }, { once: true });
+        });
+      });
       await page.keyboard.press(character);
       if (!(await field.inputValue()).endsWith(character)) throw new Error('Edge Awesomebar did not receive the key');
-      if (before.equals(await field.screenshot({ timeout: 8000 }))) throw new Error('Edge glyph produced no changed frame');
-      values.push(performance.now() - start);
+      values.push(await page.evaluate(() => window.khitmeeInputTiming));
     }
   } finally {
     await field.fill('');
@@ -208,32 +217,40 @@ async function collectMetrics(result, label, measure) {
 
 async function coldNative(config, result) {
   const profile = path.join(path.dirname(config.output), 'cold-profile');
+  const trace = config.output.replace(/\.json$/, '.trace.jsonl');
+  await fs.rm(trace, { force: true });
   const env = {
     ...process.env,
     KHITMEE_ALLOW_MULTIPLE_INSTANCES: '1',
-    SLINT_MCP_PORT: String(config.startupPort),
-    SLINT_EMIT_DEBUG_INFO: '1',
-    KHITMEE_INITIAL_SCREEN: 'workspace',
+    KHITMEE_PERF_TRACE: trace,
     KHITMEE_ERP_URL: config.baseUrl,
     APPDATA: profile,
     KHITMEE_NATIVE_DATA_DIR: path.join(profile, 'data'),
+    KHITMEE_STATE_DIR: profile,
   };
   delete env.KHITMEE_VERIFY_EDGE_STORAGE;
   delete env.KHITMEE_VERIFY_SID;
-  const started = performance.now();
-  const child = spawn(config.nativeExe, { env, stdio: 'ignore', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+  delete env.SLINT_MCP_PORT;
+  delete env.SLINT_EMIT_DEBUG_INFO;
+  delete env.KHITMEE_INITIAL_SCREEN;
+  delete env.KHITMEE_ERP_WAREHOUSE;
+  const child = spawn(config.nativeExe, ['/app/home'], { env, stdio: 'ignore', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
   const exited = once(child, 'exit');
   // Retain cleanup ownership even if starting the child fails.
   exited.catch(() => {});
   try {
-    const slint = await connectSlint(config.startupPort, { minimumWidth: 1024 });
-    await eventually(async () => (await slint.elements()).some((element) =>
-      element.accessibleLabel === 'Search or jump to'), 'native cold Desk shell', 18000);
-    await slint.screenshot();
-    result.first_paint_ms = performance.now() - started;
-    await openNativeHome(slint);
-    await slint.screenshot();
-    return { data_visible_ms: performance.now() - started };
+    return await eventually(async () => {
+      const events = await readNativeTrace(trace);
+      if (child.exitCode != null || child.signalCode != null) throw new Error('native cold startup exited early');
+      const frame = events.find((entry) => entry.event === 'first_presented');
+      const ready = events.find((entry) => entry.event === 'shell_ready');
+      const shell = events.find((entry) => entry.event === 'shell_frame');
+      if (frame) result.first_frame_ms = frame.ms;
+      if (ready) result.shell_ready_ms = ready.ms;
+      if (shell) result.first_paint_ms = shell.ms;
+      const data = events.find((entry) => entry.event === 'data_frame' && entry.route === home);
+      return shell && data ? { data_visible_ms: data.ms } : null;
+    }, 'native cold Home data frame', 30000);
   } finally {
     if (child.exitCode == null && child.signalCode == null) child.kill();
     await exited.catch(() => {});
@@ -281,7 +298,7 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   const native = {
     name: 'native', sample: nativeSample,
     timing: nativeRouteTiming(config.nativeTrace),
-    click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(slint),
+    click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(config, slint),
     async prepareList() {
       const back = await slint.find('Back to list', 'Button');
       if (back) {

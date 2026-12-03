@@ -196,6 +196,7 @@ fn bind_awesomebar(
         let debounce = debounce.clone();
         move |query| {
             let mut controller = desk.borrow_mut();
+            crate::runtime::perf_trace::input_edited(query.as_str());
             controller.workspace.query_awesomebar(query.as_str());
             sync_awesomebar_to_ui(&app.unwrap(), &controller);
             let app = app.clone();

@@ -16,15 +16,12 @@ def snapshot(pids):
     return {"time": time.perf_counter(), "processes": counters}
 
 
-def resize_client(pid, width, height):
+def owned_window(pid):
     user32 = ctypes.windll.user32
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
     user32.IsWindowVisible.argtypes = (wintypes.HWND,)
     user32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
-    user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
-    user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                  ctypes.c_int, ctypes.c_int, wintypes.UINT)
     windows = []
 
     @callback_type
@@ -41,7 +38,15 @@ def resize_client(pid, width, height):
     user32.EnumWindows(add_window, 0)
     if len(windows) != 1:
         raise RuntimeError(f"expected one visible window for probe process, found {len(windows)}")
-    hwnd = windows[0]
+    return windows[0]
+
+
+def resize_client(pid, width, height):
+    hwnd = owned_window(pid)
+    user32 = ctypes.windll.user32
+    user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT)
     client = wintypes.RECT()
     outer = wintypes.RECT()
     if not (user32.GetClientRect(hwnd, ctypes.byref(client)) and user32.GetWindowRect(hwnd, ctypes.byref(outer))):
@@ -55,6 +60,24 @@ def resize_client(pid, width, height):
         raise RuntimeError("could not resize Windows client")
 
 
+def type_key(pid, key):
+    if len(key) != 1 or key not in "abcdefghijklmnopqrstuvwxyz0123456789":
+        raise ValueError("expected one lowercase ASCII letter or digit")
+    hwnd = owned_window(pid)
+    user32 = ctypes.windll.user32
+    user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    virtual_key = ord(key.upper())
+    scan_code = user32.MapVirtualKeyW(virtual_key, 0)
+    key_info = 1 | (scan_code << 16)
+    # Deliver a normal key to the owned window's message queue without changing
+    # system focus. Winit translates WM_KEYDOWN into the text event.
+    if not user32.PostMessageW(hwnd, 0x0100, virtual_key, key_info):
+        raise RuntimeError("could not post probe key press")
+    if not user32.PostMessageW(hwnd, 0x0101, virtual_key, key_info | 0xC0000000):
+        raise RuntimeError("could not post probe key release")
+
+
 def main():
     parser = argparse.ArgumentParser()
     action = parser.add_mutually_exclusive_group(required=True)
@@ -62,9 +85,12 @@ def main():
     action.add_argument("--pids", type=int, nargs="+")
     action.add_argument("--job", help="Sample the dedicated Edge job by name")
     action.add_argument("--resize", type=int, nargs=3, metavar=("PID", "WIDTH", "HEIGHT"))
+    action.add_argument("--key", nargs=2, metavar=("PID", "KEY"))
     args = parser.parse_args()
     if args.resize:
         resize_client(*args.resize)
+    elif args.key:
+        type_key(int(args.key[0]), args.key[1])
     elif args.job:
         from edge_job import job_snapshot
 

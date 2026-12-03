@@ -472,6 +472,9 @@ pub(crate) fn apply_router_route(
         app.set_print_page_image(slint::Image::default());
     }
     app.set_current_screen(route.screen_id());
+    if app.get_shell_visible() {
+        crate::runtime::perf_trace::shell_ready();
+    }
     app.set_shell_desk_path(path.into());
     app.set_shell_page_title(route.page_title().into());
     app.set_shell_window_title(route.window_title().into());
@@ -1484,12 +1487,16 @@ fn handle_workspace_async_message(
                     }
                 };
                 if !expired {
-                    if desk_ref.workspace.finish_select_workspace(result).is_ok() {
+                    let loaded = desk_ref.workspace.finish_select_workspace(result).is_ok();
+                    if loaded {
                         let workspace = desk_ref.workspace.workspace.active_workspace.clone();
                         desk_services::record_recent_route(&mut desk_ref, Route::Home { workspace });
                     }
                     sync_workspace_to_ui(app, &desk_ref);
                     sync_awesomebar_to_ui(app, &desk_ref);
+                    if loaded && matches!(desk_ref.router.current(), Route::Home { .. }) {
+                        crate::runtime::perf_trace::data_applied(app.window());
+                    }
                 }
             }
             if expired {

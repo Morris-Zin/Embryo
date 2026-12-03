@@ -715,6 +715,10 @@ fn handle_forwarded_route(path: Option<String>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let main_entered = std::time::Instant::now();
+    let process_age = env::var_os("KHITMEE_PERF_TRACE")
+        .map(|_| crate::runtime::perf_trace::process_age())
+        .unwrap_or_default();
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
     }
@@ -914,7 +918,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
-    crate::runtime::perf_trace::install(app.window())
+    crate::runtime::perf_trace::install(app.window(), main_entered, process_age)
         .map_err(|error| slint::PlatformError::Other(format!("Cannot open perf trace: {error}")))?;
     {
         use slint::winit_030::{
@@ -926,6 +930,15 @@ fn main() -> Result<(), slint::PlatformError> {
         app.window().on_winit_window_event(move |_, event| {
             if matches!(event, WindowEvent::RedrawRequested) {
                 crate::runtime::perf_trace::software_redraw();
+            }
+            if let WindowEvent::KeyboardInput { event, .. } = event {
+                if event.state == ElementState::Pressed
+                    && app_handle.upgrade().is_some_and(|app| app.get_awesomebar_open())
+                {
+                    if let Some(text) = &event.text {
+                        crate::runtime::perf_trace::key_pressed(text);
+                    }
+                }
             }
             let WindowEvent::MouseInput {
                 state: ElementState::Pressed,
