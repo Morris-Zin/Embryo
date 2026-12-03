@@ -1417,7 +1417,7 @@ pub(crate) fn clear_list_filters(app: &AppWindow, state: &mut PilotState) {
     state.frappe_list_route_filters = None;
     state.frappe_limit = state.frappe_page_size;
     app.set_frappe_list_scroll_y(0.0);
-    save_list_preferences(app, state, true);
+    save_list_preferences(app, state, ListPreferenceChange::Filters);
     refresh_frappe_list(app, state);
 }
 
@@ -1429,7 +1429,7 @@ pub(crate) fn change_list_sort(app: &AppWindow, state: &mut PilotState, field: &
     }
     state.frappe_limit = state.frappe_page_size;
     app.set_frappe_list_scroll_y(0.0);
-    save_list_preferences(app, state, false);
+    save_list_preferences(app, state, ListPreferenceChange::Sort);
     refresh_frappe_list(app, state);
 }
 

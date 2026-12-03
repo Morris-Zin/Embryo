@@ -2326,8 +2326,8 @@ mod frappe_architecture_tests {
                 frm.toggle_display("flag", true);
             }
         });"#});
-        assert!(!frappe_form_js_hidden_fields(&metadata, None, &json!({})).contains("flag"));
-        assert!(frappe_form_js_hidden_fields(&metadata, None, &json!({"__islocal": 1})).contains("flag"));
+        assert!(!frappe_form_js_hidden_fields(&metadata, None, &json!({}), None).contains("flag"));
+        assert!(frappe_form_js_hidden_fields(&metadata, None, &json!({"__islocal": 1}), None).contains("flag"));
     }
 
     #[test]
