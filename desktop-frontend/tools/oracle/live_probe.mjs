@@ -351,7 +351,11 @@ async function repeatTrace(config, slint) {
   for (let index = 0; index < 4; index += 1) {
     const samples = [];
     await journey(probe, list, form, document, async (route) => {
-      samples.push({ route, private_bytes: total(await probe.sample(), 'private_bytes') });
+      const sample = { route, private_bytes: total(await probe.sample(), 'private_bytes') };
+      if (process.env.KHITMEE_PROBE_VIRTUAL_MEMORY) {
+        sample.allocations = await counters(config.python, ['--committed-allocations', config.pid]);
+      }
+      samples.push(sample);
     });
     journeys.push(samples);
   }

@@ -9,6 +9,42 @@ from ctypes import wintypes
 from measure import process_snapshot, process_tree
 
 
+class MemoryRegion(ctypes.Structure):
+    _fields_ = [
+        ("base", ctypes.c_void_p),
+        ("allocation", ctypes.c_void_p),
+        ("allocation_protect", wintypes.DWORD),
+        ("partition", wintypes.WORD),
+        ("size", ctypes.c_size_t),
+        ("state", wintypes.DWORD),
+        ("protect", wintypes.DWORD),
+        ("kind", wintypes.DWORD),
+    ]
+
+
+def committed_allocations(pid):
+    from measure import kernel32, PROCESS_QUERY_INFORMATION
+
+    query = kernel32.VirtualQueryEx
+    query.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.POINTER(MemoryRegion), ctypes.c_size_t]
+    query.restype = ctypes.c_size_t
+    handle = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION, False, pid)
+    if not handle:
+        raise RuntimeError("could not open the measured process")
+    allocations = {}
+    try:
+        region = MemoryRegion()
+        address = 0
+        while query(handle, address, ctypes.byref(region), ctypes.sizeof(region)):
+            if region.state == 0x1000:  # MEM_COMMIT
+                key = f"{region.kind:x}:{region.allocation:x}"
+                allocations[key] = allocations.get(key, 0) + region.size
+            address = (region.base or 0) + region.size
+        return allocations
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def snapshot(pids):
     counters = {pid: process_snapshot(pid) for pid in pids}
     if not counters or any(value is None for value in counters.values()):
@@ -84,11 +120,14 @@ def main():
     action.add_argument("--job", help="Sample the dedicated Edge job by name")
     action.add_argument("--resize", type=int, nargs=3, metavar=("PID", "WIDTH", "HEIGHT"))
     action.add_argument("--key", nargs=2, metavar=("PID", "KEY"))
+    action.add_argument("--committed-allocations", type=int, metavar="PID")
     args = parser.parse_args()
     if args.resize:
         resize_client(*args.resize)
     elif args.key:
         type_key(int(args.key[0]), args.key[1])
+    elif args.committed_allocations:
+        print(json.dumps(committed_allocations(args.committed_allocations)))
     elif args.job:
         from edge_job import job_snapshot
 
