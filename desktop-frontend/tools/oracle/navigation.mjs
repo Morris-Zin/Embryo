@@ -9,6 +9,16 @@ const isRow = (element) => element.accessibleRole === 'ListItem';
 const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) =>
   entry.id === `${component}::${id}` || (entry.typeName === component && entry.id === id));
 
+function visibleInvoiceRows(elements) {
+  const viewport = elements.find((element) => hasId(element, 'FrappeListView', 'list-scroll'));
+  const top = viewport?.absolutePosition?.y;
+  const bottom = top + viewport?.size?.height;
+  return elements.filter((element) => {
+    const center = element.absolutePosition?.y + element.size?.height / 2;
+    return isRow(element) && center >= top && center < bottom;
+  });
+}
+
 export async function nativeObservation(slint) {
   const elements = await slint.elements();
   const formCrumb = elements.find((element) => hasId(element, 'FrappeFormView', 'doctype-breadcrumb') &&
@@ -148,8 +158,8 @@ export async function nativeAction(slint, action) {
     return slint.click(target);
   }
   if (action.op === 'row') {
-    const row = await eventually(async () => (await slint.elements()).find((element) =>
-      isRow(element) && element.accessibleLabel === action.document), 'matching Sales Invoice row', 8000);
+    const row = await eventually(async () => visibleInvoiceRows(await slint.elements()).find((element) =>
+      element.accessibleLabel === action.document), 'matching Sales Invoice row', 8000);
     return slint.click(row);
   }
   throw new Error(`unsupported native navigation class ${action.op}`);
@@ -199,7 +209,7 @@ export async function matchingInvoices(page, slint) {
   await links.first().waitFor({ timeout: 10000 });
   const webNames = await links.evaluateAll((elements) =>
     elements.map((element) => decodeURIComponent(new URL(element.href).pathname.split('/').at(-1))));
-  const nativeNames = new Set((await slint.elements()).filter(isRow).map((element) => element.accessibleLabel));
+  const nativeNames = new Set(visibleInvoiceRows(await slint.elements()).map((element) => element.accessibleLabel));
   const shared = [...new Set(webNames)].filter((name) => nativeNames.has(name));
   if (!shared.length) throw new Error('Edge and native lists have no common rendered Sales Invoice');
   return shared;

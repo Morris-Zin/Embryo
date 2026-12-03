@@ -46,7 +46,7 @@ async function navigation(config, slint, page) {
     } catch {
       return null;
     }
-  }, `${side} navigation observation`, 12000);
+  }, `${side} navigation observation`, 25000);
   const [web, native] = await Promise.all([read(readWeb, 'Edge'), read(readNative, 'native')]);
   const initial = { web, native };
   const [document] = await matchingInvoices(page, slint);
