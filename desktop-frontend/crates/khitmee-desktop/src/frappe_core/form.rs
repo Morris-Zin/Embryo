@@ -842,14 +842,19 @@ fn uses_transaction_controller(meta: &serde_json::Value) -> bool {
     })
 }
 
-pub(crate) fn frappe_form_js_hidden_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
+pub(crate) fn frappe_form_js_hidden_fields(
+    meta: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+    document: &serde_json::Value,
+    company_currency: Option<&str>,
+) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
     let locals = std::collections::HashMap::new();
     let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
         docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
     });
     if uses_transaction_controller(meta) && document["currency"].as_str().is_some() {
-        let same_currency = super::boot::frappe_company_currency(boot, document) == document["currency"].as_str();
+        let same_currency = company_currency == document["currency"].as_str();
         let discounted = document["discount_amount"].as_f64().is_some_and(|amount| amount.trunc() != 0.0);
         let tax_included = document["taxes"].as_array().is_some_and(|taxes| {
             taxes.iter().any(|tax| frappe_truthy(tax.get("included_in_print_rate")))
@@ -1746,13 +1751,15 @@ pub(crate) fn refresh_frappe_form_with_document(
                 document
             };
             let boot = super::boot::route_boot(&client, boot);
-            let needs_company_currency = target == "Sales Invoice" && frappe_fields(&meta).iter().any(|field| {
+            let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)
             });
             let company_currency = if needs_company_currency {
                 document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
-                    client.company_currency(company).map(|currency| (company.to_owned(), currency))
+                    super::boot::frappe_company_currency(boot.as_ref(), &document).map(str::to_owned)
+                        .or_else(|| client.company_currency(company))
+                        .map(|currency| (company.to_owned(), currency))
                 })
             } else {
                 None
@@ -1992,7 +1999,11 @@ fn apply_frappe_form(
 ) {
     let is_unsaved_new = document_name.is_empty();
     app.set_frappe_form_tags(slint_model(frappe_form_tags(Some(document))));
-    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), &document);
+    let company_currency = extras.company_currency.as_ref()
+        .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
+        .map(|(_, currency)| currency.as_str())
+        .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
+    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
     let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
@@ -2461,11 +2472,7 @@ fn apply_frappe_form(
                 !missing_required_value && !expands_when.is_some_and(|condition| {
                     let expression = condition.trim().trim_start_matches("eval:").trim();
                     if expression.contains("erpnext.get_currency(doc.company)") {
-                        let currency = extras.company_currency.as_ref()
-                            .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
-                            .map(|(_, currency)| currency.as_str())
-                            .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), &document));
-                        let expression = expression.replace("erpnext.get_currency(doc.company)", &serde_json::json!(currency).to_string());
+                        let expression = expression.replace("erpnext.get_currency(doc.company)", &serde_json::json!(company_currency).to_string());
                         return frappe_eval_condition_expression(&expression, &document);
                     }
                     frappe_eval_condition_expression(expression, &document)
@@ -2525,7 +2532,9 @@ fn apply_frappe_form(
                     match field["options"].as_str() {
                         Some("currency") => document["currency"].as_str(),
                         Some("party_account_currency") => document["party_account_currency"].as_str(),
-                        Some("Company:company:default_currency") => super::boot::frappe_company_currency(boot.as_ref(), &document),
+                        Some("Company:company:default_currency") => company_currency,
+                        _ if matches!(fieldname, "total" | "net_total" | "grand_total"
+                            | "rounding_adjustment" | "rounded_total") => document["currency"].as_str(),
                         _ => None,
                     }.filter(|currency| !currency.is_empty())
                         .map(|currency| format!("{} ({currency})", label.trim()))

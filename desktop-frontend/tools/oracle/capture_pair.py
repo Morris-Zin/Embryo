@@ -150,7 +150,7 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=())
 		raise RuntimeError("native MCP capture failed; see capture stderr artifact")
 
 
-def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False, form_values: bool = False) -> dict:
+def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False) -> dict:
 	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
 	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
 	gateway = (
@@ -159,7 +159,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 	)
 	with gateway as (native_url, wait_for_data):
 		return _capture_native(
-			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters, form_values=form_values,
+			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters, form_values=form_values, report_values=report_values,
 		)
 
 
@@ -239,7 +239,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 	return values
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters, form_values):
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters, form_values, report_values):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -319,6 +319,15 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 			values = _capture_native_invoice_page(port, screen, native_dir, elements, width, height)
 		elif form_values:
 			values = _native_form_values(elements, width, height)
+		elif report_values:
+			capture = subprocess.run(
+				["node", str(Path(__file__).with_name("report_capture_values.mjs")), str(port)],
+				capture_output=True, timeout=45, check=False,
+			)
+			if capture.returncode:
+				(native_dir / "report-values-stderr.txt").write_bytes(capture.stderr)
+				raise RuntimeError("native oracle could not read the rendered report cells")
+			values = json.loads(capture.stdout)
 		return {
 			"route": urllib.parse.urlsplit(route).path,
 			"width": width,
@@ -372,7 +381,7 @@ def edge_capture_slot():
 			msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False, form_values: bool = False) -> dict:
+def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False) -> dict:
 	out = work / "web.json"
 	command = [
 		"node", str(Path(__file__).with_name("web_capture.mjs")),
@@ -384,6 +393,8 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 		command.append("--fixed-invoice-page")
 	if form_values:
 		command.append("--form-values")
+	if report_values:
+		command.append("--report-values")
 	timeout = 85 if route.startswith("/app/query-report/") else 55
 	with edge_capture_slot():
 		completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=timeout, check=False)
@@ -420,14 +431,15 @@ def main() -> int:
 			route += "?" + query
 		fixed_page = args.data_parity and route == "/app/sales-invoice"
 		form_values = args.data_parity and route_environment(route)["KHITMEE_INITIAL_SCREEN"] == "frappe-form"
+		report_values = args.data_parity and route.startswith("/app/query-report/")
 		with ThreadPoolExecutor(max_workers=2) as pool:
 			web_future = pool.submit(
 				capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
-				fixed_invoice_page=fixed_page, form_values=form_values,
+				fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
 			)
 			native_future = pool.submit(
 				capture_native, route, args.width, args.height, args.theme, work, args.base_url,
-				fixed_invoice_page=fixed_page, form_values=form_values,
+				fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
 			)
 			web, native = web_future.result(), native_future.result()
 	except Exception as exc:

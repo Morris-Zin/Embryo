@@ -12,6 +12,7 @@ const baseUrl = arg('base-url', 'http://127.0.0.1:18087').replace(/\/$/, '');
 const route = arg('route', '/app');
 const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
 const formValues = process.argv.includes('--form-values');
+const reportValues = process.argv.includes('--report-values');
 const width = Number(arg('width', '1180'));
 const height = Number(arg('height', '760'));
 const theme = arg('theme', 'light');
@@ -121,6 +122,37 @@ async function main() {
         visibleText,
       };
     }, { fixedInvoicePage, formValues });
+    if (reportValues) {
+      dom.values = await page.evaluate(async () => {
+        const table = frappe.query_report?.datatable;
+        const scroll = table?.bodyScrollable;
+        const count = table?.datamanager.getRows().length;
+        const width = table?.datamanager.getColumns().length - 1;
+        if (!scroll || !count || !width) throw new Error('Desk did not render a populated report grid');
+        const rows = new Map();
+        const painted = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const step = Math.max(1, Math.floor(scroll.clientHeight * 0.75));
+        try {
+          for (let top = 0; ; top += step) {
+            scroll.scrollTop = top;
+            await painted();
+            for (const row of scroll.querySelectorAll('.dt-row:not(.dt-row-header)')) {
+              const [number, ...cells] = [...row.querySelectorAll('.dt-cell')];
+              const index = Number(number?.innerText.trim());
+              if (index > 0 && cells.length === width) {
+                rows.set(index, JSON.stringify(cells.map((cell) => cell.innerText.replace(/\s+/g, ' ').trim())));
+              }
+            }
+            if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1) break;
+            if (top > scroll.scrollHeight) throw new Error('Desk report viewport did not advance');
+          }
+        } finally { scroll.scrollTop = 0; }
+        return Array.from({ length: count }, (_, offset) => {
+          if (!rows.has(offset + 1)) throw new Error('Desk report viewport omitted row ' + (offset + 1));
+          return rows.get(offset + 1);
+        });
+      });
+    }
     if (fixedInvoicePage && !dom.values.length) throw new Error('Edge did not expose the rendered Sales Invoice cells');
     if (formValues && !dom.values.length) throw new Error('Edge did not expose the rendered form fields');
     const current = new URL(page.url());

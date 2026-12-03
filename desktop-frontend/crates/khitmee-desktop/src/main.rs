@@ -36,7 +36,7 @@ pub(crate) use frappe_core::{
     frappe_boot_user_can, frappe_child_table_multiple_add, frappe_currency_symbol_for_field,
     frappe_custom_action_labels, frappe_depends_visible, frappe_document_indicator,
     frappe_eval_in_list, frappe_execute_list_formatter, frappe_form_js_disables_form,
-    frappe_form_js_read_only_fields, frappe_html_description_height,
+    frappe_form_js_hidden_fields, frappe_form_js_read_only_fields, frappe_html_description_height,
     frappe_html_description_parts, frappe_list_definition, frappe_meta_is_tree,
     frappe_meta_is_tree_view, frappe_metadata_width, frappe_parse_list_js, frappe_relative_time,
     frappe_scan_custom_actions, frappe_split_top_level, frappe_tab_has_visible_content,

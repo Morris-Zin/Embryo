@@ -946,6 +946,9 @@ export component FrappeReportPanel inherits Rectangle {
                                 width: parent.width;
                                 height: parent.height;
                                 text: cell.text;
+                                accessible-role: text;
+                                accessible-label: cell.text;
+                                accessible-description: "Row " + (cell.row-index + 1) + ", Column " + (cell.column-index + 1);
                                 color: cell.is-link
                                     ? Design.accent-blue
                                     : (cell.bold ? FrappeTokens.text-strong : FrappeTokens.text);
@@ -959,7 +962,7 @@ export component FrappeReportPanel inherits Rectangle {
                         }
                     }
 
-                    if root.row-count > 0 && root.columns.length > 0: Rectangle {
+                    if root.row-count > 0 && root.columns.length > 0: frozen-rows := Rectangle {
                         x: 0px;
                         y: 0px;
                         width: root.frozen-pane-width;
@@ -1011,6 +1014,9 @@ export component FrappeReportPanel inherits Rectangle {
                                 width: parent.width;
                                 height: parent.height;
                                 text: cell.text;
+                                accessible-role: text;
+                                accessible-label: cell.text;
+                                accessible-description: "Row " + (cell.row-index + 1) + ", Column " + (cell.column-index + 1);
                                 color: cell.is-link
                                     ? Design.accent-blue
                                     : (cell.bold ? FrappeTokens.text-strong : FrappeTokens.text);

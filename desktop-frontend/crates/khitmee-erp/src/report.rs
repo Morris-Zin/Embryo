@@ -892,18 +892,19 @@ pub fn parse_report_column(raw: &Value, index: usize) -> ReportColumn {
 
 /// Parses a `frappe.desk.query_report.run` response payload into a normalized `ReportResult`.
 pub fn parse_query_report_response(report_name: &str, payload: &Value) -> ReportResult {
-    let columns: Vec<ReportColumn> = payload
+    let visible_columns: Vec<(usize, ReportColumn)> = payload
         .get("columns")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .enumerate()
-                .map(|(i, col)| parse_report_column(col, i))
-                .filter(|col| !col.hidden)
+                .map(|(i, col)| (i, parse_report_column(col, i)))
+                .filter(|(_, col)| !col.hidden)
                 .collect()
         })
         .unwrap_or_default();
 
+    let columns: Vec<_> = visible_columns.iter().map(|(_, column)| column.clone()).collect();
     let skip_total_row = payload
         .get("skip_total_row")
         .map(value_as_bool)
@@ -924,9 +925,6 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     for (row_idx, raw_row) in raw_rows.iter().enumerate() {
         let is_last = row_idx + 1 == total_raw_count;
         if let Some(obj) = raw_row.as_object() {
-            if obj.is_empty() {
-                continue;
-            }
             let indent = obj
                 .get("indent")
                 .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0) as u64)))
@@ -954,8 +952,8 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
             });
         } else if let Some(arr) = raw_row.as_array() {
             let mut values = Vec::with_capacity(columns.len());
-            for idx in 0..columns.len() {
-                values.push(arr.get(idx).cloned().unwrap_or(Value::Null));
+            for (index, _) in &visible_columns {
+                values.push(arr.get(*index).cloned().unwrap_or(Value::Null));
             }
             let is_total_row =
                 is_last && !skip_total_row && (add_total_row || is_likely_total_label(values.first()));
