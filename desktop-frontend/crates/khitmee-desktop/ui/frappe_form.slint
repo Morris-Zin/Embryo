@@ -569,12 +569,6 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    changed visible => {
-        if (root.visible) {
-            body-scroll.content-y = 0px;
-        }
-    }
-
     body-scroll := Flickable {
         x: 0px; y: root.header-height + root.banner-height + root.tabs-height; width: root.main-width;
         height: root.height - root.header-height - root.banner-height - root.tabs-height;
