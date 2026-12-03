@@ -1210,31 +1210,31 @@ component Segment inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked;
+
+    public function select() {
+        touch.focus();
+        root.clicked();
+    }
     width: 56px;
     border-radius: Theme.radius-md;
     background: root.active ? Theme.surface : (touch.has-hover ? Theme.surface-hover : transparent);
-    border-width: root.active || focus.has-focus ? 1px : 0px;
-    border-color: focus.has-focus ? Theme.focus-ring : Theme.border;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    focus := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.border;
     ViewLabel {
         text: root.text;
+        accessible-role: none;
         horizontal-alignment: center;
         color: root.active ? Theme.text : Theme.text-muted;
+    }
+    touch := ActionHitTarget {
+        width: parent.width;
+        height: parent.height;
+        label: root.text;
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.active;
+        focus-on-tab-navigation: root.active;
+        activated => { root.select(); }
     }
 }
 
@@ -1541,6 +1541,7 @@ export component FrappeCalendarView inherits Rectangle {
             MenuButton {
                 text: root.sort-label;
                 accessible-name: root.sort-label;
+                accessible-role: button;
                 items: ["Last Updated On", "Created On", "ID"];
                 selected: root.sort-label;
                 picked(index) => { root.sort-changed(index); }
@@ -1628,24 +1629,51 @@ export component FrappeCalendarView inherits Rectangle {
                 enabled: !(root.cells.length > 0 && root.cells[0].overflow-text == "current");
                 clicked => { root.today-clicked(); }
             }
-            Rectangle {
+            modes := FocusScope {
                 width: 176px;
-                border-radius: Theme.radius-lg;
-                background: Theme.surface-muted;
+                accessible-role: radio-group;
+                accessible-label: "Calendar View";
+                accessible-orientation: horizontal;
+                focus-on-click: false;
+                focus-on-tab-navigation: false;
+
+                function select-mode(index: int) {
+                    if (index == 0) {
+                        month-mode.select();
+                    } else if (index == 1) {
+                        week-mode.select();
+                    } else {
+                        day-mode.select();
+                    }
+                }
+                key-pressed(event) => {
+                    let forward = event.text == Key.RightArrow || event.text == Key.DownArrow;
+                    let backward = event.text == Key.LeftArrow || event.text == Key.UpArrow;
+                    if (forward || backward) {
+                        let selected = root.view-mode == "month" ? 0 : root.view-mode == "week" ? 1 : 2;
+                        modes.select-mode(mod(selected + (forward ? 1 : 2), 3));
+                        return accept;
+                    }
+                    reject
+                }
+                Rectangle {
+                    border-radius: Theme.radius-lg;
+                    background: Theme.surface-muted;
+                }
                 HorizontalLayout {
                     padding: 2px;
                     spacing: 2px;
-                    Segment {
+                    month-mode := Segment {
                         text: "Month";
                         active: root.view-mode == "month";
                         clicked => { root.mode-changed("month"); }
                     }
-                    Segment {
+                    week-mode := Segment {
                         text: "Week";
                         active: root.view-mode == "week";
                         clicked => { root.mode-changed("week"); }
                     }
-                    Segment {
+                    day-mode := Segment {
                         text: "Day";
                         active: root.view-mode == "day";
                         clicked => { root.mode-changed("day"); }
