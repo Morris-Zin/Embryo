@@ -12,26 +12,9 @@
   "allowed_paths": [],
   "base_branch": "main",
   "base_branch_bound": true,
-  "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+  "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
   "check_timings": {
     "shard:shard_codegen": [
-      {
-        "at": "2026-12-03T07:03:11Z",
-        "head_sha": "53706c03dc4ffde78d15278965096cbadabcf537",
-        "passed": false,
-        "steps": {
-          "fast_check.py": 33.333,
-          "fast_check.py/autoloop_lint": 10.033,
-          "fast_check.py/bash": 6.655,
-          "fast_check.py/compose": 2.655,
-          "fast_check.py/guardrails": 7.768,
-          "fast_check.py/javascript": 0.145,
-          "fast_check.py/knip": 3.223,
-          "fast_check.py/python": 33.11,
-          "fast_check.py/ruff_and_dev_deps": 0.112,
-          "fast_check.py/zizmor_workflows": 0.401
-        }
-      },
       {
         "at": "2026-12-03T07:38:04Z",
         "head_sha": "8122f04da9727fd8084ab2246b2c3a3146dcb9e0",
@@ -102,17 +85,27 @@
           "fast_check.py/zizmor_workflows": 0.395,
           "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.517
         }
+      },
+      {
+        "at": "2026-12-03T11:07:02Z",
+        "head_sha": "f89733963efa58cf09f9b4c109444326a5313555",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 40.751,
+          "fast_check.py/autoloop_lint": 9.503,
+          "fast_check.py/bash": 8.573,
+          "fast_check.py/compose": 1.657,
+          "fast_check.py/guardrails": 3.659,
+          "fast_check.py/javascript": 0.131,
+          "fast_check.py/knip": 3.165,
+          "fast_check.py/python": 40.541,
+          "fast_check.py/ruff_and_dev_deps": 0.106,
+          "fast_check.py/zizmor_workflows": 0.39,
+          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.383
+        }
       }
     ],
     "shard:shard_counter": [
-      {
-        "at": "2026-12-02T10:33:15Z",
-        "head_sha": "5ce8d53662a1deb399cb48e545a44b557aa787d7",
-        "passed": true,
-        "steps": {
-          "shard_counter #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.993
-        }
-      },
       {
         "at": "2026-12-03T07:41:10Z",
         "head_sha": "c2c47da257cbbd260345d51a57e98517eb7b1cf3",
@@ -183,17 +176,27 @@
           "fast_check.py/zizmor_workflows": 1.214,
           "shard_counter #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 28.91
         }
+      },
+      {
+        "at": "2026-12-03T11:13:46Z",
+        "head_sha": "a0a0982bcc06b23bb50480389b190b4ddf8f3333",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 45.526,
+          "fast_check.py/autoloop_lint": 10.729,
+          "fast_check.py/bash": 7.639,
+          "fast_check.py/compose": 1.821,
+          "fast_check.py/guardrails": 3.901,
+          "fast_check.py/javascript": 0.312,
+          "fast_check.py/knip": 3.781,
+          "fast_check.py/python": 45.314,
+          "fast_check.py/ruff_and_dev_deps": 0.182,
+          "fast_check.py/zizmor_workflows": 0.472,
+          "shard_counter #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 27.229
+        }
       }
     ],
     "shard:shard_crawler": [
-      {
-        "at": "2026-12-02T10:17:14Z",
-        "head_sha": "1d62e491b57a2a7db4766ffaabc89eab6cee2bfd",
-        "passed": true,
-        "steps": {
-          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.206
-        }
-      },
       {
         "at": "2026-12-03T07:39:00Z",
         "head_sha": "944980ef97e9a91633b8fc39677c870767b1a1c6",
@@ -264,17 +267,27 @@
           "fast_check.py/zizmor_workflows": 0.362,
           "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.187
         }
+      },
+      {
+        "at": "2026-12-03T11:08:04Z",
+        "head_sha": "b57782f2c61d75f1d4c7427b48b0b5feeba8b5e9",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 45.86,
+          "fast_check.py/autoloop_lint": 9.689,
+          "fast_check.py/bash": 7.04,
+          "fast_check.py/compose": 1.636,
+          "fast_check.py/guardrails": 3.77,
+          "fast_check.py/javascript": 0.13,
+          "fast_check.py/knip": 2.994,
+          "fast_check.py/python": 45.65,
+          "fast_check.py/ruff_and_dev_deps": 0.105,
+          "fast_check.py/zizmor_workflows": 0.428,
+          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.158
+        }
       }
     ],
     "shard:shard_e2e": [
-      {
-        "at": "2026-12-02T12:20:38Z",
-        "head_sha": "8d1bc6afbd7e351ea62cb7dc6d0924759f3c8011",
-        "passed": true,
-        "steps": {
-          "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.763
-        }
-      },
       {
         "at": "2026-12-03T07:39:55Z",
         "head_sha": "5978ca85c3c74e40a391381bb67d18fbae9d374c",
@@ -345,17 +358,27 @@
           "fast_check.py/zizmor_workflows": 0.452,
           "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.368
         }
+      },
+      {
+        "at": "2026-12-03T11:09:05Z",
+        "head_sha": "97e2497c5cea0f3c4bab7b504323c67af73afea1",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 45.933,
+          "fast_check.py/autoloop_lint": 6.849,
+          "fast_check.py/bash": 7.223,
+          "fast_check.py/compose": 1.916,
+          "fast_check.py/guardrails": 9.848,
+          "fast_check.py/javascript": 0.148,
+          "fast_check.py/knip": 3.033,
+          "fast_check.py/python": 45.714,
+          "fast_check.py/ruff_and_dev_deps": 0.109,
+          "fast_check.py/zizmor_workflows": 0.427,
+          "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.393
+        }
       }
     ],
     "shard:shard_grids": [
-      {
-        "at": "2026-12-02T06:14:23Z",
-        "head_sha": "756eabc4cdc371865bf1a7b0eabd7be594596296",
-        "passed": true,
-        "steps": {
-          "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 4.642
-        }
-      },
       {
         "at": "2026-12-03T07:42:04Z",
         "head_sha": "f15b704f775474fce23170520c3e414f358e4592",
@@ -426,6 +449,24 @@
           "fast_check.py/zizmor_workflows": 0.45,
           "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.989
         }
+      },
+      {
+        "at": "2026-12-03T11:15:14Z",
+        "head_sha": "4f965ad56c3d77d363768b741b593606d0b389b9",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 46.353,
+          "fast_check.py/autoloop_lint": 10.194,
+          "fast_check.py/bash": 7.51,
+          "fast_check.py/compose": 0.864,
+          "fast_check.py/guardrails": 3.744,
+          "fast_check.py/javascript": 0.163,
+          "fast_check.py/knip": 3.183,
+          "fast_check.py/python": 46.139,
+          "fast_check.py/ruff_and_dev_deps": 0.076,
+          "fast_check.py/zizmor_workflows": 0.47,
+          "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 27.123
+        }
       }
     ],
     "shard:shard_integration": [
@@ -482,17 +523,27 @@
           "fast_check.py/zizmor_workflows": 0.473,
           "shard_integration #1: python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 117.656
         }
+      },
+      {
+        "at": "2026-12-03T11:12:19Z",
+        "head_sha": "f6d6b7e202007094790348d032ca1b1798eac344",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 47.179,
+          "fast_check.py/autoloop_lint": 5.946,
+          "fast_check.py/bash": 8.16,
+          "fast_check.py/compose": 3.919,
+          "fast_check.py/guardrails": 9.774,
+          "fast_check.py/javascript": 0.12,
+          "fast_check.py/knip": 3.498,
+          "fast_check.py/python": 46.965,
+          "fast_check.py/ruff_and_dev_deps": 0.14,
+          "fast_check.py/zizmor_workflows": 0.423,
+          "shard_integration #1: python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 117.831
+        }
       }
     ],
     "shard:shard_lifecycle": [
-      {
-        "at": "2026-12-02T06:23:30Z",
-        "head_sha": "f958d4e6a0513a68dcf305103039bd01dac7bf2d",
-        "passed": true,
-        "steps": {
-          "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 337.165
-        }
-      },
       {
         "at": "2026-12-03T07:42:57Z",
         "head_sha": "0da6ef3ccd79e09b1ab8d5f1148cb6c1266838e2",
@@ -563,17 +614,27 @@
           "fast_check.py/zizmor_workflows": 0.414,
           "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.718
         }
+      },
+      {
+        "at": "2026-12-03T11:16:44Z",
+        "head_sha": "64864fa9d3dcd8b31826a526fb65f5d897154403",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 48.976,
+          "fast_check.py/autoloop_lint": 10.828,
+          "fast_check.py/bash": 7.37,
+          "fast_check.py/compose": 3.002,
+          "fast_check.py/guardrails": 10.924,
+          "fast_check.py/javascript": 0.15,
+          "fast_check.py/knip": 3.598,
+          "fast_check.py/python": 48.768,
+          "fast_check.py/ruff_and_dev_deps": 0.103,
+          "fast_check.py/zizmor_workflows": 0.404,
+          "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.95
+        }
       }
     ],
     "shard:shard_nav": [
-      {
-        "at": "2026-12-02T05:38:52Z",
-        "head_sha": "1494be39ae6412606a3e74f063cc9894e696571d",
-        "passed": true,
-        "steps": {
-          "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 257.337
-        }
-      },
       {
         "at": "2026-12-03T07:43:48Z",
         "head_sha": "a7d83111ccf569ec7322f23b5662a451cfe37182",
@@ -644,17 +705,27 @@
           "fast_check.py/zizmor_workflows": 0.497,
           "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 27.142
         }
+      },
+      {
+        "at": "2026-12-03T11:18:14Z",
+        "head_sha": "8a51decb1cf0a0397d9eb0ea75a221e36cb5659a",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 49.688,
+          "fast_check.py/autoloop_lint": 10.221,
+          "fast_check.py/bash": 7.613,
+          "fast_check.py/compose": 1.802,
+          "fast_check.py/guardrails": 3.862,
+          "fast_check.py/javascript": 0.378,
+          "fast_check.py/knip": 3.759,
+          "fast_check.py/python": 49.467,
+          "fast_check.py/ruff_and_dev_deps": 0.229,
+          "fast_check.py/zizmor_workflows": 1.395,
+          "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 25.458
+        }
       }
     ],
     "shard:shard_packaging": [
-      {
-        "at": "2026-12-02T18:44:07Z",
-        "head_sha": "5308e8ebfcdfd43f1fab99d6888f9216ffa02ae5",
-        "passed": true,
-        "steps": {
-          "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 12.195
-        }
-      },
       {
         "at": "2026-12-03T07:44:41Z",
         "head_sha": "f8d122b111ba452258026d97b88f694115ea29b3",
@@ -725,17 +796,27 @@
           "fast_check.py/zizmor_workflows": 0.494,
           "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 27.709
         }
+      },
+      {
+        "at": "2026-12-03T11:19:44Z",
+        "head_sha": "55122a2832c48e2a6ce02aee63354380ae47e1d8",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 47.841,
+          "fast_check.py/autoloop_lint": 10.817,
+          "fast_check.py/bash": 6.964,
+          "fast_check.py/compose": 1.158,
+          "fast_check.py/guardrails": 3.901,
+          "fast_check.py/javascript": 0.13,
+          "fast_check.py/knip": 3.127,
+          "fast_check.py/python": 47.632,
+          "fast_check.py/ruff_and_dev_deps": 0.092,
+          "fast_check.py/zizmor_workflows": 0.429,
+          "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 27.936
+        }
       }
     ],
     "shard:shard_services": [
-      {
-        "at": "2026-12-02T06:12:02Z",
-        "head_sha": "b8fe0652c319070ed77b7e212dfae59b03c9e91e",
-        "passed": true,
-        "steps": {
-          "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 29.076
-        }
-      },
       {
         "at": "2026-12-03T07:45:36Z",
         "head_sha": "566cae9860e0ed8633ed624d4fa5aae0aef6d1e1",
@@ -806,17 +887,27 @@
           "fast_check.py/zizmor_workflows": 0.409,
           "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.337
         }
+      },
+      {
+        "at": "2026-12-03T11:21:14Z",
+        "head_sha": "9ecf23b073ebf5b0190ec8508d204f7dbb0641ee",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 46.966,
+          "fast_check.py/autoloop_lint": 11.935,
+          "fast_check.py/bash": 7.62,
+          "fast_check.py/compose": 2.069,
+          "fast_check.py/guardrails": 4.396,
+          "fast_check.py/javascript": 0.372,
+          "fast_check.py/knip": 4.192,
+          "fast_check.py/python": 46.676,
+          "fast_check.py/ruff_and_dev_deps": 0.103,
+          "fast_check.py/zizmor_workflows": 0.538,
+          "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.619
+        }
       }
     ],
     "shard:shard_verify": [
-      {
-        "at": "2026-12-02T13:22:06Z",
-        "head_sha": "62587e3f28f16e455975645abc5447139f135f48",
-        "passed": true,
-        "steps": {
-          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 29.903
-        }
-      },
       {
         "at": "2026-12-03T07:47:22Z",
         "head_sha": "f75e958f4ad44b98f84f2cf9cab9b077e80df9c8",
@@ -887,17 +978,27 @@
           "fast_check.py/zizmor_workflows": 0.395,
           "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 32.862
         }
+      },
+      {
+        "at": "2026-12-03T11:24:22Z",
+        "head_sha": "c04c42d269ffb5f826c1ac0bbd29938c230edad0",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 48.921,
+          "fast_check.py/autoloop_lint": 10.857,
+          "fast_check.py/bash": 7.258,
+          "fast_check.py/compose": 1.134,
+          "fast_check.py/guardrails": 3.967,
+          "fast_check.py/javascript": 0.149,
+          "fast_check.py/knip": 3.061,
+          "fast_check.py/python": 48.7,
+          "fast_check.py/ruff_and_dev_deps": 0.095,
+          "fast_check.py/zizmor_workflows": 0.449,
+          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 33.404
+        }
       }
     ],
     "shard:shard_views": [
-      {
-        "at": "2026-12-02T07:20:20Z",
-        "head_sha": "72221a5036518d3db9d01331fb8659e149e3653f",
-        "passed": true,
-        "steps": {
-          "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 55.686
-        }
-      },
       {
         "at": "2026-12-03T07:46:28Z",
         "head_sha": "0ab307cb5731b843b1e4295bbef50e77d73add24",
@@ -968,6 +1069,24 @@
           "fast_check.py/zizmor_workflows": 0.413,
           "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 23.962
         }
+      },
+      {
+        "at": "2026-12-03T11:22:43Z",
+        "head_sha": "cee4c2f71f4926e41c8fdbb4f7f1e5cde53629d3",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 47.213,
+          "fast_check.py/autoloop_lint": 11.202,
+          "fast_check.py/bash": 8.528,
+          "fast_check.py/compose": 2.844,
+          "fast_check.py/guardrails": 3.775,
+          "fast_check.py/javascript": 0.283,
+          "fast_check.py/knip": 3.763,
+          "fast_check.py/python": 46.99,
+          "fast_check.py/ruff_and_dev_deps": 0.111,
+          "fast_check.py/zizmor_workflows": 0.441,
+          "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 26.733
+        }
       }
     ]
   },
@@ -982,10 +1101,19 @@
       "fix_summary": "PR #148: per-process credential store for automation; live-verified operator session survives automation launch+logout with shared APPDATA",
       "opened_at": "2026-12-02T18:50:20Z",
       "resolved_at": "2026-12-02T19:10:35Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session.rs::automation_credentials_are_shared_only_within_the_instance",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:50Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Automation launches get an instance-local credential store; persistent credentials are namespaced by effective state path (also persistent_credentials_are_namespaced_by_effective_snapshot).",
+        "why_not_static": "Store selection depends on runtime launch mode and env, not a syntactic pattern."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Automation launch with separate state dir can restore or delete the operator's Credential Manager session (local_state.rs:117 namespace from default path)"
+      "status": "safeguarded",
+      "summary": "Automation launch with separate state dir can restore or delete the operator's Credential Manager session (local_state.rs:117 namespace from default path)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_ci_tape_bootstrap": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -993,10 +1121,19 @@
       "fix_summary": "PR #147 merged into main: trusted corpus (82 tapes, 665 objects) + freshness workflow on main; integration PR replays against it",
       "opened_at": "2026-12-02T18:50:21Z",
       "resolved_at": "2026-12-02T19:37:15Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::CorpusArtifactTests::test_exported_corpus_comes_from_exact_base_revision",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:52Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Replay corpus is exported from the exact PR base revision; freshness falls back to the committed corpus.",
+        "why_not_static": "Behaviour of CI artifact export across revisions; needs execution."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Replay CI cannot bootstrap on the first PR into main: main has no trusted corpus or freshness run (desktop-oracle-tapes.yml:65)"
+      "status": "safeguarded",
+      "summary": "Replay CI cannot bootstrap on the first PR into main: main has no trusted corpus or freshness run (desktop-oracle-tapes.yml:65)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_counter_large_sales": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1004,10 +1141,19 @@
       "fix_summary": "PR #151: full background acceptance contract (displayed_terms, request id, immutable basket, single receipt); tests 99/100 rows + lost response; live 100-item sale HTTP 202 -> posted -> one receipt",
       "opened_at": "2026-12-02T18:50:19Z",
       "resolved_at": "2026-12-02T19:45:00Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-erp/src/counter_sale.rs::displayed_terms_match_the_background_threshold_and_display_precision",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:53Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Background acceptance carries displayed terms from 100 rows; sale_posting.rs::lost_acceptance_checks_status_without_submitting_again pins request identity and single receipt.",
+        "why_not_static": "Threshold and reconciliation are data-dependent protocol behaviour."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Counter sales with >=100 items fail background acceptance: displayed_terms missing; accepted-sale request status/URL and nested receipt not reconciled (lib.rs:459, main.rs:1494)"
+      "status": "safeguarded",
+      "summary": "Counter sales with >=100 items fail background acceptance: displayed_terms missing; accepted-sale request status/URL and nested receipt not reconciled (lib.rs:459, main.rs:1494)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_invoice_detail_totals": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1015,10 +1161,19 @@
       "fix_summary": "PR #151: invoice detail edits use khitmee_ops transaction_preview; live taxed invoice shows 220 on native and web",
       "opened_at": "2026-12-02T18:50:20Z",
       "resolved_at": "2026-12-02T19:45:01Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs::invoice_preview_keeps_taxed_totals_from_erpnext",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:54Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Qty/rate edits take totals from ERPNext transaction_preview.recalculate (also invoice_preview_keeps_outstanding_amount_after_payment_and_advance).",
+        "why_not_static": "Correct totals depend on ERPNext's server calculation; asserted on concrete tax/advance documents."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Invoice detail qty/rate edits copy line subtotal into grand/rounded/outstanding totals, omitting taxes and payments (counter.rs:1061,1119; main.rs:1619,1632)"
+      "status": "safeguarded",
+      "summary": "Invoice detail qty/rate edits copy line subtotal into grand/rounded/outstanding totals, omitting taxes and payments (counter.rs:1061,1119; main.rs:1619,1632)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_invoice_ui_blocking": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1026,10 +1181,19 @@
       "fix_summary": "PR #151: invoice save/submit/cancel via spawn_erp with pending-state guard and origin-bound completion",
       "opened_at": "2026-12-02T18:50:21Z",
       "resolved_at": "2026-12-02T19:45:01Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs::invoice_b_load_blocks_edits_and_cancel_on_invoice_a",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:55Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Invoice save/submit/cancel dispatch through spawn_erp with pending-write and generation guards; lesson L-38d0a19a4371 records the UI-thread I/O invariant.",
+        "why_not_static": "Thread placement of HTTP calls is not reliably detectable by AST across helper indirection."
+      },
       "severity": "P2",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Invoice save/submit/cancel run blocking HTTP on the UI thread under a state borrow (main.rs:1731)"
+      "status": "safeguarded",
+      "summary": "Invoice save/submit/cancel run blocking HTTP on the UI thread under a state borrow (main.rs:1731)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_missing_kernel_laws": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1037,10 +1201,19 @@
       "fix_summary": "PR #150: desktop.user_settings_shared and desktop.a11y_tree registered with PR obligations and canaries (369 kernel tests pass)",
       "opened_at": "2026-12-02T18:50:21Z",
       "resolved_at": "2026-12-02T19:45:20Z",
+      "safeguard": {
+        "artifact": "tools/verify/tests/test_desktop_settings_a11y.py::DesktopSettingsA11yPinnedCanaryTests::test_pinned_canaries_are_killed",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:26:56Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "desktop.user_settings_shared and desktop.a11y_tree are registered for PR/nightly tiers with pinned canaries that must be killed.",
+        "why_not_static": null
+      },
       "severity": "P2",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "desktop.user_settings_shared and desktop.a11y_tree laws required by the spec are not implemented/registered"
+      "status": "safeguarded",
+      "summary": "desktop.user_settings_shared and desktop.a11y_tree laws required by the spec are not implemented/registered",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_replay_stale_read": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1048,10 +1221,19 @@
       "fix_summary": "PR #145: replay server invalidates/projects reads after matched writes; GET->Save->GET test",
       "opened_at": "2026-12-02T18:50:21Z",
       "resolved_at": "2026-12-02T19:37:15Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::ReplayTests::test_identical_resource_get_sees_the_matched_save",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:57Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Replay server serves the written document after a matched save instead of the cached pre-save read.",
+        "why_not_static": "Ordering of recorded reads and writes is runtime state."
+      },
       "severity": "P2",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Replay server serves cached pre-save read after a matched write (replay_server.py:101)"
+      "status": "safeguarded",
+      "summary": "Replay server serves cached pre-save read after a matched write (replay_server.py:101)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_single_instance_stall": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1059,10 +1241,19 @@
       "fix_summary": "PR #148: pipe exchange cancelled after 2 s; next launch forwarded /app/item in 2.19 s with stalled client open",
       "opened_at": "2026-12-02T18:50:22Z",
       "resolved_at": "2026-12-02T19:10:36Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/single_instance.rs::listener_recovers_when_connected_clients_stall",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:58Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Single-instance pipe exchange has a 2 s deadline and cancels stalled I/O.",
+        "why_not_static": "Requires a live named-pipe client stall."
+      },
       "severity": "P2",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Stalled secondary launch can occupy the single-instance pipe indefinitely (single_instance.rs:252,269)"
+      "status": "safeguarded",
+      "summary": "Stalled secondary launch can occupy the single-instance pipe indefinitely (single_instance.rs:252,269)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_stale_form_completion": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1070,10 +1261,19 @@
       "fix_summary": "PR #149: completions bound to view generation + draft identity; caches invalidated on confirmed writes; delayed-save replay scenarios pass",
       "opened_at": "2026-12-02T18:50:20Z",
       "resolved_at": "2026-12-02T19:45:01Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration.rs::late_save_cannot_finish_another_new_draft_at_the_same_route",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:26:59Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Save completions are bound to view generation and draft identity (also confirmed_save_after_leaving_expires_the_cached_document).",
+        "why_not_static": "Async completion ordering is runtime behaviour."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Late save completion of draft A can clear/replace draft B on the same NewForm route; cache invalidation dropped when navigated away (integration.rs:1527, form.rs:1462)"
+      "status": "safeguarded",
+      "summary": "Late save completion of draft A can clear/replace draft B on the same NewForm route; cache invalidation dropped when navigated away (integration.rs:1527, form.rs:1462)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "astra_vacuous_ratchet": {
       "evidence": "Astra deep review https://github.com/Morris-Zin/Embryo/issues/64#issuecomment-7355211448",
@@ -1081,10 +1281,19 @@
       "fix_summary": "PR #145: ratchet freezes base-selected IDs, requires one result per expected ID, reviewed removal records, baseline identity always checked; tests for deletion/empty/rename/no-impact",
       "opened_at": "2026-12-02T18:50:20Z",
       "resolved_at": "2026-12-02T19:37:15Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::RatchetTests::test_deleted_scenario_fails_even_if_not_reported",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:00Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Ratchet expects one result per base-selected ID, including deletions; duplicate IDs rejected (test_duplicate_result_ids_are_rejected).",
+        "why_not_static": "Set comparison over runtime reports."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)"
+      "status": "safeguarded",
+      "summary": "Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "attachment_http_blocks_ui": {
       "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
@@ -1092,10 +1301,19 @@
       "fix_summary": "PR #182: Attach and Refresh Attachments run on the ERP worker pool (spawn_erp) with progress state, duplicate-upload rejection per document, and completions dropped on session/route/document change; failures shown as Desk alerts; 245 tests; replay 95/95; live upload/refresh/error verified on 18087 with cleanup.",
       "opened_at": "2026-12-03T07:04:47Z",
       "resolved_at": "2026-12-03T07:34:52Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/attachments.rs::preparing_worker_jobs_performs_no_http",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:12Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "UI callbacks only prepare jobs (loopback listener sees no connection); stale completions and duplicate uploads rejected.",
+        "why_not_static": "Absence of network I/O on the UI thread is asserted at runtime via a loopback listener."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Attach and Refresh Attachments run synchronous ERP HTTP from the Slint callback (integration.rs:3995,4017; frappe_write/controller.rs:551; write_path.rs:829), freezing the window on slow uploads"
+      "status": "safeguarded",
+      "summary": "Attach and Refresh Attachments run synchronous ERP HTTP from the Slint callback (integration.rs:3995,4017; frappe_write/controller.rs:551; write_path.rs:829), freezing the window on slow uploads",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "candidate_controls_replay_selection_and_verdict": {
       "evidence": "Astra deep review round 4 of 8181a247 (2026-12-03)",
@@ -1104,11 +1322,20 @@
       "opened_at": "2026-12-03T10:34:18Z",
       "resolved_at": "2026-12-03T11:01:52Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::ReplayWorkflowTests::test_checkout_fails_closed_when_only_the_candidate_has_a_wrapper",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:14Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Trusted base wrapper (fails closed if absent), fresh evidence dir with report digest verified by the base-pinned verdict job, candidate built separately and run under a temporary standard account (also test_pull_request_verdict_uses_frozen_inputs_and_base_executable_tools, test_verdict_only_runs_the_base_ratchet_with_a_matching_report_hash).",
+        "why_not_static": "CI isolation and provenance are runtime properties of the workflow."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Round 4: the isolation wrapper (.github/workflows/support/isolated-tape-replay.py) and its imports run from the PR checkout as the runner identity and control permission probe, launcher and tree digest before the report is hashed; the base build fallback runs Cargo in a base worktree nested under the PR checkout, inheriting PR Cargo config. Load the wrapper from a trusted revision, build the base outside the candidate hierarchy, run privileged replay steps from a trusted working directory."
+      "status": "safeguarded",
+      "summary": "Round 4: the isolation wrapper (.github/workflows/support/isolated-tape-replay.py) and its imports run from the PR checkout as the runner identity and control permission probe, launcher and tree digest before the report is hashed; the base build fallback runs Cargo in a base worktree nested under the PR checkout, inheriting PR Cargo config. Load the wrapper from a trusted revision, build the base outside the candidate hierarchy, run privileged replay steps from a trusted working directory.",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "cold_start_first_launch": {
       "evidence": "PR #82 perf table",
@@ -1116,10 +1343,19 @@
       "fix_summary": "Not an app start-up defect. Remeasured 2026-12-03: with fresh state/APPDATA the app shows its window in 29-31 ms (budget 400 ms). Only the first execution of a newly copied unsigned 33 MB exe takes 800-910 ms (verify and release identical) with Defender real-time protection on, i.e. OS scan/page-in. Install-time mitigation (code signing, installer warm-up, smaller binary) tracked in https://github.com/Morris-Zin/Embryo/issues/177.",
       "opened_at": "2026-12-02T06:23:51Z",
       "resolved_at": "2026-12-03T06:57:07Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/tools/perf/first_launch.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:01Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Installer runs --warmup hidden before publishing the shortcut; first_launch.py runs the shipped installer and fails if the slowest post-setup shell paint exceeds 400 ms (measured 58-66 ms).",
+        "why_not_static": "Wall-clock launch latency can only be measured at runtime."
+      },
       "severity": "P2",
       "source": "incident",
-      "status": "fixed_pending_review",
-      "summary": "First launch after install takes 908 ms to first window (750 ms before #82); warm median 73 ms. Budget: cold start to shell <= 400 ms."
+      "status": "safeguarded",
+      "summary": "First launch after install takes 908 ms to first window (750 ms before #82); warm median 73 ms. Budget: cold start to shell <= 400 ms.",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "form_header_overlap": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
@@ -1127,10 +1363,19 @@
       "fix_summary": "PR #83 (756eabc4): header uses layouts; zero overlap at 1024/1366/1920; clean form shows status not Not Saved; header SSIM 0.9831 vs 0.97 Edge threshold at 1366x768",
       "opened_at": "2026-12-02T04:46:33Z",
       "resolved_at": "2026-12-02T06:14:53Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/e2e/scenarios/form_header_visual.json",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:27:03Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Clean/dirty header states compared with web Desk (badge, prev/next layout).",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
-      "status": "fixed_pending_review",
-      "summary": "Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document"
+      "status": "safeguarded",
+      "summary": "Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "form_sidebar_actions_missing": {
       "evidence": "PR #84 e2e report",
@@ -1138,10 +1383,19 @@
       "fix_summary": "PR #95 (37f75a67): wired to Desk endpoints with visible feedback; E2E form_save/form_tag/form_comment/form_assign/list_open_back/form_header_visual PASS on native release (header SSIM 0.98817).",
       "opened_at": "2026-12-02T06:13:44Z",
       "resolved_at": "2026-12-02T11:09:52Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/e2e/scenarios/form_tag.json",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:27:04Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Tag, assign and comment actions differential against web Desk (also form_assign.json, form_comment.json).",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
-      "status": "fixed_pending_review",
-      "summary": "E2E form_tag/form_comment/form_assign: native form sidebar shows Tags/Assign as plain text with no Add Tag / Assign buttons and no comment Delete; web has these controls."
+      "status": "safeguarded",
+      "summary": "E2E form_tag/form_comment/form_assign: native form sidebar shows Tags/Assign as plain text with no Add Tag / Assign buttons and no comment Delete; web has these controls.",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "form_write_silent": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
@@ -1149,10 +1403,19 @@
       "fix_summary": "PR #95 (37f75a67): wired to Desk endpoints with visible feedback; E2E form_save/form_tag/form_comment/form_assign/list_open_back/form_header_visual PASS on native release (header SSIM 0.98817).",
       "opened_at": "2026-12-02T04:46:33Z",
       "resolved_at": "2026-12-02T11:09:51Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/e2e/scenarios/form_save.json",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:27:05Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Ctrl+S save shows Saved feedback and server state matches web Desk.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
-      "status": "fixed_pending_review",
-      "summary": "Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs"
+      "status": "safeguarded",
+      "summary": "Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "invoice_item_changes_overwrite_financial_totals": {
       "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
@@ -1160,10 +1423,19 @@
       "fix_summary": "PR #181: item replacement and row deletion go through async ERPNext transaction_preview.recalculate (field=items) with invoice/draft revision checks; totals applied to display and Save payload only from ERPNext; tests 100+10 tax-20 advance -> 110/90; live oracle differential preview==ERPNext save on 3->2 row draft.",
       "opened_at": "2026-12-03T07:04:46Z",
       "resolved_at": "2026-12-03T07:28:20Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs::invoice_preview_keeps_outstanding_amount_after_payment_and_advance",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:11Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Item replacement/deletion use ERPNext recalculation (110 grand / 90 outstanding pinned); architecture_lint.py also flags local total assignments.",
+        "why_not_static": "Totals correctness depends on ERPNext calculation; the lint is a desktop architecture check outside .autoloop/rules."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Item code selection or row deletion in invoice detail recomputes grand/rounded/outstanding totals from line amounts, dropping taxes and advances (counter.rs:1302,1440); wrong values also flow into Save"
+      "status": "safeguarded",
+      "summary": "Item code selection or row deletion in invoice detail recomputes grand/rounded/outstanding totals from line amounts, dropping taxes and advances (counter.rs:1302,1440); wrong values also flow into Save",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "isolation_wrapper_changes_skip_candidate_replay": {
       "evidence": "Astra deep review round 4 of 8181a247 (2026-12-03)",
@@ -1172,11 +1444,20 @@
       "opened_at": "2026-12-03T10:34:18Z",
       "resolved_at": "2026-12-03T11:01:53Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::ImpactTests::test_replay_tooling_changes_select_every_scenario",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:15Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Replay/isolation tooling changes select every scenario and count in the empty-selection check (also ReplayWorkflowTests::test_wrapper_only_diff_selects_all_with_the_previous_base_selector).",
+        "why_not_static": "Selection over a git diff is evaluated at runtime against the trigger and selector."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "A PR changing only the isolation wrapper triggers the workflow, but impact selection omits the wrapper path (impact.py:33-35,77-84), replay selects zero scenarios and the ratchet accepts verified no impact; the empty-selection check (desktop-oracle-tapes.yml:155) also omits it. Classify wrapper changes as affecting all scenarios and test a wrapper-only diff."
+      "status": "safeguarded",
+      "summary": "A PR changing only the isolation wrapper triggers the workflow, but impact selection omits the wrapper path (impact.py:33-35,77-84), replay selects zero scenarios and the ratchet accepts verified no impact; the empty-selection check (desktop-oracle-tapes.yml:155) also omits it. Classify wrapper changes as affecting all scenarios and test a wrapper-only diff.",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "lifecycle_route_fidelity": {
       "evidence": "PR #82 review threads",
@@ -1184,10 +1465,19 @@
       "fix_summary": "PR #93: canonical DocType resolution for slugs (GL Entry), /new intent, counter/transfer/print routes forwarded, live-verified.",
       "opened_at": "2026-12-02T06:23:50Z",
       "resolved_at": "2026-12-02T10:58:13Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/routes.rs::boot_registry_resolves_exact_desk_routes",
+        "layer": "layer_5_property",
+        "recorded_at": "2026-12-03T11:27:06Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Exact Desk route resolution (GL Entry, /new, encoded names) plus desktop.route_roundtrip property law.",
+        "why_not_static": null
+      },
       "severity": "P2",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Review #82: forwarded/restored routes lose fidelity: slug title-casing breaks acronym DocTypes (GL Entry -> Gl Entry), /new intent lost (Form not NewForm), khitmee-sales/stock-transfer/print routes ignored by the running instance, print-format and Kanban board discarded; Settings theme change not synced with WorkspaceController::dark_mode."
+      "status": "safeguarded",
+      "summary": "Review #82: forwarded/restored routes lose fidelity: slug title-casing breaks acronym DocTypes (GL Entry -> Gl Entry), /new intent lost (Form not NewForm), khitmee-sales/stock-transfer/print routes ignored by the running instance, print-format and Kanban board discarded; Settings theme change not synced with WorkspaceController::dark_mode.",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "list_open_blank_form": {
       "evidence": "PR #84 e2e report local-release-2850fcb2",
@@ -1195,10 +1485,19 @@
       "fix_summary": "PR #95 (37f75a67): wired to Desk endpoints with visible feedback; E2E form_save/form_tag/form_comment/form_assign/list_open_back/form_header_visual PASS on native release (header SSIM 0.98817).",
       "opened_at": "2026-12-02T06:13:43Z",
       "resolved_at": "2026-12-02T11:09:52Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/e2e/scenarios/list_open_back.json",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:27:07Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "List row opens the document route and title on successive opens, compared with web Desk.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
-      "status": "fixed_pending_review",
-      "summary": "E2E list_open_back: clicking a Sales Invoice list row on native opens a blank form showing 'Pick a document' instead of the document (web opens the form)."
+      "status": "safeguarded",
+      "summary": "E2E list_open_back: clicking a Sales Invoice list row on native opens a blank form showing 'Pick a document' instead of the document (web opens the form).",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "session_not_persisted": {
       "evidence": "PR #82 review threads (codex-connector) on app_state/session.rs, desktop_ui.rs, main.rs",
@@ -1206,10 +1505,19 @@
       "fix_summary": "PR #93 (cde65690): login captures and stores SID; validated stored SID attaches client and opens restored route; expired SID -> prefilled sign-in -> same route. Live-verified on release exe.",
       "opened_at": "2026-12-02T06:23:50Z",
       "resolved_at": "2026-12-02T10:58:13Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session.rs::valid_validation_opens_restored_route",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-03T11:27:09Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Captured SID is stored and validated before restoring the route (also stored_session_secret_round_trips_in_credential_store).",
+        "why_not_static": "Credential store and validation are runtime behaviour."
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route; route also lost across interactive sign-in and through automatic login for named workspaces."
+      "status": "safeguarded",
+      "summary": "Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route; route also lost across interactive sign-in and through automatic login for named workspaces.",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "settings_law_credits_undriven_writes": {
       "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
@@ -1217,10 +1525,19 @@
       "fix_summary": "PR #180: desktop.user_settings_shared credits a preference only after a changed stored value and effective readback in both directions; columns and page length stay required and uncovered (law returns vacuous, fails closed); dropped-write canaries killed; weakening-log entry for #180.",
       "opened_at": "2026-12-03T07:04:47Z",
       "resolved_at": "2026-12-03T07:28:20Z",
+      "safeguard": {
+        "artifact": "tools/verify/tests/test_desktop_settings_a11y.py",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:27:13Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Settings law credits only changed stored values with effective readback both ways; canaries for dropped writes, one-direction evidence and seeded values are killed.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
-      "status": "fixed_pending_review",
-      "summary": "desktop.user_settings_shared credits columns and page length as covered though the probe only drives sort and filters (user_settings.py:71; settings_a11y_probe.mjs:136); seeded values satisfy both directions"
+      "status": "safeguarded",
+      "summary": "desktop.user_settings_shared credits columns and page length as covered though the probe only drives sort and filters (user_settings.py:71; settings_a11y_probe.mjs:136); seeded values satisfy both directions",
+      "verified_at": "2026-12-03T11:26:40Z"
     },
     "sidebar_noswitch": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
@@ -1228,10 +1545,19 @@
       "fix_summary": "e8e0c3c3: on_workspace_selected navigates Route::Home{workspace} before loading the page; verified via Slint MCP (list -> Selling workspace)",
       "opened_at": "2026-12-02T04:46:32Z",
       "resolved_at": "2026-12-02T04:55:56Z",
+      "safeguard": {
+        "artifact": "desktop-frontend/e2e/scenarios/sidebar_switch.json",
+        "layer": "layer_6_differential",
+        "recorded_at": "2026-12-03T11:27:10Z",
+        "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+        "summary": "Sidebar workspace click navigates like web Desk (also live_scenarios/workspace_sidebar_navigation.json).",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
-      "status": "fixed_pending_review",
-      "summary": "Clicking a sidebar workspace on a list/form screen only loaded the workspace page and never navigated (on_workspace_selected lacked navigate_route)"
+      "status": "safeguarded",
+      "summary": "Clicking a sidebar workspace on a list/form screen only loaded the workspace page and never navigated (on_workspace_selected lacked navigate_route)",
+      "verified_at": "2026-12-03T11:26:40Z"
     }
   },
   "goal": "Native Desk parity with ERPNext web at <=25% of its memory/CPU, proven by the desktop verification pack",
@@ -3342,6 +3668,442 @@
       "at": "2026-12-03T11:01:53Z",
       "event": "resolve-finding",
       "finding_id": "isolation_wrapper_changes_skip_candidate_replay"
+    },
+    {
+      "at": "2026-12-03T11:05:59Z",
+      "base_branch": "main",
+      "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+      "event": "refresh-base",
+      "status": "locked"
+    },
+    {
+      "at": "2026-12-03T11:06:08Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_codegen",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:07:02Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_codegen",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:07:06Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_crawler",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:08:04Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_crawler",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:08:06Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_e2e",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:09:05Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_e2e",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:09:22Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_integration",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:12:19Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_integration",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:12:20Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_counter",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:13:46Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_counter",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:13:47Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_grids",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:15:14Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_grids",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:15:15Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_lifecycle",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:16:44Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_lifecycle",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:16:45Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_nav",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:18:14Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_nav",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:18:15Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_packaging",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:19:44Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_packaging",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:19:48Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_services",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:21:14Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_services",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:21:16Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_views",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:22:43Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_views",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:22:47Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_verify",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T11:24:22Z",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "event": "shard-passed",
+      "shard": "shard_verify",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "gate_passed"
+    },
+    {
+      "at": "2026-12-03T11:24:30Z",
+      "event": "submit-for-review",
+      "status": "awaiting_deep_review"
+    },
+    {
+      "at": "2026-12-03T11:26:40Z",
+      "event": "record-review",
+      "stage": "deep",
+      "status": "safeguard_pending",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-12-03T11:26:50Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_automation_session_isolation",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:52Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_ci_tape_bootstrap",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:53Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_counter_large_sales",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:54Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_invoice_detail_totals",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:55Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_invoice_ui_blocking",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:56Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_missing_kernel_laws",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:57Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_replay_stale_read",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:58Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_single_instance_stall",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:26:59Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_stale_form_completion",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:00Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_vacuous_ratchet",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:01Z",
+      "event": "record-safeguard",
+      "finding_id": "cold_start_first_launch",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:03Z",
+      "event": "record-safeguard",
+      "finding_id": "form_header_overlap",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:04Z",
+      "event": "record-safeguard",
+      "finding_id": "form_sidebar_actions_missing",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:05Z",
+      "event": "record-safeguard",
+      "finding_id": "form_write_silent",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:06Z",
+      "event": "record-safeguard",
+      "finding_id": "lifecycle_route_fidelity",
+      "layer": "layer_5_property",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:07Z",
+      "event": "record-safeguard",
+      "finding_id": "list_open_blank_form",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:09Z",
+      "event": "record-safeguard",
+      "finding_id": "session_not_persisted",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:10Z",
+      "event": "record-safeguard",
+      "finding_id": "sidebar_noswitch",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:11Z",
+      "event": "record-safeguard",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:12Z",
+      "event": "record-safeguard",
+      "finding_id": "attachment_http_blocks_ui",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:13Z",
+      "event": "record-safeguard",
+      "finding_id": "settings_law_credits_undriven_writes",
+      "layer": "layer_6_differential",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:14Z",
+      "event": "record-safeguard",
+      "finding_id": "candidate_controls_replay_selection_and_verdict",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-03T11:27:15Z",
+      "event": "record-safeguard",
+      "finding_id": "isolation_wrapper_changes_skip_candidate_replay",
+      "layer": "layer_4_runtime_test",
+      "status": "ready_to_merge"
     }
   ],
   "issue_number": 64,
@@ -3411,10 +4173,228 @@
       "reviewer": "Codex GPT-6.2 Astra",
       "stage": "deep",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-12-03T11:26:40Z",
+      "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
+      "code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "contract_revision": 11,
+      "oracle_mismatch_ids": [],
+      "reviewer": "Codex GPT-6.2 Astra",
+      "stage": "deep",
+      "verdict": "pass"
     }
   ],
   "run_id": "desktop-web-parity-20261202",
-  "safeguards": [],
+  "safeguards": [
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session.rs::automation_credentials_are_shared_only_within_the_instance",
+      "finding_id": "astra_automation_session_isolation",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:50Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Automation launches get an instance-local credential store; persistent credentials are namespaced by effective state path (also persistent_credentials_are_namespaced_by_effective_snapshot).",
+      "why_not_static": "Store selection depends on runtime launch mode and env, not a syntactic pattern."
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::CorpusArtifactTests::test_exported_corpus_comes_from_exact_base_revision",
+      "finding_id": "astra_ci_tape_bootstrap",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:52Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Replay corpus is exported from the exact PR base revision; freshness falls back to the committed corpus.",
+      "why_not_static": "Behaviour of CI artifact export across revisions; needs execution."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-erp/src/counter_sale.rs::displayed_terms_match_the_background_threshold_and_display_precision",
+      "finding_id": "astra_counter_large_sales",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:53Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Background acceptance carries displayed terms from 100 rows; sale_posting.rs::lost_acceptance_checks_status_without_submitting_again pins request identity and single receipt.",
+      "why_not_static": "Threshold and reconciliation are data-dependent protocol behaviour."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs::invoice_preview_keeps_taxed_totals_from_erpnext",
+      "finding_id": "astra_invoice_detail_totals",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:54Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Qty/rate edits take totals from ERPNext transaction_preview.recalculate (also invoice_preview_keeps_outstanding_amount_after_payment_and_advance).",
+      "why_not_static": "Correct totals depend on ERPNext's server calculation; asserted on concrete tax/advance documents."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs::invoice_b_load_blocks_edits_and_cancel_on_invoice_a",
+      "finding_id": "astra_invoice_ui_blocking",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:55Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Invoice save/submit/cancel dispatch through spawn_erp with pending-write and generation guards; lesson L-38d0a19a4371 records the UI-thread I/O invariant.",
+      "why_not_static": "Thread placement of HTTP calls is not reliably detectable by AST across helper indirection."
+    },
+    {
+      "artifact": "tools/verify/tests/test_desktop_settings_a11y.py::DesktopSettingsA11yPinnedCanaryTests::test_pinned_canaries_are_killed",
+      "finding_id": "astra_missing_kernel_laws",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:26:56Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "desktop.user_settings_shared and desktop.a11y_tree are registered for PR/nightly tiers with pinned canaries that must be killed.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::ReplayTests::test_identical_resource_get_sees_the_matched_save",
+      "finding_id": "astra_replay_stale_read",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:57Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Replay server serves the written document after a matched save instead of the cached pre-save read.",
+      "why_not_static": "Ordering of recorded reads and writes is runtime state."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/single_instance.rs::listener_recovers_when_connected_clients_stall",
+      "finding_id": "astra_single_instance_stall",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:58Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Single-instance pipe exchange has a 2 s deadline and cancels stalled I/O.",
+      "why_not_static": "Requires a live named-pipe client stall."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration.rs::late_save_cannot_finish_another_new_draft_at_the_same_route",
+      "finding_id": "astra_stale_form_completion",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:26:59Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Save completions are bound to view generation and draft identity (also confirmed_save_after_leaving_expires_the_cached_document).",
+      "why_not_static": "Async completion ordering is runtime behaviour."
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::RatchetTests::test_deleted_scenario_fails_even_if_not_reported",
+      "finding_id": "astra_vacuous_ratchet",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:00Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Ratchet expects one result per base-selected ID, including deletions; duplicate IDs rejected (test_duplicate_result_ids_are_rejected).",
+      "why_not_static": "Set comparison over runtime reports."
+    },
+    {
+      "artifact": "desktop-frontend/tools/perf/first_launch.py",
+      "finding_id": "cold_start_first_launch",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:01Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Installer runs --warmup hidden before publishing the shortcut; first_launch.py runs the shipped installer and fails if the slowest post-setup shell paint exceeds 400 ms (measured 58-66 ms).",
+      "why_not_static": "Wall-clock launch latency can only be measured at runtime."
+    },
+    {
+      "artifact": "desktop-frontend/e2e/scenarios/form_header_visual.json",
+      "finding_id": "form_header_overlap",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:27:03Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Clean/dirty header states compared with web Desk (badge, prev/next layout).",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/e2e/scenarios/form_tag.json",
+      "finding_id": "form_sidebar_actions_missing",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:27:04Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Tag, assign and comment actions differential against web Desk (also form_assign.json, form_comment.json).",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/e2e/scenarios/form_save.json",
+      "finding_id": "form_write_silent",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:27:05Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Ctrl+S save shows Saved feedback and server state matches web Desk.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/routes.rs::boot_registry_resolves_exact_desk_routes",
+      "finding_id": "lifecycle_route_fidelity",
+      "layer": "layer_5_property",
+      "recorded_at": "2026-12-03T11:27:06Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Exact Desk route resolution (GL Entry, /new, encoded names) plus desktop.route_roundtrip property law.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/e2e/scenarios/list_open_back.json",
+      "finding_id": "list_open_blank_form",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:27:07Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "List row opens the document route and title on successive opens, compared with web Desk.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session.rs::valid_validation_opens_restored_route",
+      "finding_id": "session_not_persisted",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:09Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Captured SID is stored and validated before restoring the route (also stored_session_secret_round_trips_in_credential_store).",
+      "why_not_static": "Credential store and validation are runtime behaviour."
+    },
+    {
+      "artifact": "desktop-frontend/e2e/scenarios/sidebar_switch.json",
+      "finding_id": "sidebar_noswitch",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:27:10Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Sidebar workspace click navigates like web Desk (also live_scenarios/workspace_sidebar_navigation.json).",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs::invoice_preview_keeps_outstanding_amount_after_payment_and_advance",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:11Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Item replacement/deletion use ERPNext recalculation (110 grand / 90 outstanding pinned); architecture_lint.py also flags local total assignments.",
+      "why_not_static": "Totals correctness depends on ERPNext calculation; the lint is a desktop architecture check outside .autoloop/rules."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/attachments.rs::preparing_worker_jobs_performs_no_http",
+      "finding_id": "attachment_http_blocks_ui",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:12Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "UI callbacks only prepare jobs (loopback listener sees no connection); stale completions and duplicate uploads rejected.",
+      "why_not_static": "Absence of network I/O on the UI thread is asserted at runtime via a loopback listener."
+    },
+    {
+      "artifact": "tools/verify/tests/test_desktop_settings_a11y.py",
+      "finding_id": "settings_law_credits_undriven_writes",
+      "layer": "layer_6_differential",
+      "recorded_at": "2026-12-03T11:27:13Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Settings law credits only changed stored values with effective readback both ways; canaries for dropped writes, one-direction evidence and seeded values are killed.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::ReplayWorkflowTests::test_checkout_fails_closed_when_only_the_candidate_has_a_wrapper",
+      "finding_id": "candidate_controls_replay_selection_and_verdict",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:14Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Trusted base wrapper (fails closed if absent), fresh evidence dir with report digest verified by the base-pinned verdict job, candidate built separately and run under a temporary standard account (also test_pull_request_verdict_uses_frozen_inputs_and_base_executable_tools, test_verdict_only_runs_the_base_ratchet_with_a_matching_report_hash).",
+      "why_not_static": "CI isolation and provenance are runtime properties of the workflow."
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_tapes.py::ImpactTests::test_replay_tooling_changes_select_every_scenario",
+      "finding_id": "isolation_wrapper_changes_skip_candidate_replay",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-03T11:27:15Z",
+      "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
+      "summary": "Replay/isolation tooling changes select every scenario and count in the empty-selection check (also ReplayWorkflowTests::test_wrapper_only_diff_selects_all_with_the_previous_base_selector).",
+      "why_not_static": "Selection over a git diff is evaluated at runtime against the trigger and selector."
+    }
+  ],
   "schema_version": 1,
   "shards": {
     "shard_codegen": {
@@ -3428,24 +4408,24 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "f3916d56c6c91aec60e8202c4681d7f8108c0054",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "f89733963efa58cf09f9b4c109444326a5313555",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {},
         "sha256": "e07f5481f11e4e4a5f09512d74d8698fc88b66cdf369f26ea5e3448b88dd83f8",
         "static_lint": {
           "base_counts": {},
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "f3916d56c6c91aec60e8202c4681d7f8108c0054",
+      "status": "passed",
+      "trusted_policy_pass_sha": "f89733963efa58cf09f9b4c109444326a5313555",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3465,28 +4445,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "3f7884adad7151015b6e8ec514f3acc00449ee69",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "a0a0982bcc06b23bb50480389b190b4ddf8f3333",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "3f7884adad7151015b6e8ec514f3acc00449ee69",
+      "status": "passed",
+      "trusted_policy_pass_sha": "a0a0982bcc06b23bb50480389b190b4ddf8f3333",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3500,24 +4480,24 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "e72e72b8d4344b3bf8556511ee70e7392e92590b",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "b57782f2c61d75f1d4c7427b48b0b5feeba8b5e9",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {},
         "sha256": "e07f5481f11e4e4a5f09512d74d8698fc88b66cdf369f26ea5e3448b88dd83f8",
         "static_lint": {
           "base_counts": {},
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "e72e72b8d4344b3bf8556511ee70e7392e92590b",
+      "status": "passed",
+      "trusted_policy_pass_sha": "b57782f2c61d75f1d4c7427b48b0b5feeba8b5e9",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3531,24 +4511,24 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "fe850d594d51dd244a7675bf9780d9fbd092a962",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "97e2497c5cea0f3c4bab7b504323c67af73afea1",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {},
         "sha256": "e07f5481f11e4e4a5f09512d74d8698fc88b66cdf369f26ea5e3448b88dd83f8",
         "static_lint": {
           "base_counts": {},
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "fe850d594d51dd244a7675bf9780d9fbd092a962",
+      "status": "passed",
+      "trusted_policy_pass_sha": "97e2497c5cea0f3c4bab7b504323c67af73afea1",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3574,28 +4554,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "07d8b7bd84d9c4de19ee30b382d8c4358f730fd0",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "4f965ad56c3d77d363768b741b593606d0b389b9",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "07d8b7bd84d9c4de19ee30b382d8c4358f730fd0",
+      "status": "passed",
+      "trusted_policy_pass_sha": "4f965ad56c3d77d363768b741b593606d0b389b9",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3680,24 +4660,24 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "a632c7575cf5a0b1b9f35b384ac267f053f8015b",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "f6d6b7e202007094790348d032ca1b1798eac344",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {},
         "sha256": "e07f5481f11e4e4a5f09512d74d8698fc88b66cdf369f26ea5e3448b88dd83f8",
         "static_lint": {
           "base_counts": {},
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "a632c7575cf5a0b1b9f35b384ac267f053f8015b",
+      "status": "passed",
+      "trusted_policy_pass_sha": "f6d6b7e202007094790348d032ca1b1798eac344",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3716,28 +4696,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "88f5e3b1c245827d607e7f14b700b0c81c430961",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "64864fa9d3dcd8b31826a526fb65f5d897154403",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "88f5e3b1c245827d607e7f14b700b0c81c430961",
+      "status": "passed",
+      "trusted_policy_pass_sha": "64864fa9d3dcd8b31826a526fb65f5d897154403",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3755,28 +4735,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "f508de667bb13f90b264f4c956c7d0455b33b3d0",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "8a51decb1cf0a0397d9eb0ea75a221e36cb5659a",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "f508de667bb13f90b264f4c956c7d0455b33b3d0",
+      "status": "passed",
+      "trusted_policy_pass_sha": "8a51decb1cf0a0397d9eb0ea75a221e36cb5659a",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3794,28 +4774,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "830ef2717f0e09a8c9d20926221f62ee297f8598",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "55122a2832c48e2a6ce02aee63354380ae47e1d8",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "830ef2717f0e09a8c9d20926221f62ee297f8598",
+      "status": "passed",
+      "trusted_policy_pass_sha": "55122a2832c48e2a6ce02aee63354380ae47e1d8",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3839,28 +4819,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "5f83e6f4a444b8dd0025d46c43e82dd9593e4453",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "9ecf23b073ebf5b0190ec8508d204f7dbb0641ee",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "5f83e6f4a444b8dd0025d46c43e82dd9593e4453",
+      "status": "passed",
+      "trusted_policy_pass_sha": "9ecf23b073ebf5b0190ec8508d204f7dbb0641ee",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3879,28 +4859,28 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "2d53f8f22bf60a376a16ddb625b551d8d72a9311",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "c04c42d269ffb5f826c1ac0bbd29938c230edad0",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "2d53f8f22bf60a376a16ddb625b551d8d72a9311",
+      "status": "passed",
+      "trusted_policy_pass_sha": "c04c42d269ffb5f826c1ac0bbd29938c230edad0",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -3916,35 +4896,35 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "147a6645559ef7687ff9f8d6ff30a607ddcf72a2",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "cee4c2f71f4926e41c8fdbb4f7f1e5cde53629d3",
+      "passed_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "passed_tooling": {
-        "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+        "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "a632c7575cf5a0b1b9f35b384ac267f053f8015b"
+          "shard_integration": "f6d6b7e202007094790348d032ca1b1798eac344"
         },
         "sha256": "20101a8ddf3dc22ef878aa3175132ae2724ea00f7a4084eb95bc9ae6f38cb1ac",
         "static_lint": {
           "base_counts": {
             "desktop-isolate-automation-startup": 1
           },
-          "base_sha": "f43b525baf5c912e5834f6a1ed767f78d3e5c89a",
+          "base_sha": "493fac77435529838ba751a5e4064411abf983cb",
           "head_counts": {},
           "warning_count": 0
         }
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "147a6645559ef7687ff9f8d6ff30a607ddcf72a2",
+      "status": "passed",
+      "trusted_policy_pass_sha": "cee4c2f71f4926e41c8fdbb4f7f1e5cde53629d3",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     }
   },
-  "status": "in_progress",
+  "status": "ready_to_merge",
   "total_attempts": 0,
-  "updated_at": "2026-12-03T11:01:53Z",
+  "updated_at": "2026-12-03T11:27:15Z",
   "verification": {
     "integrated": {
       "decisions": {
@@ -4281,6 +5261,157 @@
       },
       "digest": "52d8d262937149b820f4cebb8f3d594866f7a09dee71e377118ee0ab593fc362",
       "obligation": "integrated",
+      "ok": false
+    },
+    "merge_eligibility": {
+      "decisions": {
+        "shard_codegen": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_counter": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_crawler": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_e2e": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_grids": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_integration": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_lifecycle": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_nav": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_packaging": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_services": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_verify": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        },
+        "shard_views": {
+          "failures": [
+            {
+              "detail": "evidence snapshot lacks a shard-head binding",
+              "evidence_id": null,
+              "obligation": "shard",
+              "reason": "missing-shard-head"
+            }
+          ],
+          "obligations_met": [],
+          "ok": false
+        }
+      },
+      "digest": "25016c8cc00ea820a05ddfa847502d1f7143c64613cdc1efc6bd1cc51ded8a1f",
+      "obligation": "merge_eligibility",
       "ok": false
     },
     "review_submission": {
