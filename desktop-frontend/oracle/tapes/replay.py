@@ -34,6 +34,15 @@ from scenario import interpolate, load_scenarios, validate_scenario
 from visual import capture_header, compare
 
 
+INVOCATION_ERROR = 3
+
+
+class ReplayArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(INVOCATION_ERROR, f"{self.prog}: error: {message}\n")
+
+
 @dataclass(frozen=True)
 class ReplayCredentials:
     url: str
@@ -376,7 +385,7 @@ def run_repeated(run, out, repeat):
 
 def main():
     scenarios = load_scenarios(SCENARIO_DIRS)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ReplayArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native-exe", type=Path, default=PACKAGE / "khitmee-desktop.exe")
@@ -403,7 +412,7 @@ def main():
         parser.error("--record-on-miss requires an absolute credentials path")
     if not args.native_exe.is_file():
         parser.error(f"Native executable missing: {args.native_exe}")
-    if args.out.exists() and any(args.out.iterdir()):
+    if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
         parser.error("--out must be a fresh directory")
     selection = None
     if args.base:
@@ -435,7 +444,7 @@ def main():
             )
         except Exception as error:
             print(f"Native extra recorder setup failed ({type(error).__name__})", file=sys.stderr)
-            return 2
+            return INVOCATION_ERROR
     run = partial(run_matrix, store, names, scenarios, args.native_exe.resolve(),
                   workers=1 if recorder else args.workers, renderer=args.renderer, recorder=recorder)
     out = args.out.resolve()
