@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import replace
 from enum import Enum
@@ -138,9 +140,9 @@ def to_json(verdict: RunVerdict) -> str:
 
 
 def from_json(text) -> RunVerdict:
-	"""Deserialize JSON produced by to_json, failing closed on malformed input."""
+	"""Deserialize a complete verdict and check it against its terminal evidence."""
 	try:
-		data = json.loads(text)
+		data = json.loads(text, object_pairs_hook=_unique_json_fields)
 	except (TypeError, json.JSONDecodeError) as exc:
 		raise KernelError("invalid verdict JSON") from exc
 	if not isinstance(data, dict):
@@ -148,12 +150,15 @@ def from_json(text) -> RunVerdict:
 
 	try:
 		verdict_value = Verdict(_required_key(data, "verdict"))
-		exit_value = ExitCode(_required_key(data, "exit"))
+		raw_exit = _required_key(data, "exit")
+		if type(raw_exit) is not int:
+			raise ValueError("exit must be an integer")
+		exit_value = ExitCode(raw_exit)
 		tier_value = Tier(_required_key(data, "tier"))
 	except (KeyError, TypeError, ValueError) as exc:
 		raise KernelError("invalid verdict enum value") from exc
 
-	return RunVerdict(
+	decoded = RunVerdict(
 		verdict=verdict_value,
 		exit=exit_value,
 		tier=tier_value,
@@ -172,6 +177,37 @@ def from_json(text) -> RunVerdict:
 		),
 		kernel_errors=_str_tuple(_required_key(data, "kernel_errors"), "kernel_errors"),
 	)
+	required = set(decoded.required_ids)
+	counts = Counter(row.law_id for row in decoded.results if row.law_id in required)
+	if len(required) != len(decoded.required_ids) or counts != dict.fromkeys(required, 1):
+		raise KernelError("verdict requires exactly one result for each required law")
+	if any(_check_pass_coverage(row) is not row for row in _counted_results(decoded)):
+		raise KernelError("verdict contains pass results without completed coverage")
+	recomputed = aggregate(
+		decoded.required_ids,
+		decoded.results,
+		tier=decoded.tier,
+		candidate_results=decoded.candidate_results,
+		kernel_errors=decoded.kernel_errors,
+	)
+	if (decoded.verdict, decoded.exit) != (recomputed.verdict, recomputed.exit):
+		raise KernelError("verdict and exit disagree with terminal results")
+	if decoded.verdict is Verdict.PASS:
+		candidate_ids = {row.law_id for row in decoded.candidate_results}
+		if len(candidate_ids) != len(decoded.candidate_results):
+			raise KernelError("passing verdict contains duplicate candidate results")
+		if not required and decoded.results:
+			raise KernelError("passing verdict includes base results but no required laws")
+	return decoded
+
+
+def _unique_json_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+	obj: dict[str, Any] = {}
+	for key, value in pairs:
+		if key in obj:
+			raise KernelError(f"duplicate verdict JSON field {key!r}")
+		obj[key] = value
+	return obj
 
 
 def one_line(verdict: RunVerdict, duration_s) -> str:
@@ -214,6 +250,8 @@ def failure_text(verdict: RunVerdict, max_lines=10) -> str:
 				lines.append("...")
 		else:
 			lines.append("(no counterexample)")
+			if result.detail:
+				lines.extend(result.detail.splitlines()[:limit])
 		if result.replay:
 			lines.append(f"replay: {result.replay}")
 		blocks.append("\n".join(lines))
@@ -420,8 +458,14 @@ def _result_from_json(value) -> LawResult:
 		raise KernelError("invalid law result JSON") from exc
 	if not isinstance(detail, str):
 		raise KernelError("result detail must be a string")
-	if not isinstance(duration_s, (int, float)) or isinstance(duration_s, bool) or duration_s < 0:
-		raise KernelError("result duration_s must be a non-negative number")
+	if not isinstance(duration_s, (int, float)) or isinstance(duration_s, bool):
+		raise KernelError("result duration_s must be a finite non-negative number")
+	try:
+		duration_s = float(duration_s)
+	except OverflowError as exc:
+		raise KernelError("result duration_s must be a finite non-negative number") from exc
+	if not 0 <= duration_s < math.inf:
+		raise KernelError("result duration_s must be a finite non-negative number")
 	if not isinstance(law_id, str):
 		raise KernelError("result id must be a string")
 	if not isinstance(examples, int) or isinstance(examples, bool) or examples < 0:
@@ -440,5 +484,5 @@ def _result_from_json(value) -> LawResult:
 		replay=replay,
 		evidence_sha256=evidence_sha256,
 		detail=detail,
-		duration_s=float(duration_s),
+		duration_s=duration_s,
 	)

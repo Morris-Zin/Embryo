@@ -9,6 +9,10 @@ from verify.kernel.codec import encode
 from verify.kernel.model import Rejected
 
 
+class LawViolation(AssertionError):
+	"""A boolean predicate explicitly checked by a law evaluated to false."""
+
+
 class _CheckedEmptyCoverage(frozenset):
 	"""Marker for a completed example with checks but no covered classes."""
 
@@ -47,15 +51,19 @@ class LawContext:
 		raise Rejected(reason)
 
 	def check(self, condition: bool, message: str = "") -> None:
+		if not isinstance(condition, bool):
+			self._incomplete = True
+			raise TypeError("check condition must be a bool")
 		self._checks_executed += 1
 		if not condition:
 			self._incomplete = True
-			raise AssertionError(message)
+			raise LawViolation(message)
 
 	def check_equal(self, actual: Any, expected: Any, message: str = "") -> None:
-		if not message:
+		condition = actual == expected
+		if condition is False and not message:
 			message = f"{actual!r} != {expected!r}"
-		self.check(actual == expected, message)
+		self.check(condition, message)
 
 	def commit(self) -> frozenset[str]:
 		eligible = not self._committed and not self._incomplete and bool(self._checks_executed)

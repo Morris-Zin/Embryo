@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from typing import ClassVar
+
+from hypothesis import strategies as st
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(TOOLS_DIR) not in sys.path:
@@ -18,10 +21,45 @@ from verify.kernel.fixtures import (
 	load_fixtures,
 	save_fixture,
 )
-from verify.kernel.model import KernelError
+from verify.kernel.model import KernelError, LawKind, LawSpec, Outcome, Tier
+from verify.kernel.runner import run_law
 
 
 class FixtureTests(unittest.TestCase):
+	def test_order_sensitive_counterexample_stays_failing_after_fixture_replay(self):
+		class Adapter:
+			def reset(self):
+				pass
+
+			def query_key_order(self, filters):
+				return tuple(sorted(filters))
+
+		class InputOrderAdapter(Adapter):
+			def query_key_order(self, filters):
+				return tuple(filters)
+
+		filters = {"warehouse": "A", "company": "B"}
+
+		def law(ctx):
+			request = ctx.draw(st.just(filters))
+			ctx.check_equal(ctx.world.query_key_order(request), tuple(sorted(request)))
+
+		spec = LawSpec("law.query-key-order", LawKind.INVARIANT, law)
+		generated = run_law(spec, InputOrderAdapter, tier=Tier.EDIT, max_examples=1)
+		self.assertEqual(generated.outcome, Outcome.FAIL)
+		recorded = json.loads(generated.detail)["drawn"]
+		with tempfile.TemporaryDirectory() as tmp:
+			saved = save_fixture(tmp, spec.id, spec.version, recorded, encoded=True)
+			self.assertEqual(saved.case_id, case_id_for(spec.id, [filters]))
+			fixtures = load_fixtures(tmp)
+			failing = run_law(spec, InputOrderAdapter, tier=Tier.EDIT, max_examples=0, fixtures=fixtures)
+			healthy = run_law(spec, Adapter, tier=Tier.EDIT, max_examples=0, fixtures=fixtures)
+
+		self.assertEqual(failing.outcome, Outcome.FAIL)
+		self.assertEqual(failing.counterexample, generated.counterexample)
+		self.assertEqual(healthy.outcome, Outcome.PASS)
+		self.assertNotEqual(saved.case_id, case_id_for(spec.id, [dict(sorted(filters.items()))]))
+
 	def test_case_id_is_stable_and_input_sensitive(self):
 		drawn = ({"qty": 2}, [1, 2], "sale")
 		first = case_id_for("law.a", drawn)
@@ -153,7 +191,7 @@ class UnregisteredTypeFixtureTests(unittest.TestCase):
 
 
 class WorkerScopedFixtureTests(unittest.TestCase):
-	TAGGED = [{"__t": "dataclass", "type": "other.pack.Unregistered", "fields": {"qty": {"__t": "decimal", "value": "2"}}}]
+	TAGGED: ClassVar = [{"__t": "dataclass", "type": "other.pack.Unregistered", "fields": {"qty": {"__t": "decimal", "value": "2"}}}]
 
 	def test_worker_decodes_only_its_own_laws_fixtures(self):
 		import tempfile

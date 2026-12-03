@@ -20,7 +20,7 @@ from verify.kernel.canaries import (
 	corpus_from_pack,
 	run_canaries,
 )
-from verify.kernel.model import KernelError, Level, Tier
+from verify.kernel.model import KernelError, LawKind, Level, Tier
 from verify.kernel.registry import Registry
 from verify.kernel.weakening import compare
 
@@ -207,6 +207,40 @@ class RunCanariesTests(unittest.TestCase):
 		self.assertEqual(matrix[("broken-reset", "toy.double_entry")], "error")
 		with self.assertRaisesRegex(KernelError, "broken-constructor, broken-reset"):
 			assert_all_killed(matrix)
+
+	def test_only_an_explicit_law_violation_kills_a_canary(self):
+		class World:
+			def __init__(self, value):
+				self.value = value
+
+			def reset(self):
+				pass
+
+			def balance(self):
+				if isinstance(self.value, Exception):
+					raise self.value
+				return self.value
+
+		@self.registry.law("probe.balance", LawKind.INVARIANT)
+		def law(ctx):
+			ctx.check_equal(ctx.world.balance(), 2)
+
+		worlds = {
+			"correct": 2,
+			"wrong-value": 3,
+			"operation-crash": RuntimeError("adapter error"),
+			"operation-assert": AssertionError("incidental assertion"),
+		}
+		for name, value in worlds.items():
+			self.registry.register_world(name, lambda value=value: World(value))
+		corpus = CanaryCorpus(Canary(name, ("probe.balance",), name, "") for name in worlds)
+
+		matrix = run_canaries(corpus, self.registry)
+
+		self.assertEqual(matrix[("correct", "probe.balance")], "survived")
+		self.assertEqual(matrix[("wrong-value", "probe.balance")], "killed")
+		self.assertEqual(matrix[("operation-crash", "probe.balance")], "error")
+		self.assertEqual(matrix[("operation-assert", "probe.balance")], "error")
 
 
 if __name__ == "__main__":

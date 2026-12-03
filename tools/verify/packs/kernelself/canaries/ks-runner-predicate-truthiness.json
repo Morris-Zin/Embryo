@@ -1,0 +1,8 @@
+{
+  "case_id": "ks-runner-predicate-truthiness",
+  "law_ids": [
+    "kernel.runner_evidence_classification"
+  ],
+  "world": "kernelself.runner-predicate-truthiness",
+  "description": "The runner coerces a callable into a successful boolean predicate."
+}

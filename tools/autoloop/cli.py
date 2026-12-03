@@ -58,12 +58,14 @@ from autoloop.guard import (
     GuardError,
     ShadowOnlyError,
     advise_test_integrity,
+    assert_clean_worktree_for_check,
     assert_safe_local_path,
     compute_code_tree_sha256,
     contract_sha256,
     git_current_branch,
     git_is_ancestor,
     git_ls_tree,
+    git_merge_tree,
     git_read_blob,
     git_rev_parse,
     load_config,
@@ -72,6 +74,7 @@ from autoloop.guard import (
     refuse_enforcement,
     refuse_local_enforcement,
     require_phase2b,
+    require_tested_merge_tree,
     run_shadow,
     verify_pr_integrity,
     verify_untampered,
@@ -142,7 +145,18 @@ _github_client_factory = GitHubAPIClient
 
 
 def _default_repo() -> Path:
-    return Path(__file__).resolve().parents[2]
+    if not __package__:
+        return Path(__file__).resolve().parents[2]
+    current = Path.cwd()
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=current, capture_output=True, text=True, check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return Path(proc.stdout.strip())
+    except OSError:
+        pass
+    return current
 
 
 def _emit(payload: Any) -> None:
@@ -954,6 +968,9 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 lint_base_sha=run["base_sha"], uses_stack_contract=contract.get("stack") is not None,
             )
             head = verified["head_sha"]
+            if not git_is_ancestor(worktree, run["base_sha"], head):
+                merge_tree = git_merge_tree(worktree, run["base_sha"], head)
+                require_tested_merge_tree(worktree, head, merge_tree)
             stack_contract = decode_stack_contract(contract.get("stack"))
             if stack_contract is not None:
                 if verified.get("tree_hash_algorithm") != "stack-v1" or not isinstance(
@@ -983,6 +1000,7 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
                 )
             if git_rev_parse(worktree, "HEAD") != head:
                 raise GuardError("target checkout HEAD moved during check; run check again")
+            assert_clean_worktree_for_check(worktree, run_id=args.run_id)
             passed = True
         except (GuardError, OSError) as exc:
             check_name, output = (exc.check_name, exc.output) if isinstance(exc, CheckCommandError) else (stage, str(exc))
@@ -1012,6 +1030,22 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
         "ok": True, "status": state["status"], "code_tree_sha256": code_hash, "head_sha": head,
         "worktree": str(worktree), "tooling": tooling,
     }
+
+
+def _run_repository_driver(repo: Path, worktree: Path, base_ref: str) -> dict[str, Any]:
+    candidate = worktree.resolve()
+    head = git_rev_parse(candidate, "HEAD")
+    assert_clean_worktree_for_check(candidate)
+    base = git_rev_parse(repo, base_ref)
+    steps: dict[str, float] = {}
+    with TemporaryDirectory(prefix="autoloop-tooling-") as directory:
+        snapshot = Path(directory)
+        evidence = materialize_tooling(repo, snapshot, {"base_sha": base, "shards": {}}, {}, checking_shard=None)
+        time_check_commands(snapshot, candidate, [], steps, skip_fast_check=False, lint_scope=None)
+    if git_rev_parse(candidate, "HEAD") != head:
+        raise GuardError("target checkout HEAD moved during check; run check again")
+    assert_clean_worktree_for_check(candidate)
+    return {"ok": True, "head_sha": head, "base_sha": base, "tooling": evidence, "timings": steps}
 
 
 def _skill_destinations(repo: Path, home: Path | None = None) -> list[tuple[Path, Path]]:
@@ -1173,7 +1207,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--goal", required=True)
     p_init.add_argument("--issue", type=int, default=None)
     p_init.add_argument("--pr", type=int, default=None)
-    p_init.add_argument("--base-branch", default="main")
+    p_init.add_argument("--base-branch", help="Target branch (defaults to the repository configuration)")
     p_init.add_argument("--base-sha", default=None)
     p_init.add_argument("--merge-mode", choices=("human", "auto"), default="human")
     p_init.add_argument("--no-cloud-review", action="store_true")
@@ -1359,7 +1393,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--skip-fast-check", action="store_true")
     p_check.add_argument("--check-cache", action="store_true", help="Check caching is deferred to issue #22")
     _add_verification_options(p_check)
-    p_doctor = sub.add_parser("doctor", help="Diagnose Python, dev tools, uv, Docker, and Windows WSL without installing")
+    p_doctor = sub.add_parser("doctor", help="Inspect local prerequisites and configured repository diagnostics")
+    p_driver = sub.add_parser("check-driver", help="Run the trusted base repository's verification driver against a checkout")
+    p_driver.add_argument("--worktree", type=Path, required=True)
+    p_driver.add_argument("--base-sha", default="HEAD")
     p_doctor.add_argument("--pr", type=int, default=None, help="Run read-only ADR 0010 PR mergeability preflight")
     p_doctor.add_argument("--stage", choices=tuple(stage.value for stage in FindingStage), default=FindingStage.PRE_REVIEW.value)
     p_doctor.add_argument("--json", action="store_true", help="Render doctor findings as stable JSON")
@@ -1407,10 +1444,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_gattach.add_argument("--type", required=True, choices=GUARD_TYPES)
     p_gattach.add_argument("--ref", default="", help="static_rule: <module>::<rule id>; tests: <file>::<Case.test>; laws: canary JSON path; model_check: spec name")
     p_gattach.add_argument("--why-not", default="", help="Required for type none")
-    p_gattach.add_argument("--run", action="store_true", help="Run expensive proofs (canary kill matrix)")
+    p_gattach.add_argument("--run", action="store_true", help="Execute and record law canaries")
     p_gverify = sub.add_parser("guard-verify", help="Re-run every recorded guard proof")
     p_gverify.add_argument("--lesson", default=None)
-    p_gverify.add_argument("--run", action="store_true", help="Run expensive proofs (canary kill matrix)")
+    p_gverify.add_argument("--run", action="store_true", help="Replay archived law canaries")
+    p_gverify.add_argument("--probe-seed", type=int, help="Explore the same canaries with an additional seed")
 
     p_attempt = sub.add_parser("record-attempt", help="Append a delegated attempt to the external routing log")
     p_attempt.add_argument("--log", type=Path)
@@ -1491,7 +1529,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--oracle-mismatch", action="append", default=[], help="Reviewed mismatch ID; repeatable")
     _add_verification_options(p_rev)
 
-    p_oracle = sub.add_parser("record-oracle-mismatch", help="Register a deliberate divergence from stock ERPNext/Frappe")
+    p_oracle = sub.add_parser("record-oracle-mismatch", help="Register a deliberate divergence from a reference oracle")
     for flag in ("run-id", "shard", "upstream-ref", "summary", "why-ours-is-correct", "test"):
         p_oracle.add_argument("--" + flag, required=True)
 
@@ -1591,13 +1629,15 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "init":
             lessons = matching_lessons(repo, args.paths)
             models = json.loads(args.models_json) if args.models_json else {}
+            config = load_config(repo) if (repo / ".autoloop/config.json").is_file() else {}
+            base_branch = args.base_branch or config.get("default_branch") or "main"
             res = init_run(
                 repo,
                 args.run_id,
                 args.goal,
                 issue_number=args.issue,
                 pr_number=args.pr,
-                base_branch=args.base_branch,
+                base_branch=base_branch,
                 base_sha=args.base_sha,
                 merge_mode=args.merge_mode,
                 cloud_review=not args.no_cloud_review,
@@ -1886,7 +1926,7 @@ def main(argv: list[str] | None = None) -> int:
                 except DoctorError as exc:
                     print(f"ERROR: {exc}", file=sys.stderr)
                     return 3
-            result = doctor()
+            result = doctor(repo)
             # ADR 0012 §2: surface the consolidation cadence; due is advisory, not a failure.
             try:
                 result["learning"] = consolidation_due(repo)
@@ -1896,6 +1936,8 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_OK if result["ok"] else EXIT_ERROR
         elif cmd == "check":
             _emit(_run_check(repo, args))
+        elif cmd == "check-driver":
+            _emit(_run_repository_driver(repo, args.worktree, args.base_sha))
         elif cmd == "log-dead-end":
             _emit(
                 log_dead_end(
@@ -1925,6 +1967,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.plan.write_text(json.dumps(plan_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                 _emit({
                     "plan": str(args.plan), "clusters": len(plan_data["clusters"]),
+                    "blocked": len(plan_data["blocked"]),
                     "candidates": len(plan_data["candidates"]),
                     "retire": len(plan_data["retire"]), "escalate": len(plan_data["escalate"]),
                     "active": plan_data["active_count"],
@@ -1937,9 +1980,9 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "guard-attach":
             _emit(attach_guard(repo, args.lesson, guard_type=args.type, ref=args.ref, why_not=args.why_not, run=args.run))
         elif cmd == "guard-verify":
-            result = verify_lessons(repo, wanted=args.lesson, run=args.run)
+            result = verify_lessons(repo, wanted=args.lesson, run=args.run, probe_seed=args.probe_seed)
             _emit(result)
-            if result["regressions"]:
+            if result["regressions"] or result["probe_failures"]:
                 return EXIT_ERROR
         elif cmd == "record-attempt":
             fields = {key: getattr(args, key) for key in (*REQUIRED_FIELDS, *OPTIONAL_FIELDS)}

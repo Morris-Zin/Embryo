@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-unordered-sale-fingerprint-tail",
+  "description": "The sale fingerprint preserves the first two basket positions and sorts the remaining lines.",
+  "law_ids": [
+    "erpnext.idempotency_payload_completeness"
+  ],
+  "world": "erpnext.sale_fingerprint.sorts_tail"
+}

@@ -57,6 +57,7 @@ class KernelselfTests(unittest.TestCase):
 			by_law.setdefault(fixture.law_id, []).append(fixture.case_id)
 		self.assertIn("kernel.verdict_json_round_trip", by_law)
 		self.assertIn("kernel.reuse_fail_closed", by_law)
+		self.assertIn("kernel.runner_evidence_classification", by_law)
 		for fixture in fixtures:
 			if fixture.law_id not in kernelself.LAW_IDS:
 				continue

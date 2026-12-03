@@ -655,13 +655,13 @@ jobs:
 
 
 class CliWiringTests(DoctorTestCase):
-    def test_plain_doctor_is_unchanged(self):
+    def test_plain_doctor_uses_selected_repository(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.object(cli_mod, "doctor", return_value={"ok": True}) as env_doctor:
             out = io.StringIO()
             with redirect_stdout(out):
                 code = cli_mod.main(["--repo", td, "doctor"])
             self.assertEqual(code, 0)
-            env_doctor.assert_called_once_with()
+            env_doctor.assert_called_once_with(Path(td).resolve())
             self.assertTrue(json.loads(out.getvalue())["ok"])
 
     def test_doctor_access_error_exits_three_and_names_permission(self):

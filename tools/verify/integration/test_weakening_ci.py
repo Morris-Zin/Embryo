@@ -104,10 +104,7 @@ class WeakeningCITests(unittest.TestCase):
 		self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
 
 	def test_changed_defective_world_makes_two_kills_incomparable(self):
-		self.pack.write_text(
-			PACK.replace("ctx.check(ctx.world.snapshot())", "ctx.world.snapshot()\n    ctx.check(True)"), encoding="utf-8",
-		)
-		self.worlds.write_text(WORLDS.replace("return False", 'raise AssertionError("cannot snapshot")'), encoding="utf-8")
+		self.worlds.write_text(WORLDS.replace("return False", "return bool(0)"), encoding="utf-8")
 		result = self.run_report(self.commit())
 		self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 		report = self.report.read_text(encoding="utf-8")

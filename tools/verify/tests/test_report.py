@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ class FakeRegistry:
 		return self._specs[law_id]
 
 
-def make_spec(law_id="law.ok", *, max_level=Level.TESTED, description="The law holds."):
+def make_spec(law_id="law.ok", *, max_level=Level.TESTED, description="The law holds.", **options):
 	return LawSpec(
 		id=law_id,
 		kind=LawKind.INVARIANT,
@@ -47,6 +48,7 @@ def make_spec(law_id="law.ok", *, max_level=Level.TESTED, description="The law h
 		max_level=max_level,
 		required_classes=frozenset({"base"}),
 		description=description,
+		**options,
 	)
 
 
@@ -64,7 +66,7 @@ def make_verdict(results=(), *, integration_tree="tree-sha"):
 class ReportTests(unittest.TestCase):
 	def test_law_result_never_exceeds_tested(self):
 		spec = make_spec(max_level=Level.PROVEN_MODEL)
-		result = LawResult(law_id=spec.id, outcome=Outcome.PASS, examples=7, level=Level.PROVEN_MODEL)
+		result = LawResult(law_id=spec.id, outcome=Outcome.PASS, examples=7, level=Level.PROVEN_MODEL, covered_classes=spec.required_classes)
 		report = build_report(make_verdict([result]), FakeRegistry([spec]), assumptions=())
 
 		claim = report.claims[0]
@@ -77,6 +79,23 @@ class ReportTests(unittest.TestCase):
 
 		self.assertEqual(report.claims[0].level, Level.UNVERIFIED)
 		self.assertEqual(report.claims[0].evidence["outcome"], "missing")
+
+	def test_inadequate_evidence_cannot_earn_tested(self):
+		spec = make_spec(live=True)
+		checked = LawResult(law_id=spec.id, outcome=Outcome.PASS, examples=1, level=Level.TESTED, covered_classes=spec.required_classes)
+		verdict = make_verdict([checked])
+		cases = {
+			"unchecked coverage": replace(verdict, results=(replace(checked, covered_classes=frozenset()),)),
+			"stale live observation": replace(verdict, results=(replace(checked, fresh=False),)),
+			"unrated evidence": replace(verdict, results=(replace(checked, level=Level.UNVERIFIED),)),
+			"unsolicited result": replace(verdict, required_ids=()),
+			"failed judge": replace(verdict, verdict=Verdict.FAIL, exit=ExitCode.KERNEL, kernel_errors=("canary survived",)),
+		}
+		registry = FakeRegistry([spec])
+		self.assertEqual(build_report(verdict, registry, assumptions=()).claims[0].level, Level.TESTED)
+		for name, case in cases.items():
+			with self.subTest(name=name):
+				self.assertEqual(build_report(case, registry, assumptions=()).claims[0].level, Level.UNVERIFIED)
 
 	def test_model_proof_and_conformance_are_separate_claims(self):
 		model = {
@@ -140,7 +159,7 @@ class ReportTests(unittest.TestCase):
 	def test_markdown_is_grouped_strongest_first_with_assumed_and_unverified(self):
 		tested = make_spec("law.tested")
 		missing = make_spec("law.missing")
-		result = LawResult(law_id=tested.id, outcome=Outcome.PASS, examples=3, level=Level.TESTED)
+		result = LawResult(law_id=tested.id, outcome=Outcome.PASS, examples=3, level=Level.TESTED, covered_classes=tested.required_classes)
 		model = {"id": "model", "proof": {}, "conformance": {}}
 		report = build_report(
 			make_verdict([result]),

@@ -1,0 +1,8 @@
+{
+  "case_id": "erpnext-missing-sale-gl",
+  "description": "Sales report successful submission but their GL rows are missing, leaving a balanced observed ledger.",
+  "law_ids": [
+    "erpnext.double_entry"
+  ],
+  "world": "erpnext.model.missing_sale_gl"
+}

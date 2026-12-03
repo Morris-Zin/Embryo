@@ -3,12 +3,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+from itertools import takewhile
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+from textwrap import dedent
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -279,6 +282,142 @@ class AddedTest(unittest.TestCase):
         self.assertEqual(code, 0, error)
         self.assertEqual(json.loads(output)["verdict"], "enrolled-pass")
         self.assertIn("shadow_error: CI integrated result output", error)
+
+    def test_ci_rejects_head_only_checks_when_merge_changes_behavior(self):
+        check = "from src.a import a; from src.b import b; assert a() + b() <= 5"
+        repo, _ = self.fixture("ci-merge-result", checks=(f'python -B -c "{check}"',), disabled=True)
+        head = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "switch", "main")
+        _write_lf(repo / "src/b.py", "def b():\n    return 4\n")
+        _git(repo, "add", "src/b.py")
+        _git(repo, "commit", "-m", "base updates b")
+        base = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "update-ref", "refs/remotes/origin/main", base)
+        _git(repo, "switch", "candidate")
+
+        self.assertEqual(_run([sys.executable, "-B", "-c", check], repo).returncode, 0)
+        merged = repo.parent / "merged"
+        _git(repo, "worktree", "add", "--detach", str(merged), head)
+        _git(merged, "merge", "--no-commit", "--no-ff", base)
+        merged_check = _run([sys.executable, "-B", "-c", check], merged)
+        self.assertEqual(merged_check.returncode, 1)
+        self.assertIn("AssertionError", merged_check.stderr)
+
+        refreshed = self.command(repo, "refresh-base", "--run-id", RUN, "--new-base-sha", base, oracle=True)
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        start_shard(repo, RUN, "a")
+        checked = self.command(repo, *self.check_args("--all-shards"), oracle=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        submitted = self.command(repo, "submit-for-review", "--run-id", RUN, oracle=True)
+        self.assertEqual(submitted.returncode, 0, submitted.stderr)
+        _git(repo, "add", str(self.checkpoint(repo).relative_to(repo)))
+        _git(repo, "commit", "-m", "record checks run on the candidate head")
+        code_hash = compute_code_tree_sha256(repo, "HEAD", run_id=RUN)
+        attestation = base64.b64encode(canonical_json_bytes({"a": code_hash})).decode()
+
+        for mode in ("preflight", "finalize"):
+            with self.subTest(mode=mode):
+                code, output, error = self.in_process(repo, *self.ci_args(
+                    repo, base, mode=mode, candidate_checks_result="success", trusted_shard_results_b64=attestation,
+                ))
+                self.assertEqual(code, EXIT_POLICY_OR_INTEGRITY, output)
+                self.assertIn("merge result differs from the tested PR head", error)
+
+        checked = self.command(repo, *self.check_args("--all-shards"))
+        self.assertEqual(checked.returncode, EXIT_POLICY_OR_INTEGRITY, checked.stdout)
+        self.assertIn("merge result differs from the tested PR head", checked.stderr)
+
+    def test_ci_accepts_equivalent_merge_tree_with_different_history(self):
+        repo, _ = self.fixture("ci-equivalent-tree", disabled=True)
+        _git(repo, "switch", "main")
+        _git(repo, "commit", "--allow-empty", "-m", "advance base without changing its tree")
+        base = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "update-ref", "refs/remotes/origin/main", base)
+        _git(repo, "switch", "candidate")
+        refreshed = self.command(repo, "refresh-base", "--run-id", RUN, "--new-base-sha", base)
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        _git(repo, "add", str(self.checkpoint(repo).relative_to(repo)))
+        _git(repo, "commit", "-m", "record the refreshed base")
+        self.assertNotEqual(_git(repo, "merge-base", base, "HEAD"), base)
+
+        code, output, error = self.in_process(repo, *self.ci_args(repo, base))
+        self.assertEqual(code, 0, error)
+        result = json.loads(output)
+        self.assertEqual(result["verdict"], "enrolled-preflight")
+        self.assertEqual(result["merge_tree_oid"], _git(repo, "rev-parse", "HEAD^{tree}"))
+
+    def test_local_check_rejects_inputs_changed_by_a_passing_command(self):
+        check = "from pathlib import Path; Path('src/a.py').write_text('def a():\\n    return 0\\n')"
+        repo, _ = self.fixture("dirty-after-check", checks=(f'python -B -c "{check}"',))
+        checked = self.command(repo, *self.check_args("--shard", "a"))
+        self.assertEqual(checked.returncode, EXIT_POLICY_OR_INTEGRITY, checked.stdout)
+        self.assertIn("uncommitted or untracked changes", checked.stderr)
+        self.assertEqual(load_run(repo, RUN)["shards"]["a"]["status"], "in_progress")
+        self.assertEqual(_git(repo, "status", "--porcelain", "--", "src/a.py"), "M src/a.py")
+
+    @unittest.skipUnless(shutil.which("bash") and sys.platform == "linux", "requires the CI shell")
+    def test_ci_workflow_only_attests_an_unchanged_checked_checkout(self):
+        workflow = (REPO_ROOT / ".github/workflows/autoloop-gate.yml").read_text(encoding="utf-8")
+        fast_check = r"""import os
+from pathlib import Path
+import subprocess
+
+(Path(os.environ["RUNNER_TEMP"]) / "check-output.txt").write_text("completed\n")
+mode = os.environ["FIXTURE_WORKTREE_MODE"]
+if mode == "dirty":
+    Path("src/a.py").write_text("def a():\n    return 0\n")
+elif mode == "moved":
+    subprocess.run(["git", "switch", "--detach", "HEAD^"], check=True)
+"""
+        steps = (
+            ("candidate", "Run candidate fast-check (isolated VM)"),
+            ("shard", "Verify committed tree hash and execute frozen shard checks"),
+        )
+        for job, step_name in steps:
+            block = workflow.split(f"      - name: {step_name}\n", 1)[1].split("        run: |\n", 1)[1]
+            script = dedent("\n".join(takewhile(
+                lambda line: not line.strip() or line.startswith("          "), block.splitlines(),
+            )))
+            for mode in ("clean", "dirty", "moved"):
+                with self.subTest(job=job, mode=mode):
+                    parent = self.root / f"workflow-{job}-{mode}"
+                    parent.mkdir()
+                    repo = _create_temp_repo(parent).rename(parent / "candidate-repo")
+                    _write_lf(repo / "tools/khitmee_dev.py", fast_check)
+                    _git(repo, "add", "tools/khitmee_dev.py")
+                    _git(repo, "commit", "-m", "add a synthetic fast-check")
+                    head = _git(repo, "rev-parse", "HEAD")
+                    scratch = parent / "scratch"
+                    scratch.mkdir()
+                    env = {**os.environ, "HEAD_SHA": head, "RUNNER_TEMP": str(scratch), "FIXTURE_WORKTREE_MODE": mode}
+                    if job == "shard":
+                        shutil.copytree(TOOLS_DIR / "autoloop", parent / "trusted-tools/tools/autoloop",
+                                        ignore=shutil.ignore_patterns("__pycache__"))
+                        manifest = canonical_json_bytes([{
+                            "shard_id": "a", "checks": ["python -B tools/khitmee_dev.py fast-check"],
+                        }])
+                        env.update(
+                            RUN_ID=RUN, SHARD_ID="a", SHARD_KEY="a", TREE_HASH_ALGORITHM="legacy",
+                            SHARD_CHECKS_B64=base64.b64encode(manifest).decode(),
+                            EXPECTED_SHARD_CHECKS_SHA256=hashlib.sha256(manifest).hexdigest(),
+                            CODE_TREE_SHA256=compute_code_tree_sha256(repo, head, run_id=RUN),
+                        )
+                    result = subprocess.run(
+                        ["bash", "-c", script], cwd=parent if job == "shard" else repo,
+                        env=env, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual((scratch / "check-output.txt").read_text(), "completed\n")
+                    self.assertEqual(result.returncode, 0 if mode == "clean" else 3, result.stderr)
+                    if mode != "clean":
+                        self.assertIn("uncommitted or untracked changes" if mode == "dirty" else "checkout HEAD",
+                                      result.stderr)
+                    if job == "shard":
+                        attestation = scratch / "autoloop-shard-att/shard-a.json"
+                        self.assertEqual(attestation.is_file(), mode == "clean")
+                        if mode == "clean":
+                            self.assertEqual(json.loads(attestation.read_text()), {
+                                "shard_id": "a", "code_tree_sha256": env["CODE_TREE_SHA256"],
+                            })
 
     def signed_fixture(self, repo, base):
         run = load_run(repo, RUN)

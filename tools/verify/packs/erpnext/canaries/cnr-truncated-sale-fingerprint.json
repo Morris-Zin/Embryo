@@ -1,0 +1,8 @@
+{
+  "case_id": "cnr-truncated-sale-fingerprint",
+  "description": "The sale fingerprint omits all basket lines after the second.",
+  "law_ids": [
+    "erpnext.idempotency_payload_completeness"
+  ],
+  "world": "erpnext.sale_fingerprint.truncated_items"
+}

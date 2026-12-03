@@ -9,11 +9,11 @@ substituting partial values.
 """
 import copy
 import math
-from pathlib import Path
 import re
 import sys
 import threading
 import time
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
@@ -311,7 +311,7 @@ def build_window(start, end, samples, duration_seconds, sample_error=None, expec
         "targets": merged_targets,
         "sql": {"enabled": True, "start": start.get("sql") or {}, "end": end.get("sql") or {}, "errors": []},
     }
-    report = telemetry.build_report(raw, include_samples=True)
+    report = telemetry.build_report(raw, include_samples=True, require_digest_integrity=True)
     coverage = report["coverage"]
     coverage["missing"].extend(resource_missing + target_issues)
     coverage["resets"].extend(resource_resets)
@@ -361,7 +361,7 @@ def build_window(start, end, samples, duration_seconds, sample_error=None, expec
                                     "reason": "no site-schema digest execution delta observed",
                                     "impact": "SQL time cannot be established for the arm workload"})
     sql_ms_values = [row.get("time_ms_delta") for row in statements if telemetry.finite(row.get("time_ms_delta"))]
-    sql_seconds = sum(sql_ms_values) / 1000.0
+    sql_seconds = sum(sql_ms_values) / 1000.0 if sql_ms_values else None
     lock_waits = ((report.get("sql") or {}).get("lock_waits") or {})
     metrics = {
         "cpu_core_seconds": (cpu_ticks / ticks) if cpu_ticks is not None and ticks else None,
@@ -391,6 +391,8 @@ def build_window(start, end, samples, duration_seconds, sample_error=None, expec
         "raw": {"start": start, "end": end, "interval_samples": samples, "merged_targets": merged_targets},
     }
     problems = []
+    if digest_problem := report["sql"].get("digest_integrity_problem"):
+        problems.append(digest_problem)
     if coverage["missing"]:
         problems.append("missing " + ",".join(item.get("item", "unknown") for item in coverage["missing"][:5]))
     if coverage["resets"]:
@@ -451,6 +453,8 @@ class ArmMeasurement:
         digest = ((self.start.get("sql") or {}).get("digest") or {})
         if digest.get("supported") is not True:
             missing.append("SQL digest: " + str(digest.get("reason") or "unsupported"))
+        elif loss_problem := telemetry.digest_integrity_problem((("start", self.start["sql"]),), []):
+            missing.append(loss_problem)
         if missing:
             raise ValueError("deployed project telemetry coverage incomplete: " + ", ".join(missing))
 

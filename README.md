@@ -4,6 +4,8 @@ Embryo ERPNext development environment for Windows and WSL.
 
 This repository contains the helper scripts, operating notes, Docker Compose configuration, and the upstream `frappe_docker` reference tree used by the local development environment.
 
+[Use Autoloop and the verification kernel in another Git repository](docs/verification/portable-assurance.md).
+
 ## Contents
 
 - `Development.md` — day-to-day development, access, and maintenance commands.
