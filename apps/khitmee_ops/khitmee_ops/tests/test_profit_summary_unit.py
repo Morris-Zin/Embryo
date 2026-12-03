@@ -2,9 +2,10 @@ import sqlite3
 import sys
 import types
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 APP_ROOT = Path(__file__).resolve().parents[2]
 if str(APP_ROOT) not in sys.path:
@@ -616,6 +617,152 @@ class TestPrecisionAndOrdering(unittest.TestCase):
 				for amount in ("gross_profit", "gross_profit_%"):
 					self.assertEqual(empty[amount], 0.0)
 					self.assertIs(type(empty[amount]), float)
+
+
+class TestEmptyDayRebuild(unittest.TestCase):
+	def setUp(self):
+		from khitmee_ops.khitmee_ops.report.fast_gross_profit import fast_gross_profit
+
+		self.claim = {"company": "C", "posting_date": "2026-01-02", "claim_token": "original"}
+		defaults = {"currency_precision": "7", "float_precision": "4", "rounding_method": "Commercial Rounding"}
+		self.db = SimpleNamespace(
+			db_type="mariadb", transaction_writes=0, _conn=SimpleNamespace(thread_id=Mock(return_value=42)),
+			rollback=Mock(), get_default=defaults.get,
+		)
+		self.db.sql = Mock(side_effect=self.sql)
+		self.site_config = {"khitmee_profit_rebuild_empty_day": True}
+		frappe_stub = SimpleNamespace(conf=self.site_config, db=self.db)
+		self.probe = Mock(return_value=[(42, 1, "REPEATABLE-READ", 0)])
+		self.fast = SimpleNamespace(
+			standard_gross_profit=object(),
+			collect_profit_contributions=Mock(return_value=fast_gross_profit._empty_contribution_batch(defaults)),
+			empty_site_profit_contributions=fast_gross_profit.empty_site_profit_contributions,
+		)
+		self.publish = Mock(return_value={"published": True})
+		scoped = self.enterContext(ExitStack())
+		for module in (fast_gross_profit, rebuilder, store):
+			scoped.enter_context(patch.object(module, "frappe", frappe_stub))
+		scoped.enter_context(patch.object(rebuilder, "_fast_gross_profit_module", return_value=self.fast))
+		scoped.enter_context(patch.object(store, "verify_repost_triggers_installed", return_value=(True, [])))
+		scoped.enter_context(patch.object(store, "get_day_state", return_value={"dirty_generation": 2}))
+		scoped.enter_context(patch.object(store, "get_completed_repost_signature", return_value=(0, None, 0)))
+		self.blocked = scoped.enter_context(patch.object(store, "has_blocking_repost", return_value=(False, None)))
+		scoped.enter_context(patch.object(store, "publish_day_snapshot", self.publish))
+
+	def sql(self, statement, values=()):
+		if "EXISTS" not in statement:
+			return []
+		self.assertEqual(values, ("C", "2026-01-02"))
+		self.assertIn("CONNECTION_ID(), @@in_transaction, @@tx_isolation", statement)
+		self.assertIn("WHERE `company` = %s AND `posting_date` = %s AND `docstatus` = 1", statement)
+		self.assertNotIn("`is_return`", statement)
+		self.assertEqual(self.db.sql.call_args_list[-2].args, ("START TRANSACTION",))
+		return self.probe()
+
+	def test_empty_rebuild_preserves_exact_defaults_and_publication_inputs(self):
+		rebuilder.rebuild_claimed_day(self.claim)
+		self.probe.assert_called_once_with()
+		self.fast.collect_profit_contributions.assert_not_called()
+		self.db.rollback.assert_called_once_with()
+		optimized = self.publish.call_args.args
+		self.assertEqual(optimized[:5], (self.claim, 2, (0, None, 0), [], []))
+		self.assertEqual(optimized[5], {
+			"calc_version": store.CALC_VERSION, "currency_precision": 7, "float_precision": 4,
+			"rounding_method": "Commercial Rounding", "is_additive_safe": False,
+		})
+		self.site_config.clear()
+		rebuilder.rebuild_claimed_day(self.claim)
+		self.probe.assert_called_once_with()
+		self.fast.collect_profit_contributions.assert_called_once()
+		self.assertEqual(optimized, self.publish.call_args.args)
+
+	def test_only_literal_opt_in_and_supported_connection_probe(self):
+		for flag in (False, "1", 1):
+			with self.subTest(flag=flag):
+				self.site_config["khitmee_profit_rebuild_empty_day"] = flag
+				rebuilder.rebuild_claimed_day(self.claim)
+		self.site_config["khitmee_profit_rebuild_empty_day"] = True
+		self.db.db_type = "sqlite"
+		rebuilder.rebuild_claimed_day(self.claim)
+		self.db.db_type = "mariadb"
+		self.db._conn = object()
+		rebuilder.rebuild_claimed_day(self.claim)
+		self.probe.assert_not_called()
+		self.assertEqual(self.fast.collect_profit_contributions.call_count, 5)
+
+	def test_an_invoice_hit_keeps_original_collector_and_both_return_passes(self):
+		self.probe.return_value = [(42, 1, "REPEATABLE-READ", 1)]
+		original = self.fast.collect_profit_contributions.return_value
+		with patch.object(rebuilder, "find_globally_linked_originals", return_value={"SI-ORIG"}) as originals, patch.object(
+			rebuilder, "find_same_day_linked_returns", return_value=["SI-RET"]
+		) as returns:
+			original["contributions"] = [contribution("SI-ORIG", posting_date="2026-01-02")]
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.fast.collect_profit_contributions.assert_called_once_with(rebuilder.build_day_filters("C", "2026-01-02"))
+		originals.assert_called_once_with("C", {"SI-ORIG"})
+		returns.assert_called_once_with("C", "2026-01-02", ["SI-ORIG"])
+		self.assertEqual([row["sales_invoice"] for row in self.publish.call_args.args[4]], ["SI-ORIG", "SI-RET"])
+
+	def test_lost_read_view_refuses_publication(self):
+		self.probe.return_value = [(42, 0, "REPEATABLE-READ", 0)]
+		with self.assertRaisesRegex(RuntimeError, "requires repeatable read"):
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.probe.return_value = [(42, 1, "READ-COMMITTED", 0)]
+		with self.assertRaisesRegex(RuntimeError, "requires repeatable read"):
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.publish.assert_not_called()
+		self.fast.collect_profit_contributions.assert_not_called()
+		self.assertEqual(self.db.rollback.call_count, 2)
+
+	def test_connection_change_after_empty_probe_refuses_publication(self):
+		def defaults_on_different_connection(name):
+			self.db._conn = object()
+			return None
+
+		self.db.get_default = defaults_on_different_connection
+		with self.assertRaisesRegex(RuntimeError, "original read view"):
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.publish.assert_not_called()
+		self.db.rollback.assert_called_once_with()
+
+	def test_same_connection_object_with_replaced_session_refuses_publication(self):
+		connection = self.db._conn
+
+		def replace_session():
+			connection.thread_id.return_value = 43
+			return [(42, 1, "REPEATABLE-READ", 0)]
+
+		self.probe.side_effect = replace_session
+		with self.assertRaisesRegex(RuntimeError, "original read view"):
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.assertIs(self.db._conn, connection)
+		self.publish.assert_not_called()
+		self.db.rollback.assert_called_once_with()
+
+	def test_server_connection_id_must_match_the_captured_thread(self):
+		self.probe.return_value = [(43, 1, "REPEATABLE-READ", 0)]
+		with self.assertRaisesRegex(RuntimeError, "original read view"):
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.publish.assert_not_called()
+		self.db.rollback.assert_called_once_with()
+
+	def test_probe_sql_error_uses_existing_rollback_and_failure_path(self):
+		error = RuntimeError("probe error")
+		self.probe.side_effect = error
+		with self.assertRaises(RuntimeError) as raised:
+			rebuilder.rebuild_claimed_day(self.claim)
+		self.assertIs(raised.exception, error)
+		self.fast.collect_profit_contributions.assert_not_called()
+		self.publish.assert_not_called()
+		self.db.rollback.assert_called_once_with()
+
+	def test_repost_block_refuses_before_any_probe(self):
+		self.blocked.return_value = (True, "2026-01-01")
+		result = rebuilder.rebuild_claimed_day(self.claim)
+		self.assertTrue(result["blocked_by_repost"])
+		self.probe.assert_not_called()
+		self.publish.assert_not_called()
+		self.db.rollback.assert_called_once_with()
 
 
 class TestTriggersAndStore(unittest.TestCase):

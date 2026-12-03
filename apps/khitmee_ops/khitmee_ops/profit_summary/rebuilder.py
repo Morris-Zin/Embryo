@@ -328,6 +328,51 @@ def _unpublished_result(status="rebuilding", blocked=False):
 	}
 
 
+def _empty_rebuild_view(db):
+	if (
+		getattr(frappe, "conf", {}).get("khitmee_profit_rebuild_empty_day") is True
+		and getattr(db, "db_type", None) == "mariadb"
+		and getattr(db, "transaction_writes", None) == 0
+	):
+		connection = getattr(db, "_conn", None)
+		thread_id = getattr(connection, "thread_id", None)
+		if callable(thread_id):
+			connection_id = thread_id()
+			if type(connection_id) is int and connection_id > 0:
+				return connection, connection_id
+	return None
+
+
+def _require_rebuild_view(db, view):
+	connection, connection_id = view
+	if db._conn is not connection or db.transaction_writes != 0 or connection.thread_id() != connection_id:
+		raise RuntimeError("Empty profit rebuild requires the original read view")
+
+
+def _empty_claimed_day(fast, company, posting_date, view):
+	if view is None or fast.standard_gross_profit is None:
+		return None
+
+	db = frappe.db
+	_, expected_connection_id = view
+	_require_rebuild_view(db, view)
+	(connection_id, active, isolation, has_invoice), = db.sql(
+		"""
+		SELECT CONNECTION_ID(), @@in_transaction, @@tx_isolation, EXISTS (
+			SELECT 1 FROM `tabSales Invoice`
+			WHERE `company` = %s AND `posting_date` = %s AND `docstatus` = 1
+		)
+		""",
+		(company, posting_date),
+	)
+	_require_rebuild_view(db, view)
+	if connection_id != expected_connection_id:
+		raise RuntimeError("Empty profit rebuild requires the original read view")
+	if active != 1 or isolation != "REPEATABLE-READ":
+		raise RuntimeError("Empty profit rebuild requires repeatable read")
+	return fast.empty_site_profit_contributions() if has_invoice == 0 else None
+
+
 def rebuild_claimed_day(claim: store.ClaimRecord):
 	"""Tx 2 fresh snapshot followed by Tx 3 conditional CAS publish."""
 	if frappe is None:
@@ -341,6 +386,7 @@ def rebuild_claimed_day(claim: store.ClaimRecord):
 	frappe.db.sql("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
 	frappe.db.sql("START TRANSACTION")
 	try:
+		view = _empty_rebuild_view(frappe.db)
 		day_state = store.get_day_state(company, posting_date)
 		if not day_state:
 			return _unpublished_result()
@@ -349,10 +395,16 @@ def rebuild_claimed_day(claim: store.ClaimRecord):
 		blocked, _blocking_date = store.has_blocking_repost(company, posting_date)
 		if blocked:
 			return _unpublished_result(blocked=True)
-		batch = _fast_gross_profit_module().collect_profit_contributions(build_day_filters(company, posting_date))
+		fast = _fast_gross_profit_module()
+		empty_batch = _empty_claimed_day(fast, company, posting_date, view)
+		batch = empty_batch if empty_batch is not None else fast.collect_profit_contributions(
+			build_day_filters(company, posting_date)
+		)
 		batch = augment_linked_original_reasons(batch, company)
 		shop_rows, replay_rows, day_flags = partition_day_contributions(batch, company, posting_date)
 		replay_rows = add_same_day_linked_return_candidates(replay_rows, company, posting_date)
+		if empty_batch is not None:
+			_require_rebuild_view(frappe.db, view)
 	finally:
 		rollback = getattr(frappe.db, "rollback", None)
 		if callable(rollback):

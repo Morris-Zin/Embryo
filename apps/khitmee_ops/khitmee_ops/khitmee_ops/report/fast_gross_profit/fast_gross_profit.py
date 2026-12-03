@@ -1374,6 +1374,23 @@ def _get_rounding_method():
 		return _default_rounding_method()
 
 
+def _contribution_precisions():
+	return (
+		cint(frappe.db.get_default("currency_precision")) or 3,
+		cint(frappe.db.get_default("float_precision")) or 2,
+	)
+
+
+def empty_site_profit_contributions() -> ContributionBatch:
+	"""Use the same site defaults as the full generator for a proven empty day."""
+	currency_precision, float_precision = _contribution_precisions()
+	return _empty_contribution_batch({
+		"currency_precision": currency_precision,
+		"float_precision": float_precision,
+		"rounding_method": _get_rounding_method(),
+	})
+
+
 def _fetch_linked_return_originals(invoices, company):
 	"""Find visible invoices with any submitted linked return, globally and in bounded chunks."""
 	invoices = sorted({str(invoice) for invoice in invoices if invoice})
@@ -1640,8 +1657,7 @@ class FastGrossProfitGenerator(_BaseGrossProfitGenerator):
 	def process(self):
 		# Resolve precisions before the SLE preload: it needs currency_precision to
 		# route rounding-ambiguous derived predecessors to the exact fetch.
-		self.currency_precision = cint(frappe.db.get_default("currency_precision")) or 3
-		self.float_precision = cint(frappe.db.get_default("float_precision")) or 2
+		self.currency_precision, self.float_precision = _contribution_precisions()
 
 		self._preload_delivery_note_item_quantities()
 		self._preload_stock_ledger_data()
