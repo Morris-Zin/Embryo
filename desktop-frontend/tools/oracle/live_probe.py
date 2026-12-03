@@ -54,11 +54,15 @@ def main() -> int:
 
 def run_probe(args) -> int:
 	if args.mode == "settings":
-		settings = prepare_user_settings_probe(args.base_url)
+		original = user_settings_get(args.base_url, "Sales Invoice")
 		try:
-			return run(args, args.base_url, settings_seeded=settings["seeded"])
+			prepare_user_settings_probe(args.base_url, original)
+			trace = args.out.with_suffix(".list-requests.jsonl")
+			trace.unlink(missing_ok=True)
+			with observe_erp_requests(args.base_url, list_trace=trace) as (native_url, _):
+				return run(args, native_url, list_trace=trace)
 		finally:
-			restore = restore_user_settings_probe(args.base_url, settings["original"])
+			restore = restore_user_settings_probe(args.base_url, original)
 			if args.out.exists():
 				output = json.loads(args.out.read_text(encoding="utf-8"))
 				output["restore"] = restore
@@ -179,8 +183,7 @@ def user_settings_save(base_url: str, doctype: str, settings: dict) -> None:
 	)
 
 
-def prepare_user_settings_probe(base_url: str) -> dict:
-	original = user_settings_get(base_url, "Sales Invoice")
+def prepare_user_settings_probe(base_url: str, original: dict) -> None:
 	seeded = copy.deepcopy(original)
 	list_settings = seeded.get("List") if isinstance(seeded.get("List"), dict) else {}
 	list_settings = copy.deepcopy(list_settings)
@@ -194,11 +197,9 @@ def prepare_user_settings_probe(base_url: str) -> dict:
 			"`tabSales Invoice`.`posting_date`",
 			"`tabSales Invoice`.`grand_total`",
 		],
-		"page_length": 20,
+		"page_length": 100,
 	})
-	seeded["List"] = list_settings
-	user_settings_save(base_url, "Sales Invoice", seeded)
-	return {"original": original, "seeded": seeded}
+	user_settings_save(base_url, "Sales Invoice", {"List": list_settings, "last_view": "List"})
 
 
 def restore_user_settings_probe(base_url: str, original: dict) -> dict:
@@ -251,7 +252,7 @@ def measure_native_startup(args):
 	return json.loads(output.read_text(encoding="utf-8"))
 
 
-def run(args, native_url, *, settings_seeded=None):
+def run(args, native_url, *, list_trace=None):
 	pace_native_login()
 	port = free_port()
 	trace = args.out.with_suffix(".native-trace.jsonl")
@@ -287,8 +288,8 @@ def run(args, native_url, *, settings_seeded=None):
 				"mode": args.mode, "port": port, "pid": process.pid, "output": str(args.out),
 				"python": sys.executable, "baseUrl": args.base_url, "seconds": args.seconds, "actions": actions,
 			}
-			if settings_seeded is not None:
-				config["settingsSeeded"] = settings_seeded
+			if list_trace is not None:
+				config["nativeListTrace"] = str(list_trace)
 			shared_port = os.environ.get("KHITMEE_VERIFY_EDGE_PORT")
 			if shared_port:
 				config.update(edgePort=int(shared_port), edgeJob=os.environ["KHITMEE_VERIFY_EDGE_JOB"])

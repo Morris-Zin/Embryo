@@ -2463,8 +2463,8 @@ fn apply_frappe_form(
                     if expression.contains("erpnext.get_currency(doc.company)") {
                         let currency = extras.company_currency.as_ref()
                             .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
-                            .map(|(_, currency)| currency.clone())
-                            .unwrap_or_else(|| super::boot::frappe_company_currency(boot.as_ref(), &document));
+                            .map(|(_, currency)| currency.as_str())
+                            .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), &document));
                         let expression = expression.replace("erpnext.get_currency(doc.company)", &serde_json::json!(currency).to_string());
                         return frappe_eval_condition_expression(&expression, &document);
                     }

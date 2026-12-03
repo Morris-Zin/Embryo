@@ -878,7 +878,7 @@ export component FrappeListView inherits Rectangle {
         border-color: FrappeTokens.checkbox-border;
         background: FrappeTokens.surface;
     }
-    for column[index] in root.columns: Rectangle {
+    for column[index] in root.columns: column-header := Rectangle {
         x: 16px + root.column-x(index);
         y: root.table-top;
         width: root.width-at(index);

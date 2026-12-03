@@ -1081,6 +1081,7 @@ pub(super) struct ListRequest {
     route_filters: Option<Vec<serde_json::Value>>,
     filters: HashMap<String, String>,
     preferences: Option<ListPreferences>,
+    default_page_size: usize,
 }
 
 #[derive(PartialEq)]
@@ -1145,21 +1146,32 @@ impl ListPreferences {
         doctype: &str,
         metadata: &serde_json::Value,
         meta: &serde_json::Value,
+        list_settings: &serde_json::Value,
+        list_js: &FrappeListJsConfig,
+        page_size: usize,
     ) -> Self {
         let user_settings = retry_when_busy(|| client.get_user_settings(doctype)).ok()
             .map(serde_json::Value::Object)
             .or_else(|| frappe_user_settings(metadata));
         let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
-        let page_size = settings.and_then(|list| list["page_length"].as_u64())
-            .filter(|size| (20..=500).contains(size))
-            .unwrap_or(20) as usize;
+        let mut saved_filters = settings.and_then(|list| list["filters"].as_array())
+            .map(|rows| validated_list_filters(rows, metadata, meta))
+            .unwrap_or_else(|| list_js.filters.iter()
+                .map(|(field, operator, value)| serde_json::json!([doctype, field, operator, value]))
+                .collect());
+        if saved_filters.is_empty() && frappe_boolish(meta.get("is_large_table"))
+            && !frappe_boolish(list_settings.get("disable_automatic_recency_filters"))
+        {
+            saved_filters.push(serde_json::json!([doctype, "creation", "Timespan", "last 90 days"]));
+        }
         Self {
-            saved_filters: settings.and_then(|list| list["filters"].as_array()).cloned(),
+            saved_filters: Some(saved_filters),
             sort_field: settings.and_then(|list| list["sort_by"].as_str())
-                .or_else(|| meta["sort_field"].as_str())
                 .filter(|field| !field.is_empty())
+                .or_else(|| meta["sort_field"].as_str().filter(|field| !field.is_empty()))
                 .unwrap_or("creation").to_owned(),
             sort_ascending: settings.and_then(|list| list["sort_order"].as_str())
+                .filter(|order| !order.is_empty())
                 .or_else(|| meta["sort_order"].as_str())
                 .is_some_and(|order| order.eq_ignore_ascii_case("asc")),
             page_size,
@@ -1177,10 +1189,37 @@ impl ListPreferences {
     }
 }
 
+fn validated_list_filters(
+    rows: &[serde_json::Value],
+    metadata: &serde_json::Value,
+    meta: &serde_json::Value,
+) -> Vec<serde_json::Value> {
+    const STANDARD_FIELDS: &[&str] = &[
+        "name", "owner", "creation", "modified", "modified_by", "docstatus", "idx",
+        "_user_tags", "_comments", "_assign", "_liked_by",
+    ];
+    let fields = frappe_fields(meta);
+    let child_doctypes = fields.iter().filter_map(|field| {
+        matches!(field["fieldtype"].as_str(), Some("Table" | "Table MultiSelect"))
+            .then(|| field["options"].as_str()).flatten()
+    }).collect::<Vec<_>>();
+    let mut seen = std::collections::HashSet::new();
+    rows.iter().filter(|row| {
+        let (Some(doctype), Some(name)) = (row[0].as_str(), row[1].as_str()) else {
+            return false;
+        };
+        let matches = |field: &serde_json::Value| field["fieldname"].as_str() == Some(name);
+        let valid = STANDARD_FIELDS.contains(&name) || fields.iter().any(matches)
+            || (child_doctypes.contains(&doctype)
+                && frappe_root_meta(metadata, doctype)
+                    .is_some_and(|child| frappe_fields(&child).iter().any(matches)));
+        valid && seen.insert((doctype, name))
+    }).cloned().collect()
+}
+
 pub(crate) enum ListPreferenceChange {
     Filters,
     Sort,
-    PageSize,
 }
 
 pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, change: ListPreferenceChange) {
@@ -1211,9 +1250,6 @@ pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, cha
             ListPreferenceChange::Sort => {
                 list.insert("sort_by".into(), serde_json::json!(state.frappe_sort_field));
                 list.insert("sort_order".into(), serde_json::json!(if state.frappe_sort_ascending { "asc" } else { "desc" }));
-            }
-            ListPreferenceChange::PageSize => {
-                list.insert("page_length".into(), serde_json::json!(state.frappe_page_size));
             }
             ListPreferenceChange::Filters => {
                 let Some(filters) = &filters else { return Ok(()) };
@@ -1285,8 +1321,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let boot = state.frappe_boot.clone();
     let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let expanded = state.frappe_tree_expanded.clone();
+    let height = app.window().size().to_logical(app.window().scale_factor()).height;
     let request = ListRequest {
         doctype: doctype.clone(),
+        default_page_size: if height > 1180.0 { 100 } else { 20 },
         route_filters: state.frappe_list_route_filters.clone(),
         filters: state.frappe_filters.clone(),
         preferences: (state.frappe_list_preferences_doctype == doctype).then(|| ListPreferences {
@@ -1299,6 +1337,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     };
     let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().rev().find(|entry| {
         entry.request.doctype == request.doctype
+            && entry.request.default_page_size == request.default_page_size
             && entry.request.route_filters == request.route_filters
             && entry.request.filters == request.filters
             && match &request.preferences {
@@ -1419,6 +1458,33 @@ fn show_browser_error(app: &AppWindow, error: &str) {
     app.set_frappe_tree_loading(false);
 }
 
+fn list_definition_with_settings(meta: &serde_json::Value, settings: &serde_json::Value) -> ListDefinition {
+    let mut columns = frappe_list_definition(meta);
+    let Some(fields) = settings["fields"].as_str()
+        .and_then(|fields| serde_json::from_str::<Vec<serde_json::Value>>(fields).ok())
+        .filter(|fields| !fields.is_empty())
+    else {
+        return columns;
+    };
+    let subject = columns.remove(0);
+    let has_id_column = columns.last().is_some_and(|column| column.0 == "name");
+    let id_column = if has_id_column { columns.pop() } else { None };
+    let mut selected = vec![subject];
+    for field in fields {
+        let Some(name) = field["fieldname"].as_str() else { continue };
+        let name = if name == "status_field" { "_status" } else { name };
+        if let Some(index) = columns.iter().position(|column| column.0 == name) {
+            let mut column = columns.remove(index);
+            if let Some(width) = field["width"].as_f64().filter(|width| *width > 0.0) {
+                column.4 = width as f32;
+            }
+            selected.push(column);
+        }
+    }
+    selected.extend(id_column);
+    selected
+}
+
 fn load_frappe_list(
     client: &ErpClient,
     doctype: &str,
@@ -1428,7 +1494,10 @@ fn load_frappe_list(
     request: &ListRequest,
 ) -> Result<LoadedList, String> {
     let list_js = frappe_parse_list_js(&meta);
-    let mut definition = frappe_list_definition(&meta);
+    let list_settings = retry_when_busy(|| client.get_method(
+        "frappe.desk.listview.get_list_settings", &[("doctype", doctype)],
+    )).unwrap_or_default();
+    let mut definition = list_definition_with_settings(meta, &list_settings);
     for (fieldname, label, _, _, _) in &mut definition {
         if let Some(rename) = list_js.renames.get(fieldname) {
             *label = rename.clone();
@@ -1497,7 +1566,9 @@ fn load_frappe_list(
         }
     }
     let preferences = request.preferences.clone().unwrap_or_else(|| {
-        ListPreferences::restore(client, doctype, metadata_payload, meta)
+        ListPreferences::restore(
+            client, doctype, metadata_payload, meta, &list_settings, &list_js, request.default_page_size,
+        )
     });
     let (filters, base_filter_count) = list_query_filters(
         doctype,

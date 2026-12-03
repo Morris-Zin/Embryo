@@ -1,120 +1,132 @@
+import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { eventually, requireElement } from './slint_session.mjs';
+import { nativeAction, openNativeHome } from './navigation.mjs';
 
 const route = '/app/sales-invoice';
+const doctype = 'Sales Invoice';
 
-function prefs(settings) {
-  const value = settings?.List && typeof settings.List === 'object' ? settings.List : {};
-  return {
-    sort_by: value.sort_by,
-    sort_order: value.sort_order,
-    filters: value.filters,
-    fields: value.fields,
-    page_length: value.page_length,
-  };
+async function savedList(page) {
+  return page.evaluate(async (doctype) => {
+    const { message } = await frappe.call('frappe.model.utils.user_settings.get', { doctype });
+    return (typeof message === 'string' ? JSON.parse(message) : message)?.List || {};
+  }, doctype);
 }
 
-async function settingsApi(page, baseUrl, save = null) {
-  return page.evaluate(async ({ baseUrl, save }) => {
-    const root = `${baseUrl}/api/method/frappe.model.utils.user_settings`;
-    const response = await fetch(save ? `${root}.save` : `${root}.get?doctype=${encodeURIComponent('Sales Invoice')}`, save ? {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ doctype: 'Sales Invoice', user_settings: JSON.stringify(save) }).toString(),
-    } : { credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || payload.exc) throw new Error('user settings API failed');
-    let message = payload.message;
-    if (typeof message === 'string') {
-      try { message = JSON.parse(message); } catch { message = {}; }
-    }
-    return message && typeof message === 'object' ? message : {};
-  }, { baseUrl, save });
+function effective(request, fields) {
+  const match = /\x60?(\w+)\x60?\s+(asc|desc)$/i.exec(request.order_by || '');
+  if (!match || !Array.isArray(request.filters) || !Number(request.page_length) || !fields.length) {
+    throw new Error('list observation lacks sort, filters, request length or rendered columns');
+  }
+  return { sort_by: match[1], sort_order: match[2].toLowerCase(),
+    filters: request.filters, fields, page_length: Number(request.page_length) };
 }
 
-function reportPrefs(postData) {
-  const params = new URLSearchParams(postData || '');
-  const order = params.get('order_by') || '';
-  const match = order.match(/`tab[^`]+`\.`([^`]+)`\s+(asc|desc)/i);
-  const listValue = (name) => {
-    try { return JSON.parse(params.get(name) || '[]'); } catch { return []; }
-  };
-  return {
-    sort_by: match?.[1], sort_order: match?.[2]?.toLowerCase(), filters: listValue('filters'),
-    fields: listValue('fields'), page_length: Number(params.get('page_length') || 0),
-  };
-}
-
-async function webListPrefs(page) {
-  const wait = page.waitForResponse((response) => {
+function waitWebList(page) {
+  return page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname.endsWith('/frappe.desk.reportview.get') && response.request().method() === 'POST';
+    const params = new URLSearchParams(response.request().postData() || url.search);
+    return response.ok() && url.pathname.endsWith('/frappe.desk.reportview.get') &&
+      params.get('doctype') === doctype && Number(params.get('start') || 0) === 0;
   }, { timeout: 15000 });
-  await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 });
-  const response = await wait;
-  await page.waitForSelector('.list-row-container, .list-row, .no-list-rows', { timeout: 12000 }).catch(() => null);
-  return reportPrefs(response.request().postData());
 }
 
-async function attempted(operation) {
-  try { await operation(); return true; } catch { return false; }
+async function webList(page, trigger) {
+  const pending = waitWebList(page);
+  const [, response] = await Promise.all([trigger(), pending]);
+  const params = new URLSearchParams(response.request().postData() || new URL(response.url()).search);
+  const columns = page.locator('.list-row-head:visible .list-row-col[data-fieldname]:visible');
+  await columns.first().waitFor();
+  const fields = await columns.allTextContents();
+  return effective({
+    order_by: params.get('order_by'),
+    filters: JSON.parse(params.get('filters')),
+    page_length: params.get('page_length'),
+  }, fields.map((text) => text.trim()).filter(Boolean));
 }
 
-async function driveNative(slint, seeded) {
-  const operations = { sort: false, filters: false, columns: false, page_length: false };
-  const elements = await slint.elements();
-  const shell = new Set(['Back', 'Forward', 'Reload', 'Search or jump to', 'Dark mode', 'Log out', 'Toggle sidebar']);
-  const pageSize = elements.find((element) => element.handle && element.accessibleLabel === '100 rows per page');
-  if (pageSize) operations.page_length = await attempted(() => slint.click(pageSize));
-  const headers = elements.filter((element) => element.handle && element.accessibleRole === 'Button' &&
-    element.accessibleLabel && !shell.has(element.accessibleLabel) &&
-    (element.absolutePosition?.x ?? 0) > 280 && (element.absolutePosition?.y ?? 999) < 190);
-  if (headers[0]) operations.sort = await attempted(() => slint.click(headers[0]));
-  const input = elements.find((element) => element.handle && element.accessibleRole === 'TextInput' &&
-    (element.absolutePosition?.x ?? 0) > 280 && (element.absolutePosition?.y ?? 999) < 180);
-  if (input) operations.filters = await attempted(async () => { await slint.click(input); await slint.key('0'); });
-  operations.columns = Array.isArray(seeded?.List?.fields) && seeded.List.fields.length > 0;
-  await delay(1600);
-  return operations;
-}
-
-async function driveWeb(page, seeded) {
-  const operations = { sort: false, filters: false, columns: false, page_length: false };
-  operations.sort = await attempted(() => page.locator('.list-row-head .list-row-col').nth(1).click({ timeout: 2500 }));
-  operations.page_length = await attempted(() => page.locator('.list-paging-area button, .list-paging-area .btn').filter({ hasText: /^100$/ }).first().click({ timeout: 2500 }));
-  operations.filters = await attempted(async () => {
-    const input = page.locator('.filter-section input:visible, .filter-field input:visible, .list-filters input:visible').first();
-    await input.fill('0', { timeout: 2500 });
-    await input.press('Enter', { timeout: 2500 });
+async function nativeRequests(path) {
+  const contents = await fs.readFile(path, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
   });
-  operations.columns = Array.isArray(seeded?.List?.fields) && seeded.List.fields.length > 0;
-  await delay(1600);
-  return operations;
+  return contents.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+const nativeHeader = (element) => element.accessibleRole === 'Button' &&
+  element.typeNamesAndIds?.some(({ id }) => id === 'FrappeListView::column-header');
+
+async function nativeList(slint, path, after = 0) {
+  const request = await eventually(async () => (await nativeRequests(path))[after],
+    'native Sales Invoice page request');
+  const fields = await eventually(async () => {
+    const elements = await slint.elements();
+    if (!elements.some((element) => element.accessibleRole === 'ListItem')) return false;
+    const headers = elements.filter(nativeHeader);
+    return headers.length && headers.sort((a, b) => a.absolutePosition.x - b.absolutePosition.x)
+      .map((element) => element.accessibleLabel);
+  }, 'native rendered list headings');
+  return effective(request, fields);
+}
+
+function writtenPreferences(settings) {
+  return Object.fromEntries(['sort_by', 'sort_order', 'filters'].map((key) => [key, settings[key]]));
 }
 
 export async function settingsProbe(config, slint, page) {
-  const seeded = config.settingsSeeded || await settingsApi(page, config.baseUrl);
-  const nativeOperations = await driveNative(slint, seeded);
-  const nativeSaved = await settingsApi(page, config.baseUrl);
-  const webObserved = await webListPrefs(page);
-  const webOperations = await driveWeb(page, seeded);
-  const webSaved = await settingsApi(page, config.baseUrl);
-  const nativeObserved = await settingsApi(page, config.baseUrl);
-  const result = {
-    schema: 1, doctype: 'Sales Invoice', route,
+  const trace = config.nativeListTrace;
+  const reload = () => page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 });
+  const initialNative = await nativeList(slint, trace);
+  const initialWeb = await webList(page, reload);
+
+  const beforeNative = await nativeRequests(trace);
+  const nativeId = requireElement(await slint.elements(), 'native ID header',
+    (element) => nativeHeader(element) && element.accessibleLabel === 'ID');
+  await slint.click(nativeId);
+  await nativeList(slint, trace, beforeNative.length);
+  const beforeFilter = await nativeRequests(trace);
+  const idFilter = requireElement(await slint.elements(), 'native ID filter',
+    (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'ID');
+  await slint.click(idFilter);
+  await slint.key('0');
+  const nativeWrite = await nativeList(slint, trace, beforeFilter.length);
+  const nativeFilters = [...initialNative.filters, [doctype, 'name', 'like', '%0%']];
+  const nativeSaved = writtenPreferences(await savedList(page));
+  const webObserved = await webList(page, reload);
+
+  const webId = page.locator('.list-row-head:visible [data-sort-by="name"]:visible').first();
+  await webList(page, () => webId.click({ timeout: 5000 }));
+  const webWrite = await webList(page, () => page.evaluate((doctype) => {
+    // Use the same FilterArea controller invoked by Desk's filter controls.
+    return cur_list.filter_area.add([[doctype, 'docstatus', '=', 1]]);
+  }, doctype));
+  const webFilters = [...webObserved.filters, [doctype, 'docstatus', '=', 1]];
+  const webSaved = await eventually(async () => {
+    const saved = writtenPreferences(await savedList(page));
+    return saved.sort_by === webWrite.sort_by && saved.sort_order === webWrite.sort_order &&
+      saved.filters?.some((filter) => filter[1] === 'docstatus') && saved;
+  }, 'Desk to save the selected sort', 7000);
+
+  await openNativeHome(slint);
+  const beforeRestore = await nativeRequests(trace);
+  await nativeAction(slint, { op: 'link', title: 'Sales Invoices' });
+  const nativeObserved = await nativeList(slint, trace, beforeRestore.length);
+  return {
+    schema: 2, doctype, route,
+    initial: { native_observed: initialNative, web_observed: initialWeb },
     directions: {
       native_to_web: {
-        native_saved: prefs(nativeSaved), web_observed: webObserved,
-        expected: prefs(nativeSaved), ui_operations: nativeOperations,
+        expected_write: { sort_by: 'name', sort_order: 'asc', filters: nativeFilters },
+        saved: nativeSaved, writer_observed: nativeWrite, reader_observed: webObserved,
       },
       web_to_native: {
-        web_saved: prefs(webSaved), native_observed: prefs(nativeObserved),
-        expected: prefs(webSaved), ui_operations: webOperations,
+        expected_write: { sort_by: 'name', sort_order: 'desc', filters: webFilters },
+        saved: webSaved, writer_observed: webWrite, reader_observed: nativeObserved,
       },
     },
     restore: { restored_exactly: false },
+    a11y: await a11yProbe(config, slint, page),
   };
-  result.a11y = await a11yProbe(config, slint, page);
-  return result;
 }
 
 function webDom() {

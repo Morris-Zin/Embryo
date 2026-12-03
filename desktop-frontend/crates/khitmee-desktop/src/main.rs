@@ -1991,7 +1991,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let size = size.max(20) as usize;
             state.frappe_page_size = size;
             state.frappe_limit = size;
-            frappe_core::list::save_list_preferences(&app, &mut state, frappe_core::list::ListPreferenceChange::PageSize);
             app.set_frappe_list_scroll_y(0.0);
             refresh_frappe_list(&app, &mut state);
         }
