@@ -18,6 +18,7 @@ import urllib.request
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 
 from idle_gateway import observe_erp_requests
@@ -432,16 +433,23 @@ def main() -> int:
 		fixed_page = args.data_parity and route == "/app/sales-invoice"
 		form_values = args.data_parity and route_environment(route)["KHITMEE_INITIAL_SCREEN"] == "frappe-form"
 		report_values = args.data_parity and route.startswith("/app/query-report/")
-		with ThreadPoolExecutor(max_workers=2) as pool:
-			web_future = pool.submit(
-				capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
-				fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
-			)
-			native_future = pool.submit(
-				capture_native, route, args.width, args.height, args.theme, work, args.base_url,
-				fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
-			)
-			web, native = web_future.result(), native_future.result()
+		capture_edge = partial(
+			capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
+			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
+		)
+		capture_slint = partial(
+			capture_native, route, args.width, args.height, args.theme, work, args.base_url,
+			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
+		)
+		if route.startswith("/app/query-report/"):
+			# Running the same expensive report concurrently can exhaust the
+			# oracle worker pool and leave SQL running after client timeouts.
+			web, native = capture_edge(), capture_slint()
+		else:
+			with ThreadPoolExecutor(max_workers=2) as pool:
+				web_future = pool.submit(capture_edge)
+				native_future = pool.submit(capture_slint)
+				web, native = web_future.result(), native_future.result()
 	except Exception as exc:
 		print(f"capture failed: {exc}", file=sys.stderr)
 		return 1
