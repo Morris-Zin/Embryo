@@ -2023,13 +2023,19 @@ fn main() -> Result<(), slint::PlatformError> {
 
     app.on_frappe_tree_search_edited({
         let app = app.as_weak();
-        move || frappe_core::tree::filter_frappe_tree(&app.unwrap())
+        let state = state.clone();
+        move || frappe_core::tree::edit_frappe_tree_search(&app.unwrap(), &mut state.borrow_mut())
     });
 
     app.on_frappe_tree_include_disabled_changed({
         let app = app.as_weak();
         let state = state.clone();
-        move || refresh_frappe_list(&app.unwrap(), &mut state.borrow_mut())
+        move || {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            frappe_core::tree::reset_frappe_tree_search(&app, &mut state);
+            refresh_frappe_list(&app, &mut state);
+        }
     });
 
     app.on_frappe_tree_toggle({

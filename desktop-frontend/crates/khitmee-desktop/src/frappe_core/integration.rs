@@ -49,6 +49,8 @@ pub(crate) struct DeskLoads {
     pub(super) form_loaded: Option<(String, String, std::time::Instant)>,
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) form: RouteGeneration,
+    pub(super) tree_search: RouteGeneration,
+    pub(super) tree_search_requested: bool,
     pub(super) write_revision: u64,
     pub(super) form_feedback: Option<String>,
     pub(super) form_rendered_tab: Option<usize>,
@@ -622,6 +624,7 @@ fn restore_route_context(
             }
         }
         Route::List { .. } | Route::Tree { .. } => {
+            super::tree::reset_frappe_tree_search(app, state);
             refresh_frappe_list(app, state);
         }
         Route::ListReport { doctype } => {
