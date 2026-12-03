@@ -32,6 +32,8 @@ pub struct DesktopState {
     pub last_route: String,
     pub window: WindowState,
     pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub sidebar_sections: std::collections::BTreeMap<String, bool>,
     pub theme: String,
     #[serde(default)]
     pub workspace_slugs: Vec<String>,
@@ -50,6 +52,7 @@ impl Default for DesktopState {
             last_route: "/app".to_owned(),
             window: WindowState::default(),
             sidebar_collapsed: false,
+            sidebar_sections: Default::default(),
             theme: "system".to_owned(),
             workspace_slugs: Vec::new(),
             workspace_names: Vec::new(),

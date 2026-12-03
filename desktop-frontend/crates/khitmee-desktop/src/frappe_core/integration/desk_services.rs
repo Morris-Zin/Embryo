@@ -103,7 +103,7 @@ pub(super) fn bind(
     });
 }
 
-fn open_desk_link(
+pub(super) fn open_desk_link(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,

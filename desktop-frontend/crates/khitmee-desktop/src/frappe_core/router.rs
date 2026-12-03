@@ -210,7 +210,7 @@ pub fn frappe_router_slug(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
-fn frappe_shell_slug(name: &str) -> String {
+pub(super) fn frappe_shell_slug(name: &str) -> String {
     name.to_lowercase()
         .replace('&', " and ")
         .split_whitespace()
@@ -685,11 +685,12 @@ pub(crate) enum RouteViewState {
 struct HistoryEntry {
     route: Route,
     view: RouteViewState,
+    shell: Option<String>,
 }
 
 impl HistoryEntry {
     fn new(route: Route) -> Self {
-        Self { route, view: RouteViewState::None }
+        Self { route, view: RouteViewState::None, shell: None }
     }
 }
 
@@ -720,15 +721,25 @@ impl Router {
     }
 
     pub(crate) fn replace_current(&mut self, route: Route) {
-        self.history[self.cursor] = HistoryEntry::new(route);
+        let entry = &mut self.history[self.cursor];
+        entry.route = route;
+        entry.view = RouteViewState::None;
     }
 
     pub fn navigate(&mut self, route: Route) -> &Route {
-        if self.current() == &route {
+        self.navigate_in_shell(route, self.current_shell().map(str::to_owned))
+    }
+
+    pub(crate) fn current_shell(&self) -> Option<&str> {
+        self.history[self.cursor].shell.as_deref()
+    }
+
+    pub(crate) fn navigate_in_shell(&mut self, route: Route, shell: Option<String>) -> &Route {
+        if self.current() == &route && self.current_shell() == shell.as_deref() {
             return self.current();
         }
         self.history.truncate(self.cursor + 1);
-        self.history.push(HistoryEntry::new(route));
+        self.history.push(HistoryEntry { shell, ..HistoryEntry::new(route) });
         self.cursor += 1;
         self.current()
     }

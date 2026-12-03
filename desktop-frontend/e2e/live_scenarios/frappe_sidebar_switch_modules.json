@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "frappe_sidebar_switch_modules",
+  "steps": [
+    "open_route /app/selling",
+    {"assert": "sidebar_matches_web"},
+    {"assert": "ssim_vs_web", "region": "sidebar", "margin": 0.12},
+    "toggle_sidebar_section Reports",
+    {"assert": "sidebar_matches_web"},
+    "click_sidebar Stock",
+    "route_is /app/stock",
+    {"assert": "sidebar_matches_web"},
+    "click_sidebar Accounts",
+    "route_is /app/accounting",
+    {"assert": "sidebar_matches_web"},
+    "click_sidebar Selling",
+    "route_is /app/selling",
+    {"assert": "sidebar_matches_web"}
+  ]
+}

@@ -16,12 +16,12 @@ from tape import SCHEMA, Store, canonical_json, digest, read_request, redact, re
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 
-from run import (Bench, Credentials, PACKAGE, SCENARIO_DIRS, VIEWPORT, WebSession,
+from run import (Bench, Credentials, LIVE_SCENARIO_DIRS, PACKAGE, SCENARIO_DIRS, VIEWPORT, WebSession,
                  check_step, dom_delta, scenario_archetype, scenario_needs_fixture,
                  storage_state_from_bench)
 from drivers import canonical_route
 from scenario import interpolate, load_scenarios
-from visual import capture_header, compare
+from visual import capture_region, compare
 
 INSPECT = ROOT / "oracle" / "crawler" / "inspect.js"
 LOGIN = "/api/method/login"
@@ -267,8 +267,8 @@ def snapshot(driver, feedback):
 
 def capture(driver, step, store, directory, stem):
     if step.get("assert") == "ssim_vs_web":
-        reference = capture_header(driver, directory, stem)
-        repeated = capture_header(driver, directory, f"{stem}-repeat")
+        reference = capture_region(driver, directory, stem, step["region"])
+        repeated = capture_region(driver, directory, f"{stem}-repeat", step["region"])
         floor = compare(reference, repeated, directory, f"{stem}-noise", 0)["meanSsim"]
         if floor < 0.95:
             raise RuntimeError("Repeated web crop SSIM fell below 0.95")
@@ -290,6 +290,20 @@ def bootstrap_rows(bench, store, secrets):
                          "body": store.put("http", response_body(body, media, secrets))},
         })
     return rows
+
+
+def sidebar_asset_rows(bench, store):
+    sprites = (
+        "/assets/frappe/icons/lucide/icons.svg",
+        "/assets/frappe/icons/module-icons.svg",
+        "/assets/erpnext/icons/module-icons.svg",
+    )
+    return [
+        {"request": request_key("GET", path, b"", ""),
+         "response": {"status": 200, "headers": {"content-type": "image/svg+xml"},
+                      "body": store.put("http", bench.request("GET", path, raw=True).encode())}}
+        for path in sprites
+    ]
 
 
 def perform_action(driver, step):
@@ -382,11 +396,15 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
                     driver.page.locator(".tree-node:visible").first.wait_for(timeout=20000)
                 traffic.settle(timeout=settle_timeout)
                 state["dom_delta"] = dom_delta(before, driver.dom_snapshot())
-            elif step["assert"] != "ssim_vs_web":
+            elif step["assert"] not in {"ssim_vs_web", "sidebar_matches_web"}:
                 passed, _, _ = check_step(driver, bench, context, step, 7, state)
                 if not passed:
                     raise RuntimeError(f"Web assertion failed at step {index} ({step['assert']})")
             outcome = snapshot(driver, feedback)
+            if step.get("assert") == "sidebar_matches_web":
+                outcome["sidebar"] = driver.sidebar_snapshot()
+                if not outcome["sidebar"] or not outcome["sidebar"]["rows"]:
+                    raise RuntimeError("Web Desk did not expose a populated module sidebar")
             image = capture(driver, step, store, Path(scratch), str(index))
             traffic.settle(timeout=settle_timeout)
             rows.append({"step": step, "outcome": redact(outcome, secrets), "image": image,
@@ -401,6 +419,7 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
 
 def main():
     scenarios = load_scenarios(SCENARIO_DIRS)
+    selectable = load_scenarios(LIVE_SCENARIO_DIRS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--credentials", type=Path, default=PACKAGE / "khitmee.env")
@@ -408,7 +427,7 @@ def main():
     parser.add_argument("--erpnext-version", required=True)
     parser.add_argument("--frappe-version", required=True)
     parser.add_argument("--site-data-hash", required=True, help="SHA-256 of the trusted seeded site snapshot")
-    parser.add_argument("--scenario", action="append", choices=scenarios)
+    parser.add_argument("--scenario", action="append", choices=selectable)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{64}", args.site_data_hash):
         parser.error("--site-data-hash must be a lowercase SHA-256")
@@ -422,6 +441,9 @@ def main():
                             if cookie.name in {"sid", "csrf_token"}))))
         store = Store(args.out)
         bootstrap = bootstrap_rows(bench, store, secrets)
+        if any(step.get("assert") == "sidebar_matches_web"
+               for name in args.scenario or scenarios for step in selectable[name]["steps"]):
+            bootstrap += sidebar_asset_rows(bench, store)
         web = WebSession(storage_state_from_bench(credentials, bench))
     except Exception as error:
         print(f"Oracle setup failed ({type(error).__name__}, HTTP {getattr(error, 'status', 'unknown')})",
@@ -431,7 +453,7 @@ def main():
     try:
         for name in args.scenario or scenarios:
             try:
-                recorded[name] = record_scenario(web, bench, credentials, scenarios[name], oracle,
+                recorded[name] = record_scenario(web, bench, credentials, selectable[name], oracle,
                                                  store, bootstrap, secrets)
                 print(f"{name} recorded", flush=True)
             except Exception as error:

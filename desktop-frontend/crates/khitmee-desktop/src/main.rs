@@ -1001,6 +1001,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut desk = desk.borrow_mut();
         desk.pending_desk_path = requested_path.map(str::to_owned);
         desk.saved_route_tables = route_tables;
+        desk.restore_sidebar_sections(desktop_state.sidebar_sections.clone());
     }
     let theme = match desktop_state.theme.as_str() {
         "dark" => Some(true),
@@ -2136,7 +2137,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let snapshot = app_state::DesktopState {
                     last_route: desk.pending_desk_path.clone()
                         .filter(|_| matches!(route, Route::Login))
-                        .or_else(|| last_route.map(app_state::route_to_frappe_path))
+                        .or_else(|| last_route.map(|route| desk.path_with_sidebar(route)))
                         .unwrap_or_else(|| restore_path.clone()),
                     window: crate::app_state::WindowState {
                         width: size.width.max(1024),
@@ -2146,6 +2147,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         maximized: app.window().is_maximized(),
                     },
                     sidebar_collapsed: app.get_shell_sidebar_collapsed(),
+                    sidebar_sections: desk.sidebar_sections().clone(),
                     theme: if app.global::<Theme>().get_dark() {
                         "dark".to_owned()
                     } else {
