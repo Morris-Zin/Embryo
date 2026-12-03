@@ -713,6 +713,10 @@ fn handle_forwarded_route(path: Option<String>) {
 
 fn main() -> Result<(), slint::PlatformError> {
     let main_entered = std::time::Instant::now();
+    let mut args = env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--warmup")) && args.next().is_none() {
+        return Ok(());
+    }
     let process_age = env::var_os("KHITMEE_PERF_TRACE")
         .map(|_| crate::runtime::perf_trace::process_age())
         .unwrap_or_default();

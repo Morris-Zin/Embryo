@@ -67,17 +67,17 @@ The output is `dist/Khitmee-Desktop-win64.zip` plus an extracted staging directo
 
 `build.rs` embeds the application icon, manifest, and Windows version resource. The resource uses ProductName `Khitmee Desktop`, the Cargo package version, and the invoking checkout's git commit (`KHITMEE_GIT_SHA` may override it for a reproducible build pipeline).
 
-To run the portable app, extract the complete zip folder and double-click `Launch Khitmee Desktop.cmd` (or run `khitmee-desktop.exe` directly). The archive never contains `khitmee.env` or credentials. On first launch the app opens the interactive sign-in screen; after a successful sign-in it stores the Frappe session in Windows Credential Manager. Later launches validate that session and, when it is still valid, restore the last route and window state without asking again. A second normal launch focuses the existing instance; MCP automation instances are isolated by `SLINT_MCP_PORT`.
+Extract the complete zip folder and run the Start Menu shortcut setup below once for that copy. Then open Khitmee Desktop from Start. On first launch the app opens the interactive sign-in screen. After a successful sign-in it stores the Frappe session in Windows Credential Manager. Later launches validate that session and, when it is still valid, restore the last route and window state without asking again. A second normal launch focuses the existing instance. MCP automation instances are isolated by `SLINT_MCP_PORT`.
 
 `khitmee.env` is optional input for automation/tests only. If an automation harness creates one beside the launcher, the launcher reads its KEY=VALUE lines, but users do not need it and must not treat it as the credential store. Never commit or distribute `khitmee.env`, `dist/`, `target/`, screenshots, or zip files.
 
-An optional per-user Start Menu shortcut (no administrator rights) can be installed from the extracted folder:
+The per-user setup runs a hidden warm-up before creating the Start Menu shortcut. Run it from the extracted folder without administrator rights.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\Install Start Menu Shortcut.ps1"
 ```
 
-Add `-Remove` to remove that shortcut. The app also accepts one Desk route argument such as `khitmee-desktop.exe /app/sales-invoice` or `/app/khitmee-settings`.
+Add `-Remove` to remove the shortcut. You can also launch from the extracted folder with `Launch Khitmee Desktop.cmd` or `khitmee-desktop.exe`. If you skip setup, Windows does its first-execution work during your first interactive launch. The app accepts one Desk route argument such as `khitmee-desktop.exe /app/sales-invoice` or `/app/khitmee-settings`.
 
 Capture deterministic web references (requires the isolated `khitmee-perf` stack or another approved test site):
 

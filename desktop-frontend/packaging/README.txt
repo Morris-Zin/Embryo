@@ -14,11 +14,13 @@ Quick Start
 -----------
 1. Extract this entire folder to any writable location (for example,
    C:\Khitmee-Desktop\). Keep the executable and DLL files together.
-2. Double-click "Launch Khitmee Desktop.cmd" (or run khitmee-desktop.exe
-   directly).
-3. On first run, enter your ERPNext server URL, username, and password in the
+2. Run the Start Menu shortcut setup below once for this extracted copy. It
+   runs a hidden warm-up before creating the shortcut.
+3. Open "Khitmee Desktop" from Start. You can also double-click
+   "Launch Khitmee Desktop.cmd" or run khitmee-desktop.exe directly.
+4. On first run, enter your ERPNext server URL, username, and password in the
    sign-in screen. This package does not contain credentials.
-4. After a successful sign-in, the session is stored in Windows Credential
+5. After a successful sign-in, the session is stored in Windows Credential
    Manager. Later launches validate that session, restore the last route, and
    go straight into the workspace when the session is still valid.
 
@@ -28,12 +30,13 @@ portable copy of khitmee.env.
 
 Optional Start Menu shortcut
 ----------------------------
-The portable folder does not need an installer. If you want a Start Menu entry,
-run this per-user script from the extracted folder (no administrator rights):
+Run this per-user script from the extracted folder (no administrator rights):
 
   powershell -NoProfile -ExecutionPolicy Bypass -File ".\Install Start Menu Shortcut.ps1"
 
 To remove the entry later, run the same command with -Remove.
+You can skip this setup and launch from the folder. In that case Windows does
+its first-execution work during your first interactive launch.
 
 Runtime notes
 -------------
