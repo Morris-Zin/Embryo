@@ -1717,7 +1717,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 document
             };
             let boot = super::boot::route_boot(&client, boot);
-            let needs_company_currency = frappe_fields(meta).iter().any(|field| {
+            let needs_company_currency = frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)
             });
@@ -2418,7 +2418,7 @@ fn apply_frappe_form(
             .is_some_and(|section| frappe_boolish(section.get("collapsible")));
         let section_collapsed = section_collapsible && !section_key.is_empty()
             && section_label.is_some()
-            && state.frappe_section_overrides.get(&(doctype.clone(), section_key.clone())).copied()
+            && state.frappe_section_overrides.get(&(doctype.to_owned(), section_key.clone())).copied()
                 .unwrap_or_else(|| {
                     let missing_required_value = columns.iter().flatten().any(|field| {
                         frappe_boolish(field.get("reqd")) &&
