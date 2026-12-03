@@ -1,27 +1,35 @@
 """Compare item currency cells on the seeded USD Sales Invoice return."""
 
-from functools import cache
-
 from hypothesis import strategies as st
 
 from verify.kernel.context import LawContext
 from verify.kernel.model import LawKind, Tier
 from verify.kernel.registry import Registry
-from verify.packs.desktop.protocol import CaptureRequest, DeskRoute, format_route
+from verify.packs.desktop.protocol import (
+	CapturePair,
+	CaptureRequest,
+	DeskRoute,
+	format_route,
+)
 from verify.packs.desktop.worlds import LiveDesktopPairWorld
 
 
 class ItemCurrencyWorld(LiveDesktopPairWorld):
 	"""Reuse the live capture driver with the Items currency projection."""
 
+	def __init__(self):
+		super().__init__()
+		self._item_captures: dict[CaptureRequest, CapturePair] = {}
+
 	def _run_oracle(self, command, output, phase, timeout, *, scheduled_launch=False):
 		return super()._run_oracle(
 			[*command, "--item-currency"], output, phase, timeout, scheduled_launch=scheduled_launch,
 		)
 
-	@cache
-	def item_currency_capture_pair(self, request):
-		return self.capture_pair(request, data_parity=True)
+	def item_currency_capture_pair(self, request: CaptureRequest) -> CapturePair:
+		if request not in self._item_captures:
+			self._item_captures[request] = self.capture_pair(request, data_parity=True)
+		return self._item_captures[request]
 
 
 def item_currency_parity(ctx: LawContext) -> None:
