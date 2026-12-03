@@ -420,8 +420,9 @@ export component FrappeFormView inherits Rectangle {
     property <length> panel-width: root.panel-visible ? Theme.desk-form-sidebar-width : 0px;
     property <length> main-width: root.width - Theme.desk-page-inset - root.panel-width;
     property <length> header-height: 48px;
-    property <length> banner-height: root.show-submit-banner || root.banner-text != ""
+    property <length> banner-content-height: root.show-submit-banner || root.banner-text != ""
         ? max(40px, banner-copy.preferred-height + Theme.spacing-4) : 0px;
+    property <length> banner-height: min(root.banner-content-height, root.height / 3);
     property <length> tabs-height: root.tabs.length > 0 ? 40px : 0px;
     property <length> content-top: root.tabs.length > 0 ? 90px : 48px;
     property <length> column-gutter: 2 * Theme.desk-form-column-inset;
@@ -569,8 +570,29 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
+    banner-scroll := Flickable {
+        visible: root.banner-height > 0px;
+        x: 0px; y: root.header-height; width: root.main-width; height: root.banner-height;
+        content-width: self.width; content-height: root.banner-content-height;
+        interactive: self.content-height > self.height;
+        Rectangle {
+            x: 0px; y: 0px; width: root.main-width; height: root.banner-content-height;
+            background: Theme.info-soft;
+            Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
+            banner-copy := Text {
+                x: root.layout-x; width: root.layout-width; height: parent.height;
+                text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
+                accessible-role: text; accessible-label: self.text;
+                accessible-live-region: AccessibleLiveness.polite;
+                color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-14;
+                vertical-alignment: center; wrap: word-wrap; overflow: clip;
+            }
+        }
+    }
+    changed banner-text => { banner-scroll.content-y = 0px; }
+
     if root.tabs.length > 0: Rectangle {
-        x: 0px; y: root.header-height; width: root.main-width; height: root.tabs-height; background: Theme.surface;
+        x: 0px; y: root.header-height + root.banner-height; width: root.main-width; height: root.tabs-height; background: Theme.surface;
         Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
         HorizontalLayout {
             x: Theme.desk-form-column-inset; width: parent.width - 2 * self.x;
@@ -604,25 +626,11 @@ export component FrappeFormView inherits Rectangle {
     }
 
     body-scroll := Flickable {
-        x: 0px; y: root.header-height + root.tabs-height; width: root.main-width;
+        x: 0px; y: root.header-height + root.banner-height + root.tabs-height; width: root.main-width;
         height: root.height - self.y;
-        content-width: root.main-width; content-height: root.banner-height + root.form-content-height + 48px;
+        content-width: root.main-width; content-height: root.form-content-height + 48px;
         Rectangle {
-            visible: root.banner-height > 0px;
-            x: 0px; y: 0px; width: root.main-width; height: root.banner-height;
-            background: Theme.info-soft;
-            Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
-            banner-copy := Text {
-                x: root.layout-x; width: root.layout-width; height: parent.height;
-                text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
-                accessible-role: text; accessible-label: self.text;
-                accessible-live-region: AccessibleLiveness.polite;
-                color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-14;
-                vertical-alignment: center; wrap: word-wrap; overflow: clip;
-            }
-        }
-        Rectangle {
-            x: root.layout-x; y: root.banner-height + (root.compact-head ? Theme.spacing-1 : Theme.spacing-4);
+            x: root.layout-x; y: root.compact-head ? Theme.spacing-1 : Theme.spacing-4;
             width: root.layout-width; height: root.form-content-height; background: transparent;
             if root.fields.length == 0 && root.child-tables.length == 0: EmptyState {
                 x: parent.width / 2 - 160px; y: 120px; width: 320px;
