@@ -1717,8 +1717,20 @@ pub(crate) fn refresh_frappe_form_with_document(
                 document
             };
             let boot = super::boot::route_boot(&client, boot);
+            let needs_company_currency = frappe_fields(meta).iter().any(|field| {
+                field["collapsible_depends_on"].as_str().map(str::trim)
+                    == Some(CURRENCY_SECTION_DEPENDENCY)
+            });
+            let company_currency = if needs_company_currency {
+                document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
+                    client.company_currency(company).map(|currency| (company.to_owned(), currency))
+                })
+            } else {
+                None
+            };
             let extras = FormExtras {
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
+                company_currency,
                 timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
                 ..FormExtras::default()
             };
@@ -1834,14 +1846,6 @@ fn load_form_extras(
     known_currencies: &[String],
     mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
-    if frappe_fields(meta).iter().any(|field| {
-        field.get("collapsible_depends_on").and_then(|value| value.as_str()) == Some(CURRENCY_SECTION_DEPENDENCY)
-    }) {
-        if let Some(company) = document["company"].as_str().filter(|company| !company.is_empty()) {
-            extras.company_currency = client.company_currency(company)
-                .map(|currency| (company.to_owned(), currency));
-        }
-    }
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if let Some(dashboard) = meta.get("__dashboard") {
