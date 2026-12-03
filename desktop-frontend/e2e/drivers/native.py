@@ -105,6 +105,11 @@ def element_types(element):
     }
 
 
+def stale_element(error):
+    message = str(error)
+    return "element that was destroyed" in message or "Invalid element handle" in message
+
+
 ACRONYMS = {
     "api": "API", "bom": "BOM", "crm": "CRM", "gl": "GL", "gst": "GST",
     "hr": "HR", "irs": "IRS", "otp": "OTP", "pos": "POS", "uom": "UOM",
@@ -444,6 +449,44 @@ class NativeDriver:
     def click(self, element):
         self.mcp.call("click_element", elementHandle=element["handle"])
 
+    def named_controls(self, name):
+        root = self.window_properties()["rootElementHandle"]
+        handles = self.mcp.data(
+            "query_element_descendants", elementHandle=root, findAll=True,
+            queryStack=[{"matchDescendants": True}, {"matchElementAccessibleLabel": name}],
+        ).get("elementHandles", [])
+        for handle in handles:
+            try:
+                properties = self.mcp.data("get_element_properties", elementHandle=handle)
+            except ActionError as error:
+                if not stale_element(error):
+                    raise
+                continue
+            yield {**properties, "handle": handle}
+
+    def named_action(self, name, roles, timeout=7):
+        element = until(lambda: next(
+            (item for item in self.named_controls(name)
+             if item.get("accessibleRole") in roles and item.get("accessibleEnabled") is not False
+             and item.get("computedOpacity") != 0
+             and item.get("size", {}).get("width") and item.get("size", {}).get("height")),
+            None,
+        ), timeout=timeout)
+        if element is None:
+            raise ActionError(f"No enabled native action named {name!r}")
+        return element
+
+    def click_current(self, locate):
+        # Form metadata and enrichment can replace a delegate between lookup
+        # and click. Retry only when MCP rejected the handle before dispatch.
+        for attempt in range(3):
+            try:
+                self.click(locate())
+                return
+            except ActionError as error:
+                if attempt == 2 or not stale_element(error):
+                    raise
+
     def click_sidebar(self, label):
         self.click(self.find(re.escape(label), "Button"))
 
@@ -481,38 +524,63 @@ class NativeDriver:
             for text in reversed(pressed):
                 self.key(text, "Release")
 
-    def form_control(self, pattern, role):
-        # Form routes expose their shell before the async document load completes.
-        self.find("Duplicate", "Button")
-        back = self.find("Back to list", "Button")
-        cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
-        for attempt in range(14):
-            try:
-                element = self.find(pattern, role, timeout=0)
-            except ActionError:
-                delta = 10000 if attempt == 0 else -420
-            else:
-                center = element["absolutePosition"]["y"] + element["size"]["height"] / 2
-                if 145 <= center <= self.viewport[1] - 20:
+    def form_control(self, name, role):
+        def body():
+            handles = self.mcp.data(
+                "find_elements_by_id", windowHandle=self.window, elementsId="FrappeFormView::body-scroll",
+            ).get("elementHandles", [])
+            if handles:
+                try:
+                    return self.mcp.data("get_element_properties", elementHandle=handles[0])
+                except ActionError as error:
+                    if not stale_element(error):
+                        raise
+
+        viewport = until(body)
+        if viewport is None:
+            raise ActionError("Native form did not expose its scrollable body")
+        pos, size = viewport["absolutePosition"], viewport["size"]
+        cursor = {"x": pos["x"] + size["width"] / 2, "y": pos["y"] + size["height"] / 2}
+        deadline = time.monotonic() + 7
+        attempt = 0
+        while time.monotonic() < deadline:
+            delta = 10000 if attempt % 14 == 0 else -max(80, size["height"] * 0.75)
+            for element in self.named_controls(name):
+                if element.get("accessibleRole") != role or element.get("accessibleEnabled") is False:
+                    continue
+                dimensions, location = element["size"], element["absolutePosition"]
+                if not dimensions["width"] or not dimensions["height"] or element.get("computedOpacity") == 0:
+                    continue
+                center_x = location["x"] + dimensions["width"] / 2
+                center_y = location["y"] + dimensions["height"] / 2
+                if pos["x"] <= center_x < pos["x"] + size["width"] and pos["y"] <= center_y < pos["y"] + size["height"]:
                     return element
-                delta = cursor["y"] - center
+                delta = cursor["y"] - center_y
             self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
                           position=cursor, deltaX=0, deltaY=delta)
-        raise ActionError(f"No visible native form {role} matching {pattern!r} after scrolling")
+            attempt += 1
+            time.sleep(0.12)
+        raise ActionError(f"No visible native form {role} matching {name!r} after scrolling")
+
+    def click_form_control(self, name, role):
+        self.click_current(lambda: self.form_control(name, role))
 
     def input(self, pattern, value, *, body=False):
-        element = self.form_control(pattern, "TextInput") if body else self.find(pattern, "TextInput")
-        self.click(element)
+        if body:
+            self.click_form_control(pattern, "TextInput")
+        else:
+            self.click_current(lambda: self.find(pattern, "TextInput"))
         # The accessibility value setter does not run custom Slint field edited
         # callbacks on wrapper rectangles. Send the same keys as a Desk user.
         self.press("Control+a")
         self.key(value if value else KEYS["Backspace"])
-        actual = self.find(pattern, "TextInput").get("accessibleValue")
+        element = self.form_control(pattern, "TextInput") if body else self.find(pattern, "TextInput")
+        actual = element.get("accessibleValue")
         if actual != value:
             raise ActionError(f"Native input {pattern!r} holds {actual!r}, expected {value!r}")
 
     def set_field(self, field, value):
-        self.input(re.escape({"description": "Description"}[field]), value, body=True)
+        self.input({"description": "Description"}[field], value, body=True)
 
     def control_shown(self, label):
         expected = {label}
@@ -522,48 +590,46 @@ class NativeDriver:
 
     def click_control(self, label, scope=None):
         if scope == "connection":
-            self.click(self.form_control(re.escape(label), "Button"))
+            self.click_form_control(label, "Button")
             return
         if scope == "create_connection":
-            self.click(self.form_control("Create " + re.escape(label), "Button"))
+            self.click_form_control("Create " + label, "Button")
             return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
-        self.click(self.find(re.escape(label)))
+        self.click_current(lambda: self.named_action(label, {"Button", "ListItem", "Tab", "Checkbox"}))
 
     def select_field(self, field, label, value):
-        pattern = re.escape(label)
-        self.click(self.form_control(pattern, "ComboBox"))
+        self.click_form_control(label, "ComboBox")
         if field != "valuation_method":
             raise ActionError(f"No keyboard sequence mapped for {field}")
         self.press("ArrowUp")
         self.press("Enter")
-        actual = self.find(pattern, "ComboBox").get("accessibleValue")
+        actual = self.form_control(label, "ComboBox").get("accessibleValue")
         if actual != value:
             raise ActionError(f"{label} holds {actual!r}, expected {value!r}")
 
     def choose_link(self, field, label, target, query, choice):
-        control = self.form_control(re.escape(label), "TextInput")
-        self.click(control)
+        self.click_form_control(label, "TextInput")
         self.press("Control+a")
         self.key(query)
         if choice is not None:
-            self.click(self.find(re.escape(choice), "ListItem"))
+            self.click_current(lambda: self.named_action(choice, {"ListItem"}))
 
     def grid_action(self, table, label, operation, row=1, field=None, value=None):
         if operation == "add":
-            self.click(self.form_control(re.escape(label) + " Add Row", "Button"))
+            self.click_form_control(label + " Add Row", "Button")
         elif operation == "inline":
             field_label = {
                 "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
             }[field]
-            name = re.escape(f"{field_label} row {row}")
-            self.click(self.form_control("Edit " + name, "Button"))
+            name = f"{field_label} row {row}"
+            self.click_form_control("Edit " + name, "Button")
             self.input(name, value, body=True)
             self.press("Enter")
         else:
-            self.click(self.form_control(re.escape(f"Edit {label} row {row}"), "Button"))
+            self.click_form_control(f"Edit {label} row {row}", "Button")
             if operation == "move_up":
                 self.click(self.find("Move Up", "Button"))
             elif operation == "delete":
@@ -576,11 +642,7 @@ class NativeDriver:
 
     def form_number(self, field, label, table=None, row=1):
         name = f"{label} row {row}" if table else label
-        self.form_control(re.escape(name), "Text")
-        for element in self.tree():
-            if element.get("accessibleLabel") == name and element.get("accessibleValue"):
-                return numeric_value(element["accessibleValue"])
-        return None
+        return numeric_value(self.form_control(name, "Text").get("accessibleValue"))
 
     def focus_field(self, field):
         names = [re.escape(field), re.escape(field_label(field))]
@@ -617,8 +679,8 @@ class NativeDriver:
 
     def click_action(self, action_name):
         if action_name == "Delete comment":
-            self.click(self.form_control("Comment actions", "Button"))
-            self.click(self.find("Delete comment", "Button"))
+            self.click_form_control("Comment actions", "Button")
+            self.click_form_control("Delete comment", "Button")
             self.click(self.find("Yes", "Button"))
             return
         if action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
@@ -635,13 +697,13 @@ class NativeDriver:
             order = self.context.get("order", "")
             if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
                 raise ActionError("Lifecycle actions require the disposable Sales Order")
-            self.click(self.find(action_name + " document", "Button", timeout=45))
+            self.click_current(lambda: self.named_action(action_name + " document", {"Button"}, timeout=45))
             return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
             "Remove assignment": "Remove Administrator",
         }
-        self.click(self.find(labels[action_name], "Button"))
+        self.click_current(lambda: self.named_action(labels[action_name], {"Button"}))
 
     def add_tag(self, tag):
         self.click(self.find("Add Tags", "Button"))
@@ -709,7 +771,19 @@ class NativeDriver:
             ("FrappeKanbanView", "kanban"), ("FrappeCalendarView", "calendar"),
         ):
             if type_name in types and crumbs:
-                subject = crumbs[-2] if len(crumbs) >= 2 and crumbs[-1].casefold() == view else crumbs[-1]
+                subject = crumbs[-1]
+                if view == "kanban":
+                    # The shell breadcrumb displays the board name. The view's
+                    # Add action names the DocType that owns the board.
+                    subject = next(
+                        (label(element).removeprefix("+ Add ") for element in tree
+                         if element.get("accessibleRole") == "Button" and label(element).startswith("+ Add ")),
+                        subject.removesuffix(" Kanban"),
+                    )
+                elif len(crumbs) >= 2 and subject.casefold() == view:
+                    subject = crumbs[-2]
+                elif view == "calendar":
+                    subject = subject.removesuffix(" " + view.title())
                 return f"/app/{desk_slug(subject)}/view/{view}"
 
         if "FrappePrintPreviewView" in types and len(crumbs) >= 3:

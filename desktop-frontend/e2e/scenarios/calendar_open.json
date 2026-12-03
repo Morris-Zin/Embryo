@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "calendar_open",
+  "steps": [
+    "open_route /app/sales-invoice/view/calendar",
+    "route_is /app/sales-invoice/view/calendar"
+  ]
+}

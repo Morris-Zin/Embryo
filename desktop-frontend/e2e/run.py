@@ -412,6 +412,8 @@ def scenario_archetype(name, scenario):
         return "workspace"
     if parts[0] == "query-report":
         return "query-report"
+    if parts[0] == "print":
+        return "print"
     if len(parts) >= 3 and parts[1] == "view":
         return parts[2]
     if len(parts) >= 2:
