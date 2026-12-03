@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache, cached_property
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from autoloop._test_repo import RepoTemplate
 from autoloop.guard import _GIT_BIN
 from autoloop.stack_model import (
     STACK_CONTRACT_VERSION,
@@ -51,12 +53,67 @@ def _write(path: Path, text: str) -> None:
     path.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
 
 
+def _git(repo: Path, *args: str, check: bool = True) -> str:
+    proc = subprocess.run(
+        [_GIT_BIN, *args],
+        cwd=repo,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if check and proc.returncode:
+        raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr or proc.stdout}")
+    return proc.stdout.strip()
+
+
+def _ls_tree_entry(repo: Path, rev: str, path: str) -> tuple[str, str] | None:
+    out = _git(repo, "ls-tree", rev, "--", path)
+    if not out:
+        return None
+    meta, _name = out.split("\t", 1)
+    mode, _obj_type, oid = meta.split()
+    return mode, oid
+
+
+@cache
+def _main_fixture() -> tuple[RepoTemplate, str]:
+    with tempfile.TemporaryDirectory(prefix="stack-refresh-main-") as temp:
+        repo = Path(temp)
+        _git(repo, "init", "--template=", "-b", "main")
+        _write(repo / "b.txt", "base b\n")
+        _write(repo / "shared.txt", "base shared\n")
+        _write(repo / "unrelated.txt", "base unrelated\n")
+        _write(repo / "shard_extra.txt", "base shard extra\n")
+        _write(repo / "delete.txt", "delete me\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "initial main")
+        return RepoTemplate.read(repo), _git(repo, "rev-parse", "HEAD")
+
+
+@cache
+def _stack_fixture() -> tuple[RepoTemplate, str, str, ScopedChange]:
+    with tempfile.TemporaryDirectory(prefix="stack-refresh-branches-") as temp:
+        main_template, _ = _main_fixture()
+        repo = main_template.copy_to(Path(temp))
+        _git(repo, "checkout", "-b", "feat/parent", "main")
+        _write(repo / "parent.txt", "parent change\n")
+        _git(repo, "add", "parent.txt")
+        _git(repo, "commit", "-m", "parent change")
+        _git(repo, "checkout", "-b", "feat/child")
+        _write(repo / "b.txt", "child b\n")
+        _git(repo, "commit", "-m", "child b change", "--", "b.txt")
+        parent_head, child_head = _git(repo, "rev-parse", "feat/parent", "feat/child").splitlines()
+        old_mode, old_oid = _ls_tree_entry(repo, parent_head, "b.txt")
+        new_mode, new_oid = _ls_tree_entry(repo, child_head, "b.txt")
+        change = ScopedChange("b.txt", old_mode, new_mode, old_oid, new_oid)
+        return RepoTemplate.read(repo), parent_head, child_head, change
+
+
 class StackRefreshTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="stack-refresh-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.repo = Path(self.tmp.name) / "repo"
-        self.repo.mkdir()
         env = {
             "GIT_AUTHOR_NAME": "Stack Test",
             "GIT_AUTHOR_EMAIL": "stack@example.com",
@@ -67,36 +124,18 @@ class StackRefreshTests(unittest.TestCase):
         self.env_patcher.start()
         self.addCleanup(self.env_patcher.stop)
 
-        self.git("init", "-b", "main")
-        _write(self.repo / "b.txt", "base b\n")
-        _write(self.repo / "shared.txt", "base shared\n")
-        _write(self.repo / "unrelated.txt", "base unrelated\n")
-        _write(self.repo / "shard_extra.txt", "base shard extra\n")
-        _write(self.repo / "delete.txt", "delete me\n")
-        self.git("add", ".")
-        self.git("commit", "-m", "initial main")
-        self.main0 = self.git("rev-parse", "HEAD")
+        _, self.main0 = _main_fixture()
+
+    @cached_property
+    def repo(self) -> Path:
+        template, _ = _main_fixture()
+        return template.copy_to(Path(self.tmp.name) / "repo")
 
     def git(self, *args: str, check: bool = True) -> str:
-        proc = subprocess.run(
-            [_GIT_BIN, *args],
-            cwd=self.repo,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-            text=True,
-        )
-        if check and proc.returncode:
-            raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr or proc.stdout}")
-        return proc.stdout.strip()
+        return _git(self.repo, *args, check=check)
 
     def ls_tree_entry(self, rev: str, path: str) -> tuple[str, str] | None:
-        out = self.git("ls-tree", rev, "--", path)
-        if not out:
-            return None
-        meta, _name = out.split("\t", 1)
-        mode, _obj_type, oid = meta.split()
-        return mode, oid
+        return _ls_tree_entry(self.repo, rev, path)
 
     def change_between(self, path: str, old_rev: str, new_rev: str) -> ScopedChange:
         old = self.ls_tree_entry(old_rev, path)
@@ -115,23 +154,13 @@ class StackRefreshTests(unittest.TestCase):
         return self.git("rev-parse", f"{rev}^{{tree}}")
 
     def make_stack(self) -> dict[str, object]:
-        self.git("checkout", "-b", "feat/parent", "main")
-        _write(self.repo / "parent.txt", "parent change\n")
-        self.git("add", "parent.txt")
-        self.git("commit", "-m", "parent change")
-        parent_head = self.git("rev-parse", "HEAD")
-
-        self.git("checkout", "-b", "feat/child")
-        _write(self.repo / "b.txt", "child b\n")
-        self.git("add", "b.txt")
-        self.git("commit", "-m", "child b change")
-        child_head = self.git("rev-parse", "HEAD")
-        changes = (self.change_between("b.txt", parent_head, child_head),)
+        template, parent_head, child_head, change = _stack_fixture()
+        self.repo = template.copy_to(Path(self.tmp.name) / "repo")
         return {
             "parent_head": parent_head,
             "scope_anchor": parent_head,
             "child_head": child_head,
-            "changes": changes,
+            "changes": (change,),
         }
 
     def advance_main(self, path: str = "unrelated.txt", content: str = "main advance\n") -> str:
