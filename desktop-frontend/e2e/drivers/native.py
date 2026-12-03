@@ -576,18 +576,19 @@ class NativeDriver:
         self.click_current(lambda: self.form_control(name, role))
 
     def input(self, pattern, value, *, body=False):
-        if body:
-            self.click_form_control(pattern, "TextInput")
-        else:
-            self.click_current(lambda: self.find(pattern, "TextInput"))
-        # The accessibility value setter does not run custom Slint field edited
-        # callbacks on wrapper rectangles. Send the same keys as a Desk user.
-        self.press("Control+a")
-        self.key(value if value else KEYS["Backspace"])
-        element = self.form_control(pattern, "TextInput") if body else self.find(pattern, "TextInput")
-        actual = element.get("accessibleValue")
-        if actual != value:
-            raise ActionError(f"Native input {pattern!r} holds {actual!r}, expected {value!r}")
+        def locate():
+            return self.form_control(pattern, "TextInput") if body else self.find(pattern, "TextInput")
+
+        # Send the same keys as a Desk user so Slint emits the edited callbacks.
+        # A form refresh can move focus between Ctrl+A and the text event.
+        for _ in range(2):
+            self.click_current(locate)
+            self.press("Control+a")
+            self.key(value if value else KEYS["Backspace"])
+            actual = locate().get("accessibleValue")
+            if actual == value:
+                return
+        raise ActionError(f"Native input {pattern!r} holds {actual!r}, expected {value!r}")
 
     def set_field(self, field, value):
         self.input({"description": "Description"}[field], value, body=True)
