@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "name": "coverage_calendar_controls",
+  "steps": [
+    "open_route /app/journal-entry/view/calendar",
+    "click_control Month",
+    "click_control Week",
+    "click_control Day",
+    "click_control Previous",
+    "click_control Next",
+    "click_control Menu",
+    "press Escape",
+    "click_control Filter",
+    "click_control Created On",
+    "press Control+g",
+    "press Escape"
+  ],
+  "coverage": [
+    {
+      "archetype": "calendar",
+      "control": "button",
+      "action": "close"
+    },
+    {
+      "archetype": "calendar",
+      "control": "button",
+      "action": "menu"
+    },
+    {
+      "archetype": "calendar",
+      "control": "button",
+      "action": "month"
+    },
+    {
+      "archetype": "calendar",
+      "control": "button",
+      "action": "next"
+    },
+    {
+      "archetype": "calendar",
+      "control": "button",
+      "action": "previous"
+    },
+    {
+      "archetype": "calendar",
+      "control": "button",
+      "action": "week"
+    },
+    {
+      "archetype": "calendar",
+      "control": "filter",
+      "action": "add_filter"
+    },
+    {
+      "archetype": "calendar",
+      "control": "filter",
+      "action": "filter"
+    },
+    {
+      "archetype": "calendar",
+      "control": "shortcut",
+      "action": "press"
+    },
+    {
+      "archetype": "calendar",
+      "control": "sort",
+      "action": "toggle_sort"
+    }
+  ]
+}

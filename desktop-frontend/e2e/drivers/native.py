@@ -615,6 +615,9 @@ class NativeDriver:
             raise ActionError(f"Native tree has {len(rows)} accessible rows")
         self.click(rows[index])
 
+    def move_kanban_card(self, card, column):
+        raise ActionError(f"Native Kanban card movement is not exposed for {card} to {column}")
+
     def click_action(self, action_name):
         if action_name == "Delete comment":
             self.click(self.form_control("Comment actions", "Button"))

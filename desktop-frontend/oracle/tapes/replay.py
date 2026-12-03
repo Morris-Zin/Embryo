@@ -243,7 +243,8 @@ def replay_job(store, tape, scenario, executable, out, renderer, recorder):
             context["document"] = f"E2E-{uuid4().hex[:12]}"
             prepare_fixture(recorder.bench, cleanup, scenario, context)
             replacements = [(recorded_context["document"], context["document"])]
-            for key in ("customer", "order"):
+            for key in ("customer", "order", "calendar_todo", "calendar_description",
+                        "kanban_board", "kanban_open_card", "kanban_closed_card"):
                 if key in recorded_context and key in context:
                     replacements.append((recorded_context[key], context[key]))
             record_miss = partial(recorder, fixture=tuple(replacements))
