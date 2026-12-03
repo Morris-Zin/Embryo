@@ -158,7 +158,9 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 		if filters or fixed_invoice_page else nullcontext((base_url, None))
 	)
 	with gateway as (native_url, wait_for_data):
-		return _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, form_values)
+		return _capture_native(
+			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters, form_values=form_values,
+		)
 
 
 def _native_form_values(elements: list[dict], width: int, height: int) -> list[str]:
@@ -237,7 +239,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 	return values
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, form_values):
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters, form_values):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -245,10 +247,8 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	screen = screen_env["KHITMEE_INITIAL_SCREEN"]
 	env = native_environment()
 	env.update(screen_env)
-	if screen == "report":
-		filters = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
-		filters.pop("ignore_prepared_report", None)
-		env["KHITMEE_REPORT_FILTERS"] = json.dumps(filters)
+	if report_filters:
+		env["KHITMEE_REPORT_FILTERS"] = json.dumps(report_filters)
 	env.update({
 		"KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
 		"SLINT_MCP_PORT": str(port),

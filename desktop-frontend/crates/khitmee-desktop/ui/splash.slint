@@ -1,35 +1,41 @@
 import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
-export component StartupSplash inherits Window {
-    title: "Khitmee Desktop";
-    background: Theme.bg;
-    preferred-width: 480px;
-    preferred-height: 200px;
+export component StartupSplash inherits Rectangle {
+    background: Theme.overlay;
     in property <string> server;
     in property <string> connection-error;
     callback retry();
     callback sign-in();
 
-    VerticalBox {
-        padding: Theme.spacing-6;
-        spacing: Theme.spacing-4;
+    TouchArea { width: parent.width; height: parent.height; }
+    Rectangle {
+        width: min(480px, parent.width);
+        height: content.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg;
 
-        Text {
-            text: root.connection-error == "" ? "Connecting to " + root.server + "…" : "Cannot connect to " + root.server;
-            color: Theme.text;
-            font-size: Theme.font-size-20;
-            wrap: word-wrap;
-        }
-        if root.connection-error != "" : Text {
-            text: root.connection-error;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-14;
-            wrap: word-wrap;
-        }
-        if root.connection-error != "" : HorizontalBox {
-            Button { text: "Retry"; clicked => { root.retry(); } }
-            Button { text: "Sign in"; clicked => { root.sign-in(); } }
+        content := VerticalBox {
+            padding: Theme.spacing-6;
+            spacing: Theme.spacing-4;
+
+            Text {
+                text: root.connection-error == "" ? "Connecting to " + root.server + "…" : "Cannot connect to " + root.server;
+                color: Theme.text;
+                font-size: Theme.font-size-20;
+                wrap: word-wrap;
+            }
+            if root.connection-error != "" : Text {
+                text: root.connection-error;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-14;
+                wrap: word-wrap;
+            }
+            if root.connection-error != "" : HorizontalBox {
+                Button { text: "Retry"; clicked => { root.retry(); } }
+                Button { text: "Sign in"; clicked => { root.sign-in(); } }
+            }
         }
     }
 }

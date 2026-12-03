@@ -18,6 +18,7 @@ from generate import (
 from preview import preview_source
 from score import composite_surface, coordinate_search, multi_start_coordinate_search
 from spec import HERE, STATES, THEMES, color, geometry, pixels, radius, read_json
+from structure_codegen import structure_components
 
 
 class NormalizationTests(unittest.TestCase):
@@ -42,7 +43,64 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(composite_surface(["#ff000080", "#000000"], "#ffffff"), [128, 0, 0])
 
 
+def structural_box(foreground="#171717", background="#00000000"):
+    return {
+        "rect": [0, 0, 100, 24], "padding": [0, 4, 0, 4], "margin": [0, 0, 0, 0],
+        "border": [[1, "solid", "#d0d0d0"]] * 4, "radius": [[4, 4]] * 4,
+        "foreground": foreground, "background": background, "font": ["InterVariable"],
+        "fontSize": 14, "fontWeight": 420, "lineHeight": 21, "letterSpacing": 0.28,
+        "align": "left", "opacity": 1, "shadow": "none", "outline": [0, "none", "#000000", 0],
+        "display": "flex", "position": "static", "overflow": ["visible", "visible"],
+        "zIndex": "auto", "whiteSpace": "nowrap", "textOverflow": "clip", "textTransform": "none",
+        "verticalAlign": "baseline", "objectFit": "fill", "size": [100, 24],
+        "minSize": [0, 0], "maxSize": [None, None],
+        "flex": {
+            "direction": "row", "wrap": "nowrap", "justify": "start", "alignItems": "center",
+            "alignContent": "normal", "gap": [0, 4], "grow": 0, "shrink": 1,
+            "basis": None, "alignSelf": "auto", "order": 0,
+        },
+        "grid": {"columns": "none", "rows": "none", "column": "auto", "row": "auto"},
+    }
+
+
+def structural_sample(foreground="#171717"):
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1h14v14H1z" fill="#000000"/></svg>'
+    return {
+        "tag": "div", "className": "shell", "rect": [0, 0, 100, 24], "box": structural_box(foreground),
+        "text": "", "textRect": None, "icon": None,
+        "children": [
+            {
+                "tag": "span", "className": "caption", "rect": [4, 3, 42, 18],
+                "box": {**structural_box(foreground), "border": [[0, "none", "#00000000"]] * 4},
+                "text": "Hello", "textRect": [4, 3, 42, 18], "icon": None, "children": [],
+            },
+            {
+                "tag": "svg", "className": "icon", "rect": [52, 4, 16, 16],
+                "box": {**structural_box(foreground), "border": [[0, "none", "#00000000"]] * 4},
+                "text": "", "textRect": None,
+                "icon": {"svg": svg, "src": "", "alt": "", "usesCurrentColor": True}, "children": [],
+            },
+        ],
+    }
+
+
 class GenerationTests(unittest.TestCase):
+    def test_structural_generation_emits_nested_layout_text_and_icon_assets(self):
+        specs = {
+            theme: {"components": {"page-head": {"default": {"structure": structural_sample(
+                "#f0f0f0" if theme == "dark" else "#171717")}}}}
+            for theme in THEMES
+        }
+        source, assets, kinds = structure_components(specs, (), ("page-head",))
+        self.assertEqual(kinds, ("page-head",))
+        self.assertIn("HorizontalLayout {", source)
+        self.assertIn('text: "Hello";', source)
+        self.assertIn('kind == "page-head"', source)
+        self.assertIn("root.dark ?", source)
+        self.assertIn('@image-url("oracle-icons/icon-', source)
+        self.assertEqual(len(assets), 1)
+        self.assertIn("<svg", next(iter(assets.values())))
+
     def test_inventory_includes_every_theme_and_preview_component(self):
         source = preview_source()
         for theme in THEMES:
@@ -61,7 +119,8 @@ class GenerationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             scratch = Path(temp)
             generate(HERE / "specs", scratch, tuning if tuning.exists() else None)
-            for filename in ("desk_controls.slint", "desk_chrome.slint", "desk_tokens.slint"):
+            for filename in ("desk_controls.slint", "desk_chrome.slint", "desk_tokens.slint",
+                             "desk_structures.slint", "desk_live.slint"):
                 self.assertEqual((scratch / filename).read_bytes(), (GENERATED / filename).read_bytes(), filename)
 
     def test_generation_is_independent_of_input_key_order(self):

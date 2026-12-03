@@ -5,10 +5,10 @@ import fs from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { authenticate, connectEdge, deskRoute, openCaptureRoute, openHomeShell, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, connectEdge, deskRoute, dismissIdleHomeDialog, openCaptureRoute, openDesk, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
 import { connectSlint, eventually, requireElement } from './slint_session.mjs';
-import { installWebRouteTiming, nativeRouteTiming, webRouteTiming } from '../perf/route_timing.mjs';
+import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
 import { a11yProbe, settingsProbe } from './settings_a11y_probe.mjs';
 
 const exec = promisify(execFile);
@@ -79,16 +79,22 @@ async function idle(config, slint, page, nativeSample, edgeSample) {
   const onRequest = (request) => requests.push(new URL(request.url()).pathname);
   const beforeImage = await slint.screenshot();
   await delay(1600);
+  await assertDeskRendered(page);
+  const renderedFrames = async () => (await readNativeTrace(config.nativeTrace))
+    .filter((entry) => entry.event === 'frame_presented').length;
+  const beforeFrames = await renderedFrames();
   page.on('request', onRequest);
   const before = await Promise.all([nativeSample(), edgeSample()]);
   await delay(config.seconds * 1000);
   const after = await Promise.all([nativeSample(), edgeSample()]);
+  const afterFrames = await renderedFrames();
   page.off('request', onRequest);
-  await delay(1200); // Let Slint publish its final one-second render sample.
+  await assertDeskRendered(page);
   const afterImage = await slint.screenshot();
   return {
     seconds: Math.min(after[0].time - before[0].time, after[1].time - before[1].time) >= config.seconds ? config.seconds : null,
     native_sample_window: [before[0].time, after[0].time],
+    native_frame_counts: [beforeFrames, afterFrames],
     native: {
       cpu_percent: 100 * cpuDelta(before[0], after[0]) / (after[0].time - before[0].time),
       memory_bytes: total(after[0], 'private_bytes'),
@@ -127,7 +133,8 @@ async function performanceProbe(probe, document) {
     metrics.journey_error = error.message.split('\n')[0];
   }
   try {
-    metrics.input_latency_p95_ms = p95(await probe.input());
+    metrics.input_samples = await probe.input();
+    metrics.input_latency_p95_ms = p95(metrics.input_samples);
   } catch (error) {
     metrics.input_error = error.message.split('\n')[0];
   }
@@ -156,21 +163,23 @@ async function measureJourneys(probe, document) {
   };
 }
 
-async function nativeInput(slint) {
+async function nativeInput(config, slint) {
   const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
   await slint.click(requireElement(await slint.elements(), 'shell search', (element) => element.accessibleLabel === 'Search or jump to'));
   const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
   try {
-    for (const character of 'INV2026') {
-      const before = await slint.screenshot();
-      const start = performance.now();
-      await slint.key(character);
-      await eventually(async () => (await slint.elements()).some((element) => field(element) &&
-        String(element.accessibleValue || '').endsWith(character)), 'native Awesomebar glyph');
-      if (before.equals(await slint.screenshot())) throw new Error('native glyph produced no changed frame');
-      values.push(performance.now() - start);
+    for (const character of 'inv2026') {
+      const offset = (await readNativeTrace(config.nativeTrace)).length;
+      await exec(config.python, [counterScript, '--key', String(config.pid), character], { timeout: 8000 });
+      const elapsed = await eventually(async () => {
+        const events = (await readNativeTrace(config.nativeTrace)).slice(offset);
+        const key = events.find((entry) => entry.event === 'key_pressed' && entry.glyph === character);
+        const frame = events.find((entry) => entry.event === 'input_frame' && entry.glyph === character);
+        return key && frame ? { ms: frame.ms - key.ms } : null;
+      }, 'native Awesomebar glyph frame');
+      values.push(elapsed.ms);
     }
   } finally {
     await slint.key('\x1b');
@@ -184,13 +193,20 @@ async function webInput(page) {
   await field.click({ timeout: 8000 });
   const values = [];
   try {
-    for (const character of 'INV2026') {
-      const before = await field.screenshot({ timeout: 8000 });
-      const start = performance.now();
+    for (const character of 'inv2026') {
+      await field.evaluate((element) => {
+        window.khitmeeInputTiming = new Promise((resolve) => {
+          element.addEventListener('keydown', () => {
+            const start = performance.now();
+            element.addEventListener('input', () => {
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now() - start)));
+            }, { once: true });
+          }, { once: true });
+        });
+      });
       await page.keyboard.press(character);
       if (!(await field.inputValue()).endsWith(character)) throw new Error('Edge Awesomebar did not receive the key');
-      if (before.equals(await field.screenshot({ timeout: 8000 }))) throw new Error('Edge glyph produced no changed frame');
-      values.push(performance.now() - start);
+      values.push(await page.evaluate(() => window.khitmeeInputTiming));
     }
   } finally {
     await field.fill('');
@@ -207,33 +223,43 @@ async function collectMetrics(result, label, measure) {
 }
 
 async function coldNative(config, result) {
-  const profile = path.join(path.dirname(config.output), 'cold-profile');
+  const profile = await fs.mkdtemp(path.join(path.dirname(config.output), 'cold-profile-'));
+  const trace = config.output.replace(/\.json$/, '.trace.jsonl');
+  await fs.rm(trace, { force: true });
   const env = {
     ...process.env,
     KHITMEE_ALLOW_MULTIPLE_INSTANCES: '1',
-    SLINT_MCP_PORT: String(config.startupPort),
-    SLINT_EMIT_DEBUG_INFO: '1',
-    KHITMEE_INITIAL_SCREEN: 'workspace',
+    KHITMEE_PERF_TRACE: trace,
     KHITMEE_ERP_URL: config.baseUrl,
     APPDATA: profile,
     KHITMEE_NATIVE_DATA_DIR: path.join(profile, 'data'),
+    KHITMEE_STATE_DIR: profile,
   };
   delete env.KHITMEE_VERIFY_EDGE_STORAGE;
   delete env.KHITMEE_VERIFY_SID;
-  const started = performance.now();
-  const child = spawn(config.nativeExe, { env, stdio: 'ignore', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+  delete env.SLINT_MCP_PORT;
+  delete env.SLINT_EMIT_DEBUG_INFO;
+  delete env.KHITMEE_INITIAL_SCREEN;
+  delete env.KHITMEE_ERP_WAREHOUSE;
+  const child = spawn(config.nativeExe, ['/app/home'], { env, stdio: 'ignore', cwd: fileURLToPath(new URL('../../', import.meta.url)) });
   const exited = once(child, 'exit');
   // Retain cleanup ownership even if starting the child fails.
   exited.catch(() => {});
   try {
-    const slint = await connectSlint(config.startupPort, { minimumWidth: 1024 });
-    await eventually(async () => (await slint.elements()).some((element) =>
-      element.accessibleLabel === 'Search or jump to'), 'native cold Desk shell', 18000);
-    await slint.screenshot();
-    result.first_paint_ms = performance.now() - started;
-    await openNativeHome(slint);
-    await slint.screenshot();
-    return { data_visible_ms: performance.now() - started };
+    return await eventually(async () => {
+      const events = await readNativeTrace(trace);
+      if (child.exitCode != null || child.signalCode != null) throw new Error('native cold startup exited early');
+      const frame = events.find((entry) => entry.event === 'first_presented');
+      const ready = events.find((entry) => entry.event === 'shell_ready');
+      const shell = events.find((entry) => entry.event === 'shell_frame');
+      if (frame) result.first_frame_ms = frame.ms;
+      if (ready) result.shell_ready_ms = ready.ms;
+      if (shell) result.first_paint_ms = shell.ms;
+      const applied = events.find((entry) => entry.event === 'data_applied' && entry.route === home);
+      if (applied) result.home_data_applied_ms = applied.ms;
+      const data = events.find((entry) => entry.event === 'data_frame' && entry.route === home);
+      return shell && data ? { data_visible_ms: data.ms } : null;
+    }, 'native cold Home data frame', 30000);
   } finally {
     if (child.exitCode == null && child.signalCode == null) child.kill();
     await exited.catch(() => {});
@@ -281,7 +307,7 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   const native = {
     name: 'native', sample: nativeSample,
     timing: nativeRouteTiming(config.nativeTrace),
-    click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(slint),
+    click: (element) => slint.click(element), openUncached: (element) => slint.click(element), input: () => nativeInput(config, slint),
     async prepareList() {
       const back = await slint.find('Back to list', 'Button');
       if (back) {
@@ -321,7 +347,6 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
     },
   };
   const result = { native: {}, web: {} };
-  await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
   const documents = otherInvoices.slice(0, 5);
   if (documents.length !== 5) {
     result.native.network_error = result.web.network_error = 'five distinct invoices must appear in both lists';
@@ -332,6 +357,9 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
   result.native_uncached_documents = result.native.uncached_samples ? documents : [];
   Object.assign(result.native, await performanceProbe(native, document));
   Object.assign(result.web, await performanceProbe(web, document));
+  // A failed cold Home can leave widget requests running on the bench after
+  // its Edge context closes. Keep this separate from the route journeys.
+  await collectMetrics(result.web, 'startup', () => coldWeb(edge, config.baseUrl, result.web));
   return result;
 }
 
@@ -345,7 +373,11 @@ async function main() {
   }
   const slint = await connectSlint(config.port, { minimumWidth: 1024 });
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
-  if (config.mode === 'idle') await openNativeHome(slint);
+  if (config.mode === 'idle') {
+    await eventually(async () => (await readNativeTrace(config.nativeTrace))
+      .some((entry) => entry.route === home && entry.event === 'data_frame'), 'native Home data frame', 30000);
+    await openNativeHome(slint);
+  }
   else {
     // Start the Edge reference once the owned native window has booted so the
     // native login and Edge's first request do not compete for the Desk pool.
@@ -367,14 +399,14 @@ async function main() {
     await serializeDeskReads(context, config.baseUrl);
     if (config.mode === 'perf') await context.addInitScript(installWebRouteTiming);
     page = await context.newPage();
-    const route = config.mode === 'idle' ? home : list;
-    const idleReference = config.mode === 'idle' ? await openHomeShell(page, config.baseUrl) : {};
-    if (config.mode !== 'idle') await openCaptureRoute(page, config.baseUrl, route);
+    if (config.mode === 'idle') await openDesk(page, config.baseUrl, home);
+    else await openCaptureRoute(page, config.baseUrl, list);
     if (config.mode === 'perf' || config.mode === 'idle') {
       // The untimed setup respects the bench's Desk pool admission limit.
       // Observe and time the application with its own request behavior.
       await context.unrouteAll({ behavior: 'wait' });
     }
+    const idleReference = config.mode === 'idle' ? await dismissIdleHomeDialog(page) : {};
     const cdp = config.edgeJob ? null : await edge.newBrowserCDPSession();
     const nativeSample = () => counters(config.python, ['--tree', config.pid]);
     const edgeSample = async () => {

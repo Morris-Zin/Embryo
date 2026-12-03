@@ -172,6 +172,7 @@ component ReportFilterTextInput inherits Rectangle {
 export component FrappeReportPanel inherits Rectangle {
     in property <string> desk-path;
     in property <string> report-name: "Report";
+    property <bool> run-in-header: root.report-name == "General Ledger";
     in property <string> report-type: "Query Report";
     in property <string> meta-subtitle: "";
     in property <bool> is-loading: false;
@@ -418,6 +419,12 @@ export component FrappeReportPanel inherits Rectangle {
                         enabled: root.row-count > 0;
                         clicked => { root.print-clicked(); }
                     }
+                    if root.run-in-header: ReportActionButton {
+                        text: root.is-loading ? "Running..." : "Run";
+                        primary: true;
+                        enabled: !root.is-loading;
+                        clicked => { root.run-report-clicked(); }
+                    }
                 }
             }
 
@@ -547,7 +554,7 @@ export component FrappeReportPanel inherits Rectangle {
                         enabled: !root.is-loading;
                         clicked => { root.clear-filters-clicked(); }
                     }
-                    ReportActionButton {
+                    if !root.run-in-header: ReportActionButton {
                         text: root.is-loading ? "Running..." : "Run";
                         primary: true;
                         enabled: !root.is-loading;

@@ -2,6 +2,8 @@ use super::{frappe_root_meta, integration::with_desk_state, PilotState};
 use crate::{runtime::spawn_erp_background, AppWindow};
 use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::{ErpClient, ErpResult};
+use khitmee_erp::workspace::WorkspacePage;
+use serde::Serialize;
 use serde_json::Value;
 use slint::ComponentHandle;
 use std::collections::hash_map::DefaultHasher;
@@ -9,27 +11,55 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-fn metadata_path(client: &ErpClient, doctype: &str) -> Option<PathBuf> {
+fn cache_path(client: &ErpClient, category: &str, name: &str) -> Option<PathBuf> {
     if client.username().is_empty() { return None; }
-    let local = std::env::var_os("LOCALAPPDATA")?;
+    let local = if let Some(path) = std::env::var_os("KHITMEE_STATE_DIR") {
+        PathBuf::from(path).join("cache")
+    } else {
+        let automation = std::env::var_os("SLINT_MCP_PORT").is_some()
+            || std::env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some();
+        if automation { return None; }
+        PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Khitmee")
+    };
     let mut key = DefaultHasher::new();
-    (client.base_url(), client.username(), doctype).hash(&mut key);
-    Some(PathBuf::from(local).join("Khitmee").join("doctype-cache-v1").join(format!("{:016x}.json", key.finish())))
+    (client.base_url(), client.username(), name).hash(&mut key);
+    Some(local.join(category).join(format!("{:016x}.json", key.finish())))
+}
+
+fn metadata_path(client: &ErpClient, doctype: &str) -> Option<PathBuf> {
+    cache_path(client, "doctype-cache-v1", doctype)
+}
+
+fn write_cache(path: PathBuf, data: &impl Serialize) {
+    let Some(folder) = path.parent() else { return };
+    let Ok(bytes) = serde_json::to_vec(data) else { return };
+    let staged = path.with_extension(format!("{}.{}.tmp", std::process::id(), crate::new_client_voucher_id()));
+    if fs::create_dir_all(folder).is_ok() && fs::write(&staged, bytes).is_ok() {
+        let _ = fs::rename(&staged, &path);
+    }
+    let _ = fs::remove_file(staged);
+}
+
+pub(super) fn cached_home(client: &ErpClient, name: &str) -> Option<WorkspacePage> {
+    if !name.eq_ignore_ascii_case("Home") { return None; }
+    let path = cache_path(client, "home-cache-v1", name)?;
+    let page: WorkspacePage = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    page.name.eq_ignore_ascii_case(name).then_some(page)
+}
+
+pub(super) fn save_home(client: &ErpClient, page: &WorkspacePage) {
+    if page.name.eq_ignore_ascii_case("Home") {
+        if let Some(path) = cache_path(client, "home-cache-v1", &page.name) {
+            write_cache(path, page);
+        }
+    }
 }
 
 fn fetch_metadata(client: &ErpClient, doctype: &str) -> ErpResult<Value> {
     let value = retry_when_busy(|| client.doctype_metadata(doctype))?;
     if frappe_root_meta(&value, doctype).is_some() {
         if let Some(path) = metadata_path(client, doctype) {
-            // One writer per route or a harmless race over identical schema. Rename
-            // keeps a partial write from replacing the last usable metadata.
-            let staged = path.with_extension(format!("{}.{}.tmp", std::process::id(), crate::new_client_voucher_id()));
-            if let (Some(folder), Ok(bytes)) = (path.parent(), serde_json::to_vec(&value)) {
-                if fs::create_dir_all(folder).is_ok() && fs::write(&staged, bytes).is_ok() {
-                    let _ = fs::rename(&staged, &path);
-                }
-                let _ = fs::remove_file(staged);
-            }
+            write_cache(path, &value);
         }
     }
     Ok(value)

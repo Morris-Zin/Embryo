@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-visual-wrong-colour",
+  "description": "One Desk control uses a wrong colour token with similar luminance.",
+  "law_ids": [
+    "desktop.visual_ssim"
+  ],
+  "world": "desktop.reference.wrong-colour"
+}
