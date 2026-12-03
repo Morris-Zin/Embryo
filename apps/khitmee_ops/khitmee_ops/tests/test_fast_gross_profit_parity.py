@@ -5,6 +5,8 @@ import sys
 import types
 import unittest
 from contextlib import nullcontext
+from copy import copy
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +19,7 @@ if str(APP_ROOT) not in sys.path:
 import khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit as fast_gross_profit
 from khitmee_ops.khitmee_ops.report.fast_gross_profit import invoice_batches
 from khitmee_ops.profit_summary import eligibility, export_service
+from khitmee_ops.profit_summary import query as summary_query
 from khitmee_ops.khitmee_ops.report.fast_gross_profit.fast_gross_profit import (
 	FastGrossProfitGenerator,
 	SI_IDX,
@@ -2050,6 +2053,221 @@ class TestInvoicePackedBundleLimits(unittest.TestCase):
 
 
 class TestInvoicePageOracleParity(unittest.TestCase):
+	def test_held_absence_probe_uses_both_phases_and_original_scope(self):
+		class StockQuery:
+			_selects = ["stock columns"]
+			_orderbys = ["stock ordering"]
+			joins = ("Sales Invoice Item", "Item", "Delivery Note Item")
+			conditions = ("stock visibility",)
+
+			def select(self, column):
+				self._selects = [column]
+				return self
+
+			def where(self, criterion):
+				self.conditions += (criterion,)
+				return self
+
+			def limit(self, limit):
+				self.row_limit = limit
+				return self
+
+		invoice = FakeQBTable("Sales Invoice")
+		start, end = date(2026, 3, 1), date(2026, 4, 1)
+		stock = StockQuery()
+		calls = []
+		prepared = []
+		db = types.SimpleNamespace(db_type="mariadb", transaction_writes=0, _conn=types.SimpleNamespace(thread_id=lambda: 73))
+		actor = types.SimpleNamespace(user="report@example.invalid")
+		frappe_stub = types.SimpleNamespace(local=types.SimpleNamespace(db=db), session=actor)
+
+		def prepare_query(candidate):
+			prepared.append(candidate)
+			return "SELECT 1 FROM authorized WHERE company = %(company)s LIMIT 1", {"company": "Company"}
+
+		def sql(statement, values):
+			calls.append((statement, values))
+			return [(73, 1, "REPEATABLE-READ", 0)]
+
+		db.sql = sql
+		utils = types.SimpleNamespace(prepare_query=prepare_query)
+		with (
+			patch.object(fast_gross_profit, "frappe", frappe_stub),
+			patch.dict(sys.modules, {"frappe.query_builder.utils": utils}),
+		):
+			session = invoice_batches._invoice_read_session()
+			self.assertIs(invoice_batches._invoice_span_presence(stock, invoice, {}, start, end, session), False)
+			actor.user = "other@example.invalid"
+			self.assertIsNone(invoice_batches._invoice_span_presence(stock, invoice, {}, start, end, session))
+		self.assertEqual(len(calls), 1)
+		self.assertIn("THEN EXISTS (SELECT 1 FROM authorized WHERE company = %(company)s LIMIT 1)", calls[0][0])
+		self.assertEqual(calls[0][1], {"company": "Company"})
+		self.assertEqual(stock._selects, ["stock columns"])
+		self.assertEqual(stock._orderbys, ["stock ordering"])
+		self.assertEqual(stock.conditions, ("stock visibility",))
+		probe, = prepared
+		self.assertEqual((probe._selects, probe._orderbys, probe.row_limit), ([1], [], 1))
+		self.assertEqual((probe.joins, probe.conditions[0]), (stock.joins, stock.conditions[0]))
+		bounds, phases = probe.conditions[-1].value
+		self.assertEqual((bounds.kind, bounds.value), ("between", ("posting_date", start, end)))
+		self.assertEqual(phases.kind, "or")
+		main, linked = phases.value
+		self.assertEqual((main.kind, main.value), ("eq", ("is_return", 0)))
+		is_return, original = linked.value
+		self.assertEqual((is_return.kind, is_return.value), ("eq", ("is_return", 1)))
+		self.assertEqual((original.kind, original.value), ("isnotnull", "return_against"))
+
+	def test_held_absence_probe_distinguishes_dispatched_positive_and_read_view_drift(self):
+		class ProbeSelector:
+			def select(self, column):
+				return self
+
+			def where(self, condition):
+				return self
+
+			def limit(self, limit):
+				return self
+
+		db = types.SimpleNamespace(db_type="mariadb", transaction_writes=0, _conn=types.SimpleNamespace(thread_id=lambda: 73))
+		frappe_stub = types.SimpleNamespace(local=types.SimpleNamespace(db=db), session=types.SimpleNamespace(user="reader"))
+		utils = types.SimpleNamespace(prepare_query=lambda query: ("SELECT 1", {}))
+		with (
+			patch.object(fast_gross_profit, "frappe", frappe_stub),
+			patch.dict(sys.modules, {"frappe.query_builder.utils": utils}),
+		):
+			session = invoice_batches._invoice_read_session()
+			args = (ProbeSelector(), FakeQBTable("Sales Invoice"), {}, date(2026, 3, 1), date(2026, 4, 1), session)
+			for value in (1, None, "0"):
+				with self.subTest(value=value):
+					db.sql = lambda statement, values: [(73, 1, "REPEATABLE-READ", value)]
+					self.assertIs(invoice_batches._invoice_span_presence(*args), True)
+			for proof in ((74, 1, "REPEATABLE-READ", 0), (73, 0, "REPEATABLE-READ", 0), (73, 1, "READ-COMMITTED", 0)):
+				with self.subTest(proof=proof):
+					db.sql = lambda statement, values: [proof]
+					with self.assertRaisesRegex(RuntimeError, "lost the original read view"):
+						invoice_batches._invoice_span_presence(*args)
+
+			def fail_sql(statement, values):
+				raise OSError("stock query error")
+
+			db.sql = fail_sql
+			with self.assertRaisesRegex(OSError, "stock query error"):
+				invoice_batches._invoice_span_presence(*args)
+
+	def test_held_absence_probe_repeats_the_identical_anchor_after_positive_dispatch(self):
+		class KeyQuery:
+			immutable = True
+
+			def select(self, *columns):
+				return copy(self)
+
+			def where(self, condition):
+				return copy(self)
+
+			def distinct(self):
+				return copy(self)
+
+			def orderby(self, term, order):
+				return copy(self)
+
+			def limit(self, amount):
+				return copy(self)
+
+		module_stubs = {
+			"pypika": types.SimpleNamespace(Table=FakeQBTable),
+			"pypika.enums": types.SimpleNamespace(Order=types.SimpleNamespace(asc="asc", desc="desc")),
+			"pypika.functions": types.SimpleNamespace(
+				Cast=lambda field, kind: field, Coalesce=lambda field, default: FakeQBField("time_key"),
+				Count=None, Sum=None,
+			),
+		}
+		frappe_stub = types.SimpleNamespace(qb=types.SimpleNamespace(DocType=FakeQBTable), _dict=AttrDict)
+		session = object()
+		row = AttrDict(name="SI-ANCHOR", return_against=None)
+		filters = {"group_by": "Invoice", "from_date": "2026-03-01", "to_date": "2026-04-01"}
+		for presence in (False, True, None):
+			trace = []
+
+			def dispatch(page, phase):
+				trace.append(page)
+				return [] if len(trace) == 1 else [row]
+
+			def probe(*args):
+				trace.append("probe")
+				return presence
+
+			with (
+				self.subTest(presence=presence),
+				patch.dict(sys.modules, module_stubs),
+				patch.object(fast_gross_profit, "frappe", frappe_stub),
+				patch.object(FastGrossProfitGenerator, "_upstream_prepare_invoice_query", return_value=KeyQuery()),
+				patch.object(invoice_batches, "_same_invoice_read_session", return_value=True),
+				patch.object(invoice_batches, "_invoice_span_presence", side_effect=probe),
+				patch.object(invoice_batches, "_query_invoice_keys", side_effect=dispatch),
+			):
+				keys = invoice_batches._invoice_keys(filters, None, empty_span_session=session)
+				self.addCleanup(keys.close)
+				self.assertEqual(next(keys, None), None if presence is False else (1, "SI-ANCHOR", 0))
+				self.assertEqual(trace[1], "probe")
+				if presence is not False:
+					self.assertEqual(len(trace), 3)
+					self.assertEqual(trace[0] is trace[2], presence is True)
+				else:
+					self.assertEqual(len(trace), 2)
+
+	def test_canonical_detail_keeps_held_probe_unreachable_by_default(self):
+		filters = {"group_by": "Invoice", "invoice_page": 1}
+		with (
+			patch.object(invoice_batches, "_invoice_read_session", return_value=object()) as session,
+			patch.object(invoice_batches, "iter_invoice_detail_batches", return_value=[(["column"], ["row"])]) as detail,
+		):
+			summary_query._run_detail(filters, {})
+			detail.assert_called_once_with(filters, page=1)
+			session.assert_not_called()
+			summary_query._run_detail(filters, {}, _probe_empty_invoice_span=True)
+			detail.assert_called_with(filters, page=1, _empty_span_session=session.return_value)
+			summary_query._run_detail({**filters, "invoice_page": 2}, {}, _probe_empty_invoice_span=True)
+			detail.assert_called_with({**filters, "invoice_page": 2}, page=2)
+			session.assert_called_once_with()
+
+	def test_held_first_page_and_total_use_separate_traversals_on_one_session(self):
+		filters = {"group_by": "Invoice"}
+		session = object()
+		with (
+			patch.object(fast_gross_profit, "validate_date_range"),
+			patch.object(invoice_batches, "_invoice_keys", side_effect=lambda *args, **kwargs: iter(())) as keys,
+			patch.object(fast_gross_profit, "invoice_total_row", return_value={"invoice": "Total"}),
+			patch.object(invoice_batches, "invoice_detail_columns", return_value=["column"]),
+		):
+			page = list(invoice_batches.iter_invoice_detail_batches(filters, page=1, _empty_span_session=session))
+			self.assertEqual(page, [(["column"], [{"invoice": "Total"}])])
+			self.assertEqual([item.kwargs for item in keys.call_args_list], [
+				{"count_rows": True, "empty_span_session": session},
+				{"count_rows": False, "empty_span_session": session},
+			])
+			keys.reset_mock()
+			list(invoice_batches.iter_invoice_detail_batches(filters, export_scope=object(), _empty_span_session=session))
+			self.assertEqual(keys.call_args.kwargs, {"count_rows": False})
+
+	def test_direct_csv_batch_never_receives_held_page_session(self):
+		filters = {"group_by": "Invoice"}
+		snapshot = object()
+		batch_size = invoice_batches.EXPORT_INVOICE_BATCH_SIZE
+		with (
+			patch.object(fast_gross_profit, "validate_date_range"),
+			patch.object(invoice_batches, "_invoice_keys", return_value=[]) as keys,
+			patch.object(invoice_batches, "_render_selected_invoices", return_value=[]) as render,
+		):
+			list(invoice_batches.iter_invoice_detail_batches(
+				filters, batch_size=batch_size, ledger_snapshot=snapshot,
+				_direct_csv=True, _empty_span_session=object(),
+			))
+
+		keys.assert_called_once_with(filters, None, count_rows=False, batch_size=batch_size)
+		render.assert_called_once_with(
+			filters, [], export_scope=None, batch_size=batch_size, ledger_snapshot=snapshot, _direct_csv=True,
+		)
+
 	def test_key_first_counts_require_an_explicit_flag_and_the_first_page(self):
 		for page, flag, expected in ((None, True, False), (1, True, True), (2, True, False), (1, "true", False)):
 			with self.subTest(page=page, flag=flag), patch.object(
