@@ -30,7 +30,10 @@ FILE_ARCHETYPES = {
     ERP + "views*": {"calendar", "dashboard", "kanban", "tree"},
     ERP + "write_path*": {"form"},
     ERP + "workspace*": {ALL},  # Session and Desk bootstrap are shared here.
+    DESKTOP + "oracle/tapes/*": {ALL},
+    DESKTOP + "e2e/drivers/*": {ALL},
     "tools/verify/packs/desktop/*": {ALL},
+    ".github/workflows/support/*": {ALL},
     ".github/workflows/desktop-oracle-tapes.yml": {ALL},
     ".github/workflows/desktop-build.yml": {ALL},
 }
