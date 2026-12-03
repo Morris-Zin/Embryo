@@ -13,7 +13,7 @@ from bench import Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
-from drivers.web import WebDriver, desk_route, storage_state_from_cookies
+from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
 from run import ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
@@ -99,6 +99,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(set(scenarios), {
             "sidebar_switch", "form_save", "form_tag", "form_comment",
             "form_assign", "list_open_back", "form_header_visual",
+            "form_connections", "form_grid", "form_header_actions",
+            "form_quick_entry", "form_select_link", "form_lifecycle", "form_grid_totals",
         })
         self.assertEqual(interpolate(scenarios["sidebar_switch"]["steps"][0], CONTEXT), {
             "action": "open_route", "route": "/app/item/E2E-000000000001",
@@ -106,7 +108,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_owner_and_crawler_scenarios_load_together(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
-        self.assertEqual(len(scenarios), 75)
+        self.assertEqual(len(scenarios), 82)
         self.assertIn("form_save", scenarios)
         self.assertIn("oracle_app_account_view_dashboard", scenarios)
         self.assertIn("oracle_app_query_report_accounts_20payable", scenarios)
@@ -161,6 +163,10 @@ class ScenarioTests(unittest.TestCase):
             "/app/query-report/Accounts Payable",
         )
         self.assertEqual(canonical_route("/app/selling"), "/app/selling")
+        self.assertEqual(
+            canonical_route("/desk/selling/journal-entry/view/list"),
+            "/app/journal-entry",
+        )
 
     def test_native_launch_environment_covers_crawler_route_shapes(self):
         self.assertEqual(launch_environment("/desk/selling/gl-entry/view/dashboard"), {
@@ -263,6 +269,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_server_assertion_uses_readback_and_cleanup_runs_on_failure(self):
         bench, desk = FakeBench(), FakeDesk()
+        desk.service_pending_requests = lambda: bench.events.append("request dispatched")
         scenario = {"name": "save", "steps": [{
             "assert": "server_state", "check": {"kind": "description"}, "value": "{original}",
         }, {"action": "click_action", "action_name": "Save"}]}
@@ -270,7 +277,8 @@ class RunnerTests(unittest.TestCase):
                             "native", self.directory, {})
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(result["steps"][0]["status"], "PASS")
-        self.assertEqual(bench.events, ["created", (CONTEXT["document"], {"kind": "description"}), "deleted"])
+        self.assertEqual(bench.events, ["created", "request dispatched",
+                                       (CONTEXT["document"], {"kind": "description"}), "deleted"])
         self.assertTrue(desk.closed)
         self.assertEqual(bench.rows, {})
 
@@ -346,6 +354,69 @@ class MatrixTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_web_open_routes_translate_shared_vocabulary_to_frappe_router(self):
+        self.assertEqual(desk_route_parts("/desk/selling/account/view/tree"), ["List", "Account", "Tree"])
+        self.assertEqual(desk_route_parts("/desk/selling/stock-ledger-entry"),
+                         ["List", "Stock Ledger Entry", "List"])
+        self.assertEqual(desk_route_parts("/app/item/E2E-1"), ["Form", "Item", "E2E-1"])
+        self.assertEqual(desk_route_parts("/desk/selling/query-report/Accounts%20Payable"),
+                         ["query-report", "Accounts Payable"])
+        self.assertEqual(desk_route_parts("/desk/desktop"), ["desktop"])
+        self.assertEqual(visible_marker(".tree, .tree-node"), ".tree:visible, .tree-node:visible")
+
+    def test_web_open_route_boots_app_and_uses_client_side_router(self):
+        class Response:
+            ok = True
+            status = 200
+
+        class VisibleLocator:
+            def __init__(self, page, selector):
+                self.page = page
+                self.selector = selector
+
+            @property
+            def first(self):
+                return self
+
+            def wait_for(self, timeout):
+                self.page.visible_waits.append((self.selector, timeout))
+
+        class Page:
+            def __init__(self):
+                self.url = "about:blank"
+                self.ready = False
+                self.gotos = []
+                self.router_calls = []
+                self.visible_waits = []
+
+            def evaluate(self, script, argument=None):
+                if script.startswith("Boolean(window.frappe"):
+                    return self.ready
+                if "set_route" in script:
+                    self.router_calls.append(argument)
+                return None
+
+            def goto(self, route, wait_until, timeout):
+                self.gotos.append((route, wait_until, timeout))
+                return Response()
+
+            def wait_for_function(self, script, timeout):
+                self.ready = True
+
+            def locator(self, selector):
+                return VisibleLocator(self, selector)
+
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        driver.timeout_error = TimeoutError
+        driver.page = Page()
+        with patch.object(driver, "wait_for_shared_route") as wait:
+            driver.open_route("/desk/selling/account/view/tree")
+        self.assertEqual(driver.page.gotos, [("/app", "domcontentloaded", 20000)])
+        self.assertEqual(driver.page.router_calls, [["List", "Account", "Tree"]])
+        wait.assert_called_once_with("/app/account/view/tree")
+        self.assertEqual(driver.page.visible_waits, [(".tree:visible, .tree-node:visible", 20000)])
+
     def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
         error = SimpleNamespace(headers={"Retry-After": "6"})
         self.assertEqual(rate_limit_delay(error, 0, login=True), 6.0)
@@ -360,7 +431,7 @@ class DriverTests(unittest.TestCase):
             "/", True, False, None, True, None, None,
             {"HttpOnly": True, "SameSite": "Lax"}, False,
         ))
-        state = storage_state_from_cookies("http://127.0.0.1:18086", jar)
+        state = storage_state_from_cookies("http://127.0.0.1:18087", jar)
         self.assertEqual(state["origins"], [])
         self.assertEqual(len(state["cookies"]), 1)
         cookie = state["cookies"][0]
@@ -402,7 +473,7 @@ class DriverTests(unittest.TestCase):
         browser.new_context.return_value = context
         storage_state = {"cookies": [{"name": "sid", "value": "test-session"}], "origins": []}
         driver = WebDriver(
-            Credentials("http://127.0.0.1:18086", "user", "password"), CONTEXT, (1366, 768),
+            Credentials("http://127.0.0.1:18087", "user", "password"), CONTEXT, (1366, 768),
             browser=browser, storage_state=storage_state,
         )
         self.assertIs(browser.new_context.call_args.kwargs["storage_state"], storage_state)
@@ -430,18 +501,27 @@ class DriverTests(unittest.TestCase):
         ):
             self.assertEqual(native.route(), "/app/item/E2E-123")
 
-    def test_native_form_uses_identified_doctype_crumb_and_rendered_title(self):
+    def test_native_form_distinguishes_document_name_from_rendered_title(self):
         native = NativeDriver(None, None, CONTEXT)
         tree = [
             {"accessibleLabel": "Back to list", "accessibleRole": "Button"},
-            {"accessibleLabel": "Item", "typeNamesAndIds": [{"id": "AppShell::doctype-breadcrumb"}]},
-            {"accessibleLabel": "E2E-123", "typeNamesAndIds": [{"id": "AppShell::route-breadcrumb"}]},
-            {"accessibleLabel": "E2E-123", "typeNamesAndIds": [{"id": "FrappeFormView::document-title"}]},
+            {"accessibleLabel": "Sales Order", "typeNamesAndIds": [{"id": "AppShell::doctype-breadcrumb"}]},
+            {"accessibleLabel": "e2e-123 - e2e-123-00001", "accessibleValue": "e2e-123-00001",
+             "typeNamesAndIds": [{"id": "FrappeFormView::document-title"}]},
         ]
         with patch.object(native, "tree", return_value=tree):
-            self.assertEqual(native.route(), "/app/item/E2E-123")
-            self.assertEqual(native.title(), "E2E-123")
-            self.assertEqual(native.breadcrumb(), ["Item", "E2E-123"])
+            self.assertEqual(native.route(), "/app/sales-order/e2e-123-00001")
+            self.assertEqual(native.title(), "e2e-123 - e2e-123-00001")
+            self.assertEqual(native.breadcrumb(), ["Sales Order"])
+
+    def test_native_report_uses_heading_when_there_are_no_breadcrumbs(self):
+        native = NativeDriver(None, None, CONTEXT)
+        tree = [{"accessibleLabel": "Report: Item", "accessibleValue": "/app/item/view/report",
+                 "typeNamesAndIds": [{"id": "FrappeReportPanel::report-heading"}]}]
+        with patch.object(native, "tree", return_value=tree):
+            self.assertEqual(native.route(), "/app/item/view/report")
+            self.assertEqual(native.title(), "Report: Item")
+            self.assertEqual(native.breadcrumb(), [])
 
     def test_native_report_builder_waits_for_loaded_report(self):
         native = NativeDriver(None, None, CONTEXT)
@@ -456,9 +536,7 @@ class DriverTests(unittest.TestCase):
             self.assertTrue(native.desk_ready())
 
     def test_native_open_route_retries_rate_limited_sign_in_with_backoff(self):
-        native = NativeDriver.__new__(NativeDriver)
-        native.context = CONTEXT
-        native.process = None
+        native = NativeDriver(None, None, CONTEXT)
         ready = Mock(side_effect=[SetupError("Native Desk sign-in returned HTTP 429"), True])
         with patch.object(native, "launch") as launch, patch.object(native, "desk_ready", ready), patch(
             "drivers.native.time.sleep"
@@ -569,6 +647,8 @@ class DriverTests(unittest.TestCase):
         with patch.object(driver, "page", create=True) as page:
             page.is_closed.return_value = False
             route = Mock()
+            route.request.url = "http://127.0.0.1:18086/api/method/frappe.desk.form.save.savedocs"
             route.fetch.side_effect = RuntimeError("private test header")
             driver.retry_busy_request(route)
+            route.fetch.assert_called_once_with(timeout=45000, max_redirects=0)
             route.abort.assert_called_once_with()

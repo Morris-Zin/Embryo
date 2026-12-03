@@ -21,9 +21,22 @@ slint = { version = "1.19.1", features = ["mcp"] }
 slint-build = "1.19.1"
 proptest = "1.6.0"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.verify]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+debug = 0
+incremental = true

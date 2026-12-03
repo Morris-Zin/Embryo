@@ -61,7 +61,7 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as directory:
 			env_file = Path(directory) / "khitmee.env"
 			env_file.write_text(
-				"KHITMEE_ERP_URL=http://127.0.0.1:18086\n"
+				"KHITMEE_ERP_URL=http://127.0.0.1:18087\n"
 				"KHITMEE_ERP_USER=oracle-user\n"
 				"export KHITMEE_ERP_PASS='oracle-secret'\n",
 				encoding="utf-8",
@@ -70,7 +70,7 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 				env = _oracle_env()
 		self.assertEqual(env["KHITMEE_ERP_USER"], "oracle-user")
 		self.assertEqual(env["KHITMEE_ERP_PASS"], "oracle-secret")
-		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18086")
+		self.assertEqual(env["KHITMEE_ERP_URL"], "http://127.0.0.1:18087")
 
 	def test_edge_storage_is_reused_for_all_contexts_in_a_worker(self):
 		env = {
@@ -100,6 +100,22 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 			self.assertEqual(_desk_json(opener, url), {"message": "Logged In"})
 		sleep.assert_called_once_with(4)
 
+	def test_failed_login_does_not_poison_the_next_probe(self):
+		url = "http://localhost:18099"
+		env = {"KHITMEE_VERIFY_DESK_URL": url, "KHITMEE_ERP_USER": "oracle", "KHITMEE_ERP_PASS": "test-only"}
+		module = "verify.packs.desktop.worlds"
+		with (
+			mock.patch.dict(os.environ, env, clear=True),
+			mock.patch(f"{module}._env_file_candidates", return_value=()),
+			mock.patch(f"{module}._SESSION_CACHE", {}),
+			mock.patch(f"{module}._login_storage", side_effect=[RuntimeError("busy"), "verified-session"]) as login,
+		):
+			with self.assertRaisesRegex(RuntimeError, "busy"):
+				_oracle_env(include_session=True)
+			self.assertEqual(_oracle_env(include_session=True)["KHITMEE_VERIFY_EDGE_STORAGE"], "verified-session")
+			self.assertEqual(_oracle_env(include_session=True)["KHITMEE_VERIFY_EDGE_STORAGE"], "verified-session")
+		self.assertEqual(login.call_count, 2)
+
 	def test_identity_read_retries_a_transport_timeout(self):
 		url = "http://localhost:18099/api/method/frappe.auth.get_logged_user"
 		opener = mock.Mock()
@@ -107,6 +123,19 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 		with mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep:
 			self.assertEqual(_desk_json(opener, url, retry_transport=True), {"message": "oracle-user"})
 		sleep.assert_called_once_with(1)
+
+	def test_authentication_backoff_stops_at_the_shared_deadline(self):
+		url = "http://localhost:18099/api/method/login"
+		opener = mock.Mock()
+		opener.open.side_effect = urllib.error.HTTPError(url, 429, "", {"Retry-After": "30"}, None)
+		with (
+			mock.patch("verify.packs.desktop.worlds.time.monotonic", return_value=110),
+			mock.patch("verify.packs.desktop.worlds.time.sleep") as sleep,
+			self.assertRaisesRegex(RuntimeError, "40s authentication budget"),
+		):
+			_desk_json(opener, url, deadline=120)
+		sleep.assert_not_called()
+		opener.open.assert_called_once_with(url, timeout=10)
 
 	def test_register_worlds_and_visual_law(self):
 		registry = Registry()
@@ -159,17 +188,56 @@ class DesktopPackSkeletonTests(unittest.TestCase):
 
 
 class DesktopNativeTelemetryTests(unittest.TestCase):
-	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+	def setUp(self):
 		loader = importlib.util.spec_from_file_location("desktop_live_probe", ORACLE_DIR / "live_probe.py")
-		probe = importlib.util.module_from_spec(loader)
+		self.probe = importlib.util.module_from_spec(loader)
 		with mock.patch.object(sys, "path", [str(ORACLE_DIR), *sys.path]):
-			loader.loader.exec_module(probe)
+			loader.loader.exec_module(self.probe)
+
+	def test_repaint_evidence_rejects_gaps_and_keeps_positive_counts(self):
+		probe = self.probe
 		complete = [(float(second), 0) for second in range(1, 62)]
 		self.assertEqual(probe.frame_evidence(complete, 0.5, 60.5)["repaints"], 0)
 		missing = complete[:29] + complete[30:]
 		self.assertIsNone(probe.frame_evidence(missing, 0.5, 60.5)["repaints"])
 		self.assertEqual(probe.frame_evidence([*missing, (31.1, 2)], 0.5, 60.5)["repaints"], 2)
 		self.assertIsNone(probe.frame_evidence([], 0.5, 60.5)["repaints"])
+
+	def test_virtualized_invoice_viewports_require_stable_overlap(self):
+		extend = sys.modules["capture_pair"]._extend_invoice_page
+		self.assertEqual(extend(["one", "two", "three"], ["two", "three", "four"]), ["one", "two", "three", "four"])
+		self.assertEqual(extend(["one", "two", "three"], ["two", "three"]), ["one", "two", "three"])
+		with self.assertRaisesRegex(RuntimeError, "did not overlap"):
+			extend(["one", "two"], ["three", "four"])
+
+	def test_settings_fixture_is_restored_if_native_launch_fails(self):
+		with tempfile.TemporaryDirectory() as directory:
+			args = mock.Mock(mode="settings", base_url="http://127.0.0.1:18087", out=Path(directory) / "probe.json")
+			original = {"List": {"page_length": 20}}
+			seeded = {"List": {"page_length": 100}}
+			with (
+				mock.patch.object(self.probe, "prepare_user_settings_probe", return_value={"original": original, "seeded": seeded}),
+				mock.patch.object(self.probe, "run", side_effect=OSError("native process could not start")),
+				mock.patch.object(self.probe, "restore_user_settings_probe", return_value={"restored_exactly": True}) as restore,
+				self.assertRaisesRegex(OSError, "native process could not start"),
+			):
+				self.probe.run_probe(args)
+			restore.assert_called_once_with(args.base_url, original)
+
+	def test_settings_save_uses_the_authenticated_desk_csrf_token(self):
+		with (
+			mock.patch.object(self.probe, "_desk_cookie_header", return_value="sid=test-session"),
+			mock.patch.object(
+				self.probe, "_settings_response",
+				side_effect=[b'<script>frappe.csrf_token = "test-csrf"</script>', {"message": {}}],
+			) as request,
+		):
+			self.probe.user_settings_save("http://127.0.0.1:18087", "Sales Invoice", {})
+		boot, save = (call.args[0] for call in request.call_args_list)
+		self.assertEqual(boot.get_method(), "GET")
+		self.assertEqual(boot.get_header("Cookie"), "sid=test-session")
+		self.assertEqual(save.get_method(), "POST")
+		self.assertEqual(save.get_header("X-frappe-csrf-token"), "test-csrf")
 
 
 class DesktopVisualLawTests(unittest.TestCase):

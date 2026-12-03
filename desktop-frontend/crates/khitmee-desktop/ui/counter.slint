@@ -366,6 +366,7 @@ export component CounterScreen inherits FocusScope {
     // Bump to submit from outside the page (F9 while the shell has focus).
     in property <int> submit-request;
     in property <bool> submit-busy: false;
+    in property <bool> check-sale: false;
     in property <bool> pricing-ready: false;
     in property <bool> print-retry: false;
     in property <bool> print-busy: false;
@@ -445,7 +446,7 @@ export component CounterScreen inherits FocusScope {
         }
     }
     function submit-voucher() {
-        if (!root.submit-busy && root.flush-quantity()) {
+        if (root.check-sale || (!root.submit-busy && root.flush-quantity())) {
             root.submit-print();
         }
     }
@@ -954,9 +955,9 @@ export component CounterScreen inherits FocusScope {
             y: 10px;
             width: 188px;
             height: Theme.control-height-lg;
-            text: "Submit & Print   F9";
-            accessible-name: "Submit & Print";
-            enabled: !root.submit-busy && root.pricing-ready && root.voucher-lines.length > 0;
+            text: root.check-sale ? "Check Sale   F9" : "Submit & Print   F9";
+            accessible-name: root.check-sale ? "Check Sale" : "Submit & Print";
+            enabled: root.check-sale || (!root.submit-busy && root.pricing-ready && root.voucher-lines.length > 0);
             clicked => { root.submit-voucher(); }
         }
         retry := Button {

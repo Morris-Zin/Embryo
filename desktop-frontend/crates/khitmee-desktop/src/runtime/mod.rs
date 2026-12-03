@@ -10,47 +10,61 @@
 use crate::AppWindow;
 use slint::Weak;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
+
+pub(crate) mod perf_trace;
 
 #[path = "../services/mod.rs"]
 pub mod services;
 
 type ErasedTask = Box<dyn FnOnce() + Send>;
 
+#[derive(Default)]
+struct Queues {
+    foreground: VecDeque<ErasedTask>,
+    background: VecDeque<ErasedTask>,
+}
+
+#[derive(Default)]
 struct WorkerPool {
-    senders: Vec<mpsc::Sender<ErasedTask>>,
-    next: AtomicUsize,
+    queues: Mutex<Queues>,
+    ready: Condvar,
 }
 
 impl WorkerPool {
-    fn new() -> Self {
-        let mut senders = Vec::new();
-        for _ in 0..2 {
-            let (sender, receiver) = mpsc::channel::<ErasedTask>();
-            senders.push(sender);
-            thread::spawn(move || {
-                while let Ok(job) = receiver.recv() {
+    fn global() -> &'static Arc<Self> {
+        static POOL: OnceLock<Arc<WorkerPool>> = OnceLock::new();
+        POOL.get_or_init(|| {
+            let pool = Arc::new(WorkerPool::default());
+            for _ in 0..2 {
+                let pool = pool.clone();
+                thread::spawn(move || loop {
+                    let queues = pool.queues.lock().expect("ERP worker queue lock");
+                    let mut queues = pool.ready.wait_while(queues, |queues| {
+                        queues.foreground.is_empty() && queues.background.is_empty()
+                    }).expect("ERP worker queue lock");
+                    let job = queues.foreground.pop_front().or_else(|| queues.background.pop_front())
+                        .expect("ERP worker was woken for a queued job");
+                    drop(queues);
                     job();
-                }
-            });
-        }
-        Self {
-            senders,
-            next: AtomicUsize::new(0),
-        }
+                });
+            }
+            pool
+        })
     }
 
-    fn spawn(job: ErasedTask) -> bool {
+    fn enqueue(job: ErasedTask, foreground: bool) {
         let pool = Self::global();
-        let index = pool.next.fetch_add(1, Ordering::Relaxed) % pool.senders.len();
-        pool.senders[index].send(job).is_ok()
-    }
-
-    fn global() -> &'static Self {
-        static POOL: OnceLock<WorkerPool> = OnceLock::new();
-        POOL.get_or_init(WorkerPool::new)
+        let mut queues = pool.queues.lock().expect("ERP worker queue lock");
+        if foreground {
+            queues.foreground.push_back(job);
+        } else {
+            queues.background.push_back(job);
+        }
+        pool.ready.notify_one();
     }
 }
 
@@ -84,7 +98,7 @@ fn spawn_erp_job<T: Send + 'static>(
         services::progress::start(app);
     }
     let tracked = window.is_some();
-    let accepted = WorkerPool::spawn(Box::new(move || {
+    WorkerPool::enqueue(Box::new(move || {
         // In unwind builds, release the progress slot and keep the worker alive
         // if the job panics. Rust's panic hook still reports the panic.
         let result = catch_unwind(AssertUnwindSafe(job));
@@ -96,12 +110,7 @@ fn spawn_erp_job<T: Send + 'static>(
                 on_done(app, value);
             }
         });
-    }));
-    if !accepted {
-        if let Some(app) = &window {
-            services::progress::finish(app);
-        }
-    }
+    }), foreground);
 }
 
 /// Monotonic route/load generation used to drop stale worker replies.

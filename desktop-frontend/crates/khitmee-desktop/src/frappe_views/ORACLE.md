@@ -1,7 +1,7 @@
 # Web Desk oracle: Dashboard, Kanban, Calendar, Print
 
 Observed 2026-12-02 with Playwright (Microsoft Edge, channel `msedge`) against
-`http://127.0.0.1:18086` (Frappe / ERPNext 16), user from the untracked `khitmee.env`.
+`http://127.0.0.1:18087` (Frappe / ERPNext 16), user from the untracked `khitmee.env`.
 Screenshots stay outside the repo. Behaviour that needs data the bench does not have (Task, Event
 and Kanban cards are all empty) was observed by **mocking the read responses inside the browser**
 and intercepting the write call; nothing was written to the site.

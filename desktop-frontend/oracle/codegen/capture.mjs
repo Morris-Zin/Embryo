@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { withDesk } from './bench.mjs';
+import { origin, withDesk } from './bench.mjs';
 import { discover, fieldCatalog, forms, home, newForm } from './discover.mjs';
-import { setDeskTheme } from '../../tools/oracle/desk_session.mjs';
+import { openCaptureRoute, setDeskTheme } from '../../tools/oracle/desk_session.mjs';
 import { captureTokens, inputSelector, sample } from './sample.mjs';
 
 const evidence = path.resolve(process.env.KHITMEE_CODEGEN_EVIDENCE || path.join(os.tmpdir(), 'khitmee-codegen-evidence'));
@@ -382,6 +382,11 @@ async function capture(page) {
   await captureChrome(page, 'document', Object.fromEntries(Object.entries(fallbackChrome).filter(
     ([name]) => !captures.light[name]?.default)));
   await captureFields(page);
+  if (wanted('tree-row')) {
+    await openCaptureRoute(page, origin, '/app/account/view/tree');
+    await locator(page, inventory.chrome['tree-row'][1]).waitFor();
+    await captureChrome(page, 'tree');
+  }
   await writeCaptures();
 }
 

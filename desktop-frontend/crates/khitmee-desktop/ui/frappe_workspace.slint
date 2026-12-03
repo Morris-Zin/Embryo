@@ -2,6 +2,7 @@ import "fonts/Inter-VariableFont.ttf";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { EmptyState, Skeleton, TextInput as DSTextInput, Button as DSButton } from "design-system.slint";
+import { DeskIndicatorPill, DeskNumberCard, DeskShortcutCard, DeskSidebarItem } from "generated/desk_chrome.slint";
 
 // Native Frappe Login, Desk Workspace Home, and Ctrl+K Awesomebar Overlay.
 // Strictly uses centralized Design / FrappeTokens tokens (zero raw hex literals
@@ -114,7 +115,7 @@ export component WorkspaceIcon inherits Rectangle {
 }
 
 export component FrappeLoginView inherits Rectangle {
-    in-out property <string> server-url: "http://127.0.0.1:18086";
+    in-out property <string> server-url: "http://127.0.0.1:18087";
     in-out property <string> username: "";
     in-out property <string> password: "";
     in-out property <bool> remember-server: true;
@@ -217,7 +218,7 @@ export component FrappeLoginView inherits Rectangle {
                 DSTextInput {
                     width: parent.width;
                     text <=> root.server-url;
-                    placeholder-text: "http://127.0.0.1:18086";
+                    placeholder-text: "http://127.0.0.1:18087";
                     accessible-name: "Server URL";
                     enabled: !root.busy;
                     edited(value) => { root.server-url-edited(value); }
@@ -418,20 +419,18 @@ export component FrappeWorkspaceView inherits Rectangle {
             content-width: self.width;
             content-height: max(self.height, root.sidebar-items.length * 34px + 12px);
 
-            for item[idx] in root.sidebar-items: Rectangle {
+            for item[idx] in root.sidebar-items: DeskSidebarItem {
                 x: item.indent * 12px;
                 y: idx * 34px;
                 width: parent.width - item.indent * 12px;
                 height: 30px;
-                border-radius: 7px;
-                background: item.active ? Theme.surface : transparent;
-                border-width: item.active ? 1px : 0px;
-                border-color: Theme.border;
+                dark: Theme.dark;
+                visual-state: item.active ? "checked" : item-touch.has-hover ? "hover" : "default";
                 accessible-role: button;
                 accessible-label: item.label;
                 accessible-enabled: true;
 
-                TouchArea { clicked => { root.workspace-selected(item.name); } }
+                item-touch := TouchArea { clicked => { root.workspace-selected(item.name); } }
 
                 WorkspaceIcon {
                     x: 10px;
@@ -712,15 +711,13 @@ export component FrappeWorkspaceView inherits Rectangle {
                     property <length> tile-height: 46px;
                     height: floor((root.shortcuts.length + cols - 1) / cols) * (tile-height + gap);
 
-                    for tile[idx] in root.shortcuts: Rectangle {
+                    for tile[idx] in root.shortcuts: DeskShortcutCard {
                         x: mod(idx, parent.cols) * (parent.tile-width + parent.gap);
                         y: floor(idx / parent.cols) * (parent.tile-height + parent.gap);
                         width: parent.tile-width;
                         height: parent.tile-height;
-                        border-radius: 10px;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        background: tile-touch.has-hover ? Theme.surface-hover : Theme.surface;
+                        dark: Theme.dark;
+                        visual-state: tile-touch.has-hover ? "hover" : "default";
                         accessible-role: button;
                         accessible-label: tile.label;
                         accessible-enabled: true;
@@ -752,13 +749,13 @@ export component FrappeWorkspaceView inherits Rectangle {
                             overflow: elide;
                         }
 
-                        if tile.count-text != "": Rectangle {
+                        if tile.count-text != "": DeskIndicatorPill {
                             x: parent.width - 66px;
                             y: 12px;
                             width: 44px;
                             height: 22px;
-                            border-radius: 7px;
-                            background: tile.badge-theme == "green" ? Theme.success-soft
+                            dark: Theme.dark;
+                            fill: tile.badge-theme == "green" ? Theme.success-soft
                                 : tile.badge-theme == "red" ? Theme.danger-soft
                                 : tile.badge-theme == "amber" ? Theme.warning-soft
                                 : Theme.info-soft;
@@ -808,15 +805,12 @@ export component FrappeWorkspaceView inherits Rectangle {
                     property <length> card-height: 92px;
                     height: floor((root.number-cards.length + cols - 1) / cols) * (card-height + gap);
 
-                    for card[idx] in root.number-cards: Rectangle {
+                    for card[idx] in root.number-cards: DeskNumberCard {
                         x: mod(idx, parent.cols) * (parent.card-width + parent.gap);
                         y: floor(idx / parent.cols) * (parent.card-height + parent.gap);
                         width: parent.card-width;
                         height: parent.card-height;
-                        border-radius: 10px;
-                        background: Theme.surface;
-                        border-width: 1px;
-                        border-color: Theme.border;
+                        dark: Theme.dark;
                         accessible-role: button;
                         accessible-label: card.label;
                         accessible-enabled: true;

@@ -1,0 +1,6 @@
+{
+  "case_id": "desktop-a11y-unlabeled-control",
+  "law_ids": ["desktop.a11y_tree"],
+  "world": "desktop.fake.a11y_unlabeled",
+  "description": "An interactive native control is missing its accessible label."
+}

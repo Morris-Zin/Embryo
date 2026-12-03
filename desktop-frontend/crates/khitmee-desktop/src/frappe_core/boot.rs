@@ -203,18 +203,44 @@ pub(crate) fn frappe_standalone_icon_svg(sprite: &str, icon_name: &str) -> Optio
     ))
 }
 
-pub(crate) fn frappe_icon_sprite(state: &mut PilotState, client: &ErpClient, path: &str) -> Option<String> {
-    if !state.frappe_icon_sprites.contains_key(path) {
-        if let Ok(sprite) = client.asset_text(path) {
-            state.frappe_icon_sprites.insert(path.to_owned(), sprite);
+// Load sprite text alongside route data. Slint images are created only by the UI thread.
+pub(super) fn load_route_sprites(
+    client: &ErpClient,
+    boot: Option<&serde_json::Value>,
+    meta: &serde_json::Value,
+    doctype: &str,
+    known_paths: &[String],
+) -> HashMap<String, String> {
+    let module = meta.get("module").and_then(|value| value.as_str()).unwrap_or("Desk");
+    let shell = frappe_shell_for_doctype(boot, doctype, module);
+    let app = frappe_app_for_shell(boot, &shell);
+    let paths = [
+        "assets/frappe/icons/lucide/icons.svg".to_owned(),
+        "assets/frappe/icons/module-icons.svg".to_owned(),
+        format!("assets/{app}/icons/module-icons.svg"),
+    ];
+    let mut loaded = HashMap::new();
+    for path in paths {
+        if !known_paths.contains(&path) && !loaded.contains_key(&path) {
+            let sprite = client.asset_text(&path).or_else(|error| {
+                if path == "assets/frappe/icons/lucide/icons.svg" {
+                    client.asset_text("assets/frappe/icons/lucide.svg")
+                } else {
+                    Err(error)
+                }
+            });
+            loaded.insert(path, sprite.unwrap_or_default());
         }
     }
-    state.frappe_icon_sprites.get(path).cloned()
+    loaded
+}
+
+pub(super) fn route_boot(client: &ErpClient, boot: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    boot.or_else(|| client.app_html().ok().and_then(|html| frappe_extract_boot(&html)))
 }
 
 pub(crate) fn frappe_icon_image(
     state: &mut PilotState,
-    client: &ErpClient,
     app_name: &str,
     icon_name: Option<&str>,
 ) -> slint::Image {
@@ -234,7 +260,6 @@ pub(crate) fn frappe_icon_image(
     } else {
         vec![
             "assets/frappe/icons/lucide/icons.svg".to_owned(),
-            "assets/frappe/icons/lucide.svg".to_owned(),
             format!("assets/{app_name}/icons/module-icons.svg"),
             "assets/frappe/icons/module-icons.svg".to_owned(),
         ]
@@ -242,10 +267,10 @@ pub(crate) fn frappe_icon_image(
     paths.dedup();
     let mut image = slint::Image::default();
     for path in paths {
-        let Some(sprite) = frappe_icon_sprite(state, client, &path) else {
+        let Some(sprite) = state.frappe_icon_sprites.get(&path) else {
             continue;
         };
-        if let Some(svg) = frappe_standalone_icon_svg(&sprite, icon_name) {
+        if let Some(svg) = frappe_standalone_icon_svg(sprite, icon_name) {
             if let Ok(loaded) = slint::Image::load_from_svg_data(svg.as_bytes()) {
                 image = loaded;
                 break;
@@ -284,7 +309,6 @@ pub(crate) fn frappe_dock_items(
     boot: Option<&serde_json::Value>,
     module: &str,
     state: &mut PilotState,
-    client: &ErpClient,
 ) -> Vec<FrappeDockItem> {
     let app_name = frappe_app_for_shell(boot, module);
     let mut rows = Vec::new();
@@ -298,7 +322,7 @@ pub(crate) fn frappe_dock_items(
             active: false,
             utility: true,
             slot: slot as i32,
-            icon: frappe_icon_image(state, client, "frappe", Some(icon)),
+            icon: frappe_icon_image(state, "frappe", Some(icon)),
         });
     }
     let items = boot
@@ -326,7 +350,6 @@ pub(crate) fn frappe_dock_items(
                     slot: slot as i32,
                     icon: frappe_icon_image(
                         state,
-                        client,
                         &app_name,
                         item.get("icon").and_then(|value| value.as_str()),
                     ),
@@ -511,12 +534,11 @@ pub(crate) fn frappe_metadata_for(
 }
 
 pub(crate) fn frappe_root_meta(payload: &serde_json::Value, doctype: &str) -> Option<serde_json::Value> {
-    payload
-        .get("docs")?
-        .as_array()?
-        .iter()
-        .find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(doctype))
-        .cloned()
+    frappe_root_meta_ref(payload, doctype).cloned()
+}
+
+pub(super) fn frappe_root_meta_ref<'a>(payload: &'a serde_json::Value, doctype: &str) -> Option<&'a serde_json::Value> {
+    frappe_meta_docs(payload).iter().find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(doctype))
 }
 
 pub(crate) fn frappe_meta_docs(payload: &serde_json::Value) -> &[serde_json::Value] {
@@ -564,9 +586,7 @@ pub(crate) fn frappe_grouped_number(number: f64, precision: usize) -> String {
 
 
 
-pub(crate) fn frappe_currency_symbol_for_field(
-    state: &mut PilotState,
-    client: &ErpClient,
+pub(super) fn frappe_currency_code(
     boot: Option<&serde_json::Value>,
     document: &serde_json::Value,
     meta: &serde_json::Value,
@@ -584,24 +604,31 @@ pub(crate) fn frappe_currency_symbol_for_field(
         .and_then(|field| field.get("options"))
         .and_then(|value| value.as_str())
         .unwrap_or_default();
-    let code = if !field_options.contains(':') && document.get(field_options).and_then(|value| value.as_str()).is_some() {
+    if !field_options.contains(':') && document.get(field_options).and_then(|value| value.as_str()).is_some() {
         document.get(field_options).and_then(|value| value.as_str()).unwrap_or(&default_code).to_owned()
     } else if field_options.len() == 3 && field_options.chars().all(|character| character.is_ascii_uppercase()) {
         field_options.to_owned()
     } else {
         default_code
-    };
-    if let Some(symbol) = state.frappe_currency_symbols.get(&code) {
-        return symbol.clone();
     }
-    let symbol = client
-        .get_document("Currency", &code)
-        .ok()
+}
+
+pub(super) fn load_currency_symbol(client: &ErpClient, code: &str) -> String {
+    client.get_document("Currency", code).ok()
         .and_then(|currency| currency.get("symbol").and_then(|value| value.as_str()).map(str::to_owned))
         .filter(|symbol| !symbol.is_empty())
-        .unwrap_or_else(|| code.clone());
-    state.frappe_currency_symbols.insert(code, symbol.clone());
-    symbol
+        .unwrap_or_else(|| code.to_owned())
+}
+
+pub(crate) fn frappe_currency_symbol_for_field(
+    state: &PilotState,
+    boot: Option<&serde_json::Value>,
+    document: &serde_json::Value,
+    meta: &serde_json::Value,
+    fieldname: &str,
+) -> String {
+    let code = frappe_currency_code(boot, document, meta, fieldname);
+    state.frappe_currency_symbols.get(&code).cloned().unwrap_or(code)
 }
 
 pub(crate) fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: &str) -> Option<String> {

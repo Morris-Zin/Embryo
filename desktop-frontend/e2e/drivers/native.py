@@ -9,18 +9,23 @@ import re
 import socket
 import subprocess
 import time
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException
 from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.parse import unquote
 
-from drivers import ActionError, SetupError, canonical_route, desk_slug, route_parts, until
+from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
 
 
 class Mcp:
     def __init__(self, port):
-        self.url = f"http://127.0.0.1:{port}/mcp"
+        # Keep the connection used for initialization. Reconnecting for every
+        # tool call can stall before Slint sends HTTP headers under parallel load.
+        self.connection = HTTPConnection("127.0.0.1", port)
         self.sequence = 0
         self.session = None
+
+    def close(self):
+        self.connection.close()
 
     def rpc(self, method, params, notification=False):
         self.sequence += 1
@@ -30,13 +35,29 @@ class Mcp:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if self.session:
             headers["Mcp-Session-Id"] = self.session
-        with urlopen(Request(self.url, json.dumps(payload).encode(), headers), timeout=3) as response:
-            self.session = response.headers.get("Mcp-Session-Id", self.session)
-            body = response.read().decode()
-            if notification:
-                return None
-            if "text/event-stream" in response.headers.get("Content-Type", ""):
-                body = "\n".join(line[5:].strip() for line in body.splitlines() if line.startswith("data:"))
+        tool = params.get("name") if method == "tools/call" else None
+        timeout = 12 if tool in {"click_element", "dispatch_key_event"} else 3
+        self.connection.timeout = timeout
+        if self.connection.sock is not None:
+            self.connection.sock.settimeout(timeout)
+        try:
+            self.connection.request("POST", "/mcp", json.dumps(payload).encode(), headers)
+            with self.connection.getresponse() as response:
+                body = response.read().decode()
+                if response.status not in {200, 202}:
+                    raise ActionError(f"Slint MCP {tool or method}: HTTP {response.status}")
+                self.session = response.headers.get("Mcp-Session-Id", self.session)
+                event_stream = "text/event-stream" in response.headers.get("Content-Type", "")
+        except TimeoutError as error:
+            self.close()
+            raise TimeoutError(f"Slint MCP {tool or method} timed out") from error
+        except (HTTPException, OSError):
+            self.close()
+            raise
+        if notification:
+            return None
+        if event_stream:
+            body = "\n".join(line[5:].strip() for line in body.splitlines() if line.startswith("data:"))
         reply = json.loads(body)
         if "error" in reply:
             raise ActionError(f"Slint MCP {method}: {reply['error']['message']}")
@@ -191,9 +212,13 @@ class NativeDriver:
         self.context = context
         self.viewport = viewport
         self.process = None
+        self.mcp = None
         self.builder_heading = ""
 
     def close(self):
+        if self.mcp is not None:
+            self.mcp.close()
+            self.mcp = None
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
             try:
@@ -216,7 +241,7 @@ class NativeDriver:
         for attempt in range(5):
             try:
                 self.launch(launch)
-                if not until(self.desk_ready, timeout=15):
+                if not until(self.desk_ready, timeout=25):
                     raise SetupError("Native Desk did not become visible after sign-in")
                 return
             except SetupError as error:
@@ -380,9 +405,26 @@ class NativeDriver:
 
     def tree(self):
         properties = self.window_properties()
-        return self.mcp.data(
-            "get_element_tree", elementHandle=properties["rootElementHandle"], maxElements=3000,
-        )["elements"]
+        root = properties["rootElementHandle"]
+        result = self.mcp.data("get_element_tree", elementHandle=root, maxElements=1000)
+        elements = result["elements"]
+        if result.get("truncated"):
+            # List rows can exhaust the traversal budget before the shell and
+            # its sibling Quick Entry overlay. Read those subtrees directly.
+            subtrees = self.mcp.data(
+                "find_elements_by_id", windowHandle=self.window, elementsId="AppWindow::shell-chrome",
+            )["elementHandles"]
+            subtrees += self.mcp.data(
+                "query_element_descendants", elementHandle=root, findAll=True, queryStack=[
+                    {"matchDescendants": True}, {"matchElementTypeName": "FrappeQuickEntryDialog"},
+                ],
+            ).get("elementHandles", [])
+            seen = {json.dumps(element["handle"], sort_keys=True) for element in elements}
+            for subtree in subtrees:
+                branch = self.mcp.data("get_element_tree", elementHandle=subtree, maxElements=1000)
+                elements.extend(element for element in branch["elements"]
+                                if json.dumps(element["handle"], sort_keys=True) not in seen)
+        return elements
 
     def find(self, pattern, role=None, timeout=7):
         candidates = []
@@ -390,7 +432,7 @@ class NativeDriver:
         def matches():
             candidates[:] = [element for element in self.tree() if re.fullmatch(pattern, label(element))]
             return next((element for element in candidates
-                         if role is None or element.get("accessibleRole") == role), None)
+                         if role is None or (element.get("accessibleRole") or "").casefold() == role.casefold()), None)
 
         element = until(matches, timeout=timeout)
         if element is None:
@@ -440,13 +482,15 @@ class NativeDriver:
                 self.key(text, "Release")
 
     def form_control(self, pattern, role):
+        # Form routes expose their shell before the async document load completes.
+        self.find("Duplicate", "Button")
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
-        for _ in range(14):
+        for attempt in range(14):
             try:
                 element = self.find(pattern, role, timeout=0)
             except ActionError:
-                delta = -420
+                delta = 10000 if attempt == 0 else -420
             else:
                 center = element["absolutePosition"]["y"] + element["size"]["height"] / 2
                 if 145 <= center <= self.viewport[1] - 20:
@@ -469,6 +513,74 @@ class NativeDriver:
 
     def set_field(self, field, value):
         self.input(re.escape({"description": "Description"}[field]), value, body=True)
+
+    def control_shown(self, label):
+        expected = {label}
+        if label in {"Submit", "Cancel", "Amend"}:
+            expected.add(label + " document")
+        return any(element.get("accessibleLabel") in expected for element in self.tree())
+
+    def click_control(self, label, scope=None):
+        if scope == "connection":
+            self.click(self.form_control(re.escape(label), "Button"))
+            return
+        if scope == "create_connection":
+            self.click(self.form_control("Create " + re.escape(label), "Button"))
+            return
+        if label == "Close Email":
+            self.click(self.find("Close", "Button"))
+            return
+        self.click(self.find(re.escape(label)))
+
+    def select_field(self, field, label, value):
+        pattern = re.escape(label)
+        self.click(self.form_control(pattern, "ComboBox"))
+        if field != "valuation_method":
+            raise ActionError(f"No keyboard sequence mapped for {field}")
+        self.press("ArrowUp")
+        self.press("Enter")
+        actual = self.find(pattern, "ComboBox").get("accessibleValue")
+        if actual != value:
+            raise ActionError(f"{label} holds {actual!r}, expected {value!r}")
+
+    def choose_link(self, field, label, target, query, choice):
+        control = self.form_control(re.escape(label), "TextInput")
+        self.click(control)
+        self.press("Control+a")
+        self.key(query)
+        if choice is not None:
+            self.click(self.find(re.escape(choice), "ListItem"))
+
+    def grid_action(self, table, label, operation, row=1, field=None, value=None):
+        if operation == "add":
+            self.click(self.form_control(re.escape(label) + " Add Row", "Button"))
+        elif operation == "inline":
+            field_label = {
+                "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
+            }[field]
+            name = re.escape(f"{field_label} row {row}")
+            self.click(self.form_control("Edit " + name, "Button"))
+            self.input(name, value, body=True)
+            self.press("Enter")
+        else:
+            self.click(self.form_control(re.escape(f"Edit {label} row {row}"), "Button"))
+            if operation == "move_up":
+                self.click(self.find("Move Up", "Button"))
+            elif operation == "delete":
+                self.click(self.find("Delete Row", "Button"))
+                if not self.control_shown("Done"):
+                    return
+            elif operation != "open":
+                raise ActionError(f"Unknown grid operation {operation}")
+            self.click(self.find("Done", "Button"))
+
+    def form_number(self, field, label, table=None, row=1):
+        name = f"{label} row {row}" if table else label
+        self.form_control(re.escape(name), "Text")
+        for element in self.tree():
+            if element.get("accessibleLabel") == name and element.get("accessibleValue"):
+                return numeric_value(element["accessibleValue"])
+        return None
 
     def focus_field(self, field):
         names = [re.escape(field), re.escape(field_label(field))]
@@ -509,6 +621,22 @@ class NativeDriver:
             self.click(self.find("Delete comment", "Button"))
             self.click(self.find("Yes", "Button"))
             return
+        if action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
+            if action_name == "Print":
+                self.click(self.find("Print document", "Button"))
+                return
+            if action_name == "Duplicate" and self.control_shown("Duplicate"):
+                self.click(self.find("Duplicate", "Button"))
+                return
+            self.click(self.find("Document actions", "Button"))
+            self.click(self.find(re.escape(action_name)))
+            return
+        if action_name in {"Submit", "Cancel", "Amend"}:
+            order = self.context.get("order", "")
+            if not order.startswith("e2e-") or self.route() != f"/app/sales-order/{order}":
+                raise ActionError("Lifecycle actions require the disposable Sales Order")
+            self.click(self.find(action_name + " document", "Button", timeout=45))
+            return
         labels = {
             "Save": "Save document", "Remove tag": "Remove tag e2e-test",
             "Remove assignment": "Remove Administrator",
@@ -537,6 +665,9 @@ class NativeDriver:
 
     def route(self):
         tree = self.tree()
+        heading = self.report_header(tree)
+        if heading and heading.get("accessibleValue"):
+            return unquote(heading["accessibleValue"])
         labels = {label(element) for element in tree}
         types = type_names(tree)
         crumbs = self.shell_breadcrumb(tree)
@@ -545,15 +676,17 @@ class NativeDriver:
             code = next((code for code in codes if code), None)
             doctype_crumb = next((element for element in tree
                                   if "AppShell::doctype-breadcrumb" in element_types(element)), None)
+            header = self.form_header(tree)
+            name = header.get("accessibleValue") if header else None
             if doctype_crumb is not None:
-                doctype, document = label(doctype_crumb), code or self.form_title(tree)
+                doctype, document = label(doctype_crumb), name or code or self.form_title(tree)
             elif len(crumbs) >= 3:
-                doctype, document = crumbs[-2], crumbs[-1]
+                doctype, document = crumbs[-2], name or crumbs[-1]
             elif crumbs:
                 doctype = crumbs[-1]
-                document = code or self.form_title(tree)
+                document = name or code or self.form_title(tree)
             else:
-                doctype, document = "Item", code or self.form_title(tree)
+                doctype, document = "Item", name or code or self.form_title(tree)
             document = document or code
             if document:
                 return f"/app/{desk_slug(doctype)}/{document}"
@@ -565,6 +698,11 @@ class NativeDriver:
                 return "/app/query-report/" + "/".join(crumbs[reports_index + 1:])
             if crumbs:
                 return f"/app/{desk_slug(crumbs[-1])}/view/report"
+
+        if "FrappeTreeView" in types:
+            heading = self.tree_header(tree)
+            if heading and heading.get("accessibleValue"):
+                return heading["accessibleValue"]
 
         for type_name, view in (
             ("FrappeTreeView", "tree"), ("FrappeDashboardView", "dashboard"),
@@ -593,12 +731,29 @@ class NativeDriver:
         tree = self.tree()
         if any(label(element) == "Back to list" for element in tree):
             return self.form_title(tree)
+        heading = self.tree_header(tree) or self.report_header(tree)
+        if heading:
+            return label(heading)
         return " / ".join(self.shell_breadcrumb(tree))
 
     @staticmethod
-    def form_title(tree):
-        header = next((element for element in tree
-                       if "FrappeFormView::document-title" in element_types(element)), None)
+    def tree_header(tree):
+        return next((element for element in tree
+                     if "FrappeTreeView::tree-heading" in element_types(element)), None)
+
+    @staticmethod
+    def report_header(tree):
+        return next((element for element in tree
+                     if "FrappeReportPanel::report-heading" in element_types(element)), None)
+
+    @staticmethod
+    def form_header(tree):
+        return next((element for element in tree
+                     if "FrappeFormView::document-title" in element_types(element)), None)
+
+    @classmethod
+    def form_title(cls, tree):
+        header = cls.form_header(tree)
         return label(header) if header else ""
 
     @staticmethod
@@ -627,7 +782,12 @@ class NativeDriver:
         return [crumb for _, text in sorted(parts) for crumb in text.split(" / ")]
 
     def breadcrumb(self):
-        return self.shell_breadcrumb(self.tree())
+        tree = self.tree()
+        if "FrappeListView" in type_names(tree) or any(label(element) == "Refresh list" for element in tree):
+            # The list label in the shell is the page title. Desk has no
+            # breadcrumb link on the list itself.
+            return []
+        return self.shell_breadcrumb(tree)
 
     def rpc_calls(self):
         return []

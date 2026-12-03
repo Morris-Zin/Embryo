@@ -5,7 +5,18 @@
   "created_at": "2026-12-02T12:27:34Z",
   "draft": false,
   "evidence": "desktop-web-parity-20261202 coordination 2026-12-02 (crawler/codegen/W4 blocked behind e2e-matrix lease)",
-  "guards": [],
+  "guards": [
+    {
+      "proof": {
+        "detail": "tools/autoloop/test_desktop_checks.py::DesktopCheckTests.test_functional_work_cannot_acquire_perf_lease passes (OK)",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": "tools/autoloop/test_desktop_checks.py::DesktopCheckTests.test_functional_work_cannot_acquire_perf_lease",
+      "status": "proven",
+      "type": "process_guard",
+      "why_not": ""
+    }
+  ],
   "id": "L-f451f0e7a1be",
   "invariant": "Exclusive khitmee-perf lease is taken only for perf/timing measurements.",
   "kind": "process",
@@ -18,7 +29,7 @@
   ],
   "run_id": "desktop-web-parity-20261202",
   "schema": 2,
-  "status": "active",
+  "status": "guarded",
   "summary": "A single exclusive bench lease for all live work serialized the crawler, codegen captures, E2E matrix and perf runs behind one another for hours. Only perf/timing measurements need exclusivity; functional E2E/crawl/capture can run concurrently with prefixed disposable data and 429 backoff.",
   "theme": "bench-lease-scope"
 }

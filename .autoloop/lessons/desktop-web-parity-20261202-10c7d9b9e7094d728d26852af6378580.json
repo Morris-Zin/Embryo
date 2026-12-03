@@ -1,0 +1,24 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T15:31:49Z",
+  "draft": false,
+  "evidence": "PR #117 desktop-frontend/docs/build-speed.md",
+  "guards": [],
+  "id": "L-deabf04e3cbe",
+  "invariant": "Agents live-test CI-built or verify-profile executables; local fat-LTO release builds are only for packaging.",
+  "kind": "perf_insight",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T15:31:49Z",
+      "evidence": "PR #117 desktop-frontend/docs/build-speed.md",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "Shared sccache (D:/khitmee-sccache, 2 GiB cap) + rust-lld + a non-fat-LTO verify profile halved clean test builds (13m33s -> 6m40s), cut fat-LTO release 15m56s -> 10m11s and ~10 GiB peak commit; a second worktree warm-builds in 3m48s (417/455 cache hits). Release builds are also produced per PR by .github/workflows/desktop-build.yml; fetch them with desktop-frontend/tools/fetch_pr_build.ps1 instead of building locally.",
+  "theme": "desktop-build-speed"
+}

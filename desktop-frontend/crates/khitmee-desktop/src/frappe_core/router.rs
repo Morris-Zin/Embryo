@@ -1,7 +1,7 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Display, Formatter};
 
 /// Canonical route mapping for `AppWindow.current-screen`.
@@ -97,6 +97,7 @@ pub struct RouteTables {
     pub doctypes_by_slug: BTreeMap<String, String>,
     pub workspaces_by_slug: BTreeMap<String, String>,
     pub pages_by_slug: BTreeMap<String, String>,
+    shell_slugs: BTreeSet<String>,
 }
 
 impl RouteTables {
@@ -123,6 +124,12 @@ impl RouteTables {
     }
 
     pub fn extend_from_boot(&mut self, boot: &serde_json::Value) {
+        if let Some(sidebars) = boot["module_sidebars"].as_object() {
+            self.shell_slugs.extend(sidebars.keys().map(|name| frappe_shell_slug(name)));
+        }
+        if let Some(modules) = boot["module_app"].as_object() {
+            self.shell_slugs.extend(modules.keys().map(|module| frappe_shell_slug(&module.replace('_', " "))));
+        }
         for name in boot["user"]["can_read"].as_array().into_iter().flatten() {
             if let Some(name) = name.as_str() {
                 self.insert_doctype(name);
@@ -201,6 +208,14 @@ impl std::error::Error for RouteParseError {}
 /// hyphens. It intentionally does not strip punctuation or underscores.
 pub fn frappe_router_slug(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
+}
+
+fn frappe_shell_slug(name: &str) -> String {
+    name.to_lowercase()
+        .replace('&', " and ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 fn humanize_slug_fallback(slug: &str) -> String {
@@ -515,6 +530,23 @@ impl Route {
         }
 
         let first_slug = segments[0].to_lowercase();
+        // Desk may prefix a tree or report-builder route with its sidebar shell.
+        // A DocType slug in that position still opens a document.
+        if let [_, doctype, view, mode] = segments.as_slice() {
+            let doctype_slug = doctype.to_lowercase();
+            if view == "view"
+                && !tables.knows_doctype(&first_slug)
+                && tables.shell_slugs.contains(&first_slug)
+                && tables.knows_doctype(&doctype_slug)
+            {
+                let doctype = tables.resolve_doctype(&doctype_slug);
+                match mode.to_ascii_lowercase().as_str() {
+                    "tree" => return Ok(Self::Tree { doctype }),
+                    "report" => return Ok(Self::ListReport { doctype }),
+                    _ => {}
+                }
+            }
+        }
         if segments.len() >= 3 && segments[1] == "view" {
             let doctype = tables.resolve_doctype(&first_slug);
             let view = segments[2].to_ascii_lowercase();
@@ -608,11 +640,11 @@ impl Route {
 
     pub fn breadcrumb(&self) -> String {
         match self {
-            Self::List { doctype } | Self::ListReport { doctype } => doctype.clone(),
+            Self::List { doctype } => doctype.clone(),
             Self::Form { name, doctype } if name.is_empty() => doctype.clone(),
             Self::Form { name, .. } => name.clone(),
-            Self::Report { name } => format!("Reports / {name}"),
             Self::Dashboard { doctype } => format!("{doctype} / Dashboard"),
+            Self::Tree { .. } | Self::Report { .. } | Self::ListReport { .. } => String::new(),
             Self::Kanban { board, .. } if !board.is_empty() => board.clone(),
             Self::Print { name, .. } if !name.is_empty() => format!("{name} / Print"),
             Self::Print { .. } => "Print".into(),
@@ -686,6 +718,10 @@ impl Router {
         self.history[self.cursor].view = view;
     }
 
+    pub(crate) fn replace_current(&mut self, route: Route) {
+        self.history[self.cursor] = HistoryEntry::new(route);
+    }
+
     pub fn navigate(&mut self, route: Route) -> &Route {
         if self.current() == &route {
             return self.current();
@@ -694,10 +730,6 @@ impl Router {
         self.history.push(HistoryEntry::new(route));
         self.cursor += 1;
         self.current()
-    }
-
-    pub(crate) fn replace_current(&mut self, route: Route) {
-        self.history[self.cursor].route = route;
     }
 
     pub fn back(&mut self) -> Option<&Route> {
@@ -763,6 +795,46 @@ mod tests {
         Route::List {
             doctype: doctype.to_string(),
         }
+    }
+
+    #[test]
+    fn tree_routes_use_the_doctype_slug_and_have_no_breadcrumb() {
+        let mut tables = RouteTables::new();
+        let doctypes = [
+            ("Account", "account"),
+            ("Warehouse", "warehouse"),
+            ("Cost Center", "cost-center"),
+            ("Item Group", "item-group"),
+            ("Customer Group", "customer-group"),
+            ("Territory", "territory"),
+            ("Department", "department"),
+            ("BOM", "bom"),
+        ];
+        tables.extend_from_boot(&serde_json::json!({
+            "module_sidebars": {"Selling": {}, "Shift & Attendance": {}},
+            "module_app": {"quality_management": "erpnext"},
+        }));
+        for (doctype, slug) in doctypes {
+            tables.insert_doctype(doctype);
+            let route = Route::Tree { doctype: doctype.into() };
+            let path = format!("/app/{slug}/view/tree");
+            assert_eq!(route.format(), path);
+            assert_eq!(route.breadcrumb(), "");
+            for input in [
+                path,
+                format!("/desk/selling/{slug}/view/tree"),
+                format!("/desk/shift-and-attendance/{slug}/view/tree"),
+                format!("/desk/quality-management/{slug}/view/tree"),
+            ] {
+                assert_eq!(Route::parse_with_tables(&input, &tables), Ok(route.clone()));
+            }
+        }
+
+        tables.insert_doctype("Selling");
+        assert_eq!(
+            Route::parse_with_tables("/desk/selling/account/view/tree", &tables),
+            Ok(Route::Form { doctype: "Selling".into(), name: "account/view/tree".into() })
+        );
     }
 
     #[test]

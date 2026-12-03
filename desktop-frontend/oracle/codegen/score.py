@@ -177,6 +177,7 @@ def report_markdown(results: dict, executable: Path, passes: int) -> str:
         "",
         ("Cells show tuned SSIM and outcome. **Missing** means capture produced no matching reference crop. "
          "**n/a** means the state is outside the component's interaction surface. "
+         "**†** marks a state where the structural preview outscored the flat component. "
          "Composite chrome is scored with its preview content and may require the adopting screen's native children."),
     ]
     for theme in THEMES:
@@ -185,12 +186,17 @@ def report_markdown(results: dict, executable: Path, passes: int) -> str:
         passed = sum(item["ssim"] >= THRESHOLD for item in measured)
         improved = sum(item["ssim"] > item["baseline"] + 0.000001 for item in measured)
         available = sum(bool(entries) for entries in rows.values())
+        flat_passed = sum(item["flatSsim"] >= THRESHOLD for item in measured)
+        flat_mean = mean(item["flatSsim"] for item in measured) if measured else 0
+        structural_wins = sum(item["renderer"] == "structural" for item in measured)
         averages = (f" Mean SSIM rose from {mean(item['baseline'] for item in measured):.4f} "
                     f"to {mean(item['ssim'] for item in measured):.4f}." if measured else "")
         lines += [
             "", f"## {theme.capitalize()}", "",
             (f"{available}/{len(FIELDS) + len(CHROME)} components captured. "
              f"{passed}/{len(measured)} scored states passed. {improved} improved after tuning." + averages), "",
+            (f"The flat renderer passed {flat_passed}/{len(measured)} states with mean SSIM {flat_mean:.4f}. "
+             f"The structural renderer improved {structural_wins} states."), "",
             "| Component | " + " | ".join(STATES) + " | State notes |",
             "|---|" + "---:|" * len(STATES) + "---|",
         ]
@@ -200,7 +206,8 @@ def report_markdown(results: dict, executable: Path, passes: int) -> str:
                 item = rows[name].get(state)
                 if item:
                     status = "pass" if item["ssim"] >= THRESHOLD else "fail"
-                    cells.append(f'{item["ssim"]:.4f} {status}')
+                    marker = " †" if item["renderer"] == "structural" else ""
+                    cells.append(f'{item["ssim"]:.4f} {status}{marker}')
                 else:
                     cells.append("missing" if state in applicable(name) else "n/a")
             lines.append("| " + " | ".join([name, *cells, application_notes(name)]) + " |")
@@ -252,11 +259,13 @@ def score_case(process, request, reference, output, passes, sample, prior=None):
     initial = {**zero, **(prior or {})}
     zero_result = measure(zero)
     baseline = zero_result["meanSsim"]
-    if baseline >= 0.985 or baseline < 0.88:
+    if not passes or baseline >= 0.985 or baseline < 0.88:
         best, optimum = initial, measure(initial)
     else:
         best, optimum = multi_start_coordinate_search(
             measure, initial, passes, SEARCH_STARTS, search_keys(request["kind"], sample))
+    if score_key(zero_result) > score_key(optimum):
+        best, optimum = zero, zero_result
     native = output / "best.png"
     render(process, {**request, "adjustment": [best[key] for key in ADJUSTMENTS], "out": str(native)})
     result = compare(reference, native, output / "best.json")
@@ -301,9 +310,10 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
     from PIL import Image
 
     results = {}
-    tuning = {}
+    tuning = {renderer: {theme: {} for theme in THEMES} for renderer in ("flat", "structural")}
     structural = set(structural_kinds(FIELDS, CHROME))
-    prior_tuning = read_json(report.with_name("tuning.json")) if report.with_name("tuning.json").exists() else {}
+    tuning_path = specs.parent / "tuning.json"
+    prior_tuning = read_json(tuning_path) if tuning_path.exists() else {}
     with subprocess.Popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         try:
@@ -312,7 +322,6 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                 tokens = palette(spec)
                 observed = read_json(evidence / f"{theme}-samples.json")
                 scores = results[theme] = {}
-                adjustments = tuning[theme] = {}
                 for name, states in spec["components"].items():
                     if only and name not in only:
                         scores[name] = {}
@@ -332,23 +341,36 @@ def run(executable: Path, evidence: Path, specs: Path, report: Path, passes: int
                             "kind": name, "state": state, "dark": theme == "dark",
                             "width": width, "height": height,
                             "surface": composite_surface(sample["surfaces"], tokens["background"]),
-                            "text": preview_value(name, preview, sample),
+                            "text": preview_value(name, preview, {**sample, "structure": None}),
                             "label": preview["label"], "placeholder": preview["placeholder"],
                             "checked": preview["checked"],
                             "read_only": state == "disabled" or preview.get("readOnly", sample["input"] is None),
                         }
-                        prior = None if sample.get("structure") and name in structural else (
-                            prior_tuning.get(theme, {}).get(name + "/" + state))
-                        scores[name][state], best = score_case(
-                            process, request, reference, output, passes, sample, prior)
-                        if best is not None:
-                            adjustments[name + "/" + state] = best
+                        key = name + "/" + state
+                        flat, best = score_case(process, request, reference, output, passes, sample,
+                                                prior_tuning.get(theme, {}).get(key))
+                        if best:
+                            tuning["flat"][theme][key] = best
+                        result = {**flat, "flatSsim": flat["ssim"], "renderer": "flat"}
+                        if name in structural and sample.get("structure"):
+                            structure_output = output / "structural"
+                            structure_output.mkdir(exist_ok=True)
+                            structured, best = score_case(process, {
+                                **request, "structural": True, "text": preview_value(name, preview, sample),
+                            }, reference, structure_output, passes, sample)
+                            if best:
+                                tuning["structural"][theme][key] = best
+                            if structured["ssim"] > flat["ssim"]:
+                                result.update(structured, baseline=flat["baseline"], renderer="structural")
+                            result["structuralSsim"] = structured["ssim"]
+                        scores[name][state] = result
                 print(f"Scored {theme}: {sum(map(len, scores.values()))} crops", flush=True)
         finally:
             process.stdin.close()
             if process.wait() != 0:
                 raise RuntimeError("headless Slint preview exited unsuccessfully")
-    write_json(report.with_name("tuning.json"), tuning)
+    for renderer, adjustments in tuning.items():
+        write_json(evidence / f"tuning-{renderer}.json", adjustments)
     report.write_text(report_markdown(results, executable, passes), encoding="utf-8", newline="\n")
     write_json(evidence / "scores.json", results)
 

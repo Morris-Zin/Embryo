@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "form_connections",
+  "steps": [
+    "open_route /app/customer/{customer}",
+    "click_control Connections",
+    {"action": "click_control", "label": "Sales Order", "scope": "connection"},
+    "route_is /app/sales-order",
+    "open_route /app/customer/{customer}",
+    "click_control Connections",
+    {"action": "click_control", "label": "Sales Order", "scope": "create_connection"},
+    "title_contains New Sales Order",
+    "feedback_shown Not Saved"
+  ]
+}

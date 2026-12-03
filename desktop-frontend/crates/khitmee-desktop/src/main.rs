@@ -191,11 +191,16 @@ struct PendingCounterPrint {
     endpoint: String,
     token: String,
     payload: serde_json::Value,
+    attempted: bool,
 }
 
-fn start_counter_print(app: &AppWindow, state: &PilotState, receipt: PendingCounterPrint) {
+fn start_counter_print(app: &AppWindow, state: &mut PilotState, receipt: &str) {
+    let Some(receipt) = state.pending_counter_prints.iter_mut().find(|pending| pending.voucher_no == receipt) else {
+        return;
+    };
+    receipt.attempted = true;
     app.set_counter_print_busy(true);
-    print_counter_receipt(app, receipt, state.counter_print_generation.bump());
+    print_counter_receipt(app, receipt.clone(), state.counter_print_generation.bump());
 }
 
 fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generation: u64) {
@@ -233,6 +238,10 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                     ),
                 };
                 app.set_status_text(message.into());
+                if let Some(next) = state.pending_counter_prints.iter().find(|receipt| !receipt.attempted) {
+                    let voucher_no = next.voucher_no.clone();
+                    start_counter_print(&app, &mut state, &voucher_no);
+                }
             });
         },
     );
@@ -268,6 +277,7 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.clear_counter_submission();
     state.pending_counter_prints.clear();
     app.set_counter_submit_busy(false);
+    app.set_counter_sale_review(false);
     app.set_counter_print_busy(false);
     app.set_counter_pricing_ready(false);
     app.set_counter_print_retry(false);
@@ -284,6 +294,8 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     state.customers.clear();
     state.payment_modes.clear();
     state.invoices.clear();
+    state.invoice_write_session.bump();
+    state.pending_invoice_writes.clear();
     clear_invoice_detail(app, state);
     state.invoice_detail_name.clear();
     state.sysdefaults = Default::default();
@@ -471,6 +483,50 @@ fn resume_counter_after_submit(app: &AppWindow, state: &mut PilotState) {
     });
 }
 
+fn finish_counter_post(
+    app: &AppWindow,
+    state: &mut PilotState,
+    id: &str,
+    result: khitmee_erp::ErpResult<serde_json::Value>,
+    endpoint: String,
+    token: String,
+) {
+    let voucher = |response: &serde_json::Value| {
+        response["voucher_no"].as_str().filter(|name| !name.is_empty()).map(str::to_owned)
+    };
+    if !state.finish_counter_submission(id, result.as_ref().is_ok_and(|response| voucher(response).is_some())) {
+        return;
+    }
+    app.set_counter_submit_busy(false);
+    app.set_counter_sale_review(false);
+    refresh_voucher(app, state);
+    resume_counter_after_submit(app, state);
+    let response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
+            return;
+        }
+    };
+    let Some(voucher_no) = voucher(&response) else {
+        app.set_status_text("ERPNext did not confirm a posted voucher.".into());
+        return;
+    };
+    if let Some(payload) = response.get("receipt_payload") {
+        state.pending_counter_prints.push_back(PendingCounterPrint {
+            voucher_no: voucher_no.clone(), endpoint, token, payload: payload.clone(), attempted: false,
+        });
+        app.set_counter_print_retry(true);
+        if app.get_counter_print_busy() {
+            app.set_status_text(format!("Submitted {voucher_no} — receipt queued.").into());
+        } else {
+            start_counter_print(app, state, &voucher_no);
+        }
+    } else {
+        app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+    }
+}
+
 fn refresh_invoice_rows(app: &AppWindow, state: &mut PilotState) {
     let Some(client) = state.erp_client.clone() else { return };
     let filter = state.invoice_filter.clone();
@@ -512,6 +568,7 @@ fn clear_invoice_detail(app: &AppWindow, state: &mut PilotState) -> u64 {
     app.set_invoice_detail_status("".into());
     app.set_invoice_detail_dirty(false);
     app.set_invoice_item_lookup_busy(false);
+    app.set_invoice_detail_write_busy(state.invoice_detail_write_pending());
     app.set_invoice_detail_items(slint_model(Vec::new()));
     app.set_invoice_detail_fields(slint_model(Vec::new()));
     app.set_invoice_detail_editing_index(-1);
@@ -563,6 +620,7 @@ fn refresh_invoice_detail(app: &AppWindow, state: &mut PilotState, invoice_name:
                 match result {
                     Ok((name, doc)) => {
                         state.invoice_detail_name = name.clone();
+                        app.set_invoice_detail_write_busy(state.invoice_detail_write_pending());
                         app.set_shell_breadcrumb(format!("Sales Invoice / {name}").into());
                         apply_invoice_detail(&app, &mut state, &name, Ok(doc));
                     }
@@ -669,16 +727,6 @@ fn main() -> Result<(), slint::PlatformError> {
     // launch to the owner's running window, nor read/overwrite the owner's persisted state.
     let automation_instance = env::var_os("SLINT_MCP_PORT").is_some()
         || env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some();
-    let primary_instance = if automation_instance {
-        None
-    } else {
-        match crate::app_state::acquire_single_instance(launch_args.route.as_deref())
-            .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
-        {
-            crate::app_state::InstanceAcquisition::Primary(primary) => Some(primary),
-            crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
-        }
-    };
     let desktop_state_path = match env::var_os("KHITMEE_STATE_DIR") {
         Some(dir) => std::path::PathBuf::from(dir).join("desktop-state.json"),
         None if automation_instance => env::temp_dir()
@@ -686,6 +734,17 @@ fn main() -> Result<(), slint::PlatformError> {
             .join("desktop-state.json"),
         None => crate::app_state::default_state_path(),
     };
+    let primary_instance = if automation_instance {
+        None
+    } else {
+        match crate::app_state::acquire_single_instance(&desktop_state_path, launch_args.route.as_deref())
+            .map_err(|error| slint::PlatformError::Other(format!("Khitmee instance unavailable: {error}")))?
+        {
+            crate::app_state::InstanceAcquisition::Primary(primary) => Some(primary),
+            crate::app_state::InstanceAcquisition::Secondary => return Ok(()),
+        }
+    };
+    let session_store = app_state::session_store(&desktop_state_path, automation_instance);
     let persisted_state = crate::app_state::load_state(&desktop_state_path).ok();
     let desktop_state = persisted_state.clone().unwrap_or_default();
     let show_initial_settings = launch_args.route.as_deref() == Some(SETTINGS_ROUTE);
@@ -767,6 +826,8 @@ fn main() -> Result<(), slint::PlatformError> {
         counter_submit_generation: Default::default(),
         counter_print_generation: Default::default(),
         counter_submission: None,
+        pending_sale: None,
+        corrects_sale: None,
         pending_counter_prints: Default::default(),
         invoice_filter: String::new(),
         invoice_limit: 20,
@@ -795,6 +856,8 @@ fn main() -> Result<(), slint::PlatformError> {
         invoice_detail_fields: Vec::new(),
         invoice_detail_items: Vec::new(),
         invoice_detail_dirty: false,
+        invoice_write_session: Default::default(),
+        pending_invoice_writes: Default::default(),
         invoice_detail_editing_index: -1,
         invoice_item_lookup_pending: false,
         frappe_doctypes: env::var("KHITMEE_FRAPPE_DOCTYPES")
@@ -810,6 +873,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .filter(|values| !values.is_empty())
             .unwrap_or_default(),
         frappe_active_doctype: 0,
+        desk_loads: Default::default(),
         frappe_metadata: HashMap::new(),
         frappe_boot: None,
         frappe_active_workspace: String::new(),
@@ -850,6 +914,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let app = AppWindow::new()?;
+    crate::runtime::perf_trace::install(app.window())
+        .map_err(|error| slint::PlatformError::Other(format!("Cannot open perf trace: {error}")))?;
     {
         use slint::winit_030::{
             winit::event::{ElementState, MouseButton, WindowEvent},
@@ -858,6 +924,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
         let app_handle = app.as_weak();
         app.window().on_winit_window_event(move |_, event| {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                crate::runtime::perf_trace::software_redraw();
+            }
             let WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,
@@ -906,6 +975,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let desk = Rc::new(RefCell::new(FullDeskControllers::new(
         env_auth.server_url.as_deref().unwrap_or_default(),
+        session_store.clone(),
     )));
     {
         let mut desk = desk.borrow_mut();
@@ -934,7 +1004,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     bind_full_desk_callbacks(&app, &state, &desk);
     let startup_splash = if initial_screen == 8 && !env_auth.has_complete_credentials() {
-        Some(create_splash(&app, env_auth, restore_path.to_owned())?)
+        Some(create_splash(&app, env_auth, restore_path.to_owned(), session_store)?)
     } else {
         None
     };
@@ -965,12 +1035,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let current = state_ref.frappe_current_document.trim().to_owned();
             (!current.is_empty()).then_some(current)
         });
-        if let Some(document_name) = document_name {
-            refresh_frappe_form(&app, &mut state_ref, &document_name);
-        } else if state_ref.erp_client.is_some() {
-            let doctype = active_frappe_doctype(&state_ref).to_owned();
-            show_form_pick_document_empty_state(&app, &mut state_ref, &doctype);
-        }
+        refresh_frappe_form(&app, &mut state_ref, &document_name.unwrap_or_default());
     }
     app.set_search_results(search_model(&state.borrow().catalog, "retail"));
     refresh_voucher(&app, &state.borrow());
@@ -1364,9 +1429,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if counter_draft_locked(&app) || app.get_counter_print_busy() {
                 return;
             }
-            let state = state.borrow();
-            if let Some(receipt) = state.pending_counter_prints.front().cloned() {
-                start_counter_print(&app, &state, receipt);
+            let mut state = state.borrow_mut();
+            if let Some(receipt) = state.pending_counter_prints.front() {
+                let voucher_no = receipt.voucher_no.clone();
+                start_counter_print(&app, &mut state, &voucher_no);
             }
         }
     });
@@ -1376,6 +1442,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         move || {
             let app = app.unwrap();
+            if app.get_counter_sale_review() && counter_mode(app.get_current_screen()) == Some("sales") {
+                frappe_core::sale_posting::check_sale_now(&app, &state.borrow());
+                return;
+            }
             if counter_draft_locked(&app) {
                 return;
             }
@@ -1447,21 +1517,24 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             app.set_counter_submit_busy(true);
             app.set_status_text("Submitting voucher…".into());
+            if sales_mode {
+                let mut state = state.borrow_mut();
+                let submission = khitmee_erp::counter_sale::SaleSubmission::new(
+                    &client_voucher_id, &warehouse, &customer, &price_list, &items,
+                    (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
+                    state.corrects_sale.as_deref(),
+                );
+                frappe_core::sale_posting::start_sale(&app, &mut state, client, submission, (endpoint, token), generation);
+                return;
+            }
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || {
-                    let result = if sales_mode {
-                        client.submit_sale(
-                            &client_voucher_id, &warehouse, &customer, &price_list, &items,
-                            (!payment_mode.is_empty()).then_some(payment_mode.as_str()), &print_format,
-                        )
-                    } else {
-                        client.submit_transfer(
-                            &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
-                            (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
-                            &items, &print_format,
-                        )
-                    };
+                    let result = client.submit_transfer(
+                        &client_voucher_id, &warehouse, &target_warehouse, &transfer_mode,
+                        (!outgoing_stock_entry.trim().is_empty()).then_some(outgoing_stock_entry.trim()),
+                        &items, &print_format,
+                    );
                     if let (Ok(response), Ok(path)) = (&result, env::var("KHITMEE_NATIVE_OUTCOME")) {
                         write_native_outcome(&path, &client_voucher_id, response);
                     }
@@ -1472,39 +1545,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         let slot = slot.borrow();
                         let Some(state) = slot.as_ref() else { return };
                         let mut state = state.borrow_mut();
-                        if !state.counter_submit_generation.is_current(generation)
-                            || !state.finish_counter_submission(&client_voucher_id, result.as_ref().is_ok_and(|response| {
-                                response["voucher_no"].as_str().is_some_and(|name| !name.is_empty())
-                            }))
-                        {
-                            return;
-                        }
-                        app.set_counter_submit_busy(false);
-                        refresh_voucher(&app, &state);
-                        let response = match result {
-                            Ok(response) => response,
-                            Err(error) => {
-                                resume_counter_after_submit(&app, &mut state);
-                                app.set_status_text(khitmee_erp::friendly_message(error.as_ref()).into());
-                                return;
-                            }
-                        };
-                        resume_counter_after_submit(&app, &mut state);
-                        let Some(voucher_no) = response["voucher_no"].as_str().filter(|name| !name.is_empty()) else {
-                            app.set_status_text("ERPNext did not confirm a posted voucher.".into());
-                            return;
-                        };
-                        if let Some(payload) = response.get("receipt_payload") {
-                            let receipt = PendingCounterPrint { voucher_no: voucher_no.to_owned(), endpoint, token, payload: payload.clone() };
-                            state.pending_counter_prints.push_back(receipt.clone());
-                            app.set_counter_print_retry(true);
-                            if app.get_counter_print_busy() {
-                                app.set_status_text(format!("Submitted {} — receipt queued for Retry Print.", receipt.voucher_no).into());
-                            } else {
-                                start_counter_print(&app, &state, receipt);
-                            }
-                        } else {
-                            app.set_status_text(format!("Submitted {voucher_no} — receipt payload missing.").into());
+                        if state.counter_submit_generation.is_current(generation) {
+                            finish_counter_post(&app, &mut state, &client_voucher_id, result, endpoint, token);
                         }
                     });
                 },
@@ -1615,7 +1657,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_qty(&app, &mut state, index, value.as_str());
+            edit_invoice_detail_item(&app, &mut state, index, "qty", value.as_str());
         }
     });
 
@@ -1628,7 +1670,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !state.invoice_detail_can_edit(app.get_current_screen()) {
                 return;
             }
-            edit_invoice_detail_item_rate(&app, &mut state, index, value.as_str());
+            edit_invoice_detail_item(&app, &mut state, index, "rate", value.as_str());
         }
     });
 
@@ -1827,17 +1869,13 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
-            let document = state.frappe_current_document.clone();
-            if !document.is_empty() {
-                refresh_frappe_form(&app, &mut state, &document);
-            }
+            repaint_frappe_form(&app, &mut state);
         }
     });
 
     app.on_frappe_field_edited({
         let app = app.as_weak();
         let state = state.clone();
-        let desk = desk.clone();
         move |key, value| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -1859,38 +1897,8 @@ fn main() -> Result<(), slint::PlatformError> {
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
             }
-            if fieldtype == "Link" || fieldtype == "Dynamic Link" {
-                let link_target = state
-                    .frappe_metadata
-                    .get(&doctype)
-                    .and_then(|payload| frappe_root_meta(payload, &doctype))
-                    .and_then(|meta| {
-                        frappe_fields(&meta)
-                            .iter()
-                            .find(|field| field.get("fieldname").and_then(|item| item.as_str()) == Some(key.as_str()))
-                            .and_then(|field| field.get("options"))
-                            .and_then(|value| value.as_str())
-                            .map(str::to_owned)
-                    })
-                    .unwrap_or_default();
-                if !link_target.is_empty() {
-                    if let Some(client) = live_erp_client(&mut state) {
-                        let mut desk_ref = desk.borrow_mut();
-                        let _ = desk_ref.write.trigger_link_search(
-                            &client,
-                            key.as_str(),
-                            key.as_str(),
-                            &link_target,
-                            value.as_str(),
-                            Some(&doctype),
-                        );
-                        crate::frappe_core::integration::sync_write_dialogs_to_ui(&app, &desk_ref);
-                    }
-                }
-            }
             if fieldtype == "Check" {
-                let document_name = state.frappe_current_document.clone();
-                refresh_frappe_form(&app, &mut state, &document_name);
+                repaint_frappe_form(&app, &mut state);
             }
         }
     });
@@ -1920,20 +1928,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let doctype = active_frappe_doctype(&state).to_owned();
-            state.frappe_current_document = String::new();
-            state.frappe_current_document_payload = Some(serde_json::json!({
-                "doctype": doctype,
-                "docstatus": 0,
-            }));
-            state.frappe_form_dirty = true;
-            state.frappe_active_tab = 0;
-            refresh_frappe_form(&app, &mut state, "");
-            let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::NewForm { doctype },
+            crate::frappe_core::integration::desk_writes::open_entry(
+                &app, &mut state, &mut desk.borrow_mut(), doctype, None,
             );
         }
     });
@@ -1956,7 +1952,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let desk = desk.clone();
         move |name| {
             frappe_core::integration::open_frappe_list_document(
-                &app.unwrap(), &state.borrow(), &desk.borrow(), name,
+                &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), name,
             );
         }
     });
@@ -2051,19 +2047,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = 0;
             state.frappe_current_document = name.to_string();
-            state.frappe_current_document_payload = None;
             state.frappe_form_dirty = false;
             let doctype = active_frappe_doctype(&state).to_owned();
-            refresh_frappe_form(&app, &mut state, name.as_str());
             let mut desk_ref = desk.borrow_mut();
-            navigate_route(
-                &app,
-                &mut state,
-                &mut desk_ref,
-                Route::Form {
-                    doctype,
-                    name: name.to_string(),
-                },
+            frappe_core::integration::navigate_and_load(
+                &app, &mut state, &mut desk_ref, Route::Form { doctype, name: name.to_string() },
             );
         }
     });

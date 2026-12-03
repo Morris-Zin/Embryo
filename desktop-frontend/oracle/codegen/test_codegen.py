@@ -7,10 +7,13 @@ from generate import (
     CHROME,
     FIELDS,
     GENERATED,
+    chrome_state,
     component_name,
     generate,
+    palette,
     shadow,
     sources,
+    style,
 )
 from preview import preview_source
 from score import composite_surface, coordinate_search, multi_start_coordinate_search
@@ -116,7 +119,8 @@ class GenerationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             scratch = Path(temp)
             generate(HERE / "specs", scratch, tuning if tuning.exists() else None)
-            for filename in ("desk_controls.slint", "desk_chrome.slint", "desk_tokens.slint", "desk_structures.slint"):
+            for filename in ("desk_controls.slint", "desk_chrome.slint", "desk_tokens.slint",
+                             "desk_structures.slint", "desk_live.slint"):
                 self.assertEqual((scratch / filename).read_bytes(), (GENERATED / filename).read_bytes(), filename)
 
     def test_generation_is_independent_of_input_key_order(self):
@@ -128,6 +132,22 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(sources(specs), sources(reversed_specs))
         with self.assertRaisesRegex(ValueError, "outside bounds"):
             sources(specs, {"light": {"data/default": {"left": 3}}})
+
+    def test_chrome_paints_the_measured_bottom_border_on_its_own_edge(self):
+        spec = read_json(HERE / "specs" / "light.json")
+        sample = spec["components"]["list-row"]["default"]
+        row = style(sample, palette(spec), "list-row")
+        self.assertEqual(row["stroke-width"], 0)
+        self.assertEqual(row["bottom-rule-width"], 1)
+        self.assertEqual((row["top"], row["bottom"]), (0, 1))
+
+    def test_sidebar_item_reserves_the_sampled_fill_for_selection(self):
+        spec = read_json(HERE / "specs" / "dark.json")
+        tokens = palette(spec)
+        sample = spec["components"]["sidebar-item"]["default"]
+        row = style(sample, tokens, "sidebar-item")
+        self.assertEqual(chrome_state(row, "sidebar-item", "default", tokens, True)["fill"], "#00000000")
+        self.assertEqual(chrome_state(row, "sidebar-item", "checked", tokens, False)["fill"], row["fill"])
 
 
 class SearchTests(unittest.TestCase):

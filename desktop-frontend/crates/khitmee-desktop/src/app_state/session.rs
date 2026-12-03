@@ -5,6 +5,8 @@ use khitmee_erp::ErpClient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const SESSION_SECRET_SCHEMA_VERSION: u32 = 1;
@@ -56,32 +58,53 @@ impl fmt::Debug for StoredSession {
     }
 }
 
-pub trait SessionCredentialStore {
+pub trait SessionCredentialStore: Send + Sync {
     fn read_secret(&self) -> Result<Option<String>, String>;
     fn write_secret(&self, secret: &str) -> Result<(), String>;
     fn delete_secret(&self) -> Result<(), String>;
 }
 
-pub struct KeyringSessionStore {
+pub fn session_store(state_path: &Path, automation: bool) -> Arc<dyn SessionCredentialStore> {
+    if automation {
+        Arc::new(MemoryStore::default())
+    } else {
+        Arc::new(KeyringSessionStore::new(state_path))
+    }
+}
+
+#[derive(Default)]
+struct MemoryStore(Mutex<Option<String>>);
+
+impl SessionCredentialStore for MemoryStore {
+    fn read_secret(&self) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn write_secret(&self, secret: &str) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(secret.to_owned());
+        Ok(())
+    }
+
+    fn delete_secret(&self) -> Result<(), String> {
+        *self.0.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+struct KeyringSessionStore {
     account: String,
 }
 
 impl KeyringSessionStore {
-    pub fn new() -> Self {
+    fn new(state_path: &Path) -> Self {
         Self {
-            account: format!("frappe-session-{}", super::local_state::profile_id()),
+            account: format!("frappe-session-{}", super::local_state::profile_id(state_path)),
         }
     }
 
     fn entry(&self) -> Result<keyring::Entry, String> {
         keyring::Entry::new(KEYRING_SERVICE, &self.account)
             .map_err(|err| format!("open Windows Credential Manager entry: {err}"))
-    }
-}
-
-impl Default for KeyringSessionStore {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -322,43 +345,9 @@ pub fn login_and_capture_session(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    struct MemoryStore {
-        values: Mutex<HashMap<String, String>>,
-    }
-
-    impl MemoryStore {
-        fn new() -> Self {
-            Self {
-                values: Mutex::new(HashMap::new()),
-            }
-        }
-    }
-
-    impl SessionCredentialStore for MemoryStore {
-        fn read_secret(&self) -> Result<Option<String>, String> {
-            Ok(self.values.lock().unwrap().get("session").cloned())
-        }
-
-        fn write_secret(&self, secret: &str) -> Result<(), String> {
-            self.values
-                .lock()
-                .unwrap()
-                .insert("session".to_owned(), secret.to_owned());
-            Ok(())
-        }
-
-        fn delete_secret(&self) -> Result<(), String> {
-            self.values.lock().unwrap().remove("session");
-            Ok(())
-        }
-    }
-
     fn stored_session() -> StoredSession {
         StoredSession::new(
-            "http://127.0.0.1:18086/",
+            "http://127.0.0.1:18087/",
             "Administrator",
             "test-sid",
             Some("Administrator".to_owned()),
@@ -367,10 +356,36 @@ mod tests {
 
     #[test]
     fn stored_session_secret_round_trips_in_credential_store() {
-        let store = MemoryStore::new();
+        let store = MemoryStore::default();
         let session = stored_session();
         save_stored_session(&store, &session).unwrap();
         assert_eq!(load_stored_session(&store).unwrap(), Some(session));
+    }
+
+    #[test]
+    fn persistent_credentials_are_namespaced_by_effective_snapshot() {
+        let operator_path = Path::new("operator/desktop-state.json");
+        let other_path = Path::new("other/desktop-state.json");
+        let operator = KeyringSessionStore::new(operator_path);
+        assert_ne!(operator.account, KeyringSessionStore::new(other_path).account);
+        assert_eq!(
+            operator.account,
+            KeyringSessionStore::new(&std::path::absolute(operator_path).unwrap()).account
+        );
+    }
+
+    #[test]
+    fn automation_credentials_are_shared_only_within_the_instance() {
+        let path = Path::new("automation/desktop-state.json");
+        let first = session_store(path, true);
+        let second = session_store(path, true);
+        let session = stored_session();
+        save_stored_session(first.as_ref(), &session).unwrap();
+        assert_eq!(load_stored_session(second.as_ref()).unwrap(), None);
+        delete_stored_session(second.as_ref()).unwrap();
+        assert_eq!(load_stored_session(first.as_ref()).unwrap(), Some(session));
+        delete_stored_session(first.as_ref()).unwrap();
+        assert_eq!(load_stored_session(first.as_ref()).unwrap(), None);
     }
 
     #[test]
@@ -382,7 +397,7 @@ mod tests {
 
     #[test]
     fn malformed_session_is_not_saved() {
-        let store = MemoryStore::new();
+        let store = MemoryStore::default();
         let mut session = stored_session();
         session.sid.clear();
         assert!(save_stored_session(&store, &session).is_err());
@@ -392,7 +407,7 @@ mod tests {
     #[test]
     fn automation_credentials_win_over_stored_session() {
         let env = EnvAuthConfig {
-            server_url: Some("http://127.0.0.1:18086".to_owned()),
+            server_url: Some("http://127.0.0.1:18087".to_owned()),
             username: Some("Administrator".to_owned()),
             has_password: true,
         };
@@ -416,14 +431,14 @@ mod tests {
     #[test]
     fn login_is_shown_when_neither_env_nor_session_exists() {
         let env = EnvAuthConfig {
-            server_url: Some("http://127.0.0.1:18086".to_owned()),
+            server_url: Some("http://127.0.0.1:18087".to_owned()),
             username: Some("Administrator".to_owned()),
             has_password: false,
         };
         assert_eq!(
             decide_startup_auth(&env, None, "/app/sales-invoice"),
             StartupAuthDecision::ShowLogin {
-                server_url: "http://127.0.0.1:18086".to_owned(),
+                server_url: "http://127.0.0.1:18087".to_owned(),
                 username: "Administrator".to_owned(),
                 redirect_to: "/app/sales-invoice".to_owned(),
             }
@@ -466,7 +481,7 @@ mod tests {
                 "/app/sales-invoice/ACC-SINV-1"
             ),
             PostValidationDecision::ShowLoginPrefilled {
-                server_url: "http://127.0.0.1:18086".to_owned(),
+                server_url: "http://127.0.0.1:18087".to_owned(),
                 username: "Administrator".to_owned(),
                 redirect_to: "/app/sales-invoice/ACC-SINV-1".to_owned(),
             }
@@ -501,7 +516,7 @@ mod tests {
                 "/app"
             ),
             PostValidationDecision::ShowOfflineRetry {
-                server_url: "http://127.0.0.1:18086".to_owned(),
+                server_url: "http://127.0.0.1:18087".to_owned(),
                 message: "connection refused".to_owned(),
             }
         );

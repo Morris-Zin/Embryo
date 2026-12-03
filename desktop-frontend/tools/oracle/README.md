@@ -26,10 +26,28 @@ repaints unproven and fail the check. The idle CPU sample includes the overhead 
 The pack reads `KHITMEE_VERIFY_ENV_FILE` or the usual packaged `khitmee.env`
 path. The worker signs Edge in once, retries HTTP 429 with backoff, and
 passes verified browser storage to each fresh Edge context in memory. Native
-cold profiles are paced before launch at the bench's configured login rate. Session
-cookies stay in the probe's process environment and HTTP session. Probe reports contain measurements and observed state.
+cold profiles are paced before launch at the bench's configured login rate. Two
+visual captures can overlap their native launches and readiness checks. Edge
+capture contexts take turns on the shared browser. General Ledger visual
+captures keep their route variants serial. Capture and probe
+contexts share one dedicated Edge profile and Windows job for the worker's
+lifetime. The E2E matrix runs its own browser and disposable fixtures through
+its existing runner. Session cookies stay in memory and the probe's process
+environment. Probe reports contain measurements and observed state.
 Set `KHITMEE_VERIFY_NATIVE_EXE` to an absolute path to verify a package outside
 the current checkout.
+
+Set `KHITMEE_VERIFY_EVIDENCE_DIR` to retain the probe outputs and
+`timings.jsonl` records under a known directory. The PR tier includes a
+60-second idle observation and the full live E2E matrix. Give the launcher a
+worker timeout that covers the suite, for example:
+
+```powershell
+python tools/verify run --pack verify.packs.desktop --tier pr --timeout-s 5400 --budget-s 5100 --json $env:TEMP/desktop-pr-verdict.json
+```
+
+Idle and performance probes acquire the `khitmee-perf` lease for timing and
+release it after collection.
 
 
 ## Data and Home coverage
@@ -46,6 +64,6 @@ exercises rendering and row order. Saved settings need their own probe.
 
 The bench currently displays **Invalid expression set in filter account** on
 ERPNext Home. All four Home visual cells remain uncalibrated and fail closed.
-Cold Home data timing requires a healthy render. The idle probe can acknowledge
-that exact dialog to time the remaining Home shell and records the disclosure
-with its Edge sample.
+Cold Home data timing requires a healthy render. Direct Home captures and the
+idle probe acknowledge that exact dialog to observe the remaining Home shell.
+Their Edge evidence records the acknowledgment.

@@ -2,13 +2,13 @@
 /* Web Desk oracle capture for the verification kernel. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assertDeskRendered, authenticate, chromium, deskRoute, openCaptureRoute, serializeDeskReads, setDeskTheme, verifiedStorage } from './desk_session.mjs';
+import { assertDeskRendered, authenticate, connectEdge, deskRoute, openCaptureRoute, openHomeShell, serializeDeskReads, setDeskTheme, verifiedStorage } from './desk_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
   return index >= 0 ? process.argv[index + 1] : fallback;
 }
-const baseUrl = arg('base-url', 'http://127.0.0.1:18086').replace(/\/$/, '');
+const baseUrl = arg('base-url', 'http://127.0.0.1:18087').replace(/\/$/, '');
 const route = arg('route', '/app');
 const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
 const width = Number(arg('width', '1180'));
@@ -20,9 +20,10 @@ const browserChannel = arg('browser', 'msedge');
 async function main() {
   await fs.mkdir(path.dirname(outFile), { recursive: true });
   const screenshotPath = outFile.replace(/\.json$/i, '.png');
-  const browser = await chromium.launch({ headless: true, channel: browserChannel });
+  const browser = await connectEdge(undefined, browserChannel);
+  let context;
   try {
-    const context = await browser.newContext({
+    context = await browser.newContext({
       storageState: verifiedStorage(baseUrl),
       viewport: { width, height },
       deviceScaleFactor: 1,
@@ -36,7 +37,10 @@ async function main() {
     await serializeDeskReads(context, baseUrl, { fixedInvoicePage });
     const invoiceResponse = fixedInvoicePage ? page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith('/frappe.desk.reportview.get'), { timeout: 20000 }) : null;
-    const [invoicePage] = await Promise.all([invoiceResponse, openCaptureRoute(page, baseUrl, route)]);
+    const [invoicePage, homeEvidence] = await Promise.all([
+      invoiceResponse,
+      route === '/app/home' ? openHomeShell(page, baseUrl) : openCaptureRoute(page, baseUrl, route),
+    ]);
     if (invoicePage) {
       const body = await invoicePage.json();
       const rows = body.message?.values;
@@ -98,6 +102,7 @@ async function main() {
     if (fixedInvoicePage && !dom.values.length) throw new Error('Edge did not expose the rendered Sales Invoice cells');
     const current = new URL(page.url());
     const output = {
+      ...homeEvidence,
       route: await deskRoute(page),
       observed_path: current.pathname,
       width,
@@ -112,7 +117,7 @@ async function main() {
     };
     await fs.writeFile(outFile, JSON.stringify(output, null, 2) + '\n');
   } finally {
-    await browser.close();
+    try { await context?.close(); } finally { await browser.close(); }
   }
 }
 main().catch((error) => { console.error(error); process.exit(1); });

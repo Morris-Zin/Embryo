@@ -36,6 +36,6 @@ python desktop-frontend/oracle/codegen/generate.py
 python -m unittest discover -s desktop-frontend/oracle/codegen -p "test_*.py"
 ```
 
-`report.md` records scores and gaps for every state. `tuning.json` contains the bounded offsets picked by the search and is consumed by the next generation. Measured CSS stays intact in the specs. The score job also records baseline scores, screenshot hashes and best-render region diffs in the evidence directory. The component diagnostic threshold is 0.98.
+`report.md` records scores and gaps for every state. The preview renders the flat and structural candidates against the same reference crop. A dagger marks a structural win. The evidence directory contains each candidate's crop and region diff, the screenshot hashes, both scores, and separate tuning files for the flat and structural renderers. The checked-in `tuning.json` supplies the prior flat adjustments. The component diagnostic threshold is 0.98.
 
-Slint paints the extracted box, text and basic icons. It approximates elliptical radii, non-uniform borders and complex CSS shadows. Composite views expose a child slot for live Slint content. Their preview uses a short text sample, so screen-level parity also depends on the adopting layout, icons, charts and data.
+Slint paints the extracted box, text and basic icons. It approximates elliptical radii, non-uniform borders and complex CSS shadows. The structural preview draws the reference subtree. The generated live paint components use the sampled surface and leave the screen in control of dynamic text, layout and actions. Page-level parity is measured separately.

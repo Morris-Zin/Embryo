@@ -10,12 +10,15 @@ from pathlib import Path
 
 from generate import BUTTONS, CHROME, FIELDS, GENERATED, PANELS, UI, component_name
 from spec import FRONTEND, HERE
+from structure_codegen import structural_kinds
 
 
 def preview_source() -> str:
     chrome = (*CHROME, "field-button", *PANELS)
     controls = tuple(name for name in FIELDS if name not in chrome)
+    structural = set(structural_kinds(FIELDS, CHROME))
     parts = [
+        'import { DeskOracleStructure } from "generated/desk_structures.slint";',
         'import { DeskAdjustment } from "generated/desk_tokens.slint";',
         *(f'import {{ {", ".join(map(component_name, names))} }} from "generated/desk_{group}.slint";'
           for group, names in (("controls", controls), ("chrome", chrome))),
@@ -30,6 +33,7 @@ def preview_source() -> str:
         "    in property <bool> checked;",
         "    in property <bool> read-only;",
         "    in property <bool> dark;",
+        "    in property <bool> structural;",
         "    in property <color> surface;",
         "    in property <DeskAdjustment> adjustment;",
         "    background: surface;",
@@ -46,9 +50,25 @@ def preview_source() -> str:
             bindings += ["label: root.label;", "placeholder-text: root.placeholder;", "read-only: root.read-only;"]
         if name in BUTTONS:
             bindings.append('enabled: root.visual-state != "disabled";')
-        parts.append(f'    if root.kind == "{name}": {component_name(name)} {{')
+        if name == "primary-button":
+            bindings += ["show-leading-icon: true;", "split: true;"]
+        condition = f'root.kind == "{name}"'
+        if name in structural:
+            condition += " && !root.structural"
+        parts.append(f"    if {condition}: {component_name(name)} {{")
         parts.extend(f"        {binding}" for binding in bindings)
         parts.append("    }")
+    parts += [
+        "    if root.structural: DeskOracleStructure {",
+        "        width: parent.width;",
+        "        height: parent.height;",
+        "        kind: root.kind;",
+        "        state: root.visual-state;",
+        "        dark: root.dark;",
+        "        text: root.text;",
+        "        adjustment: root.adjustment;",
+        "    }",
+    ]
     return "\n".join([*parts, "}", ""])
 
 
