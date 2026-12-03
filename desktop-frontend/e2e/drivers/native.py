@@ -536,7 +536,13 @@ class NativeDriver:
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
-        self.click(self.find(re.escape(label)))
+        pattern = re.escape(label)
+        try:
+            self.click(self.find(pattern))
+        except ActionError as error:
+            if "Element handle for click refers to element that was destroyed" not in str(error):
+                raise
+            self.click(self.find(pattern))
 
     def select_field(self, field, label, value):
         pattern = re.escape(label)

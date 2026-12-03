@@ -533,6 +533,19 @@ impl ReportController {
                     json!([request.doctype, key, operator, value])
                 }).collect())
             });
+            if let Some(rows) = request.filters.as_array_mut() {
+                for row in rows.iter_mut().filter_map(Value::as_array_mut) {
+                    let [_, key, operator, value] = row.as_mut_slice() else { continue };
+                    if operator.as_str() == Some("=")
+                        && value.is_number()
+                        && crate::frappe_core::boot::frappe_fields(&metadata).iter().any(|field| {
+                            field["fieldname"].as_str() == key.as_str() && field["fieldtype"] == "Check"
+                        })
+                    {
+                        *value = Value::String(value_to_text(value));
+                    }
+                }
+            }
             self.state.filters = crate::frappe_core::boot::frappe_filter_definition(&metadata)
                 .into_iter()
                 .map(|(fieldname, label, fieldtype)| {
@@ -590,7 +603,7 @@ impl ReportController {
             let (operator, value) = if filter.def.wildcard_filter {
                 ("like", json!(format!("%{value}%")))
             } else if filter.def.fieldtype == "Check" {
-                ("=", json!(i32::from(filter.checked)))
+                ("=", json!(if filter.checked { "1" } else { "0" }))
             } else {
                 ("=", json!(value))
             };
