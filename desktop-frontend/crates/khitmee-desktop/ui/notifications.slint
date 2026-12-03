@@ -3,6 +3,7 @@ import { DeskNotificationRow, Theme } from "theme.slint";
 import { DeskDropdownMenu } from "generated/desk_chrome.slint";
 
 export component DeskNotificationBell inherits FocusScope {
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
     width: 32px;
     height: 32px;
     accessible-role: button;

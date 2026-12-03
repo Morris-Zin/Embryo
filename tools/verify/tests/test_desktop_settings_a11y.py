@@ -113,11 +113,18 @@ class DesktopA11yLawTests(unittest.TestCase):
 		self.assertFalse(result.missing_classes)
 
 	def test_unlabeled_and_unreachable_canaries_fail(self):
-		for world_factory in (FakeA11yUnlabeledWorld, FakeA11yUnreachableWorld):
+		for world_factory, detail in (
+			(FakeA11yUnlabeledWorld, "without an accessible role and label"),
+			(FakeA11yUnreachableWorld, "not reached by keyboard Tab order"),
+		):
 			with self.subTest(world=world_factory.__name__):
 				result = _run("desktop.a11y_tree", world_factory)
 				self.assertEqual(result.outcome, Outcome.FAIL)
 				self.assertIsNotNone(result.counterexample)
+				world = world_factory()
+				ctx = LawContext(world, lambda strategy: {"route": "/app/sales-invoice", "seed": 0})
+				with self.assertRaisesRegex(AssertionError, detail):
+					a11y_tree(ctx)
 
 	def test_missing_tab_order_evidence_fails_closed(self):
 		probe = FakeDesktopPairWorld().a11y_probe({"route": "/app/sales-invoice", "seed": 0})

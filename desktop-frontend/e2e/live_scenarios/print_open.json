@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "print_open",
+  "steps": [
+    "open_route /app/print/item/{document}",
+    "route_is /app/print/item/{document}"
+  ]
+}
