@@ -10,6 +10,7 @@ INVOICE_PAGE_SIZE = 50
 INVOICE_KEY_BATCH_SIZE = 128
 EXPORT_INVOICE_BATCH_SIZE = 512
 EXPORT_TIMING = ContextVar("invoice_export_timing", default=None)
+EXPORT_DIRECT_CSV = ContextVar("invoice_export_direct_csv", default=False)
 
 
 def _query_invoice_keys(query, phase):
@@ -96,11 +97,13 @@ def _invoice_keys(filters, invoice_ids, *, count_rows=False, key_first_counts=Fa
 				cursor = rows[-1]
 
 
-def _render_invoice_batch(filters, phase, names, *, export_scope=None, ledger_snapshot=None):
+def _render_invoice_batch(filters, phase, names, *, export_scope=None, ledger_snapshot=None, _direct_csv=False):
 	row_limit = MAX_SINGLE_FAMILY_ROWS if len(names) == 1 else INVOICE_BATCH_ROWS
 	options = {} if export_scope is None else {"export_scope": export_scope}
 	if ledger_snapshot is not None:
 		options["ledger_snapshot"] = ledger_snapshot
+	if _direct_csv:
+		options["_direct_csv"] = True
 	try:
 		timing = EXPORT_TIMING.get()
 		with timing.measure(str(phase), "build", sql=True) if timing else nullcontext():
@@ -115,10 +118,14 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None, ledger_sn
 		if timing:
 			timing.record_split(str(phase), len(names))
 	else:
-		data.pop()  # Batch Total is replaced by the export total or omitted for detail pages.
+		if isinstance(data, fast._InvoiceCsvRows):
+			row_count = len(data.rows)
+		else:
+			data.pop()  # Batch Total is replaced by the export total or omitted for detail pages.
+			row_count = len(data)
 		if timing:
 			timing.phase = str(phase)
-			timing.record_batch(len(names), len(data))
+			timing.record_batch(len(names), row_count)
 		yield columns, data
 		return
 	middle = len(names) // 2
@@ -127,7 +134,7 @@ def _render_invoice_batch(filters, phase, names, *, export_scope=None, ledger_sn
 
 
 def iter_invoice_detail_batches(
-	filters, *, invoice_ids=None, page=None, export_scope=None, batch_size=None, ledger_snapshot=None
+	filters, *, invoice_ids=None, page=None, export_scope=None, batch_size=None, ledger_snapshot=None, _direct_csv=False
 ):
 	"""Yield complete invoice trees in the report's two-phase ordering."""
 	filters = fast._copy_report_filters(filters)
@@ -141,16 +148,18 @@ def iter_invoice_detail_batches(
 		return
 	yield from _render_selected_invoices(
 		filters, keys, export_scope=export_scope, batch_size=batch_size or INVOICE_KEY_BATCH_SIZE,
-		ledger_snapshot=ledger_snapshot,
+		ledger_snapshot=ledger_snapshot, _direct_csv=_direct_csv,
 	)
 
 
 def _render_selected_invoices(
-	filters, keys, *, export_scope=None, batch_size=INVOICE_KEY_BATCH_SIZE, ledger_snapshot=None
+	filters, keys, *, export_scope=None, batch_size=INVOICE_KEY_BATCH_SIZE, ledger_snapshot=None, _direct_csv=False
 ):
 	options = {} if export_scope is None else {"export_scope": export_scope}
 	if ledger_snapshot is not None:
 		options["ledger_snapshot"] = ledger_snapshot
+	if _direct_csv:
+		options["_direct_csv"] = True
 	names, phase = [], 1
 	for next_phase, name, _ in keys:
 		if names and (next_phase != phase or len(names) >= batch_size):
