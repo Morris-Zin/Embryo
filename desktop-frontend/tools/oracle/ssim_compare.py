@@ -16,7 +16,9 @@ from pathlib import Path
 try:
 	import numpy as np
 	from PIL import Image
-	from scipy.ndimage import gaussian_filter, uniform_filter
+	from scipy.ndimage import gaussian_filter
+
+	from visual_metrics import OLD_SIGMA, cross_renderer_metrics, ssim_map
 except ImportError as exc:  # pragma: no cover - exercised only on minimal hosts
 	print(f"missing optional oracle comparison dependency: {exc}", file=sys.stderr)
 	raise SystemExit(2) from exc
@@ -35,6 +37,7 @@ def main() -> int:
 	parser.add_argument("--max-failed-pixel-ratio", type=float, default=0.0)
 	parser.add_argument("--min-mean-ssim", type=float)
 	parser.add_argument("--max-mean-absolute-channel-delta", type=float)
+	parser.add_argument("--cross-renderer", action="store_true")
 	args = parser.parse_args()
 
 	reference = Path(args.reference)
@@ -96,30 +99,18 @@ def main() -> int:
 				regionalFailedPixelRatio=regions,
 			)
 
-			left_gray = np.asarray(left_rgba.convert("L"), dtype=np.float64)
-			right_gray = np.asarray(right_rgba.convert("L"), dtype=np.float64)
+			left_gray, right_gray = left_rgba.convert("L"), right_rgba.convert("L")
+			ssim = ssim_map(left_gray, right_gray, args.blur_sigma)
+			if args.cross_renderer:
+				report["crossRenderer"] = cross_renderer_metrics(left_rgba, right_rgba, args.blur_sigma, ssim=ssim)
+				old_ssim = ssim if args.blur_sigma == OLD_SIGMA else ssim_map(left_gray, right_gray, OLD_SIGMA)
+				report["oldMeanSsim"] = float(old_ssim.mean())
 			left_rgb = np.asarray(left_rgba.convert("RGB"), dtype=np.float32)
 			right_rgb = np.asarray(right_rgba.convert("RGB"), dtype=np.float32)
 			if args.blur_sigma > 0:
-				left_gray = gaussian_filter(left_gray, args.blur_sigma)
-				right_gray = gaussian_filter(right_gray, args.blur_sigma)
 				for channel in range(3):
 					left_rgb[:, :, channel] = gaussian_filter(left_rgb[:, :, channel], args.blur_sigma)
 					right_rgb[:, :, channel] = gaussian_filter(right_rgb[:, :, channel], args.blur_sigma)
-			window = 7
-			mean_left = uniform_filter(left_gray, window)
-			mean_right = uniform_filter(right_gray, window)
-			mean_left_sq = uniform_filter(left_gray * left_gray, window)
-			mean_right_sq = uniform_filter(right_gray * right_gray, window)
-			mean_left_right = uniform_filter(left_gray * right_gray, window)
-			var_left = mean_left_sq - mean_left * mean_left
-			var_right = mean_right_sq - mean_right * mean_right
-			covariance = mean_left_right - mean_left * mean_right
-			c1 = (0.01 * 255) ** 2
-			c2 = (0.03 * 255) ** 2
-			ssim = ((2 * mean_left * mean_right + c1) * (2 * covariance + c2)) / (
-				(mean_left * mean_left + mean_right * mean_right + c1) * (var_left + var_right + c2)
-			)
 			rgb_delta = np.abs(left_rgb - right_rgb)
 			if args.blur_sigma > 0:
 				blurred_max_delta = rgb_delta.max(axis=2)

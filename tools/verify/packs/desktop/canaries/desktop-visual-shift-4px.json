@@ -1,0 +1,8 @@
+{
+  "case_id": "desktop-visual-shift-4px",
+  "description": "One Desk control moves four pixels horizontally.",
+  "law_ids": [
+    "desktop.visual_ssim"
+  ],
+  "world": "desktop.reference.shift-4px"
+}

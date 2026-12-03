@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,9 @@ COMPARE_SCRIPT = REPO_ROOT / "desktop-frontend" / "tools" / "compare_screenshots
 FAST_COMPARE_SCRIPT = REPO_ROOT / "desktop-frontend" / "tools" / "oracle" / "ssim_compare.py"
 CALIBRATION_PATH = Path(__file__).resolve().parent / "calibration" / "visual_ssim.json"
 EMBEDDED_SSIM_MAX_PIXELS = 300_000
+CROSS_RENDERER_TILE = 32
+CROSS_RENDERER_COLOR_SCALE = 128.0
+REFERENCE_MUTATIONS = ("shift-4px", "wrong-colour", "missing-element", "truncated-text", "swapped-columns")
 
 
 @dataclass(frozen=True)
@@ -39,24 +43,25 @@ class VisualComparison:
 	failing_regions: tuple[str, ...]
 	used_embedded_ssim: bool
 	tool_error: str = ""
+	cross_renderer_score: float | None = None
+	old_mean_ssim: float | None = None
 
 
 class VisualCalibration:
-	"""Strictly validated committed web-vs-web noise-floor calibration."""
+	"""Committed Slint-versus-Edge reference equivalence measurements."""
 
 	def __init__(self, payload: dict[str, Any], path: Path = CALIBRATION_PATH) -> None:
-		if payload.get("schemaVersion") != 1:
-			raise ValueError("visual calibration schemaVersion must be 1")
+		if payload.get("schemaVersion") != 2:
+			raise ValueError("visual calibration schemaVersion must be 2")
 		self.path = path
 		self.blur_sigma = float(payload.get("blurSigma", 0))
 		self.margin = float(payload.get("margin", 0))
-		if self.blur_sigma <= 0 or not (0 <= self.margin < 0.2):
+		if not (0 < self.blur_sigma < 4 and 0 < self.margin < 0.2):
 			raise ValueError("visual calibration blurSigma/margin are outside valid bounds")
 		routes = payload.get("routes")
 		if not isinstance(routes, dict):
 			raise ValueError("visual calibration routes must be an object")
 		self.routes = routes
-		self.unavailable_routes = payload.get("unavailableRoutes", {})
 		method = payload.get("method", {})
 		self.latest_invoice = str(method.get("latestSalesInvoice", ""))
 
@@ -76,17 +81,27 @@ class VisualCalibration:
 		try:
 			entry = self.routes[route][size][theme]
 		except KeyError as exc:
-			reason = self.unavailable_routes.get(route)
-			gap = f"; coverage gap: {reason}" if reason else ""
-			raise RuntimeError(f"no measured web-vs-web SSIM calibration for {route} {size} {theme}{gap}") from exc
-		if not isinstance(entry, dict) or entry.get("measured") is not True:
-			raise RuntimeError(f"visual SSIM calibration for {route} {size} {theme} is not measured evidence")
-		noise_floor = float(entry.get("noiseFloor", -1))
-		threshold = float(entry.get("threshold", -1))
-		if not (0 <= threshold <= noise_floor <= 1):
-			raise RuntimeError(f"visual SSIM calibration for {route} {size} {theme} is inconsistent")
-		if abs((noise_floor - self.margin) - threshold) > 0.000001:
-			raise RuntimeError(f"visual SSIM threshold for {route} {size} {theme} is not noise floor minus margin")
+			raise RuntimeError(f"no measured cross-renderer SSIM calibration for {route} {size} {theme}") from exc
+		try:
+			scores = entry["equivalentScores"]
+			captures = entry["captureSha256"]
+			mutations = entry["mutatedScores"]
+			noise_floor = entry["noiseFloor"]
+			threshold = entry["threshold"]
+			valid = (
+				len(scores) >= 3 and len(captures) == len(scores)
+				and all(0 <= score <= 1 for score in scores)
+				and all(len(pair) == 2 and pair[0] != pair[1]
+					and all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in pair) for pair in captures)
+				and 0 < threshold <= noise_floor == min(scores)
+				and abs(noise_floor - self.margin - threshold) <= 0.000001
+				and set(mutations) == set(REFERENCE_MUTATIONS)
+				and all(0 <= score < threshold for score in mutations.values())
+			)
+		except (KeyError, TypeError, ValueError):
+			valid = False
+		if not valid:
+			raise RuntimeError(f"inconsistent cross-renderer SSIM evidence for {route} {size} {theme}")
 		return threshold
 
 
@@ -95,9 +110,9 @@ def _reflect(index: int, length: int) -> int:
 		return 0
 	while index < 0 or index >= length:
 		if index < 0:
-			index = -index
+			index = -index - 1
 		if index >= length:
-			index = 2 * length - index - 2
+			index = 2 * length - index - 1
 	return index
 
 
@@ -105,7 +120,7 @@ def _luminance(width: int, height: int, pixels: bytes) -> list[float]:
 	out = [0.0] * (width * height)
 	for index in range(width * height):
 		base = index * 3
-		out[index] = 0.299 * pixels[base] + 0.587 * pixels[base + 1] + 0.114 * pixels[base + 2]
+		out[index] = (19595 * pixels[base] + 38470 * pixels[base + 1] + 7471 * pixels[base + 2] + 32768) >> 16
 	return out
 
 
@@ -141,22 +156,11 @@ def _blur(values: list[float], width: int, height: int, sigma: float) -> list[fl
 
 
 def _uniform(values: list[float], width: int, height: int, window: int = 7) -> list[float]:
-	radius = window // 2
-	out = [0.0] * (width * height)
-	for y in range(height):
-		for x in range(width):
-			total = 0.0
-			for dy in range(-radius, radius + 1):
-				yy = _reflect(y + dy, height)
-				for dx in range(-radius, radius + 1):
-					xx = _reflect(x + dx, width)
-					total += values[yy * width + xx]
-			out[y * width + x] = total / (window * window)
-	return out
+	kernel = (1.0 / window,) * window
+	return _convolve(_convolve(values, width, height, kernel, horizontal=True), width, height, kernel, horizontal=False)
 
 
-def mean_ssim(width: int, height: int, left_rgb: bytes, right_rgb: bytes, *, blur_sigma: float) -> float:
-	"""Mean windowed SSIM using the same 7x7/C1/C2 formula as compare_screenshots.py."""
+def _ssim_values(width: int, height: int, left_rgb: bytes, right_rgb: bytes, *, blur_sigma: float) -> list[float]:
 
 	if len(left_rgb) != width * height * 3 or len(right_rgb) != width * height * 3:
 		raise ValueError("SSIM input buffers do not match dimensions")
@@ -176,15 +180,42 @@ def mean_ssim(width: int, height: int, left_rgb: bytes, right_rgb: bytes, *, blu
 	mean_left_right = _uniform(left_right, width, height)
 	c1 = (0.01 * 255) ** 2
 	c2 = (0.03 * 255) ** 2
-	total = 0.0
+	values = []
 	for index in range(width * height):
 		var_left = mean_left_sq[index] - mean_left[index] * mean_left[index]
 		var_right = mean_right_sq[index] - mean_right[index] * mean_right[index]
 		covariance = mean_left_right[index] - mean_left[index] * mean_right[index]
 		numerator = (2 * mean_left[index] * mean_right[index] + c1) * (2 * covariance + c2)
 		denominator = (mean_left[index] ** 2 + mean_right[index] ** 2 + c1) * (var_left + var_right + c2)
-		total += numerator / denominator if denominator else 1.0
-	return total / (width * height)
+		values.append(numerator / denominator)
+	return values
+
+
+def mean_ssim(width: int, height: int, left_rgb: bytes, right_rgb: bytes, *, blur_sigma: float) -> float:
+	"""Mean 7x7 windowed SSIM for small offline fixture captures."""
+	return sum(_ssim_values(width, height, left_rgb, right_rgb, blur_sigma=blur_sigma)) / (width * height)
+
+
+def _tile_starts(length: int, tile: int) -> tuple[int, ...]:
+	return (*range(0, length - tile, CROSS_RENDERER_TILE // 2), length - tile)
+
+
+def _embedded_cross_renderer(width: int, height: int, left: bytes, right: bytes, sigma: float) -> tuple[float, float]:
+	structure = _ssim_values(width, height, left, right, blur_sigma=sigma)
+	channels = [
+		_blur([left[index] - right[index] for index in range(channel, len(left), 3)], width, height, sigma)
+		for channel in range(3)
+	]
+	tile_width, tile_height = min(width, CROSS_RENDERER_TILE), min(height, CROSS_RENDERER_TILE)
+	area = tile_width * tile_height
+	score = 1.0
+	for y in _tile_starts(height, tile_height):
+		for x in _tile_starts(width, tile_width):
+			rows = [(row * width + x, row * width + x + tile_width) for row in range(y, y + tile_height)]
+			ssim, *colour = [sum(sum(values[start:end]) for start, end in rows) / area
+				for values in (structure, *channels)]
+			score = min(score, ssim, 1 - max(map(abs, colour)) / CROSS_RENDERER_COLOR_SCALE)
+	return max(0.0, score), sum(structure) / (width * height)
 
 
 def _crop_to_content(path: str, region: tuple[int, int, int, int] | None, output: Path) -> Path:
@@ -193,9 +224,16 @@ def _crop_to_content(path: str, region: tuple[int, int, int, int] | None, output
 	width, height = png_dimensions(path)
 	if tuple(region) == (0, 0, width, height):
 		return Path(path)
-	width, height, pixels = read_png_rgb(path)
-	width, height, pixels = crop_rgb(width, height, pixels, region)
-	write_rgb_png(output, width, height, pixels)
+	if not (0 <= region[0] < region[2] <= width and 0 <= region[1] < region[3] <= height):
+		raise ValueError("crop box is outside the image")
+	if importlib.util.find_spec("PIL") is not None:
+		from PIL import Image
+		with Image.open(path) as image:
+			image.crop(region).save(output)
+	else:
+		width, height, pixels = read_png_rgb(path)
+		width, height, pixels = crop_rgb(width, height, pixels, region)
+		write_rgb_png(output, width, height, pixels)
 	return output
 
 
@@ -205,8 +243,11 @@ def _fast_compare_available() -> bool:
 	)
 
 
-def _run_oracle_compare(reference: Path, native: Path, report: Path, blur_sigma: float) -> dict[str, Any]:
-	script = FAST_COMPARE_SCRIPT if _fast_compare_available() else COMPARE_SCRIPT
+def _run_oracle_compare(reference: Path, native: Path, report: Path, blur_sigma: float, *, cross_renderer: bool) -> dict[str, Any]:
+	fast_available = _fast_compare_available()
+	if cross_renderer and not fast_available:
+		raise RuntimeError("cross-renderer screenshot comparison requires Pillow, NumPy and SciPy")
+	script = FAST_COMPARE_SCRIPT if fast_available else COMPARE_SCRIPT
 	if not script.exists():
 		raise RuntimeError(f"existing screenshot comparison tool is missing: {script}")
 	command = [
@@ -221,6 +262,9 @@ def _run_oracle_compare(reference: Path, native: Path, report: Path, blur_sigma:
 		"--blur-sigma",
 		str(blur_sigma),
 	]
+	if cross_renderer:
+		command.append("--cross-renderer")
+	report.unlink(missing_ok=True)
 	completed = subprocess.run(
 		command,
 		cwd=REPO_ROOT,
@@ -269,6 +313,7 @@ def compare_images(
 	reference_region: tuple[int, int, int, int] | None = None,
 	native_region: tuple[int, int, int, int] | None = None,
 	blur_sigma: float,
+	cross_renderer: bool = False,
 	use_oracle_tool: bool = True,
 	evidence_dir: Path | None = None,
 ) -> VisualComparison:
@@ -286,17 +331,30 @@ def compare_images(
 			raise RuntimeError(f"content screenshot dimensions differ: web {width}x{height}, native {native_width}x{native_height}")
 		report: dict[str, Any] = {}
 		report_path = work / "compare-report.json"
-		if use_oracle_tool and width * height > EMBEDDED_SSIM_MAX_PIXELS:
-			report = _run_oracle_compare(reference, native, report_path, blur_sigma)
+		if use_oracle_tool and (cross_renderer or width * height > EMBEDDED_SSIM_MAX_PIXELS):
+			report = _run_oracle_compare(reference, native, report_path, blur_sigma, cross_renderer=cross_renderer)
 		ssim_value = report.get("meanSsim") if isinstance(report.get("meanSsim"), (int, float)) else None
 		embedded = ssim_value is None
+		cross_evidence = report.get("crossRenderer", {})
+		score = cross_evidence.get("score")
+		if cross_renderer and use_oracle_tool and (not isinstance(score, (int, float)) or not 0 <= score <= 1):
+			raise RuntimeError("oracle comparison omitted a valid cross-renderer score")
 		if embedded:
 			_width, _height, left_pixels = read_png_rgb(reference)
 			_native_width, _native_height, right_pixels = read_png_rgb(native)
-			ssim_value = mean_ssim(width, height, left_pixels, right_pixels, blur_sigma=blur_sigma)
+			if cross_renderer:
+				score, ssim_value = _embedded_cross_renderer(width, height, left_pixels, right_pixels, blur_sigma)
+			else:
+				ssim_value = mean_ssim(width, height, left_pixels, right_pixels, blur_sigma=blur_sigma)
 		failed_ratio = float(report.get("failedPixelRatio", 0.0)) if report else 0.0
 		delta = report.get("meanAbsoluteChannelDelta") if isinstance(report.get("meanAbsoluteChannelDelta"), (int, float)) else None
 		regions = _region_boxes(report, width, height) if report else ()
+		if cross_evidence:
+			regions = tuple(
+				f"score={region['score']:.6f} SSIM={region['ssim']:.6f} colourDelta={region['colourDelta']:.3f} "
+				f"box={tuple(region['box'][:2])}-{tuple(region['box'][2:])}"
+				for region in cross_evidence["regions"] if region["score"] < 1
+			)
 		return VisualComparison(
 			mean_ssim=float(ssim_value),
 			failed_pixel_ratio=failed_ratio,
@@ -305,5 +363,7 @@ def compare_images(
 			report_path=str(report_path) if report else "",
 			failing_regions=regions,
 			used_embedded_ssim=embedded,
+			cross_renderer_score=score,
+			old_mean_ssim=report.get("oldMeanSsim"),
 			tool_error=str(report.get("perceptualError", report.get("error", ""))) if report else "",
 		)

@@ -2,6 +2,7 @@
 
 from verify.kernel.registry import Registry
 from verify.packs.desktop import laws as _laws
+from verify.packs.desktop.visual_reference_world import register_reference_worlds
 from verify.packs.desktop.worlds import (
 	FakeA11yUnlabeledWorld,
 	FakeA11yUnreachableWorld,
@@ -35,4 +36,5 @@ def register(registry: Registry) -> None:
 	registry.register_world("desktop.fake.a11y_unlabeled", FakeA11yUnlabeledWorld)
 	registry.register_world("desktop.fake.a11y_unreachable", FakeA11yUnreachableWorld)
 	registry.register_world("desktop.live", LiveDesktopPairWorld)
+	register_reference_worlds(registry)
 	_laws.register(registry)
