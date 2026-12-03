@@ -687,9 +687,7 @@ export component Checkbox inherits FocusScope {
     callback toggled(bool);
 
     width: max(Theme.minimum-target, row.preferred-width);
-    min-width: Theme.minimum-target;
-    min-height: Theme.minimum-target;
-    height: Theme.control-height-sm;
+    height: max(Theme.minimum-target, Theme.control-height-sm);
     accessible-role: checkbox;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
     accessible-enabled: root.enabled;
