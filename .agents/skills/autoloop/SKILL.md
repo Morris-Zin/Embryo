@@ -40,6 +40,7 @@ Run `guard-verify` (add `--run` to execute canaries) at closeout. A guard that s
    `python tools/autoloop/cli.py init --run-id <id> --goal "<goal>" --issue <N>`
 2. Record interview decisions and non-overlapping shard `allowed_paths` (`grilled`):
    `python tools/autoloop/cli.py complete-grill --run-id <id> --summary "<summary>" --shard shard_a=<globs> [--shard-check shard_a="<cmd>"] [--allow-policy-path <glob>]`
+   Use `--shard-runner shard_a=windows-latest` on `complete-grill` or owner-approved `resolve-contract-change` for Windows checks. The default is `ubuntu-latest`.
 3. Freeze `FrozenContractV1` (`locked`):
    `python tools/autoloop/cli.py lock --run-id <id> [--pr <N>]`
 4. Bind a PR explicitly before opening/finalizing (or after PR creation):

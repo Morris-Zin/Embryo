@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from background_posting import LARGE_BASKET_MIN_LINES
+
 SERVICES = ["backend", "cashier", "queue", "scheduler", "websocket"]
 MANAGER_KEYS = [
     "SEASONAL_MANAGER_WAREHOUSE_USER",
@@ -45,6 +47,18 @@ print("APPS_STATE_EVIDENCE " + json.dumps({
     "missing_from_apps_txt": missing,
     "extra_in_apps_txt": extra,
 }, sort_keys=True))
+'''
+
+POSTING_MODE_SCRIPT = r'''
+import json
+import sys
+import frappe
+
+frappe.init(site=sys.argv[1], sites_path="/home/frappe/frappe-bench/sites")
+try:
+    print("POSTING_MODE_EVIDENCE " + json.dumps(frappe.conf.get("khitmee_background_sales")))
+finally:
+    frappe.destroy()
 '''
 
 MIGRATION_STATE_SCRIPT = r'''
@@ -127,6 +141,8 @@ def compose_base(args):
     ]
     for file_name in args.compose_file:
         command.extend(["-f", file_name])
+    if "sale-posting" in args.extra_service:
+        command.extend(["--profile", "sale-posting"])
     return command
 
 
@@ -149,6 +165,18 @@ def copy_tree(source, target):
     return target
 
 
+def verify_posting_mode(compose, site, min_lines):
+    result = require_ok(run(compose + [
+        "exec", "-T", "-w", "/home/frappe/frappe-bench/sites", "backend",
+        "/home/frappe/frappe-bench/env/bin/python", "-", site,
+    ], input_text=POSTING_MODE_SCRIPT, timeout=120), "read candidate background posting flag")
+    marker = "POSTING_MODE_EVIDENCE "
+    values = [json.loads(line[len(marker):]) for line in result.stdout.splitlines() if line.startswith(marker)]
+    if len(values) != 1 or type(values[0]) is not int or values[0] != int(bool(min_lines)):
+        raise RuntimeError(f"background posting flag does not match the {min_lines}-row workload cutoff")
+    return {"background_sale_min_lines": min_lines, "khitmee_background_sales": values[0]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--metadata", required=True)
@@ -158,8 +186,12 @@ def main():
     parser.add_argument("--site", required=True)
     parser.add_argument("--compose-project", default="khitmee-perf")
     parser.add_argument("--compose-file", action="append", required=True)
+    parser.add_argument("--extra-service", action="append", choices=["sale-posting", "counter-read"], default=[])
+    parser.add_argument("--background-sale-min-lines", type=int, choices=[0, LARGE_BASKET_MIN_LINES], default=0)
     parser.add_argument("--target", default="/srv/khitmee-perf/apps/khitmee_ops")
     args = parser.parse_args()
+    if args.background_sale_min_lines and "sale-posting" not in args.extra_service:
+        parser.error("queued background posting requires --extra-service sale-posting")
 
     artifact = pathlib.Path(args.artifact_dir)
     artifact.mkdir(parents=True, exist_ok=True)
@@ -168,8 +200,14 @@ def main():
         target = copy_tree(metadata["materialized_app_path"], args.target)
         compose = compose_base(args)
 
+        # Set the restored site's mode before candidate workers load its configuration.
+        require_ok(run(compose + [
+            "exec", "-T", "backend", "bench", "--site", args.site,
+            "set-config", "--parse", "khitmee_background_sales", str(int(bool(args.background_sale_min_lines))),
+        ], timeout=120), "set background posting mode on the restored benchmark site")
+
         restart_log = artifact / "candidate-service-up.log"
-        service_up = run(compose + ["up", "-d", "--no-deps", "--force-recreate", *SERVICES], timeout=180)
+        service_up = run(compose + ["up", "-d", "--no-deps", "--force-recreate", *SERVICES, *args.extra_service], timeout=180)
         frontend_up = None
         if service_up.returncode == 0:
             # nginx resolves upstream container IPs at worker startup. Recreate it
@@ -357,10 +395,12 @@ def main():
             "verification": "each manager actor exposes Accounts User or Accounts Manager in ERPNext roles",
         }, indent=2, sort_keys=True) + "\n")
 
+        posting_mode = verify_posting_mode(compose, args.site, args.background_sale_min_lines)
         final = dict(metadata)
         final.update({
             "deployed_target": str(target),
             "migration": migration,
+            "posting_mode": posting_mode,
             "role_grants_artifact": str(artifact / "candidate-role-grants.json"),
         })
         (artifact / "candidate-deployment.json").write_text(json.dumps(final, indent=2, sort_keys=True) + "\n")

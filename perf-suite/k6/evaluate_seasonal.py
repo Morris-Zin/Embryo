@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import sys
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -24,6 +25,7 @@ import evaluate_run as base  # noqa: E402
 
 SEARCH_P95_MS = 300.0
 SUBMIT_P95_MS = 1500.0
+ADR0006_LARGE_SALE_P95_MS = 4000.0
 LARGE_ACCEPTANCE_P95_MS = 1500.0
 LARGE_CONFIRMATION_P95_MS = 10000.0
 LARGE_BASKET_MIN_LINES = 100
@@ -50,9 +52,9 @@ class Gate:
 
 
 def percentile(values, quantile):
-    values = sorted(float(value) for value in values if value is not None)
-    if not values:
+    if not values or not all(background_posting.valid_nonnegative_number(value) for value in values):
         return None
+    values = sorted(values)
     index = max(0, min(len(values) - 1, math.ceil(len(values) * quantile) - 1))
     return values[index]
 
@@ -137,40 +139,64 @@ def latency_rows(events, kind, duration_field, phases=CORE_PHASES, group_field=N
     return rows
 
 
-def latency_gate(name, rows, threshold, missing_is_fail=True):
+def latency_gate(name, rows, threshold, missing_is_fail=True, *, threshold_label=None):
+    label = threshold_label or f"p95 < {threshold:.0f} ms"
     if not rows:
-        return Gate(name, "FAIL" if missing_is_fail else "NO DATA", "no data", f"p95 < {threshold:.0f} ms")
+        return Gate(name, "FAIL" if missing_is_fail else "NO DATA", "no data", label)
     failures = []
     parts = []
     for row in rows:
         parts.append(f"{row['phase']}/{row['group']}: {fmt_ms(row['p95'])} (n={row['count']})")
-        if row["p95"] is None or row["p95"] >= threshold or row["count"] < 1:
+        inclusive_limit = row.get("inclusive_limit")
+        p95 = row["p95"]
+        if p95 is None or row["count"] < 1 or (
+            p95 > inclusive_limit if inclusive_limit is not None else p95 >= threshold
+        ):
             failures.append(f"{row['phase']}/{row['group']}")
     status = "PASS" if not failures else "FAIL"
-    return Gate(name, status, "; ".join(parts), f"p95 < {threshold:.0f} ms", "failed groups: " + ", ".join(failures) if failures else "")
+    return Gate(name, status, "; ".join(parts), label, "failed groups: " + ", ".join(failures) if failures else "")
 
 
-def voucher_latency_gate(events):
+def core_phases(events):
+    return ("baseline",) if events["config"].get("steady_target_rate") else CORE_PHASES
+
+
+def voucher_latency_gate(events, scheduled=False, *, adr0006_large_sale_amendment=False):
     rows = []
     completes = [event for event in events["events"] if event.get("event") == "voucher_complete"]
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         for voucher_type in VOUCHER_TYPES:
             if voucher_type == "sale":
                 # Basket classes are independent acceptance populations. Pooling
                 # them lets the dominant 10-line class mask a slow 50-line class.
                 shapes = [(10, "sale/10-lines"), (50, "sale/50-lines")]
+                if events["config"].get("steady_target_rate") or events["config"].get("background_sale_min_lines") == 0:
+                    shapes.append((200, "sale/200-lines"))
             else:
                 shapes = [(50, voucher_type)]
             for line_count, group in shapes:
+                amended = adr0006_large_sale_amendment and voucher_type == "sale" and line_count == 200
+                duration_field = "scheduled_to_confirmation_ms" if scheduled else (
+                    "http_submit_to_confirmation_ms" if amended else "duration_ms"
+                )
                 durations = [
-                    event.get("duration_ms")
+                    event.get(duration_field)
                     for event in completes
                     if event.get("phase") == phase
                     and event.get("type") == voucher_type
                     and int(event.get("line_count") or 0) == line_count
                 ]
-                rows.append({"phase": phase, "group": group, "count": len(durations), "p95": percentile(durations, 0.95)})
-    return latency_gate("Cashier submit-to-confirmation p95", rows, SUBMIT_P95_MS)
+                rows.append({
+                    "phase": phase, "group": group, "count": len(durations),
+                    "p95": percentile(durations, 0.95),
+                    **({"inclusive_limit": ADR0006_LARGE_SALE_P95_MS} if amended else {}),
+                })
+    name = "Cashier scheduled-to-confirmation p95" if scheduled else "Cashier submit-to-confirmation p95"
+    label = (
+        f"p95 < {SUBMIT_P95_MS:.0f} ms for other vouchers, "
+        f"p95 ≤ {ADR0006_LARGE_SALE_P95_MS:.0f} ms for 200-line sales (ADR 0006)"
+    ) if adr0006_large_sale_amendment else None
+    return latency_gate(name, rows, SUBMIT_P95_MS, threshold_label=label)
 
 
 def large_sale_group_key(phase, segment, line_count):
@@ -211,6 +237,24 @@ def scheduled_large_sale_groups(events, min_lines=LARGE_BASKET_MIN_LINES):
     return [groups[key] for key in sorted(groups)]
 
 
+def missing_large_metric_tags(row):
+    phase = row.get("phase")
+    segment = row.get("segment")
+    # Archived ADR 0008 summaries identify their core groups by phase and line
+    # count. Reconciliation still requires events in that same phase segment.
+    if phase in CORE_PHASES and segment in ("", phase) and "basket_class" not in row["tags"]:
+        return []
+
+    missing = []
+    if not phase:
+        missing.append("phase")
+    if not segment:
+        missing.append("segment")
+    if row.get("basket_class") != "large":
+        missing.append("basket_class")
+    return missing
+
+
 def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
     starts = background_posting.large_sale_start_events(events, LARGE_BASKET_MIN_LINES)
     metric_rows = background_posting.large_basket_metric_rows(summary, metric_name, LARGE_BASKET_MIN_LINES)
@@ -224,7 +268,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         return large_sale_group_key(row.get("phase"), (row.get("tags") or {}).get("segment") or row.get("phase"), row.get("line_count"))
 
     coverage_by_key = {large_sale_group_key(row["phase"], row.get("segment"), row["line_count"]): row for row in coverage_rows}
-    metric_by_key = {metric_key(row): row for row in metric_rows}
+    metric_by_key = {}
     scheduled_by_key = {large_sale_group_key(row["phase"], row.get("segment"), row["line_count"]): row for row in scheduled_rows}
     start_keys = {event_key(event) for event in starts.values()}
 
@@ -234,22 +278,33 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         | {row["line_count"] for row in coverage_rows}
         | {row["line_count"] for row in scheduled_rows}
     )
-    lookup = {(row["phase"], row["line_count"]): row for row in metric_rows}
-    rows = []
-    for phase in CORE_PHASES:
-        for line_count in line_counts:
-            row = lookup.get((phase, line_count), {"count": 0, "p95": None})
-            rows.append({"phase": phase, "group": f"sale/{line_count}-lines", "count": int(row.get("count") or 0), "p95": row.get("p95")})
-    if not rows:
-        rows = [{"phase": phase, "group": "sale/large", "count": 0, "p95": None} for phase in CORE_PHASES]
+    metrics_by_class = defaultdict(list)
+    for row in metric_rows:
+        metrics_by_class[row["phase"], row["line_count"]].append(row)
+
     failures = []
     parts = []
-    for row in rows:
-        parts.append(f"{row['phase']}/{row['group']}: {fmt_ms(row['p95'])} (n={row['count']})")
-        if row["count"] < 1 or row["p95"] is None or row["p95"] > threshold_ms:
-            failures.append(f"{row['phase']}/{row['group']}")
+    for phase in CORE_PHASES:
+        for line_count in line_counts or [None]:
+            basket = f"{line_count}-lines" if line_count else "large"
+            for row in metrics_by_class.get((phase, line_count), [{}]):
+                segment = row.get("segment") or phase
+                group = f"{phase}/{segment}/sale/{basket}"
+                count = row.get("count", 0)
+                p95 = row.get("p95")
+                parts.append(f"{group}: {fmt_ms(p95)} (n={count:g})")
+                if not math.isfinite(count) or count < 1 or not background_posting.valid_nonnegative_number(p95) or p95 > threshold_ms:
+                    failures.append(group)
 
     coverage_failures = []
+    for metric_row in metric_rows:
+        missing_tags = missing_large_metric_tags(metric_row)
+        if missing_tags:
+            coverage_failures.append(f"{metric_row.get('key', metric_name)}: missing required tags {', '.join(missing_tags)}")
+        group_key = metric_key(metric_row)
+        if group_key in metric_by_key:
+            coverage_failures.append(f"{metric_row['key']}: duplicate large-sale metric group")
+        metric_by_key[group_key] = metric_row
     metric_kind = "acceptance" if metric_name == "acceptance_latency" else "confirmation"
     empty_coverage = {"accepted": 0, "acceptance_valid": 0, "acceptance_missing": [], "posted": 0, "confirmation_valid": 0, "confirmation_missing": []}
     all_keys = sorted(set(coverage_by_key) | set(metric_by_key) | set(scheduled_by_key) | start_keys)
@@ -257,7 +312,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         phase, segment, line_count = key
         coverage = coverage_by_key.get(key, empty_coverage)
         metric_row = metric_by_key.get(key, {"count": 0})
-        metric_count = int(metric_row.get("count") or 0)
+        metric_count = metric_row.get("count", 0)
         event_present = key in coverage_by_key or key in start_keys
         group = f"{phase}/{segment}/sale/{line_count}-lines"
         if metric_count and not event_present:
@@ -287,7 +342,7 @@ def large_basket_latency_gate(name, events, summary, metric_name, threshold_ms):
         name,
         "PASS" if not failures else "FAIL",
         "; ".join(parts),
-        f"p95 <= {threshold_ms:.0f} ms for each large-basket class in baseline/margin/recovery; every accepted/posted sale must contribute exactly one sample",
+        f"p95 <= {threshold_ms:.0f} ms for each large-basket segment and class in baseline/margin/recovery; every accepted/posted sale must contribute exactly one sample",
         "failed groups: " + "; ".join(failures) if failures else "",
     )
 
@@ -342,6 +397,10 @@ def background_queue_gate(events):
 
 
 def background_evidence_gates(events, summary, verification=None, require_ledger=False):
+    if events["config"].get("steady_target_rate") or events["config"].get("background_sale_min_lines") == 0:
+        accepted = successful_events(events, "sale_accepted")
+        return [Gate("Synchronous voucher posting", "FAIL" if accepted else "PASS",
+                     f"{len(accepted)} asynchronous acceptances", "all vouchers use synchronous posting")]
     return [
         large_basket_latency_gate("Large-basket acceptance p95", events, summary, "acceptance_latency", LARGE_ACCEPTANCE_P95_MS),
         large_basket_latency_gate("Large-basket confirmation p95", events, summary, "confirmation_latency", LARGE_CONFIRMATION_P95_MS),
@@ -547,6 +606,13 @@ def match_integer_arrival_schedule(events, segment):
     config_failures = regular["failures"] + contention["failures"]
     observed, started_count, duplicates = observed_arrival_matrix(events, name)
     config_failures += validate_template_structure(segment)
+    steady_target = events["config"].get("steady_target_rate")
+    if steady_target:
+        schedule = segment.get("steady_schedule") or {}
+        regular["maximum"] = regular["minimum"]
+        contention["maximum"] = contention["minimum"]
+        if schedule.get("regularIterations") != regular["minimum"] or schedule.get("contentionIterations") != contention["minimum"]:
+            config_failures.append("steady schedule does not match the exact stream iteration counts")
     result = {
         "segment": name,
         "started": started_count,
@@ -574,6 +640,8 @@ def match_integer_arrival_schedule(events, segment):
 
     total_values = [sum(candidate[3].values()) for candidate in candidates]
     result["total_range"] = (min(total_values), max(total_values))
+    if steady_target and result["total_range"] != (steady_target * 60, steady_target * 60):
+        result["config_failures"].append("steady schedule does not match the requested voucher count")
     for voucher_shape in sorted(set(shape for candidate in candidates for shape in candidate[3])):
         values = [candidate[3].get(voucher_shape, 0) for candidate in candidates]
         result["type_range"][f"{voucher_shape[0]}x{voucher_shape[1]}"] = (min(values), max(values))
@@ -705,7 +773,7 @@ def contention_gate(events):
     starts = [event for event in events["events"] if event.get("event") == "voucher_start" and event.get("contention")]
     failures = []
     observed_parts = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         phase_events = [event for event in starts if event.get("phase") == phase]
         by_minute = defaultdict(list)
         for event in phase_events:
@@ -873,7 +941,7 @@ def manager_core_reliability(events, endpoint_label, success_kind, reject_kind, 
     rows = []
     failures = []
     reasons = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         successes = [
             event for event in events["events"]
             if event.get("event") == success_kind and event.get("phase") == phase
@@ -931,7 +999,7 @@ def summary_gate(events, enabled):
         return Gate("Manager warm summary p95", "SKIP", "managers disabled", "p95 < 500 ms")
     rows = []
     summaries = successful_events(events, "manager_summary")
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         for group_by in ("Warehouse", "Monthly"):
             durations = [
                 event.get("duration_ms")
@@ -949,7 +1017,7 @@ def detail_gate(events, enabled):
         return Gate("Issue #2 detail pagination", "SKIP", "managers disabled", "pages honored; first 50 p95 < 2000 ms")
     successes = successful_events(events, "manager_detail")
     rows = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         durations = [
             event.get("first_50_duration_ms")
             for event in successes
@@ -1274,6 +1342,9 @@ CASHIER_REQUIRED_GATE_NAMES = frozenset({
     "Approved per-minute voucher mix",
     "Approved margin/recovery offered rates",
     "Cashier submit-to-confirmation p95",
+    "Cashier scheduled-to-confirmation p95",
+    "Steady backlog",
+    "Synchronous voucher posting",
     "Large-basket acceptance p95",
     "Large-basket confirmation p95",
     "Background posting terminal correlation",
@@ -1384,7 +1455,7 @@ def report_window_gate(events):
 
 def workflow_completion_gate(events):
     failures = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         rejects = [
             event for event in events["events"]
             if event.get("phase") == phase and event.get("event") in {"voucher_reject", "search_reject"}
@@ -1413,6 +1484,74 @@ def workflow_completion_gate(events):
         "no core-phase rejection/unknown; every receipt workflow starts its linked invoice",
         "; ".join(failures[:8]),
     )
+
+
+def overload_recovery_gates(events):
+    if events["config"].get("steady_target_rate"):
+        return []
+    return [overload_failure_gate(events), recovery_gate(events)]
+
+
+def steady_schedule_gates(events, *, adr0006_large_sale_amendment=False):
+    if not events["config"].get("steady_target_rate"):
+        return []
+    completed = events["completed"]
+    starts = events["started"]
+    scheduled = []
+    finished = []
+    overdue_at = []
+    overdue_finished = []
+    invalid_timing = 0
+    for client_id, start in starts.items():
+        stamp = start.get("scheduled_at_ms")
+        completion = completed.get(client_id) or {}
+        end = background_posting.event_time(completion)
+        delay = completion.get("scheduled_to_confirmation_ms")
+        # The k6 producer uses an integer Date.now() for the completion instant
+        # and may retain fractional milliseconds for the open-loop schedule.
+        finished_at = round(end.timestamp() * 1000) if end is not None else None
+        if (
+            not background_posting.valid_nonnegative_number(stamp)
+            or finished_at is None or finished_at < stamp
+            or not background_posting.valid_nonnegative_number(delay)
+            or delay != finished_at - stamp
+        ):
+            invalid_timing += 1
+            continue
+        scheduled.append(stamp)
+        finished.append(finished_at)
+        deadline = stamp + SUBMIT_P95_MS
+        if finished_at > deadline:
+            overdue_at.append(deadline)
+            overdue_finished.append(finished_at)
+    latency = voucher_latency_gate(events, scheduled=True, adr0006_large_sale_amendment=adr0006_large_sale_amendment)
+    name = "Steady backlog"
+    threshold = "each scheduled voucher confirms; no sustained backlog growth"
+    if not scheduled or invalid_timing:
+        observed = f"{invalid_timing} started voucher(s) have missing or inconsistent schedule and confirmation timing"
+        return [latency, Gate(name, "FAIL", observed, threshold)]
+    scheduled.sort()
+    finished.sort()
+    overdue_at.sort()
+    overdue_finished.sort()
+    t0 = scheduled[0]
+    backlog = []
+    overdue = []
+    for minutes in range(5, 61, 5):
+        boundary = t0 + minutes * 60000
+        backlog.append(bisect_left(scheduled, boundary) - bisect_left(finished, boundary))
+        overdue.append(bisect_left(overdue_at, boundary) - bisect_left(overdue_finished, boundary))
+    unbroken_growth_at_end = all(later > earlier for earlier, later in zip(backlog[-4:], backlog[-3:]))
+    changes = [later - earlier for earlier, later in zip(overdue, overdue[1:])]
+    # Requests still within their latency budget are normal in-flight work.
+    # Count sustained buildup of overdue work anywhere in the hour.
+    growing = unbroken_growth_at_end or any(
+        min(window) >= 0 and sum(change > 0 for change in window) >= 2
+        for window in (changes[i:i + 3] for i in range(len(changes) - 2))
+    )
+    drain = max(0.0, (finished[-1] - t0 - 3600000) / 1000)
+    observed = f"backlog every five minutes: {backlog}; overdue: {overdue}; drain after the hour: {drain:.3f}s"
+    return [latency, Gate(name, "FAIL" if growing else "PASS", observed, threshold)]
 
 
 def collect_manager_outputs(events):
@@ -1513,7 +1652,18 @@ def public_arrival_schedule(events):
         )
     return rows
 
-def evaluate_events(events, k6_summary, *, cashier_only=False):
+def validate_large_sale_amendment(config, requested, cashier_only):
+    if config.get("adr0006_large_sale_amendment", False) is not requested or (
+        requested and (
+            config.get("steady_target_rate") not in (100, 125)
+            or cashier_only
+            or config.get("managers_enabled") is not True
+        )
+    ):
+        raise ValueError("ADR 0006 large-sale amendment must be explicitly selected for a steady hour with managers")
+
+
+def evaluate_events(events, k6_summary, *, cashier_only=False, adr0006_large_sale_amendment=False):
     """Evaluate seasonal load evidence without requiring any production endpoint.
 
     ``events`` may be a raw list of KHITMEE_SEASONAL_EVENT payloads or the indexed
@@ -1523,6 +1673,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
     indexed = normalize_events(events)
     summary = k6_summary or {}
     config = indexed["config"]
+    validate_large_sale_amendment(config, adr0006_large_sale_amendment, cashier_only)
     managers_enabled = bool(config.get("managers_enabled", True)) and not cashier_only
     export_enabled = managers_enabled and bool(config.get("export_enabled", True))
 
@@ -1537,14 +1688,14 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
             counts_gate,
             per_minute_mix_gate(indexed),
             approved_margin_rate_gate(indexed),
-            voucher_latency_gate(indexed),
+            voucher_latency_gate(indexed, adr0006_large_sale_amendment=adr0006_large_sale_amendment),
             *background_evidence_gates(indexed, summary),
             contention_gate(indexed),
         ]
     )
     searches = successful_events(indexed, "search_complete")
     search_rows = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(indexed):
         durations = [event.get("duration_ms") for event in searches if event.get("phase") == phase]
         search_rows.append({"phase": phase, "group": "all", "count": len(durations), "p95": percentile(durations, 0.95)})
     gates.extend(
@@ -1552,8 +1703,8 @@ def evaluate_events(events, k6_summary, *, cashier_only=False):
             latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS),
             retry_identity_gate(indexed),
             workflow_completion_gate(indexed),
-            overload_failure_gate(indexed),
-            recovery_gate(indexed),
+            *steady_schedule_gates(indexed, adr0006_large_sale_amendment=adr0006_large_sale_amendment),
+            *overload_recovery_gates(indexed),
             summary_gate(indexed, managers_enabled),
             detail_gate(indexed, managers_enabled),
             export_gate(indexed, export_enabled),
@@ -1603,8 +1754,8 @@ def login_lifecycle(events):
     rows = events.get("events") or []
     begins = [event for event in rows if event.get("event") == "auth_login_begin"]
     ends = [event for event in rows if event.get("event") == "auth_login_end"]
-    login_http = [event.get("login_http_ms") for event in ends]
-    bootstrap = [event.get("bootstrap_ms") for event in ends]
+    login_http = [event["login_http_ms"] for event in ends if event.get("login_http_ms") is not None]
+    bootstrap = [event["bootstrap_ms"] for event in ends if event.get("bootstrap_ms") is not None]
     total = [sum(values) for values in zip(
         [event.get("login_http_ms") or 0 for event in ends],
         [event.get("bootstrap_ms") or 0 for event in ends],
@@ -1613,8 +1764,8 @@ def login_lifecycle(events):
         "begin_count": len(begins),
         "end_count": len(ends),
         "failed_or_incomplete_count": max(0, len(begins) - len(ends)),
-        "login_http_ms": {"total": sum(v or 0 for v in login_http), "p50": percentile(login_http, 0.50), "p95": percentile(login_http, 0.95)},
-        "bootstrap_ms": {"total": sum(v or 0 for v in bootstrap), "p50": percentile(bootstrap, 0.50), "p95": percentile(bootstrap, 0.95)},
+        "login_http_ms": {"total": sum(login_http), "p50": percentile(login_http, 0.50), "p95": percentile(login_http, 0.95)},
+        "bootstrap_ms": {"total": sum(bootstrap), "p50": percentile(bootstrap, 0.50), "p95": percentile(bootstrap, 0.95)},
         "combined_ms": {"total": sum(total), "p50": percentile(total, 0.50), "p95": percentile(total, 0.95)},
         "session_lifecycle": "one authenticated SID/CSRF pair per active k6 VU actor; cached across iterations until that client is reinitialized or login fails",
     }
@@ -1731,6 +1882,8 @@ def evaluate(args):
     attribution = load_json(args.attribution) if args.attribution else None
     memory = base.analyze_memory(args.stats_csv)
     config = events["config"]
+    amendment = getattr(args, "adr0006_large_sale_amendment", False)
+    validate_large_sale_amendment(config, amendment, args.cashier_only)
     managers_enabled = bool(config.get("managers_enabled", True)) and not args.cashier_only
     export_enabled = managers_enabled and bool(config.get("export_enabled", True))
 
@@ -1739,20 +1892,20 @@ def evaluate(args):
     gates.append(counts_gate)
     gates.append(per_minute_mix_gate(events))
     gates.append(approved_margin_rate_gate(events))
-    gates.append(voucher_latency_gate(events))
+    gates.append(voucher_latency_gate(events, adr0006_large_sale_amendment=amendment))
     gates.extend(background_evidence_gates(events, summary, verification=verification, require_ledger=True))
     gates.append(contention_gate(events))
     searches = successful_events(events, "search_complete")
     search_rows = []
-    for phase in CORE_PHASES:
+    for phase in core_phases(events):
         durations = [event.get("duration_ms") for event in searches if event.get("phase") == phase]
         search_rows.append({"phase": phase, "group": "all", "count": len(durations), "p95": percentile(durations, 0.95)})
     gates.append(latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS))
     gates.append(correctness_gate(verification, events))
     gates.append(retry_identity_gate(events))
     gates.append(workflow_completion_gate(events))
-    gates.append(overload_failure_gate(events))
-    gates.append(recovery_gate(events))
+    gates.extend(steady_schedule_gates(events, adr0006_large_sale_amendment=amendment))
+    gates.extend(overload_recovery_gates(events))
     gates.extend(memory_gates(memory))
     gates.append(summary_gate(events, managers_enabled))
     gates.append(detail_gate(events, managers_enabled))
@@ -1798,6 +1951,7 @@ def main(argv=None):
     parser.add_argument("--output", required=True)
     parser.add_argument("--run-label", default="seasonal")
     parser.add_argument("--cashier-only", action="store_true")
+    parser.add_argument("--adr0006-large-sale-amendment", action="store_true")
     args = parser.parse_args(argv)
     try:
         verdict, markdown = evaluate(args)

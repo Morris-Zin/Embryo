@@ -1,9 +1,15 @@
-from contextlib import ExitStack, contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
+import importlib.util
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from textwrap import dedent
+from threading import Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -15,8 +21,9 @@ from urllib.request import Request, urlopen
 
 from impact import APP, plan_impact, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
-from ratchet import FORMAT, check_identity, compare, main as ratchet_main, read_evidence
-from replay import SCENARIO_DIRS, load_scenarios, request_diff, scenario_archetype
+from ratchet import FORMAT, QUARANTINE_PATH, check_identity, compare, main as ratchet_main, read_evidence
+from replay import INVOCATION_ERROR, Mcp, SCENARIO_DIRS, load_scenarios, main as replay_main
+from replay import request_diff, run_repeated, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
 from tape import Store, canonical_json, digest, live_read, match_key, read_request, request_key, response_body
@@ -292,7 +299,67 @@ class RecordingSupportTests(unittest.TestCase):
             self.assertEqual((image.size, image.getpixel((64, 64))), ((128, 128), (240, 240, 240)))
 
 
+class McpTransportTests(unittest.TestCase):
+    def test_initialize_and_tools_share_a_connection(self):
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.client_address, request["method"], self.headers.get("Mcp-Session-Id")))
+                body = canonical_json({"result": {"content": [{"type": "text", "text": "{}"}]}})
+                if "id" not in request:
+                    body = b""
+                self.send_response(200 if body else 202)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Mcp-Session-Id", "test-session")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            mcp = Mcp(server.server_address[1])
+            try:
+                mcp.initialize()
+                self.assertEqual(mcp.data("list_windows"), {})
+            finally:
+                mcp.close()
+                server.shutdown()
+                thread.join()
+
+        self.assertEqual(len({address for address, _, _ in calls}), 1)
+        self.assertEqual([(method, session) for _, method, session in calls], [
+            ("initialize", None), ("notifications/initialized", "test-session"), ("tools/call", "test-session"),
+        ])
+
+
 class ReplayTests(unittest.TestCase):
+    def test_nonempty_output_is_an_invocation_error(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        executable = scratch / "native.exe"
+        executable.touch()
+        out = scratch / "results"
+        out.mkdir()
+        report = out / "report.json"
+        report.write_bytes(b"stale report")
+        args = ["replay", "--corpus", str(scratch / "corpus"), "--out", str(out),
+                "--native-exe", str(executable)]
+
+        with (patch("sys.argv", args), patch("replay.run_matrix") as run,
+              redirect_stderr(StringIO()) as errors, self.assertRaises(SystemExit) as failure):
+            replay_main()
+        self.assertEqual(failure.exception.code, INVOCATION_ERROR)
+        self.assertNotEqual(failure.exception.code, 2)
+        self.assertIn("--out must be a fresh directory", errors.getvalue())
+        self.assertEqual(report.read_bytes(), b"stale report")
+        run.assert_not_called()
+
     def setUp(self):
         scratch = self.enterContext(TemporaryDirectory())
         self.store = Store(Path(scratch))
@@ -684,6 +751,28 @@ class CorpusArtifactTests(unittest.TestCase):
                 ))
 
 
+class RepeatTests(unittest.TestCase):
+    def test_repeat_reports_mixed_and_consistently_failing_scenarios(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        directories = []
+
+        def run(*, out):
+            directories.append(out)
+            mixed = "PASS" if out.name == "run-01" else "FAIL"
+            return {"counts": {"PASS": 1 + (mixed == "PASS"), "FAIL": int(mixed == "FAIL"), "BLOCKED": 1},
+                    "scenarios": {"stable": {"status": "PASS"}, "mixed": {"status": mixed},
+                                  "unavailable": {"status": "BLOCKED"}}}
+
+        with redirect_stdout(StringIO()) as output:
+            self.assertEqual(run_repeated(run, scratch, 2), 2)
+        summary = read_evidence(scratch / "repeat-summary.json")
+        self.assertEqual(directories, [scratch / "run-01", scratch / "run-02"])
+        self.assertEqual(summary["below_100_percent"], {"mixed": {"PASS": 1, "FAIL": 1},
+                                                        "unavailable": {"BLOCKED": 2}})
+        self.assertEqual(summary["counts"], {"PASS": 3, "FAIL": 1, "BLOCKED": 2})
+        self.assertIn("mixed (1/2 PASS, 1 FAIL, 0 BLOCKED)", output.getvalue())
+
+
 class RatchetTests(unittest.TestCase):
     def test_only_regressions_and_new_write_occurrences_fail(self):
         request = {"method": "POST", "path": "/api/method/save", "args": {"value": "x"}}
@@ -720,6 +809,42 @@ class RatchetTests(unittest.TestCase):
             regressions, _ = compare(self.base, {"scenarios": {}}, selection)
             self.assertEqual(regressions, ["sale: missing candidate result (deleted or not replayed)"])
 
+    def test_quarantine_preserves_missing_evidence_blocked_and_unmatched_writes(self):
+        selection = self.selection(self.inventory, ["desktop-frontend/e2e/scenarios/sale.json"])
+        active = {"sale"}
+        write = {"method": "POST", "path": "/api/method/save", "args": {}}
+        failure = {"status": "FAIL", "unmatched_writes": []}
+        self.assertEqual(compare(self.base, {"scenarios": {"sale": failure}}, selection, active), ([], []))
+        _, improvements = compare({"scenarios": {"sale": failure}},
+                                  {"scenarios": {"sale": self.result}}, selection, active)
+        self.assertEqual(improvements, [])
+        for candidate, regression in (
+            ({}, "sale: missing candidate result (deleted or not replayed)"),
+            ({"sale": {**failure, "status": "BLOCKED"}}, "sale: PASS → BLOCKED"),
+            ({"sale": {**failure, "unmatched_writes": [write]}}, "sale: 1 new unmatched POST /api/method/save"),
+        ):
+            self.assertEqual(compare(self.base, {"scenarios": candidate}, selection, active)[0], [regression])
+
+    def test_ratchet_reports_quarantine_and_enforces_expiry_from_base(self):
+        selection = self.selection(self.inventory, ["desktop-frontend/e2e/scenarios/sale.json"])
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        report, baseline, plan = (scratch / name for name in ("report.json", "baseline.json", "plan.json"))
+        report.write_bytes(canonical_json({**self.base, "scenarios": {"sale": {"status": "FAIL"}}}))
+        baseline.write_bytes(canonical_json(self.base))
+        plan.write_bytes(canonical_json(selection))
+        args = ["ratchet", "--report", str(report), "--revision", "head", "--baseline", str(baseline),
+                "--base-revision", "base", "--selection", str(plan)]
+        for expires, code, prefix in (("2099-01-01", 0, "Quarantined"),
+                                      ("2000-01-01", 1, "Expired quarantine")):
+            with self.subTest(expires=expires):
+                record = {"sale": {"owner": "@owner", "reason": "Known flake", "expires": expires}}
+                with (patch("sys.argv", args), redirect_stdout(StringIO()) as output,
+                      patch("ratchet.subprocess.check_output",
+                            side_effect=[QUARANTINE_PATH.encode(), canonical_json(record)]) as git):
+                    self.assertEqual(ratchet_main(), code)
+                git.assert_called_with(["git", "show", f"base:{QUARANTINE_PATH}"])
+                self.assertIn(f"{prefix}: sale: PASS → FAIL, owner @owner, expiry {expires} UTC", output.getvalue())
+
     def test_rename_requires_evidence_for_the_original_id(self):
         selection = self.selection({"other": self.other, "renamed": {**self.sale, "name": "renamed"}})
         self.assertEqual(selection["expected"], ["sale"])
@@ -730,6 +855,16 @@ class RatchetTests(unittest.TestCase):
     def test_empty_inventory_cannot_produce_a_no_impact_plan(self):
         with self.assertRaisesRegex(ValueError, "inventories must both be nonempty"):
             self.selection({})
+
+    def test_desktop_and_tooling_changes_require_all_base_selected_results(self):
+        selection = self.selection(self.inventory, [APP + "src/main.rs", "desktop-frontend/oracle/tapes/impact.py"])
+        self.assertFalse(selection["no_impact"])
+        self.assertEqual(selection["expected"], ["other", "sale"])
+        for outcomes, missing in (({}, ("other", "sale")), ({"sale": self.result}, ("other",))):
+            with self.subTest(outcomes=outcomes):
+                self.assertEqual(compare(self.base, {"scenarios": outcomes}, selection)[0], [
+                    f"{name}: missing candidate result (deleted or not replayed)" for name in missing
+                ])
 
     def test_removal_requires_a_reason_bound_to_the_base_definition(self):
         head = {"other": self.other}
@@ -749,7 +884,7 @@ class RatchetTests(unittest.TestCase):
         plan.write_bytes(canonical_json(selection))
         args = ["ratchet", "--report", str(report), "--revision", "head", "--baseline", str(baseline),
                 "--base-revision", "base", "--selection", str(plan)]
-        with patch("sys.argv", args):
+        with patch("sys.argv", args), patch("ratchet.base_quarantine", return_value={}):
             self.assertEqual(ratchet_main(), 0)
             baseline.write_bytes(canonical_json({**self.base, "revision": "wrong"}))
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()) as errors:
@@ -780,6 +915,279 @@ class ImpactTests(unittest.TestCase):
         self.assertNotIn("oracle_app_item_view_dashboard", form)
         self.assertEqual(selected(APP + "ui/shell.slint"), list(scenarios))
         self.assertEqual(selected("desktop-frontend/e2e/scenarios/removed.json"), list(scenarios))
+
+    def test_replay_tooling_changes_select_every_scenario(self):
+        scenarios = load_scenarios(SCENARIO_DIRS)
+        for path in (
+            ".github/workflows/support/isolated-tape-replay.py",
+            ".github/workflows/support/helpers/new_helper.py",
+            "desktop-frontend/oracle/tapes/build_ci.ps1",
+            "desktop-frontend/oracle/tapes/replay.py",
+            "desktop-frontend/e2e/drivers/native.py",
+        ):
+            with self.subTest(path=path):
+                selection = plan_impact("base", scenarios, scenarios, [path], scenario_archetype, {})
+                self.assertEqual(selection["expected"], sorted(scenarios))
+                self.assertFalse(selection["no_impact"])
+
+
+class ReplayWorkflowTests(unittest.TestCase):
+    POWERSHELL_BLOCK = r"((?:^ {10}[^\n]*\n|^\n(?= {10}))+)"
+
+    def setUp(self):
+        root = Path(__file__).resolve().parents[3]
+        self.workflow = (root / ".github/workflows/desktop-oracle-tapes.yml").read_text(encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("isolated_replay", root / ".github/workflows/support/isolated-tape-replay.py")
+        self.isolation = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.isolation)
+
+    def test_pull_request_verdict_uses_frozen_inputs_and_base_executable_tools(self):
+        build, remainder = self.workflow.split("\n  replay:\n")
+        replay, verdict = remainder.split("\n  replay-verdict:\n")
+        freeze_inputs = replay.index("name: Freeze the verdict inputs before running candidate code")
+        self.assertIn("name: Build the dev fallback", build)
+        self.assertNotIn("name: Build the dev fallback", replay)
+        self.assertIn("needs: candidate-build", replay)
+        self.assertIn("artifact-ids: ${{ needs.candidate-build.outputs.executable-id }}", replay)
+        self.assertLess(freeze_inputs, replay.index("name: Replay selected Desk scenarios"))
+        self.assertIn("git -C $env:GITHUB_WORKSPACE worktree add --detach $source $env:PR_BASE", replay)
+        self.assertIn("$source = Join-Path $env:RUNNER_TEMP 'tape-base-source'", replay)
+        self.assertIn("working-directory: ${{ env.TAPE_SOURCE }}/desktop-frontend", replay)
+        self.assertIn("$env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'oracle-integration-cargo'", replay)
+        self.assertIn("import impact", replay)
+        self.assertIn('"$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out', replay)
+        self.assertIn("path: ${{ steps.replay-selected.outputs.report-path }}", replay)
+        self.assertIn("candidate-report-sha256: ${{ steps.replay-selected.outputs.report-sha256 }}", replay)
+        self.assertIn("ready_for_review", self.workflow)
+        self.assertNotIn("pull_request_target:", self.workflow)
+        self.assertNotIn(": write", self.workflow)
+        self.assertNotIn("secrets.", self.workflow)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", verdict)
+        self.assertIn("artifact-ids: ${{ env.VERDICT_INPUTS_ID }}", verdict)
+        self.assertIn("CANDIDATE_REPORT_SHA256: ${{ needs.replay.outputs.candidate-report-sha256 }}", verdict)
+        self.assertIn("desktop-frontend/oracle/tapes/ratchet.py --report candidate-report/report.json", verdict)
+        self.assertIn("--selection verdict-inputs/tape-selection.json", verdict)
+
+    def run_workflow_step(self, name, cwd, env, setup=""):
+        block = re.search(rf"^      - name: {re.escape(name)}\n.*?^        run: \|\n"
+                          + self.POWERSHELL_BLOCK, self.workflow, re.MULTILINE | re.DOTALL)
+        script = cwd / "workflow-step.ps1"
+        script.write_text("$ErrorActionPreference = 'Stop'\n" + dedent(setup) + dedent(block[1]), encoding="utf-8")
+        with patch.dict("os.environ", env):
+            return subprocess.run(["pwsh", "-NoProfile", "-File", str(script)], cwd=cwd,
+                                  capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
+    def test_selected_replay_only_seals_a_report_from_its_fresh_directory(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        workspace = scratch / "checkout"
+        planted = workspace / "tape-results" / "report.json"
+        planted.parent.mkdir(parents=True)
+        planted.write_bytes(b"stale report")
+        runner_temp = scratch / "runner temp"
+        base = runner_temp / "tape-base-source"
+        base.mkdir(parents=True)
+        outputs = scratch / "step-outputs"
+        wrapper_path = Path(".github/workflows/support/isolated-tape-replay.py")
+        candidate_wrapper = workspace / wrapper_path
+        candidate_wrapper.parent.mkdir(parents=True)
+        candidate_wrapper.write_text(
+            "from pathlib import Path\nPath(__file__).with_suffix('.ran').touch()\n", encoding="utf-8"
+        )
+        wrapper = base / wrapper_path
+        wrapper.parent.mkdir(parents=True)
+        executable = base / "tape-build/khitmee-desktop.exe"
+        executable.parent.mkdir()
+        executable.touch()
+        wrapper.write_text(dedent("""\
+            import os
+            from pathlib import Path
+            import sys
+
+            worktree, tools, exe, out = map(Path, sys.argv[1:5])
+            assert sys.flags.isolated
+            assert worktree.resolve() == Path.cwd()
+            assert tools == worktree / 'desktop-frontend/oracle/tapes'
+            assert Path(__file__).is_relative_to(worktree)
+            assert not Path.cwd().is_relative_to(Path(os.environ['GITHUB_WORKSPACE']))
+            assert exe.name == 'khitmee-desktop.exe' and exe.is_file()
+            assert exe.parent.name.startswith('oracle-tape-')
+            assert not exe.resolve().is_relative_to(Path.cwd())
+            assert os.environ['TAPE_ISOLATION_ACCOUNT'].startswith('Tape')
+            assert os.environ['TAPE_ISOLATION_PASSWORD']
+            assert out.parent.resolve() == Path(os.environ['RUNNER_TEMP']).resolve()
+            assert [p.name for p in out.iterdir()] == ['acl-probe']
+            (out / 'acl-probe').unlink()
+            if os.environ['WRITE_REPORT']:
+                (out / 'report.json').write_bytes(b'fresh blocked report')
+            sys.exit(int(os.environ['REPLAY_STATUS']))
+            """), encoding="utf-8")
+        env = {"RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(outputs), "PR_BASE": "base",
+               "TAPE_SOURCE": str(base), "TAPE_TOOLS": str(base / "desktop-frontend/oracle/tapes"),
+               "SystemDrive": str(scratch), "GITHUB_WORKSPACE": str(workspace),
+               "RUNNER_TOOL_CACHE": str(scratch)}
+        setup = """
+            function Write-Output { param([string]$Message) }
+            function New-LocalUser { @{ SID = @{ Value = 'S-1-5-21-1' } } }
+            function Remove-LocalUser {}
+            function Get-LocalGroup { 'Users' }
+            function Get-LocalGroupMember { @{ SID = @{ Value = 'S-1-5-21-1' } } }
+            function Add-LocalGroupMember {}
+            function icacls.exe { $global:LASTEXITCODE = 0 }
+            """
+        for code, write_report, expected_return in ((2, "", 1), (3, "yes", 3), (2, "yes", 0)):
+            with self.subTest(code=code, write_report=write_report):
+                outputs.write_bytes(b"")
+                result = self.run_workflow_step("Replay selected Desk scenarios", base,
+                                                {**env, "REPLAY_STATUS": str(code), "WRITE_REPORT": write_report}, setup)
+                self.assertEqual(result.returncode, expected_return, result.stdout + result.stderr)
+                recorded = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+                self.assertEqual(Path(recorded["evidence-path"]).parent.resolve(), runner_temp.resolve())
+                if expected_return:
+                    self.assertNotIn("report-path", recorded)
+                    self.assertNotIn("report-sha256", recorded)
+                else:
+                    self.assertIn(f"Running trusted isolation wrapper from PR base base at {wrapper}", result.stdout)
+                    report = Path(recorded["report-path"])
+                    self.assertEqual(report.parent, Path(recorded["evidence-path"]))
+                    self.assertEqual(recorded["report-sha256"].lower(), digest(report.read_bytes()))
+        self.assertEqual(len(list(runner_temp.glob("oracle-tape-replay-*"))), 3)
+        self.assertEqual(planted.read_bytes(), b"stale report")
+        self.assertFalse(candidate_wrapper.with_suffix(".ran").exists())
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
+    def test_checkout_fails_closed_when_only_the_candidate_has_a_wrapper(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        workspace = scratch / "checkout"
+        runner_temp = scratch / "runner temp"
+        runner_temp.mkdir()
+        wrapper = workspace / ".github/workflows/support/isolated-tape-replay.py"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.touch()
+        env_file = scratch / "step-env"
+        result = self.run_workflow_step(
+            "Check out the exact PR base tooling", runner_temp,
+            {"RUNNER_TEMP": str(runner_temp), "GITHUB_WORKSPACE": str(workspace),
+             "PR_BASE": "base", "GITHUB_ENV": str(env_file)},
+            """
+            function git {
+              New-Item -Type Directory -Path $args[5] | Out-Null
+              $global:LASTEXITCODE = 0
+            }
+            """,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("The PR base lacks the trusted isolation wrapper.", result.stderr)
+        self.assertFalse(env_file.exists())
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
+    def test_wrapper_only_diff_selects_all_with_the_previous_base_selector(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        workspace = scratch / "checkout"
+        workspace.mkdir()
+        desktop = workspace / "desktop-frontend"
+        repo_desktop = Path(__file__).resolve().parents[2]
+        tools = desktop / "oracle/tapes"
+        tools.mkdir(parents=True)
+        shutil.copyfile(repo_desktop / "oracle/tapes/tape.py", tools / "tape.py")
+        selector = (repo_desktop / "oracle/tapes/impact.py").read_text(encoding="utf-8")
+        (tools / "impact.py").write_text(
+            selector.replace('    ".github/workflows/support/*": {ALL},\n', ""), encoding="utf-8"
+        )
+        for directory in ("e2e", "oracle/crawler/scenarios"):
+            shutil.copytree(repo_desktop / directory, desktop / directory, ignore=shutil.ignore_patterns("__pycache__"))
+        wrapper = workspace / ".github/workflows/support/isolated-tape-replay.py"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text("# base wrapper\n", encoding="utf-8")
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(workspace), "-c", "user.email=tape@example.invalid",
+                 "-c", "user.name=Tape Test", "-c", "commit.gpgsign=false", *args],
+                text=True, stderr=subprocess.PIPE,
+            ).strip()
+
+        git("init")
+        git("add", ".")
+        git("commit", "-m", "Base")
+        base = git("rev-parse", "HEAD")
+        wrapper.write_text("# candidate wrapper\n", encoding="utf-8")
+        git("commit", "-am", "Change only the wrapper")
+        trusted = scratch / "trusted base"
+        git("worktree", "add", "--detach", str(trusted), base)
+        result = self.run_workflow_step(
+            "Freeze the replay selection from the base revision", trusted,
+            {"PR_BASE": base, "GITHUB_SHA": git("rev-parse", "HEAD"),
+             "TAPE_TOOLS": str(trusted / "desktop-frontend/oracle/tapes")},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        selection = json.loads((trusted / "tape-selection.json").read_text(encoding="utf-8"))
+        self.assertEqual(selection["expected"], sorted(load_scenarios(SCENARIO_DIRS)))
+        self.assertFalse(selection["no_impact"])
+
+    def test_isolated_launcher_forwards_replay_settings_without_runner_environment(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        executable = root / "khitmee-desktop.exe"
+        with patch.dict("os.environ", {"SystemRoot": "C:/Windows", "ProgramFiles": "C:/Program Files"}):
+            launcher = self.isolation.Launcher(root, "TapeUser", "test-sid", "test-credential", executable)
+        seed = root / "desktop-state.json"
+        seed.write_bytes(b"viewport")
+        with (patch.object(self.isolation, "IsolatedProcess") as process,
+              patch.object(self.isolation.subprocess, "run") as acl):
+            launcher.popen([str(executable), "/app"],
+                           env={"SLINT_MCP_PORT": "1234", "GITHUB_OUTPUT": "runner-only", "KHITMEE_STATE_DIR": str(root)},
+                           cwd=root, stdout=None, stderr=None)
+        argv, env, scratch, account, _ = process.call_args.args
+        self.assertEqual(argv, [str(executable), "/app"])
+        self.assertEqual(account, "TapeUser")
+        self.assertEqual(launcher.launched, 1)
+        self.assertEqual(env["SLINT_MCP_PORT"], "1234")
+        self.assertNotIn("GITHUB_OUTPUT", env)
+        self.assertEqual(Path(env["KHITMEE_STATE_DIR"]), scratch)
+        self.assertEqual((scratch / seed.name).read_bytes(), b"viewport")
+        self.assertIn("*test-sid:(OI)(CI)(M)", acl.call_args.args[0])
+
+    def test_isolated_replay_rejects_a_tooling_tree_change(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        driver = root / "replay.py"
+        driver.write_bytes(b"base driver")
+        self.assertEqual(self.isolation.run_checked(root, lambda: 2), 2)
+        for changed in (driver, root / "unexpected.py"):
+            with self.subTest(changed=changed.name), self.assertRaisesRegex(RuntimeError, "worktree changed"):
+                self.isolation.run_checked(root, lambda: changed.write_bytes(b"modified"))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to run Windows workflow steps")
+    def test_verdict_only_runs_the_base_ratchet_with_a_matching_report_hash(self):
+        scratch = Path(self.enterContext(TemporaryDirectory()))
+        report = scratch / "candidate-report" / "report.json"
+        report.parent.mkdir()
+        report.write_bytes(b"fresh report")
+        ratchet = scratch / "desktop-frontend/oracle/tapes/ratchet.py"
+        ratchet.parent.mkdir(parents=True)
+        ratchet.write_text("print('ratchet invoked')\n", encoding="utf-8")
+        match = digest(report.read_bytes())
+        for hash_value, expected_return in (("", 1), (digest(b"stale report"), 1), (match, 0)):
+            with self.subTest(hash_value=hash_value):
+                result = self.run_workflow_step("Compare the candidate report with the frozen base selection",
+                                                scratch, {"CANDIDATE_REPORT_SHA256": hash_value, "PR_HEAD": "head",
+                                                          "PR_BASE": "base"})
+                self.assertEqual(result.returncode, expected_return, result.stdout + result.stderr)
+                self.assertEqual("ratchet invoked" in result.stdout, expected_return == 0)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required to parse Windows workflow steps")
+    def test_powershell_steps_parse(self):
+        run_blocks = re.findall(r"^        run: \|\n" + self.POWERSHELL_BLOCK, self.workflow, re.MULTILINE)
+        self.assertEqual(len(run_blocks), self.workflow.count("        run: |\n"))
+        script = Path(self.enterContext(TemporaryDirectory())) / "workflow-steps.ps1"
+        script.write_text("\n\n".join(dedent(block) for block in run_blocks), encoding="utf-8")
+        command = """
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($env:TAPE_STEP_TEST, [ref]$null, [ref]$parseErrors)
+          if ($parseErrors) { $parseErrors | Out-String; exit 1 }
+        """
+        with patch.dict("os.environ", {"TAPE_STEP_TEST": str(script)}):
+            result = subprocess.run(["pwsh", "-NoProfile", "-Command", command], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

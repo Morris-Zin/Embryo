@@ -47,8 +47,10 @@ from autoloop.doctor import (
 )
 from autoloop.guard import (
     CheckCommandError,
+    DEFAULT_SHARD_RUNNER,
     GitHubAPIClient,
     GuardError,
+    SHARD_RUNNERS,
     ShadowOnlyError,
     advise_test_integrity,
     assert_clean_worktree_for_check,
@@ -303,6 +305,18 @@ def _parse_shard_checks(specs: list[str]) -> dict[str, list[str]]:
             raise IllegalTransitionError(f"invalid --shard-check spec {raw!r}")
         checks.setdefault(sid, []).append(cmd)
     return checks
+
+
+def _parse_shard_runners(specs: list[str]) -> dict[str, str]:
+    runners: dict[str, str] = {}
+    for raw in specs:
+        sid, _, runner = (part.strip() for part in raw.partition("="))
+        if not sid or not runner:
+            raise IllegalTransitionError(f"invalid --shard-runner spec {raw!r}; expected shard_id=runner")
+        if sid in runners:
+            raise IllegalTransitionError(f"duplicate --shard-runner for shard {sid!r}")
+        runners[sid] = runner
+    return runners
 
 
 def _infer_github_repo_slug(repo: Path) -> str:
@@ -1203,6 +1217,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_grill.add_argument("--allowed-path", action="append", default=[])
     p_grill.add_argument("--allow-policy-path", action="append", default=[])
     p_grill.add_argument("--shard-check", action="append", default=[], help="shard_id=command")
+    p_grill.add_argument("--shard-runner", action="append", default=[], help=f"shard_id=runner ({', '.join(SHARD_RUNNERS)})")
     p_grill.add_argument("--models-json", default=None)
     p_grill.add_argument("--no-cloud-review", action="store_true")
     p_grill.add_argument("--no-deep-review", action="store_true")
@@ -1462,6 +1477,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_res_cc.add_argument("--add-shard-paths", action="append", default=[], help="shard_id=glob1,glob2")
     p_res_cc.add_argument("--allow-policy-path", action="append", default=[])
     p_res_cc.add_argument("--shard-check", action="append", default=[], help="shard_id=command")
+    p_res_cc.add_argument("--shard-runner", action="append", default=[], help=f"shard_id=runner ({', '.join(SHARD_RUNNERS)})")
     p_res_cc.add_argument("--new-base-sha", default=None)
     p_res_cc.add_argument("--new-base-branch")
 
@@ -1631,6 +1647,7 @@ def main(argv: list[str] | None = None) -> int:
                 allowed_paths=args.allowed_path,
                 allow_policy_paths=args.allow_policy_path,
                 shard_checks=shard_checks,
+                shard_runners=_parse_shard_runners(args.shard_runner),
                 models=models,
                 cloud_review=False if args.no_cloud_review else None,
                 deep_review=False if args.no_deep_review else None,
@@ -1793,6 +1810,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "shard_id": str(item.get("shard_id") or ""),
                         "shard_key": hashlib.sha256(str(item.get("shard_id") or "").encode("utf-8")).hexdigest()[:16],
+                        "runs_on": item.get("runs_on", DEFAULT_SHARD_RUNNER),
                     }
                     for item in shard_checks_list
                 ]
@@ -1985,6 +2003,7 @@ def main(argv: list[str] | None = None) -> int:
                     add_paths=add_paths,
                     allow_policy_paths=args.allow_policy_path or None,
                     shard_checks=shard_checks,
+                    shard_runners=_parse_shard_runners(args.shard_runner),
                     new_base_sha=args.new_base_sha,
                     new_base_branch=args.new_base_branch,
                 )

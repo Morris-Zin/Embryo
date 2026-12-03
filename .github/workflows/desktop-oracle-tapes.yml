@@ -1,0 +1,456 @@
+name: Desktop Oracle Tapes
+
+on:
+  schedule:
+    - cron: '45 22 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'desktop-frontend/**'
+      - 'tools/verify/packs/desktop/**'
+      - '.github/workflows/desktop-oracle-tapes.yml'
+      - '.github/workflows/support/**'
+      - '.github/workflows/desktop-build.yml'
+  push:
+    branches: [main, feat/desktop-polish]
+    paths:
+      - 'desktop-frontend/**'
+      - 'tools/verify/packs/desktop/**'
+      - '.github/workflows/desktop-oracle-tapes.yml'
+      - '.github/workflows/support/**'
+      - '.github/workflows/desktop-build.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate-tape-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Test candidate tape tools
+        run: python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"
+
+  candidate-build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      executable-id: ${{ steps.executable.outputs.artifact-id }}
+    env:
+      CARGO_BUILD_JOBS: '2'
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Check out the base artifact tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          $source = $env:GITHUB_WORKSPACE
+          if ($env:PR_BASE) {
+            $source = Join-Path $env:RUNNER_TEMP 'tape-build-base'
+            git -C $env:GITHUB_WORKSPACE worktree add --detach $source $env:PR_BASE
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "TAPE_TOOLS=$(Join-Path $source 'desktop-frontend/oracle/tapes')" >> $env:GITHUB_ENV
+
+      - name: Reuse the Windows desktop artifact when available
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $artifactArgs = @('--head', $env:GITHUB_SHA)
+          if ($env:PR_NUMBER) {
+            $artifactArgs = @('--head', $env:PR_HEAD, '--base', $env:PR_BASE, '--pr', $env:PR_NUMBER)
+          }
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ci_artifact.py" desktop --out tape-build --wait 240 @artifactArgs
+          if ($LASTEXITCODE -eq 0) {
+            "TAPE_EXE=$((Resolve-Path 'tape-build/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+          } else {
+            Write-Host 'Using the dev build fallback.'
+            exit 0
+          }
+
+      - name: Build the dev fallback
+        if: env.TAPE_EXE == ''
+        working-directory: desktop-frontend
+        run: |
+          $build = Join-Path $env:TAPE_TOOLS 'build_ci.ps1'
+          & $build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "TAPE_EXE=$((Resolve-Path 'target/debug/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+
+      - name: Publish the candidate executable
+        id: executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-executable-${{ github.run_attempt }}
+          path: ${{ env.TAPE_EXE }}
+          if-no-files-found: error
+          retention-days: 1
+
+  replay:
+    needs: candidate-build
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      verdict-inputs-id: ${{ steps.verdict-inputs.outputs.artifact-id }}
+      candidate-report-id: ${{ steps.candidate-report.outputs.artifact-id }}
+      candidate-report-sha256: ${{ steps.replay-selected.outputs.report-sha256 }}
+    env:
+      CARGO_BUILD_JOBS: '2'
+      PYTHONUTF8: '1'
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+      KHITMEE_ORACLE_ERPNEXT_VERSION: ${{ vars.KHITMEE_ORACLE_ERPNEXT_VERSION }}
+      KHITMEE_ORACLE_FRAPPE_VERSION: ${{ vars.KHITMEE_ORACLE_FRAPPE_VERSION }}
+      KHITMEE_ORACLE_SITE_SHA256: ${{ vars.KHITMEE_ORACLE_SITE_SHA256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Test the tape tools
+        if: github.event_name != 'pull_request'
+        run: python -m unittest discover -s desktop-frontend/oracle/tapes -p "test_*.py"
+
+      - name: Check out the exact PR base tooling
+        working-directory: ${{ runner.temp }}
+        run: |
+          $source = $env:GITHUB_WORKSPACE
+          if ($env:PR_BASE) {
+            $source = Join-Path $env:RUNNER_TEMP 'tape-base-source'
+            git -C $env:GITHUB_WORKSPACE worktree add --detach $source $env:PR_BASE
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $wrapper = Join-Path $source '.github/workflows/support/isolated-tape-replay.py'
+            if (!(Test-Path -LiteralPath $wrapper -PathType Leaf)) {
+              throw 'The PR base lacks the trusted isolation wrapper. Land the owner-reviewed wrapper on the base branch before gating PR replay.'
+            }
+          }
+          $tools = Join-Path $source 'desktop-frontend/oracle/tapes'
+          if (!(Test-Path "$tools/impact.py") -or !(Test-Path "$tools/ratchet.py")) {
+            throw 'Land the owner-reviewed tape tools on the base branch before gating replay.'
+          }
+          "TAPE_SOURCE=$source" >> $env:GITHUB_ENV
+          "TAPE_TOOLS=$tools" >> $env:GITHUB_ENV
+
+      - name: Freeze the replay selection from the base revision
+        if: github.event_name == 'pull_request'
+        working-directory: ${{ env.TAPE_SOURCE }}
+        run: |
+          # Project only the candidate's scenario JSON into the trusted loader roots.
+          git restore --source=$env:GITHUB_SHA --worktree -- ':(glob)desktop-frontend/e2e/scenarios/*.json' ':(glob)desktop-frontend/oracle/crawler/scenarios/*.json'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          tools = Path(os.environ["TAPE_TOOLS"])
+          sys.path[:0] = [str(tools), str(tools.parents[1] / "e2e")]
+          import impact
+          from run import SCENARIO_DIRS, scenario_archetype
+          from scenario import load_scenarios, validate_scenario
+
+          base = os.environ["PR_BASE"]
+          diff = subprocess.check_output(
+              ["git", "diff", "--name-only", "--no-renames", "-z", base, os.environ["GITHUB_SHA"], "--"]
+          )
+          paths = [path.decode("utf-8", "surrogateescape") for path in diff.split(b"\0") if path]
+          # Older trusted selectors already treat the replay workflow itself as affecting every scenario.
+          if any(path.startswith(".github/workflows/support/") for path in paths):
+              paths.append(".github/workflows/desktop-oracle-tapes.yml")
+          scenarios, approvals = impact.base_inventory(base, validate_scenario)
+          selection = impact.plan_impact(
+              base, scenarios, load_scenarios(SCENARIO_DIRS), paths, scenario_archetype, approvals
+          )
+          impact.atomic_write(Path("tape-selection.json"), impact.canonical_json(selection) + b"\n")
+          '@ | python -I -B -X utf8 -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $plan = Get-Content -Raw tape-selection.json | ConvertFrom-Json
+          $desktopChanges = git diff --name-only --no-renames $env:PR_BASE $env:GITHUB_SHA -- desktop-frontend tools/verify/packs/desktop .github/workflows/desktop-build.yml .github/workflows/desktop-oracle-tapes.yml .github/workflows/support
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($desktopChanges -and !$plan.expected -and !$plan.added) {
+            throw 'The trusted selector returned no scenarios for a desktop change.'
+          }
+
+      - name: Load the trusted synthetic oracle corpus
+        working-directory: ${{ env.TAPE_SOURCE }}
+        run: |
+          $revision = if ($env:PR_BASE) { $env:PR_BASE } else { $env:GITHUB_SHA }
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ci_artifact.py" corpus --out corpus --base-revision $revision
+          if ($LASTEXITCODE -eq 3) {
+            throw 'No committed synthetic tape corpus at the replay base. Land the owner-reviewed corpus on the base branch first.'
+          }
+          exit $LASTEXITCODE
+
+      - name: Restore the exact integration baseline
+        if: github.event_name == 'pull_request'
+        working-directory: ${{ env.TAPE_SOURCE }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ci_artifact.py" baseline --branch $env:PR_BASE_BRANCH --head $env:PR_BASE --corpus corpus --out tape-baseline
+          if ($LASTEXITCODE -eq 0) {
+            "TAPE_BASELINE=tape-baseline/baseline.json" >> $env:GITHUB_ENV
+          } elseif ($LASTEXITCODE -ne 3) {
+            exit $LASTEXITCODE
+          }
+          exit 0
+
+      - name: Reuse the integration desktop artifact
+        if: github.event_name == 'pull_request' && env.TAPE_BASELINE == ''
+        working-directory: ${{ env.TAPE_SOURCE }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ci_artifact.py" desktop --head $env:PR_BASE --out tape-base-build
+          if ($LASTEXITCODE -eq 0) {
+            "TAPE_BASE_EXE=$((Resolve-Path 'tape-base-build/khitmee-desktop.exe').Path)" >> $env:GITHUB_ENV
+          }
+          exit 0
+
+      - name: Build the integration dev fallback
+        if: github.event_name == 'pull_request' && env.TAPE_BASELINE == '' && env.TAPE_BASE_EXE == ''
+        working-directory: ${{ env.TAPE_SOURCE }}/desktop-frontend
+        run: |
+          # Cargo searches the working directory's ancestors and CARGO_HOME for configuration.
+          $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'oracle-integration-cargo'
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'oracle-integration-target'
+          ./oracle/tapes/build_ci.ps1
+          "TAPE_BASE_EXE=$((Resolve-Path "$env:CARGO_TARGET_DIR/debug/khitmee-desktop.exe").Path)" >> $env:GITHUB_ENV
+
+      - name: Install replay dependencies
+        working-directory: ${{ env.TAPE_SOURCE }}
+        run: |
+          python -I -m pip install Pillow scikit-image
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Join-Path $env:ProgramFiles 'OpenSSL/bin') >> $env:GITHUB_PATH
+
+      - name: Replay the integration base when its baseline is unavailable
+        id: replay-base
+        if: github.event_name == 'pull_request' && env.TAPE_BASELINE == ''
+        working-directory: ${{ env.TAPE_SOURCE }}
+        run: |
+          $selection = @('--selection', 'tape-selection.json')
+          $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-base-$([guid]::NewGuid())")).FullName
+          $report = Join-Path $out 'report.json'
+          "report-path=$report" >> $env:GITHUB_OUTPUT
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $env:TAPE_BASE_EXE --renderer software --baseline-replay @selection
+          if ($LASTEXITCODE -notin @(0, 1, 2)) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'The base replay did not produce report.json.' }
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ratchet.py" --report $report --revision $env:PR_BASE --publish tape-baseline/baseline.json @selection
+          exit $LASTEXITCODE
+
+      - name: Freeze the verdict inputs before running candidate code
+        id: verdict-inputs
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-verdict-inputs-${{ github.run_attempt }}
+          path: |
+            ${{ env.TAPE_SOURCE }}/tape-selection.json
+            ${{ env.TAPE_SOURCE }}/tape-baseline/baseline.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Require the candidate executable artifact
+        working-directory: ${{ env.TAPE_SOURCE }}
+        env:
+          EXECUTABLE_ID: ${{ needs.candidate-build.outputs.executable-id }}
+        run: |
+          if ($env:EXECUTABLE_ID -notmatch '^[0-9]+$') { throw 'The candidate build did not publish its executable.' }
+
+      - name: Download the candidate executable from the build job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.candidate-build.outputs.executable-id }}
+          merge-multiple: true
+          path: ${{ env.TAPE_SOURCE }}/tape-build
+
+      - name: Replay selected Desk scenarios
+        id: replay-selected
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        working-directory: ${{ env.TAPE_SOURCE }}
+        run: |
+          $selection = @()
+          if ($env:PR_BASE) { $selection = @('--selection', 'tape-selection.json') }
+          $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-replay-$([guid]::NewGuid())")).FullName
+          "evidence-path=$out" >> $env:GITHUB_OUTPUT
+          $report = Join-Path $out 'report.json'
+          $exe = (Resolve-Path 'tape-build/khitmee-desktop.exe').Path
+          if ($env:PR_BASE) {
+            $wrapper = Join-Path $env:TAPE_SOURCE '.github/workflows/support/isolated-tape-replay.py'
+            $account = 'Tape' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+            $password = 'aA0!' + [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            Write-Output "::add-mask::$password"
+            $user = New-LocalUser -Name $account -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+            function Set-ReplayAcl([string]$Path, [string[]]$Arguments) {
+              & icacls.exe $Path @Arguments | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "Could not protect the replay path: $Path" }
+            }
+            try {
+              $users = Get-LocalGroup -SID 'S-1-5-32-545'
+              if (!(Get-LocalGroupMember -Group $users | Where-Object SID -eq $user.SID)) {
+                Add-LocalGroupMember -Group $users -Member $user
+              }
+              $sid = "*$($user.SID.Value)"
+              foreach ($protected in @((Split-Path $env:GITHUB_WORKSPACE), $env:GITHUB_WORKSPACE,
+                  $env:TAPE_SOURCE, (Split-Path $env:RUNNER_TEMP), $env:RUNNER_TEMP, $out,
+                  $env:USERPROFILE, $env:RUNNER_TOOL_CACHE)) {
+                Set-ReplayAcl $protected @('/deny', "${sid}:(OI)(CI)(F)")
+              }
+              $staging = (New-Item -ItemType Directory -Path "$env:SystemDrive\oracle-tape-$([guid]::NewGuid())").FullName
+              Set-ReplayAcl $staging @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', "${sid}:(OI)(CI)(RX)")
+              $isolatedExe = Join-Path $staging 'khitmee-desktop.exe'
+              Copy-Item -LiteralPath $exe -Destination $isolatedExe
+              New-Item -ItemType File -Path (Join-Path $out 'acl-probe') | Out-Null
+              Write-Host "Running trusted isolation wrapper from PR base $env:PR_BASE at $wrapper"
+              $env:TAPE_ISOLATION_ACCOUNT = $account
+              $env:TAPE_ISOLATION_SID = $user.SID.Value
+              $env:TAPE_ISOLATION_PASSWORD = $password
+              python -I -B -X utf8 $wrapper $env:TAPE_SOURCE $env:TAPE_TOOLS $isolatedExe $out --corpus corpus --renderer software @selection
+              $replayStatus = $LASTEXITCODE
+            } finally {
+              Remove-Item Env:TAPE_ISOLATION_PASSWORD -ErrorAction SilentlyContinue
+              Remove-LocalUser -SID $user.SID
+            }
+          } else {
+            python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe $exe --renderer software
+            $replayStatus = $LASTEXITCODE
+          }
+          if ($replayStatus -notin @(0, 1, 2)) { exit $replayStatus }
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'The selected replay did not produce report.json.' }
+          if ($env:PR_BASE) {
+            # Bind the downloaded bytes to this invocation without changing the base replay CLI.
+            $hash = (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash
+            "report-path=$report" >> $env:GITHUB_OUTPUT
+            "report-sha256=$hash" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/ratchet.py" --report $report --revision $env:GITHUB_SHA --publish tape-baseline/baseline.json
+          exit $LASTEXITCODE
+
+      - name: Check the full tape corpus for flakes
+        id: replay-repeated
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          $out = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "oracle-tape-flakes-$([guid]::NewGuid())")).FullName
+          "evidence-path=$out" >> $env:GITHUB_OUTPUT
+          python -E -s -B -X utf8 "$env:TAPE_TOOLS/replay.py" --corpus corpus --out $out --native-exe tape-build/khitmee-desktop.exe --renderer software --repeat 5
+          exit $LASTEXITCODE
+
+      - name: Upload the candidate report for adjudication
+        id: candidate-report
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-candidate-report-${{ github.run_attempt }}
+          path: ${{ steps.replay-selected.outputs.report-path }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish the integration replay baseline
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-baseline
+          path: tape-baseline/baseline.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload replay evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oracle-tape-replay
+          path: |
+            ${{ env.TAPE_SOURCE }}/tape-selection.json
+            ${{ steps.replay-base.outputs.report-path }}
+            ${{ steps.replay-selected.outputs.evidence-path }}
+            ${{ steps.replay-repeated.outputs.evidence-path }}
+          retention-days: 14
+
+  replay-verdict:
+    if: github.event_name == 'pull_request'
+    needs: replay
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PYTHONUTF8: '1'
+      VERDICT_INPUTS_ID: ${{ needs.replay.outputs.verdict-inputs-id }}
+      CANDIDATE_REPORT_ID: ${{ needs.replay.outputs.candidate-report-id }}
+      CANDIDATE_REPORT_SHA256: ${{ needs.replay.outputs.candidate-report-sha256 }}
+    steps:
+      - name: Check out the exact PR base for the verdict
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+
+      - name: Require both replay artifacts
+        run: |
+          if ($env:VERDICT_INPUTS_ID -notmatch '^[0-9]+$' -or $env:CANDIDATE_REPORT_ID -notmatch '^[0-9]+$') {
+            throw 'The replay did not publish both required artifacts.'
+          }
+
+      - name: Download frozen verdict inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ env.VERDICT_INPUTS_ID }}
+          merge-multiple: true
+          path: verdict-inputs
+
+      - name: Download the candidate report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ env.CANDIDATE_REPORT_ID }}
+          merge-multiple: true
+          path: candidate-report
+
+      - name: Compare the candidate report with the frozen base selection
+        run: |
+          if ($env:CANDIDATE_REPORT_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'The replay did not publish a valid report SHA-256.'
+          }
+          $hash = (Get-FileHash -LiteralPath 'candidate-report/report.json' -Algorithm SHA256).Hash
+          if ($hash -ne $env:CANDIDATE_REPORT_SHA256) {
+            throw 'The candidate report SHA-256 differs from the replay output.'
+          }
+          python -E -s -B -X utf8 desktop-frontend/oracle/tapes/ratchet.py --report candidate-report/report.json --revision $env:PR_HEAD --baseline verdict-inputs/tape-baseline/baseline.json --base-revision $env:PR_BASE --selection verdict-inputs/tape-selection.json
+          exit $LASTEXITCODE

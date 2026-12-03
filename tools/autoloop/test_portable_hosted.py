@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from itertools import takewhile
@@ -12,6 +13,13 @@ from pathlib import Path
 from textwrap import dedent
 
 ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+from _test_bash import find_bash, run_script
+
+BASH_BIN = find_bash()
 TEMPLATE_PATH = ROOT / "tools/autoloop/portable/github/autoloop-gate.yml"
 EMBRYO_PATH = ROOT / ".github/workflows/autoloop-gate.yml"
 
@@ -28,6 +36,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         self.workflow = TEMPLATE_PATH.read_text(encoding="utf-8")
         self.original = EMBRYO_PATH.read_text(encoding="utf-8")
 
+    @unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
     def test_all_run_steps_parse(self) -> None:
         names = re.findall(r"^ {6,8}(?:- )?name: (.+)$", self.workflow, flags=re.MULTILINE)
         parsed = 0
@@ -37,10 +46,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
                 continue
             parsed += 1
             with self.subTest(step=name):
-                result = subprocess.run(
-                    ["bash", "-n"], input=step_script(self.workflow, name),
-                    capture_output=True, text=True, check=False,
-                )
+                result = run_script(BASH_BIN, step_script(self.workflow, name), syntax_only=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(parsed, self.workflow.count("        run: |\n"))
 
@@ -49,7 +55,6 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         expected_shard = (
             step_script(self.original, shard_step)
             .replace('sys.path.insert(0, "trusted-tools/tools")\n', "")
-            .replace("python - <<'PY'", "python -I -B - <<'PY'")
             .replace('"trusted-tools/tools/autoloop/cli.py",', '"-I",\n        "-m",\n        "autoloop.cli",')
         )
         self.assertEqual(step_script(self.workflow, shard_step), expected_shard)
@@ -73,8 +78,9 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         self.assertIn("      - *check_pr_refs\n", jobs["autoloop-integrity"])
         self.assertIn("name: autoloop-shard-att-${{ github.run_attempt }}-", jobs["autoloop-shard-checks"])
         self.assertIn("pattern: autoloop-shard-att-${{ github.run_attempt }}-*", jobs["autoloop-integrity"])
-        self.assertIn("--require-hashes --only-binary=:all:", self.workflow)
+        self.assertIn('"--require-hashes", "--only-binary=:all:"', self.workflow)
 
+    @unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
     def test_trusted_ref_binding_without_github(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="autoloop-hosted-refs-")))
         source = root / "source"
@@ -113,10 +119,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         }
 
         def check(**overrides: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                ["bash", "-c", script], cwd=trusted, env={**os.environ, **event, **overrides},
-                capture_output=True, text=True, check=False,
-            )
+            return run_script(BASH_BIN, script, cwd=trusted, env={**os.environ, **event, **overrides})
 
         valid = check()
         self.assertEqual(valid.returncode, 0, valid.stderr)

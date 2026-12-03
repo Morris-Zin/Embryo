@@ -92,6 +92,8 @@ The supervisor holds an exclusive file lock. Each pair uses the same seed in bot
 
 SQLite records every admitted hypothesis before starting its first trial. The archive contains content-addressed proposals, patches, reference source and receipts with raw stdout/stderr digests. Full per-arm artifacts stay in the corresponding run directory. Reusing a patch or mechanism on the same baseline is refused. An interrupted supervisor marks an abandoned running experiment on the next submission. A retained candidate is evidence for review; deploying it requires the normal project release process.
 
+The [backend research checkpoint](backend-performance-research.md) records observed work, rejected shortcuts, and the evidence required to advance the current candidates.
+
 ## Quick controller check
 
     python3 -B -m unittest discover -s perf-suite/lab -p test_experiments.py

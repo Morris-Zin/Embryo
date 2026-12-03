@@ -115,13 +115,6 @@ function canonicalHash(value) {
   return crypto.sha256(canonicalJson(value), 'hex');
 }
 
-function responseBodyText(response) {
-  if (!response || response.body === undefined || response.body === null) {
-    return '';
-  }
-  return String(response.body);
-}
-
 function metricTags(work) {
   return {
     phase: String(work.phase || 'unknown'),
@@ -256,8 +249,7 @@ export function buildSeasonalWorkPayload(plan, work, overrides = {}) {
   const isPurchase = effective.type === 'purchase_receipt' || effective.type === 'purchase_invoice';
   const pairScope = isPurchase ? 'purchase_pair' : effective.mixKey;
   const basketSeed = [
-    settings.runId,
-    settings.seed,
+    settings.workloadSeed,
     effective.segment,
     pairScope,
     effective.minute,
@@ -433,8 +425,8 @@ function endpointFor(type) {
 }
 
 function isBackgroundSaleWork(work, settings) {
-  const cutoff = settings && settings.backgroundSaleMinLines ? settings.backgroundSaleMinLines : 100;
-  return work && work.type === 'sale' && Number(work.lineCount || 0) >= cutoff;
+  const cutoff = settings?.backgroundSaleMinLines ?? 0;
+  return cutoff > 0 && work && work.type === 'sale' && Number(work.lineCount || 0) >= cutoff;
 }
 
 function moneyText(value, label) {
@@ -886,7 +878,7 @@ function sendVoucherAttempt(session, built) {
   } else {
     response = postMethod(session, endpointFor(built.work.type), built.payload, { timeout: '120s', tags });
   }
-  return { response, serverDurationMs: Math.max(0, Date.now() - serverStart) };
+  return { response, startedAtMs: serverStart, serverDurationMs: Math.max(0, Date.now() - serverStart) };
 }
 
 function voucherRequest(session, built) {
@@ -964,6 +956,7 @@ function emitVoucherStart(built) {
   seasonalVoucherStarted.add(1, metricTags(work));
   logSeasonalEvent({
     event: 'voucher_start',
+    scheduled_at_ms: work.scheduledAtMs,
     phase: work.phase,
     segment: work.segment,
     overload_step: work.overloadStep || 0,
@@ -1002,8 +995,9 @@ function logVoucherBuild(event, work, extra = {}) {
   }, extra));
 }
 
-function finishVoucher(built, outcome) {
+function finishVoucher(built, outcome, submitResponse) {
   const work = built.work;
+  const confirmedAtMs = outcome.confirmedAtMs ?? Date.now();
   const tags = metricTags(work);
   const retried = outcome.retried === undefined ? outcome.attempts > 1 : Boolean(outcome.retried);
   const resubmitted = outcome.resubmitted === undefined ? outcome.attempts > 1 : Boolean(outcome.resubmitted);
@@ -1038,8 +1032,12 @@ function finishVoucher(built, outcome) {
     retry_overlap_mode: outcome.retryOverlapMode || (built.retryOverlapEvidence || {}).mode || '',
     concurrent_attempts: outcome.concurrentAttempts || (built.retryOverlapEvidence || {}).concurrentAttempts || 0,
     duration_ms: outcome.durationMs,
+    scheduled_to_confirmation_ms: Number.isFinite(work.scheduledAtMs) ? Math.max(0, confirmedAtMs - work.scheduledAtMs) : undefined,
+    http_submit_to_confirmation_ms: Number.isFinite(outcome.firstSubmitAtMs)
+      ? confirmedAtMs - outcome.firstSubmitAtMs : undefined,
     server_duration_ms: outcome.serverDurationMs,
     request_id: outcome.requestId,
+    http_submit_request_id: submitResponse?.request?.headers?.['X-K6-Request-Id']?.[0],
     accepted_at: outcome.acceptedAt,
     acceptance_observed: outcome.acceptanceObserved,
     acceptance_latency_ms: outcome.acceptanceLatencyMs,
@@ -1063,6 +1061,7 @@ function finishVoucher(built, outcome) {
     }
     logSeasonalEvent(Object.assign(common, {
       event: 'voucher_complete',
+      at: new Date(confirmedAtMs).toISOString(),
       voucher_no: outcome.voucherNo,
       response_doctype: EXPECTED_DOCTYPES[work.type],
       retry_confirmed: outcome.retryConfirmed === undefined ? retried : Boolean(outcome.retryConfirmed),
@@ -1201,7 +1200,7 @@ function recoverPurchaseDocument(session, settings, built, firstListResponse = n
 function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart, firstRecoveryListResponse = null) {
   const attempt = firstAttempt || sendVoucherAttempt(session, built);
   const attempts = 1;
-  const serverDurationMs = attempt.serverDurationMs;
+  const { startedAtMs: firstSubmitAtMs, serverDurationMs } = attempt;
   const lastResponse = attempt.response;
   let lostAck = false;
   let firstCommittedVoucher = '';
@@ -1219,9 +1218,10 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
         attempts,
         resubmitted: false,
         lostAck,
+        firstSubmitAtMs,
         durationMs: Math.max(0, Date.now() - uxStart),
         serverDurationMs,
-      });
+      }, lastResponse);
     }
     // The observer uses the first response only as benchmark evidence. Recovery
     // below receives no server-assigned voucher name and must rediscover the
@@ -1238,9 +1238,10 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       resubmitted: false,
       lostAck,
       firstCommittedVoucher,
+      firstSubmitAtMs,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
-    });
+    }, lastResponse);
   }
 
   const recovery = recoverPurchaseDocument(session, settings, built, firstRecoveryListResponse);
@@ -1260,9 +1261,10 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       reconciled: true,
       lostAck,
       firstCommittedVoucher,
+      firstSubmitAtMs,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
-    });
+    }, lastResponse);
   }
   if (recovery.ok) {
     return finishVoucher(built, {
@@ -1277,9 +1279,10 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
       reconciled: true,
       lostAck,
       firstCommittedVoucher,
+      firstSubmitAtMs,
       durationMs: Math.max(0, Date.now() - uxStart),
       serverDurationMs,
-    });
+    }, lastResponse);
   }
   return finishVoucher(built, {
     ok: false,
@@ -1294,9 +1297,10 @@ function resolvePurchaseVoucher(session, settings, built, firstAttempt, uxStart,
     reconciled: false,
     lostAck,
     firstCommittedVoucher,
+    firstSubmitAtMs,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
-  });
+  }, lastResponse);
 }
 
 function resolvePurchaseVoucherInFlight(session, settings, built, uxStart) {
@@ -1313,7 +1317,7 @@ function resolvePurchaseVoucherInFlight(session, settings, built, uxStart) {
     session,
     settings,
     built,
-    { response: responses[0], serverDurationMs: responseDurationMs(responses[0], elapsed) },
+    { response: responses[0], startedAtMs: batchStart, serverDurationMs: responseDurationMs(responses[0], elapsed) },
     uxStart,
     responses[1]
   );
@@ -1372,9 +1376,10 @@ function resolveDirectVoucherInFlight(session, settings, built, uxStart) {
     retried: true,
     lostAck,
     firstCommittedVoucher,
+    firstSubmitAtMs: batchStart,
     durationMs: Math.max(0, Date.now() - uxStart),
     serverDurationMs,
-  });
+  }, lastResponse);
 }
 
 function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart) {
@@ -1396,9 +1401,12 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
   let lostAck = false;
   let lastResponse = null;
   let firstCommittedVoucher = '';
+  let firstSubmitAtMs;
+  let confirmedAtMs;
   let validation = { ok: false, reason: 'not attempted' };
   while (attempts < settings.maxRetries) {
     const attempt = attempts === 0 && firstAttempt ? firstAttempt : sendVoucherAttempt(session, built);
+    if (attempts === 0) firstSubmitAtMs = attempt.startedAtMs;
     attempts += 1;
     serverDurationMs += attempt.serverDurationMs;
     lastResponse = attempt.response;
@@ -1422,6 +1430,7 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
       break;
     }
     if (validation.ok) {
+      confirmedAtMs = attempt.responseReceivedAtMs ?? Date.now();
       break;
     }
     if (attempts >= settings.maxRetries || !retryableResponse(built.work.type, lastResponse)) {
@@ -1439,9 +1448,11 @@ function resolveVoucherAttempts(session, settings, built, firstAttempt, uxStart)
     resubmitted: attempts > 1,
     lostAck,
     firstCommittedVoucher,
-    durationMs: Math.max(0, Date.now() - uxStart),
+    firstSubmitAtMs,
+    confirmedAtMs,
+    durationMs: Math.max(0, (confirmedAtMs ?? Date.now()) - uxStart),
     serverDurationMs,
-  });
+  }, lastResponse);
 }
 
 function purchaseChildWork(work, type) {
@@ -1516,7 +1527,7 @@ export function submitSeasonalVoucher(session, plan, work) {
   return resolveVoucherAttempts(session, plan.settings, built, null, Date.now());
 }
 
-export function performContentionBurst(session, plan, work) {
+export async function performContentionBurst(session, plan, work) {
   const settings = plan.settings;
   const warehouses = plan.warehouses.all;
   const distribution = plan.warehouses.distribution;
@@ -1526,7 +1537,7 @@ export function performContentionBurst(session, plan, work) {
     manifestContext,
     sourceWarehouse,
     1,
-    `${settings.runId}:${settings.seed}:${work.segment}:contention-hot:${work.minute}`,
+    `${settings.workloadSeed}:${work.segment}:contention-hot:${work.minute}`,
     { distribution: true, includeRates: false }
   );
   const hotItem = probeLines[0].item_code;
@@ -1583,20 +1594,24 @@ export function performContentionBurst(session, plan, work) {
 
   const uxStart = Date.now();
   sleepForSimulatedRtt(1);
-  const responses = http.batch(requests.map((entry) => ({
-    method: entry.request.method,
-    url: entry.request.url,
-    body: entry.request.body,
-    params: entry.request.params,
-  })));
-  return responses.map((response, index) => resolveVoucherAttempts(
+  // The contention workload needs all seven requests in flight. k6's default
+  // per-host batch cap delays the transfer, and batch return delays fast responses.
+  const attempts = await Promise.all(requests.map(async ({ request }) => {
+    const startedAtMs = Date.now();
+    const response = await http.asyncRequest(request.method, request.url, request.body, request.params);
+    const responseReceivedAtMs = Date.now();
+    return {
+      response,
+      startedAtMs,
+      responseReceivedAtMs,
+      serverDurationMs: responseDurationMs(response, responseReceivedAtMs - startedAtMs),
+    };
+  }));
+  return attempts.map((attempt, index) => resolveVoucherAttempts(
     session,
     settings,
     requests[index].built,
-    {
-      response,
-      serverDurationMs: response && response.timings && Number.isFinite(response.timings.duration) ? response.timings.duration : 0,
-    },
+    attempt,
     uxStart
   ));
 }
@@ -1711,12 +1726,18 @@ export function performSummaryReport(session, plan, phase, groupBy, iterationInd
 }
 
 function enqueueExplicitExport(session, plan, phase, reason) {
-  const response = postMethod(
-    session,
-    plan.settings.exportEnqueueMethod,
-    { filters: reportFilters('Invoice', false, plan) },
-    { timeout: '30s', tags: { name: 'seasonal_detail_export_fallback', endpoint: 'seasonal_detail_export_fallback' } }
-  );
+  let response;
+  let requestError = '';
+  try {
+    response = postMethod(
+      session,
+      plan.settings.exportEnqueueMethod,
+      { filters: reportFilters('Invoice', false, plan) },
+      { timeout: '30s', tags: { name: 'seasonal_detail_export_fallback', endpoint: 'seasonal_detail_export_fallback' } }
+    );
+  } catch (err) {
+    requestError = err && err.message ? err.message : String(err);
+  }
   const message = messageBody(response);
   const exportLogName = message.export_log_name || message.name || '';
   const ok = responseOk(response) && Boolean(exportLogName);
@@ -1728,7 +1749,7 @@ function enqueueExplicitExport(session, plan, phase, reason) {
     phase: phase.phase,
     segment: phase.name,
     export_log_name: exportLogName,
-    reason: ok ? reason : `HTTP ${response ? response.status : 'no response'} or missing export_log_name`,
+    reason: ok ? reason : requestError || `HTTP ${response ? response.status : 'no response'} or missing export_log_name`,
   });
   return { ok, exportLogName };
 }
@@ -1787,8 +1808,9 @@ export function performDetailReport(session, plan, phase) {
   if (!ok) {
     errors.add(1, managerTags(phase.phase, { endpoint_class: 'manager_detail' }));
     errorRate.add(1, managerTags(phase.phase, { endpoint_class: 'manager_detail' }));
-    enqueueExplicitExport(session, plan, phase, failureReason || 'detail page failed');
   }
+  // A graceful stop can interrupt the fallback request. Record the primary
+  // detail result before attempting that separate diagnostic export.
   logSeasonalEvent({
     event: ok ? 'manager_detail' : 'manager_detail_reject',
     phase: phase.phase,
@@ -1814,6 +1836,9 @@ export function performDetailReport(session, plan, phase) {
     fallback_used: !ok,
     reason: failureReason,
   });
+  if (!ok) {
+    enqueueExplicitExport(session, plan, phase, failureReason || 'detail page failed');
+  }
   return ok;
 }
 
@@ -1843,11 +1868,24 @@ function headerValue(response, wanted) {
 }
 
 function csvEvidence(body) {
-  const rowCount = body ? Math.max(0, body.split(/\r?\n/).filter((line) => line.length > 0).length - 1) : 0;
+  const bytes = new Uint8Array(body || 0);
+  let records = 0;
+  let quoted = false;
+  for (let index = 0; index < bytes.length; index += 1) {
+    const byte = bytes[index];
+    if (byte === 34) {
+      quoted = !quoted;
+    } else if (byte === 10 && !quoted) {
+      records += 1;
+    }
+  }
+  if (bytes.length && bytes[bytes.length - 1] !== 10) {
+    records += 1;
+  }
   return {
-    rowCount,
-    bodyLength: body.length,
-    sha256: body ? crypto.sha256(body, 'hex') : '',
+    rowCount: quoted ? 0 : Math.max(0, records - 1),
+    bodyLength: bytes.length,
+    sha256: bytes.length ? crypto.sha256(body, 'hex') : '',
   };
 }
 
@@ -1881,6 +1919,8 @@ export function verifyUnauthorizedDetailDenied(session, plan) {
 
 export function performExportCycle(session, plan, phase) {
   const settings = plan.settings;
+  const filters = reportFilters('Invoice', true, plan);
+  const windowFields = windowEventFields(plan, true);
   const exportId = hashHex(`${settings.runId}:export:${Date.now()}`).slice(0, 12);
   const started = Date.now();
   logSeasonalEvent({
@@ -1890,9 +1930,8 @@ export function performExportCycle(session, plan, phase) {
     export_cycle: exportId,
     actor: 'export_requester',
     actor_user: session.user,
-    window_scope: windowEventFields(plan, true).window_scope,
-    window_from_date: windowEventFields(plan, true).window_from_date,
-    window_to_date: windowEventFields(plan, true).window_to_date,
+    company: filters.company,
+    ...windowFields,
   });
   function reject(reason, extra = {}) {
     const durationMs = Math.max(0, Date.now() - started);
@@ -1913,13 +1952,17 @@ export function performExportCycle(session, plan, phase) {
   const enqueueResponse = postMethod(
     session,
     settings.exportEnqueueMethod,
-    { filters: reportFilters('Invoice', true, plan) },
+    { filters },
     { timeout: '30s', tags: { name: 'seasonal_export_enqueue', endpoint: 'seasonal_export_enqueue' } }
   );
   const enqueueMessage = messageBody(enqueueResponse);
   const exportLogName = extractExportLogName(enqueueMessage);
   if (!responseOk(enqueueResponse) || !exportLogName) {
     return reject(`export enqueue failed or returned no export_log_name (HTTP ${enqueueResponse ? enqueueResponse.status : 0})`);
+  }
+  const coldEnqueue = enqueueMessage.deduplicated === false && enqueueMessage.status === 'Queued';
+  if (settings.steadyTargetRate && !coldEnqueue) {
+    return reject('steady qualification requires a newly queued export', { export_log_name: exportLogName });
   }
 
   const timeoutSeconds = Number(__ENV.SEASONAL_EXPORT_TIMEOUT_SECONDS || 600);
@@ -1928,7 +1971,7 @@ export function performExportCycle(session, plan, phase) {
   let downloadResponse = getMethod(
     session,
     downloadQuery,
-    { timeout: '180s', tags: { name: 'seasonal_export_status', endpoint: 'seasonal_export_status' } }
+    { timeout: '180s', responseType: 'binary', tags: { name: 'seasonal_export_status', endpoint: 'seasonal_export_status' } }
   );
   const initialStatus = downloadResponse ? downloadResponse.status : 0;
   logSeasonalEvent({
@@ -1947,7 +1990,7 @@ export function performExportCycle(session, plan, phase) {
     downloadResponse = getMethod(
       session,
       downloadQuery,
-      { timeout: '180s', tags: { name: 'seasonal_export_download', endpoint: 'seasonal_export_download' } }
+      { timeout: '180s', responseType: 'binary', tags: { name: 'seasonal_export_download', endpoint: 'seasonal_export_download' } }
     );
     if (downloadResponse && downloadResponse.status === 200) {
       break;
@@ -1964,8 +2007,7 @@ export function performExportCycle(session, plan, phase) {
     return reject(`export ${exportLogName} did not become downloadable within ${timeoutSeconds}s`, { export_log_name: exportLogName });
   }
 
-  const body = responseBodyText(downloadResponse);
-  const evidence = csvEvidence(body);
+  const evidence = csvEvidence(downloadResponse.body);
   const contentType = headerValue(downloadResponse, 'content-type').toLowerCase();
   const disposition = headerValue(downloadResponse, 'content-disposition').toLowerCase();
   const downloadOk =
@@ -1988,17 +2030,17 @@ export function performExportCycle(session, plan, phase) {
     segment: phase.name,
     export_cycle: exportId,
     export_log_name: exportLogName,
+    cold_enqueue: coldEnqueue,
     actor: 'export_requester',
     actor_user: session.user,
-    window_scope: windowEventFields(plan, true).window_scope,
-    window_from_date: windowEventFields(plan, true).window_from_date,
-    window_to_date: windowEventFields(plan, true).window_to_date,
+    company: filters.company,
+    ...windowFields,
     duration_ms: durationMs,
     body_bytes: evidence.bodyLength,
     row_count: evidence.rowCount,
     sha256: evidence.sha256,
     hash_algorithm: 'sha256',
-    hash_canonicalization: 'raw-export-response-text-v1',
+    hash_canonicalization: 'raw-export-response-bytes-v1',
     observation_id: execution.scenario.name + '/' + execution.scenario.iterationInTest,
     content_type: contentType,
   });
@@ -2008,7 +2050,7 @@ export function performExportCycle(session, plan, phase) {
 export function performSeasonalSearch(session, plan, phase, arrivalIndex) {
   const warehouses = plan.warehouses.all;
   const warehouse = choose(warehouses, arrivalIndex);
-  const seedKey = `${plan.settings.runId}:${plan.settings.seed}:search:${phase.name}:${arrivalIndex}`;
+  const seedKey = `${plan.settings.workloadSeed}:search:${phase.name}:${arrivalIndex}`;
   const lines = deterministicLines(manifestContext, warehouse, 1, seedKey, {
     distribution: plan.warehouses.distribution.includes(warehouse),
     includeRates: false,

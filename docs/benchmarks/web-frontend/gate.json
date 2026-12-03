@@ -1,0 +1,385 @@
+{
+  "minimumSamples": 2,
+  "checks": [
+    {
+      "scenario": "normal:page-load-cold",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:page-load-warm",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:search",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:repeat-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:inflight-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:keyboard",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:customers",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:sustained",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-10",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-10",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-10",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-50",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-50",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-50",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-200",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-200",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:lines-200",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "normal:memory",
+      "metric": "heapGrowthBytes",
+      "maxAbsoluteChange": 131072
+    },
+    {
+      "scenario": "cpu4x:page-load-cold",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:page-load-warm",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:search",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:repeat-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:inflight-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:keyboard",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:customers",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:sustained",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-10",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-10",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-10",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-50",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-50",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-50",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-200",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-200",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:lines-200",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "cpu4x:memory",
+      "metric": "heapGrowthBytes",
+      "maxAbsoluteChange": 131072
+    },
+    {
+      "scenario": "slow3g:page-load-cold",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:page-load-warm",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:search",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:repeat-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:inflight-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:keyboard",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:customers",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:sustained",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-10",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-10",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-10",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-50",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-50",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-50",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-200",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-200",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:lines-200",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "slow3g:memory",
+      "metric": "heapGrowthBytes",
+      "maxAbsoluteChange": 131072
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:page-load-cold",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:page-load-warm",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:search",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:repeat-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:inflight-scan",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:keyboard",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:customers",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:sustained",
+      "metric": "interactionMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-10",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-10",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-10",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-50",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-50",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-50",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-200",
+      "metric": "durationMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-200",
+      "metric": "quantityIncrementMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:lines-200",
+      "metric": "removeFirstMs",
+      "maxRelativeChangePct": -66.66666666666667
+    },
+    {
+      "scenario": "throttled-cpu4x-slow3g:memory",
+      "metric": "heapGrowthBytes",
+      "maxAbsoluteChange": 131072
+    }
+  ]
+}
