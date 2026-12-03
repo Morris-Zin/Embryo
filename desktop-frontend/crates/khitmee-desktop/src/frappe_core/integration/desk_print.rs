@@ -37,6 +37,8 @@ pub(super) fn sync(app: &AppWindow, desk: &FullDeskControllers) {
             .collect(),
     ));
     app.set_print_active_format(preview.active_print_format.as_str().into());
+    app.set_print_paper_size(preview.paper_size.as_str().into());
+    app.set_print_font(preview.print_font.as_str().into());
     app.set_print_letterheads(slint_model(
         preview
             .letterheads
@@ -163,6 +165,26 @@ pub(super) fn bind(
         }
     });
 
+    app.on_print_paper_size_selected({
+        let context = context.clone();
+        move |size| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
+                preview.paper_size = size.to_string();
+                let _ = preview.refresh_preview(client);
+            });
+        }
+    });
+    app.on_print_font_selected({
+        let context = context.clone();
+        move |font| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
+                preview.print_font = font.to_string();
+                let _ = preview.refresh_preview(client);
+            });
+        }
+    });
     app.on_print_format_changed({
         let context = context.clone();
         move |format| {

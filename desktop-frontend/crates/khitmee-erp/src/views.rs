@@ -570,6 +570,7 @@ impl ErpClient {
         no_letterhead: bool,
         letterhead: Option<&str>,
         language: &str,
+        settings: Option<&Value>,
     ) -> ErpResult<Vec<u8>> {
         let url = build_download_pdf_url(
             self.base_url(),
@@ -582,6 +583,9 @@ impl ErpClient {
         let mut request = self.http_client().get(url);
         if !language.is_empty() {
             request = request.query(&[("language", language)]);
+        }
+        if let Some(settings) = settings {
+            request = request.query(&[("settings", settings.to_string())]);
         }
         let response = request.send()?;
         let status = response.status();

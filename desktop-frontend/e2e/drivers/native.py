@@ -527,6 +527,11 @@ class NativeDriver:
         if scope == "create_connection":
             self.click(self.form_control("Create " + re.escape(label), "Button"))
             return
+        if label == "Close Error":
+            close = next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+            if close:
+                self.click(close)
+            return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
             return
@@ -583,6 +588,11 @@ class NativeDriver:
         return None
 
     def focus_field(self, field):
+        print_fields = {"print_format": "Print Format", "pdf_page_size": "Paper Size", "print_font": "Font"}
+        if field in print_fields:
+            self.click(self.find(re.escape(print_fields[field]), "ComboBox"))
+            self.press("Escape")
+            return
         names = [re.escape(field), re.escape(field_label(field))]
         self.click(self.find("|".join(names), "TextInput"))
 

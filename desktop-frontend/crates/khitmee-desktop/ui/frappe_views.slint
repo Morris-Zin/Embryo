@@ -1697,6 +1697,10 @@ export component FrappePrintPreviewView inherits Rectangle {
     in property <[FrappeDockItem]> dock-items;
     in property <[string]> print-formats;
     in property <string> active-print-format: "Standard";
+    in property <string> paper-size;
+    in property <string> print-font;
+    callback paper-size-selected(string);
+    callback print-font-selected(string);
     in property <[string]> letterheads;
     in property <string> active-letterhead: "";
     in property <string> title;
@@ -1807,6 +1811,31 @@ export component FrappePrintPreviewView inherits Rectangle {
                         menu-width: 0px;
                         accessible-name: "Language";
                         picked(index, name) => { root.language-selected(index); }
+                    }
+                    if root.active-print-format == "Standard": ViewLabel {
+                        text: "Font";
+                        color: Theme.text-muted;
+                    }
+                    if root.active-print-format == "Standard": MenuButton {
+                        text: root.print-font == "" ? "Default" : root.print-font;
+                        selected: self.text;
+                        accessible-name: "Font";
+                        menu-width: 0px;
+                        items: ["Default", "Inter", "Roboto", "Open Sans", "Lato", "Noto Sans",
+                            "IBM Plex Sans", "Lora", "Merriweather"];
+                        picked(index, name) => { root.print-font-selected(index == 0 ? "" : name); }
+                    }
+                    ViewLabel {
+                        text: "Paper Size";
+                        color: Theme.text-muted;
+                    }
+                    MenuButton {
+                        text: root.paper-size == "" ? "Default" : root.paper-size;
+                        selected: self.text;
+                        accessible-name: "Paper Size";
+                        menu-width: 0px;
+                        items: ["Default", "A4", "A5", "A3", "Letter", "Legal", "Tabloid"];
+                        picked(index, name) => { root.paper-size-selected(index == 0 ? "" : name); }
                     }
                     Button {
                         text: "Print Settings";

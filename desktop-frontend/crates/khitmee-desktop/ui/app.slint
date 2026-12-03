@@ -311,6 +311,10 @@ export component AppWindow inherits Window {
     in property <string> calendar-status-message: "";
     in property <bool> calendar-loading: false;
     in property <[string]> print-formats: [];
+    in property <string> print-paper-size;
+    in property <string> print-font;
+    callback print-paper-size-selected(string);
+    callback print-font-selected(string);
     in property <string> print-active-format: "Standard";
     in property <[string]> print-letterheads: [];
     in property <string> print-active-letterhead: "";
@@ -1076,6 +1080,10 @@ export component AppWindow inherits Window {
         dock-items: root.frappe-dock-items;
         print-formats: root.print-formats;
         active-print-format: root.print-active-format;
+        paper-size: root.print-paper-size;
+        print-font: root.print-font;
+        paper-size-selected(value) => { root.print-paper-size-selected(value); }
+        print-font-selected(value) => { root.print-font-selected(value); }
         letterheads: root.print-letterheads;
         active-letterhead: root.print-active-letterhead;
         title: root.print-title;
