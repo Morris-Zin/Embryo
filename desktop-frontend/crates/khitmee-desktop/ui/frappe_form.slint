@@ -113,10 +113,6 @@ component FormTextArea inherits DeskInputAccessibility {
     }
 }
 
-component FormSelect inherits ComboBox {
-    DeskFieldBoundary { enabled: root.enabled; focused: root.has-focus; }
-}
-
 component FormFieldControl inherits Rectangle {
     in property <FrappeField> field;
     in property <bool> busy: false;
@@ -170,15 +166,19 @@ component FormFieldControl inherits Rectangle {
             horizontal-alignment: right; vertical-alignment: top; wrap: no-wrap;
         }
     }
-    if field.fieldtype == "Select" && !field.read-only: field-select := FormSelect {
+    if field.fieldtype == "Select" && !field.read-only: Rectangle {
         x: 0px; y: 24px; width: root.control-width; height: Theme.control-height-sm;
-        model: field.select-options;
-        current-index: field.select-index;
-        current-value: field.value;
-        accessible-label: field.label;
-        accessible-description: field.key;
-        enabled: !root.busy;
-        selected(value) => { root.field-edited(field.key, value); }
+        field-select := ComboBox {
+            width: parent.width; height: parent.height;
+            model: field.select-options;
+            current-index: field.select-index;
+            current-value: field.value;
+            accessible-label: field.label;
+            accessible-description: field.key;
+            enabled: !root.busy;
+            selected(value) => { root.field-edited(field.key, value); }
+        }
+        DeskFieldBoundary { enabled: !root.busy; focused: field-select.has-focus; }
     }
     if field.fieldtype != "Select" && field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && !field.read-only: field-input := FormLineInput {
         x: 0px; y: 24px; width: root.control-width - (root.has-link ? 28px : 0px); height: Theme.control-height-sm;
