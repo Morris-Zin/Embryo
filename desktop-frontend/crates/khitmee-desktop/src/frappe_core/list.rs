@@ -284,7 +284,7 @@ impl<'a> FrappeJsEvaluator<'a> {
                     return match identifier.as_str() {
                         "cint" | "flt" => Some(serde_json::json!(frappe_js_number(&first))),
                         "__" | "frappe.utils.escape_html" | "String" => Some(first),
-                        "frm.is_new" => Some(serde_json::Value::Bool(false)),
+                        "frm.is_new" => Some(serde_json::Value::Bool(frappe_truthy(self.doc.get("__islocal")))),
                         _ => None,
                     };
                 }
@@ -301,9 +301,6 @@ impl<'a> FrappeJsEvaluator<'a> {
                             .strip_prefix("frm.doc.")
                             .or_else(|| identifier.strip_prefix("doc."))
                             .unwrap_or(&identifier);
-                        if path == "__islocal" {
-                            return Some(serde_json::Value::Bool(false));
-                        }
                         // JavaScript resolves missing document members to undefined,
                         // which is falsy; aborting evaluation would invert negated
                         // existence checks such as `!frm.doc.parent_field`.
@@ -1010,7 +1007,7 @@ pub(crate) fn frappe_list_scalar_text_with_type(
 }
 
 
-fn frappe_field_label(meta: &serde_json::Value, fieldname: &str) -> String {
+pub(crate) fn frappe_field_label(meta: &serde_json::Value, fieldname: &str) -> String {
     match fieldname {
         "creation" => return "Created On".to_owned(),
         "modified" => return "Last Updated On".to_owned(),

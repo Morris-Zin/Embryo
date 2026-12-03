@@ -132,6 +132,7 @@ component FormFieldControl inherits Rectangle {
         x: 0px; y: 2px; width: parent.width;
         text: field.label + (field.required ? " *" : "");
         accessible-name: field.label;
+        accessible-description: field.key;
         checked: field.checked;
         enabled: !field.read-only && !root.busy;
         toggled(value) => { root.field-edited(field.key, value ? "1" : "0"); }
@@ -140,6 +141,7 @@ component FormFieldControl inherits Rectangle {
         x: 0px; y: 24px; width: parent.width; height: field.height;
         text: field.value;
         accessible-name: field.label;
+        accessible-description: field.key;
         read-only: field.read-only || root.busy;
         monospace: field.fieldtype == "Code" || field.fieldtype == "JSON";
         left-padding: field.code-gutter != "" ? 40px : Theme.spacing-3;
@@ -163,6 +165,7 @@ component FormFieldControl inherits Rectangle {
         current-index: field.select-index;
         current-value: field.value;
         accessible-label: field.label;
+        accessible-description: field.key;
         enabled: !root.busy;
         selected(value) => { root.field-edited(field.key, value); }
     }
@@ -170,6 +173,7 @@ component FormFieldControl inherits Rectangle {
         x: 0px; y: 24px; width: root.control-width - (root.has-link ? 28px : 0px); height: Theme.control-height-sm;
         text: field.value;
         accessible-name: field.label;
+        accessible-description: field.key;
         numeric: root.numeric;
         dropdown: root.choice;
         read-only: root.busy;
@@ -686,6 +690,9 @@ export component FrappeFormView inherits Rectangle {
             }
             for table in root.child-tables: Rectangle {
                 x: table.x; y: table.y - root.content-top; width: table.width; height: table.height;
+                accessible-role: AccessibleRole.table;
+                accessible-label: table.label;
+                accessible-description: table.key;
                 if table.title != "": Text {
                     x: 0px; y: -26px - table.desc-height; width: parent.width; height: 20px; text: table.title;
                     color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold;

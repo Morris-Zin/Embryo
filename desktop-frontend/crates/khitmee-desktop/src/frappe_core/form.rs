@@ -852,8 +852,8 @@ pub(crate) fn frappe_form_js_read_only_fields(meta: &serde_json::Value, boot: Op
             let parts = frappe_js_split_top_level_commas(&args);
             if parts.len() < 2 { continue }
             let expression = frappe_form_js_expression(&parts[1], boot);
-            let enabled = frappe_eval_js_subset(&expression, document, &locals).is_some_and(|value| frappe_js_truthy(&value));
-            if enabled { continue }
+            let Some(enabled) = frappe_eval_js_subset(&expression, document, &locals) else { continue };
+            if frappe_js_truthy(&enabled) { continue }
             let target = parts[0].trim();
             if target.starts_with('[') {
                 if let Ok(field_re) = regex::Regex::new(r#"["']([^"']+)["']"#) {

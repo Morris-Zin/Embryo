@@ -157,7 +157,9 @@ def launch_environment(route):
         env["screen"] = VIEW_SCREENS.get(view, "frappe-list")
     elif len(parts) >= 2:
         env["screen"] = "frappe-form"
-        if parts[1] != "new":
+        if parts[1] == "new":
+            env["new_route"] = canonical_route(route)
+        else:
             env["document"] = "/".join(parts[1:])
     elif len(parts) == 1 and slug not in WORKSPACE_SLUGS:
         env["screen"] = "frappe-list"
@@ -279,9 +281,13 @@ class NativeDriver:
             env["KHITMEE_FRAPPE_DOCUMENT"] = launch["document"]
         if launch["report"]:
             env["KHITMEE_REPORT_NAME"] = launch["report"]
+        argv = [str(self.executable)]
+        if launch.get("new_route"):
+            env.pop("KHITMEE_INITIAL_SCREEN", None)
+            argv.append(launch["new_route"])
         try:
             self.process = subprocess.Popen(
-                [str(self.executable)], env=env, cwd=self.executable.parent,
+                argv, env=env, cwd=self.executable.parent,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except OSError as error:
@@ -583,17 +589,58 @@ class NativeDriver:
         return None
 
     def focus_field(self, field):
-        names = [re.escape(field), re.escape(field_label(field))]
-        self.click(self.find("|".join(names), "TextInput"))
+        names = {field.casefold(), field_label(field).casefold()}
+        roles = {"textinput", "combobox", "checkbox", "table"}
+
+        def matches(element):
+            return (element.get("accessibleRole") or "").casefold() in roles and (
+                element.get("accessibleDescription") == field or label(element).casefold() in names
+            )
+
+        elements = self.tree()
+        in_form = "FrappeFormView" in type_names(elements)
+        if not in_form:
+            control = until(lambda: next((element for element in self.tree() if matches(element)), None))
+            if control:
+                self.click(control)
+                return
+            raise ActionError(f"No accessible control for field {field!r}")
+
+        back = self.find("Back to list", "Button")
+        cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
+        tabs = [label(e) for e in elements if e.get("accessibleRole") == "Tab" and label(e)]
+        for tab in [None, *tabs]:
+            if tab is not None:
+                self.click(self.find(re.escape(tab), "Tab"))
+            for attempt in range(14):
+                control = next((e for e in self.tree() if matches(e)), None)
+                if control:
+                    center = control["absolutePosition"]["y"] + control["size"]["height"] / 2
+                    if 145 <= center <= self.viewport[1] - 20:
+                        self.click(control)
+                        return
+                    delta = cursor["y"] - center
+                else:
+                    delta = 10000 if attempt == 0 else -420
+                self.mcp.call("dispatch_pointer_scroll", windowHandle=self.window,
+                              position=cursor, deltaX=0, deltaY=delta)
+        raise ActionError(f"No visible native form control for field {field!r}")
 
     def set_filter(self, field, value):
-        self.input("|".join((re.escape(field), re.escape(field_label(field)))), str(value))
+        names = {field.casefold(), field_label(field).casefold()}
+        control = until(lambda: next((element for element in self.tree()
+                                      if element.get("accessibleRole") == "TextInput"
+                                      and (element.get("accessibleDescription") == field
+                                           or label(element).casefold() in names)), None))
+        if control is None:
+            raise ActionError(f"No native filter input for {field!r}")
+        self.input(re.escape(label(control)), str(value))
+        self.press("Enter")
 
     def add_filter(self, field, value):
-        try:
-            self.click(self.find("Add Filter", "Button", timeout=0.5))
-        except ActionError:
-            pass
+        # Desk opens the popover and applies a standard filter by fieldname.
+        self.click(self.find("Filter", "Button"))
+        self.press("Escape")
         self.set_filter(field, value)
 
     def toggle_sort(self, field):
@@ -603,14 +650,16 @@ class NativeDriver:
         self.click(self.find("Load More|Load more", "Button"))
 
     def set_page_size(self, size):
-        self.input("Page Size|Page size", str(size))
-        self.press("Enter")
+        self.click(self.find(f"{size} rows per page", "Button"))
 
     def expand_grid_row(self, field, index):
         raise ActionError(f"Native grid expansion is not exposed for {field} row {index}")
 
     def toggle_tree_node(self, index):
-        rows = [element for element in self.tree() if element.get("accessibleRole") == "ListItem"]
+        rows = until(lambda: [element for element in self.tree()
+                              if element.get("accessibleRole") == "ListItem"
+                              and element.get("accessibleDescription") != "Tree root"])
+        rows = rows or []
         if index >= len(rows):
             raise ActionError(f"Native tree has {len(rows)} accessible rows")
         self.click(rows[index])

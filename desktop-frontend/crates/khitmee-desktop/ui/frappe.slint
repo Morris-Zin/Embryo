@@ -768,6 +768,7 @@ export component FrappeListView inherits Rectangle {
                     height: 28px;
                     filled: true;
                     placeholder-text: filter.label;
+                    accessible-description: filter.key;
                     text: filter.value;
                     accepted(value) => { root.filter-field-edited(filter.key, value); }
                 }
@@ -778,6 +779,7 @@ export component FrappeListView inherits Rectangle {
                     selected-index: filter.selected-index;
                     placeholder-text: filter.label;
                     accessible-name: filter.label;
+                    accessible-description: filter.key;
                     selected(value) => { root.filter-field-edited(filter.key, value == "All" ? "" : value); }
                 }
                 if !filter.is-check && filter.has-operator: Rectangle {
@@ -797,6 +799,7 @@ export component FrappeListView inherits Rectangle {
                     dark: Theme.dark;
                     checked: filter.checked;
                     text: filter.label;
+                    accessible-description: filter.key;
                     toggled(value) => { root.filter-field-edited(filter.key, value ? "1" : ""); }
                 }
             }
@@ -1298,6 +1301,7 @@ export component FrappeTreeView inherits Rectangle {
             filled: true;
             placeholder-text: "ID";
             accessible-name: "Tree Search";
+            accessible-description: "tree_search";
             text <=> root.search;
             edited => { root.search-edited(); }
         }
@@ -1311,6 +1315,7 @@ export component FrappeTreeView inherits Rectangle {
             read-only: true;
             show-dropdown: true;
             accessible-name: "Company";
+            accessible-description: "company";
         }
         DeskCheck {
             x: (root.tree-filter-width + 10px) * (root.company == "" ? 1 : 2);
@@ -1319,6 +1324,7 @@ export component FrappeTreeView inherits Rectangle {
             height: 28px;
             dark: Theme.dark;
             text: "Show all (including disabled)";
+            accessible-description: "include_disabled";
             checked: root.include-disabled;
             toggled(value) => {
                 root.include-disabled = value;
@@ -1362,8 +1368,9 @@ export component FrappeTreeView inherits Rectangle {
             height: 32px;
             dark: Theme.dark;
             state: node-touch.has-hover ? "hover" : "default";
-            accessible-role: node.is-root ? AccessibleRole.group : AccessibleRole.list-item;
+            accessible-role: list-item;
             accessible-label: node.title;
+            accessible-description: node.is-root ? "Tree root" : "";
             accessible-enabled: true;
             node-touch := TouchArea {
                 clicked => {
