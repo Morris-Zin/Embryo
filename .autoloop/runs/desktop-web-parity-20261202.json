@@ -1,26 +1,18 @@
 {
-  "allow_policy_paths": [],
+  "allow_policy_paths": [
+    ".autoloop/config.json",
+    ".autoloop/rules/**",
+    ".devin/skills/autoloop/**",
+    ".github/**",
+    ".gitignore",
+    "tools/autoloop/**"
+  ],
   "allowed_paths": [],
-  "base_branch": "feat/desktop-polish",
-  "base_sha": "5b2d7a801123e3542a28d04e7ed9bcb9996804fd",
+  "base_branch": "main",
+  "base_branch_bound": true,
+  "base_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
   "check_timings": {
     "shard:shard_codegen": [
-      {
-        "at": "2026-12-02T07:25:58Z",
-        "head_sha": "1b1854f230008d267557d9f68b3e058f27ba695f",
-        "passed": true,
-        "steps": {
-          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.272
-        }
-      },
-      {
-        "at": "2026-12-02T07:29:47Z",
-        "head_sha": "b801586536c25dea877ad9eeb8a7dfaaed74c78e",
-        "passed": true,
-        "steps": {
-          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.252
-        }
-      },
       {
         "at": "2026-12-02T10:17:30Z",
         "head_sha": "b801586536c25dea877ad9eeb8a7dfaaed74c78e",
@@ -43,6 +35,40 @@
         "passed": true,
         "steps": {
           "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 0.386
+        }
+      },
+      {
+        "at": "2026-12-03T07:02:18Z",
+        "head_sha": "53706c03dc4ffde78d15278965096cbadabcf537",
+        "passed": false,
+        "steps": {
+          "fast_check.py": 33.861,
+          "fast_check.py/autoloop_lint": 28.621,
+          "fast_check.py/bash": 7.815,
+          "fast_check.py/compose": 2.427,
+          "fast_check.py/guardrails": 3.951,
+          "fast_check.py/javascript": 0.219,
+          "fast_check.py/knip": 2.814,
+          "fast_check.py/python": 33.632,
+          "fast_check.py/ruff_and_dev_deps": 0.736,
+          "fast_check.py/zizmor_workflows": 0.462
+        }
+      },
+      {
+        "at": "2026-12-03T07:03:11Z",
+        "head_sha": "53706c03dc4ffde78d15278965096cbadabcf537",
+        "passed": false,
+        "steps": {
+          "fast_check.py": 33.333,
+          "fast_check.py/autoloop_lint": 10.033,
+          "fast_check.py/bash": 6.655,
+          "fast_check.py/compose": 2.655,
+          "fast_check.py/guardrails": 7.768,
+          "fast_check.py/javascript": 0.145,
+          "fast_check.py/knip": 3.223,
+          "fast_check.py/python": 33.11,
+          "fast_check.py/ruff_and_dev_deps": 0.112,
+          "fast_check.py/zizmor_workflows": 0.401
         }
       }
     ],
@@ -220,8 +246,8 @@
       }
     ]
   },
-  "contract_revision": 7,
-  "contract_sha256": "2f072fba95d9db0bd06a9df4cdb96fa0514bbd3dab45b9fcb6028282c3cb2f7a",
+  "contract_revision": 10,
+  "contract_sha256": "f1d85b75ea03629fe2359323493e6bd3ed63f636568f6550479be41065581800",
   "created_at": "2026-12-02T04:30:48Z",
   "dead_ends": [],
   "findings": {
@@ -335,13 +361,37 @@
       "status": "fixed_pending_review",
       "summary": "Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)"
     },
+    "attachment_http_blocks_ui": {
+      "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
+      "finding_id": "attachment_http_blocks_ui",
+      "fix_summary": "PR #182: Attach and Refresh Attachments run on the ERP worker pool (spawn_erp) with progress state, duplicate-upload rejection per document, and completions dropped on session/route/document change; failures shown as Desk alerts; 245 tests; replay 95/95; live upload/refresh/error verified on 18087 with cleanup.",
+      "opened_at": "2026-12-03T07:04:47Z",
+      "resolved_at": "2026-12-03T07:34:52Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "fixed_pending_review",
+      "summary": "Attach and Refresh Attachments run synchronous ERP HTTP from the Slint callback (integration.rs:3995,4017; frappe_write/controller.rs:551; write_path.rs:829), freezing the window on slow uploads"
+    },
+    "candidate_controls_replay_selection_and_verdict": {
+      "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
+      "finding_id": "candidate_controls_replay_selection_and_verdict",
+      "fix_summary": "PR #179: replay workflow freezes selection and baseline from trusted base tooling before candidate code runs; separate replay-verdict job uses the base ratchet and rejects missing candidate results; hosted replay + verdict green; 54 tape tests.",
+      "opened_at": "2026-12-03T07:04:47Z",
+      "resolved_at": "2026-12-03T07:28:19Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "fixed_pending_review",
+      "summary": "desktop-oracle-tapes.yml runs impact selection and ratchet code from the PR checkout (yml:55; impact.py:90; ratchet.py:146), so a PR can narrow selection and pass without replaying impacted scenarios"
+    },
     "cold_start_first_launch": {
       "evidence": "PR #82 perf table",
       "finding_id": "cold_start_first_launch",
+      "fix_summary": "Not an app start-up defect. Remeasured 2026-12-03: with fresh state/APPDATA the app shows its window in 29-31 ms (budget 400 ms). Only the first execution of a newly copied unsigned 33 MB exe takes 800-910 ms (verify and release identical) with Defender real-time protection on, i.e. OS scan/page-in. Install-time mitigation (code signing, installer warm-up, smaller binary) tracked in https://github.com/Morris-Zin/Embryo/issues/177.",
       "opened_at": "2026-12-02T06:23:51Z",
+      "resolved_at": "2026-12-03T06:57:07Z",
       "severity": "P2",
       "source": "incident",
-      "status": "open",
+      "status": "fixed_pending_review",
       "summary": "First launch after install takes 908 ms to first window (750 ms before #82); warm median 73 ms. Budget: cold start to shell <= 400 ms."
     },
     "form_header_overlap": {
@@ -377,6 +427,17 @@
       "status": "fixed_pending_review",
       "summary": "Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs"
     },
+    "invoice_item_changes_overwrite_financial_totals": {
+      "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals",
+      "fix_summary": "PR #181: item replacement and row deletion go through async ERPNext transaction_preview.recalculate (field=items) with invoice/draft revision checks; totals applied to display and Save payload only from ERPNext; tests 100+10 tax-20 advance -> 110/90; live oracle differential preview==ERPNext save on 3->2 row draft.",
+      "opened_at": "2026-12-03T07:04:46Z",
+      "resolved_at": "2026-12-03T07:28:20Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "fixed_pending_review",
+      "summary": "Item code selection or row deletion in invoice detail recomputes grand/rounded/outstanding totals from line amounts, dropping taxes and advances (counter.rs:1302,1440); wrong values also flow into Save"
+    },
     "lifecycle_route_fidelity": {
       "evidence": "PR #82 review threads",
       "finding_id": "lifecycle_route_fidelity",
@@ -409,6 +470,17 @@
       "source": "review",
       "status": "fixed_pending_review",
       "summary": "Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route; route also lost across interactive sign-in and through automatic login for named workspaces."
+    },
+    "settings_law_credits_undriven_writes": {
+      "evidence": "Astra deep review of 535e4e22 (2026-12-03)",
+      "finding_id": "settings_law_credits_undriven_writes",
+      "fix_summary": "PR #180: desktop.user_settings_shared credits a preference only after a changed stored value and effective readback in both directions; columns and page length stay required and uncovered (law returns vacuous, fails closed); dropped-write canaries killed; weakening-log entry for #180.",
+      "opened_at": "2026-12-03T07:04:47Z",
+      "resolved_at": "2026-12-03T07:28:20Z",
+      "severity": "P1",
+      "source": "review",
+      "status": "fixed_pending_review",
+      "summary": "desktop.user_settings_shared credits columns and page length as covered though the probe only drives sort and filters (user_settings.py:71; settings_a11y_probe.mjs:136); seeded values satisfy both directions"
     },
     "sidebar_noswitch": {
       "evidence": "Owner report 2026-12-02 (screenshot), code inspection",
@@ -1178,6 +1250,307 @@
       "at": "2026-12-02T19:45:20Z",
       "event": "resolve-finding",
       "finding_id": "astra_missing_kernel_laws"
+    },
+    {
+      "at": "2026-12-03T06:57:07Z",
+      "event": "resolve-finding",
+      "finding_id": "cold_start_first_launch"
+    },
+    {
+      "at": "2026-12-03T06:57:14Z",
+      "base_branch": "main",
+      "base_sha": "71669e7789888432a15c19bb14062cf56b1bcbbd",
+      "event": "refresh-base",
+      "status": "locked"
+    },
+    {
+      "at": "2026-12-03T06:57:23Z",
+      "contract_revision": 9,
+      "event": "bind-pr",
+      "pr_number": 175,
+      "status": "locked"
+    },
+    {
+      "at": "2026-12-03T06:57:37Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_codegen",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:37Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_counter",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:42Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_crawler",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:43Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_e2e",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:43Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_grids",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:43Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_lifecycle",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:43Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_nav",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:43Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_packaging",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:44Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_services",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:44Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_verify",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:44Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_views",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:52Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_codegen",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:57:59Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_crawler",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:07Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_e2e",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:15Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_counter",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:23Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_grids",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:31Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_lifecycle",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:38Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_nav",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:45Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_packaging",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:58:53Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_services",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:59:00Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_views",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T06:59:07Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_verify",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:00:08Z",
+      "event": "request-contract-change",
+      "id": "amend-1",
+      "shard": "shard_integration"
+    },
+    {
+      "at": "2026-12-03T07:00:14Z",
+      "contract_revision": 10,
+      "decision": "approve",
+      "event": "resolve-contract-change",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:00:24Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_integration",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:00:30Z",
+      "check_name": "verify-untampered",
+      "event": "check-failed",
+      "head_sha": "535e4e22ae7812c8c35076a7f8955fb11952a51d",
+      "shard": "shard_codegen",
+      "signature": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:02:18Z",
+      "check_name": "fast_check.py",
+      "event": "check-failed",
+      "head_sha": "53706c03dc4ffde78d15278965096cbadabcf537",
+      "shard": "shard_codegen",
+      "signature": "fast_check.py::AssertionError::test_export_ledger_snapshot_unit.TestExportLedgerSnapshot.test_latest_exact_match_uses_immediately_older_row_for_generated_histories.test_latest_exact_match_uses_immediately_older_row_for_generated_histories",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:03:11Z",
+      "check_name": "fast_check.py",
+      "event": "check-failed",
+      "head_sha": "53706c03dc4ffde78d15278965096cbadabcf537",
+      "shard": "shard_codegen",
+      "signature": "fast_check.py::AssertionError::test_export_ledger_snapshot_unit.TestExportLedgerSnapshot.test_latest_exact_match_uses_immediately_older_row_for_generated_histories.test_latest_exact_match_uses_immediately_older_row_for_generated_histories",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:04:46Z",
+      "event": "record-finding",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:04:47Z",
+      "event": "record-finding",
+      "finding_id": "attachment_http_blocks_ui",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:04:47Z",
+      "event": "record-finding",
+      "finding_id": "settings_law_credits_undriven_writes",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:04:47Z",
+      "event": "record-finding",
+      "finding_id": "candidate_controls_replay_selection_and_verdict",
+      "fixed_by": null,
+      "source": "review",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-03T07:28:19Z",
+      "event": "resolve-finding",
+      "finding_id": "candidate_controls_replay_selection_and_verdict"
+    },
+    {
+      "at": "2026-12-03T07:28:20Z",
+      "event": "resolve-finding",
+      "finding_id": "settings_law_credits_undriven_writes"
+    },
+    {
+      "at": "2026-12-03T07:28:20Z",
+      "event": "resolve-finding",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals"
+    },
+    {
+      "at": "2026-12-03T07:34:52Z",
+      "event": "resolve-finding",
+      "finding_id": "attachment_http_blocks_ui"
+    },
+    {
+      "at": "2026-12-03T07:36:47Z",
+      "base_branch": "main",
+      "base_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
+      "event": "refresh-base",
+      "status": "locked"
     }
   ],
   "issue_number": 64,
@@ -1194,7 +1567,34 @@
   "merge_mode": "human",
   "models": {},
   "pending_contract_amendments": [],
-  "pr_number": null,
+  "pr_number": 175,
+  "progress_log": [
+    {
+      "at": "2026-12-03T12:00Z",
+      "closed": [
+        169
+      ],
+      "in_flight": [
+        "perf/measure-first",
+        "a11y v2 (#172 rebase)",
+        "fix/calendar-controls"
+      ],
+      "integration_head": "4a71b0ad",
+      "live_laws_pass": [
+        "route_roundtrip",
+        "idle_quiet",
+        "nav_differential",
+        "user_settings_shared",
+        "data_parity"
+      ],
+      "merged": [
+        168,
+        161,
+        170
+      ],
+      "replay": "94/95 (coverage_calendar_controls)"
+    }
+  ],
   "replan_count": 0,
   "reviewers": {
     "cloud": false,
@@ -1215,14 +1615,14 @@
         "python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\""
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "ba61636fafb6fea4022d99b34b6a5295193b4ee7",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "fast_check.py::AssertionError::test_export_ledger_snapshot_unit.TestExportLedgerSnapshot.test_latest_exact_match_uses_immediately_older_row_for_generated_histories.test_latest_exact_match_uses_immediately_older_row_for_generated_histories",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "E:\\Khitmee-ERPNext"
+      "worktree_path": "E:/wt-final"
     },
     "shard_counter": {
       "allowed_paths": [
@@ -1239,14 +1639,14 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "5ce8d53662a1deb399cb48e545a44b557aa787d7",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-5c2cb758-6624460ae6724621"
+      "worktree_path": "E:/wt-final"
     },
     "shard_crawler": {
       "allowed_paths": [
@@ -1257,14 +1657,14 @@
         "python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\""
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "1d62e491b57a2a7db4766ffaabc89eab6cee2bfd",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-6dc4f908-8aab511cfa0121d6"
+      "worktree_path": "E:/wt-final"
     },
     "shard_e2e": {
       "allowed_paths": [
@@ -1275,14 +1675,14 @@
         "python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\""
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "8d1bc6afbd7e351ea62cb7dc6d0924759f3c8011",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-0c5f22d4-f003909a00c755b5"
+      "worktree_path": "E:/wt-final"
     },
     "shard_grids": {
       "allowed_paths": [
@@ -1305,14 +1705,103 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "756eabc4cdc371865bf1a7b0eabd7be594596296",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
+      "retry_scope": null,
+      "status": "locked",
+      "worker_strikes": 0,
+      "worktree_path": "E:/wt-final"
+    },
+    "shard_integration": {
+      "allowed_paths": [
+        ".agents/**",
+        ".autoloop/**",
+        ".claude/**",
+        ".devin/**",
+        ".github/**",
+        ".gitignore",
+        "apps/**",
+        "desktop-frontend/.cargo/**",
+        "desktop-frontend/Cargo.toml",
+        "desktop-frontend/cargo-msvc.cmd",
+        "desktop-frontend/crates/khitmee-desktop/src/bin/**",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/**",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/mod.rs",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/route_cache.rs",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/sale_posting.rs",
+        "desktop-frontend/crates/khitmee-desktop/ui/counter_types.slint",
+        "desktop-frontend/crates/khitmee-erp/Cargo.toml",
+        "desktop-frontend/crates/khitmee-erp/src/counter_sale.rs",
+        "desktop-frontend/crates/khitmee-erp/src/sysdefaults.rs",
+        "desktop-frontend/docs/**",
+        "desktop-frontend/experiments/**",
+        "desktop-frontend/oracle/stack/**",
+        "desktop-frontend/oracle/tapes/**",
+        "desktop-frontend/tools/architecture_lint.py",
+        "desktop-frontend/tools/benchmark_invoice_detail.mjs",
+        "desktop-frontend/tools/business_check.py",
+        "desktop-frontend/tools/cache_correctness_check.py",
+        "desktop-frontend/tools/capture_invoice_detail_visual.mjs",
+        "desktop-frontend/tools/capture_native_mcp.mjs",
+        "desktop-frontend/tools/capture_reference.mjs",
+        "desktop-frontend/tools/capture_web_devtools.sh",
+        "desktop-frontend/tools/cf.mjs",
+        "desktop-frontend/tools/clean_stale_targets.ps1",
+        "desktop-frontend/tools/cm.mjs",
+        "desktop-frontend/tools/cm2.mjs",
+        "desktop-frontend/tools/colmeas.mjs",
+        "desktop-frontend/tools/differential_journey.mjs",
+        "desktop-frontend/tools/dsm.mjs",
+        "desktop-frontend/tools/dsmf.mjs",
+        "desktop-frontend/tools/dsmf2.mjs",
+        "desktop-frontend/tools/dsmf3.mjs",
+        "desktop-frontend/tools/dsmf4.mjs",
+        "desktop-frontend/tools/dsmf5.mjs",
+        "desktop-frontend/tools/fetch_pr_build.ps1",
+        "desktop-frontend/tools/fvmeas.mjs",
+        "desktop-frontend/tools/idempotency_check.py",
+        "desktop-frontend/tools/lsmeas.mjs",
+        "desktop-frontend/tools/lvs.mjs",
+        "desktop-frontend/tools/mdmeas.mjs",
+        "desktop-frontend/tools/pillmeas.mjs",
+        "desktop-frontend/tools/pillmeas2.mjs",
+        "desktop-frontend/tools/prove_frappe_generalization.py",
+        "desktop-frontend/tools/r2o.mjs",
+        "desktop-frontend/tools/r2o2.mjs",
+        "desktop-frontend/tools/railmeas.mjs",
+        "desktop-frontend/tools/rndoracle.mjs",
+        "desktop-frontend/tools/sep.mjs",
+        "desktop-frontend/tools/setup_invoice_detail_fixtures.py",
+        "desktop-frontend/tools/setup_item_search_edge_fixtures.py",
+        "desktop-frontend/tools/sjloracle.mjs",
+        "desktop-frontend/tools/subjmeas.mjs",
+        "desktop-frontend/tools/sweep_all_forms.py",
+        "desktop-frontend/tools/sweep_all_screens.py",
+        "desktop-frontend/tools/verify.py",
+        "desktop-frontend/tools/wf.mjs",
+        "desktop-frontend/tools/wf2.mjs",
+        "desktop-frontend/tools/wf3.mjs",
+        "desktop-frontend/tools/wt.mjs",
+        "desktop-frontend/tools/wttab.mjs",
+        "docs/specs/**",
+        "docs/verification/weakening-log-desktop-integration.jsonl",
+        "tools/autoloop/**"
+      ],
+      "attempts": 0,
+      "checks": [
+        "python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
+      ],
+      "goal": "",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-42301492-8ffd29f450903ec7"
+      "worktree_path": "E:/wt-final"
     },
     "shard_lifecycle": {
       "allowed_paths": [
@@ -1328,14 +1817,14 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "f958d4e6a0513a68dcf305103039bd01dac7bf2d",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-c7e13aa3-a6385c295f251065"
+      "worktree_path": "E:/wt-final"
     },
     "shard_nav": {
       "allowed_paths": [
@@ -1350,14 +1839,14 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "1494be39ae6412606a3e74f063cc9894e696571d",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-454053f3-bbfd0bf84455f15b"
+      "worktree_path": "E:/wt-final"
     },
     "shard_packaging": {
       "allowed_paths": [
@@ -1372,14 +1861,14 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "5308e8ebfcdfd43f1fab99d6888f9216ffa02ae5",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-fb75f261-ea6041d31432bec6"
+      "worktree_path": "E:/wt-final"
     },
     "shard_services": {
       "allowed_paths": [
@@ -1400,14 +1889,14 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "b8fe0652c319070ed77b7e212dfae59b03c9e91e",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-56b53dd3-aad89d1ea55f715a"
+      "worktree_path": "E:/wt-final"
     },
     "shard_verify": {
       "allowed_paths": [
@@ -1423,14 +1912,14 @@
         "python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "62587e3f28f16e455975645abc5447139f135f48",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-28cda98c-158f913584a47870"
+      "worktree_path": "E:/wt-final"
     },
     "shard_views": {
       "allowed_paths": [
@@ -1443,19 +1932,19 @@
         "python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
-      "last_green_sha": "72221a5036518d3db9d01331fb8659e149e3653f",
+      "has_passed_individually": false,
+      "last_green_sha": "08ddf015a18cb2c24ade17553f96e20168644674",
       "passed_code_tree_sha256": null,
-      "pending_dead_end_sig": null,
+      "pending_dead_end_sig": "verify-untampered::UNKNOWN::desktop-frontend/crates/khitmee-desktop/src/main.rs",
       "retry_scope": null,
-      "status": "passed",
+      "status": "locked",
       "worker_strikes": 0,
-      "worktree_path": "C:/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-7ee3bd14-61348da3f31e8897"
+      "worktree_path": "E:/wt-final"
     }
   },
-  "status": "in_progress",
+  "status": "locked",
   "total_attempts": 0,
-  "updated_at": "2026-12-02T19:45:20Z",
+  "updated_at": "2026-12-03T07:36:47Z",
   "verification": {
     "integrated": {
       "decisions": {
@@ -2201,32 +2690,5 @@
       "obligation": "shard",
       "ok": false
     }
-  },
-  "progress_log": [
-    {
-      "at": "2026-12-03T12:00Z",
-      "integration_head": "4a71b0ad",
-      "merged": [
-        168,
-        161,
-        170
-      ],
-      "closed": [
-        169
-      ],
-      "replay": "94/95 (coverage_calendar_controls)",
-      "live_laws_pass": [
-        "route_roundtrip",
-        "idle_quiet",
-        "nav_differential",
-        "user_settings_shared",
-        "data_parity"
-      ],
-      "in_flight": [
-        "perf/measure-first",
-        "a11y v2 (#172 rebase)",
-        "fix/calendar-controls"
-      ]
-    }
-  ]
+  }
 }
