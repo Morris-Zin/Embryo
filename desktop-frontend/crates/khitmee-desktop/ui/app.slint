@@ -9,6 +9,7 @@ import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, P
 import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeListCell, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView } from "frappe_form.slint";
+import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
@@ -152,6 +153,10 @@ export component AppWindow inherits Window {
     in-out property <bool> frappe-tree-include-disabled;
     in property <string> frappe-tree-company: "";
     in property <[FrappeFilterField]> frappe-filter-fields: [];
+    in property <[FrappeNamedField]> frappe-applied-filters: [];
+    in property <[FrappeNamedField]> frappe-list-filter-choices: [];
+    in property <[string]> frappe-list-filter-labels: [];
+    in property <[FrappeNamedField]> frappe-list-sort-fields: [];
     in property <[FrappeFormTab]> frappe-form-tabs: [];
     in property <[FrappeDashboardGroup]> frappe-dashboard-groups: [];
     in property <[FrappeDashboardLink]> frappe-dashboard-links: [];
@@ -370,6 +375,8 @@ export component AppWindow inherits Window {
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
     callback frappe-tree-expand-collapse();
+    callback frappe-clear-filters();
+    callback frappe-change-sort(string);
     callback frappe-tree-search-edited();
     callback frappe-tree-include-disabled-changed();
     callback frappe-load-more();
@@ -704,6 +711,10 @@ export component AppWindow inherits Window {
         row-count: root.frappe-list-row-count;
         visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;
+        applied-filters: root.frappe-applied-filters;
+        filter-choices: root.frappe-list-filter-choices;
+        filter-labels: root.frappe-list-filter-labels;
+        sort-fields: root.frappe-list-sort-fields;
         filter-text <=> root.frappe-filter-text;
         show-load-more: root.frappe-show-load-more;
         show-add: root.frappe-show-add;
@@ -721,6 +732,8 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
+        clear-filters => { root.frappe-clear-filters(); }
+        change-sort(field) => { root.frappe-change-sort(field); }
         sort-column(index) => { root.frappe-sort-column(index); }
         open-row(name) => { root.frappe-open-row(name); }
         load-more => { root.frappe-load-more(); }

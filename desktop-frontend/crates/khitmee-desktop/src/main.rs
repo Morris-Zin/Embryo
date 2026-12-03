@@ -1852,6 +1852,18 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_frappe_clear_filters({
+        let app = app.as_weak();
+        let state = state.clone();
+        move || frappe_core::list::clear_list_filters(&app.unwrap(), &mut state.borrow_mut())
+    });
+
+    app.on_frappe_change_sort({
+        let app = app.as_weak();
+        let state = state.clone();
+        move |field| frappe_core::list::change_list_sort(&app.unwrap(), &mut state.borrow_mut(), field.as_str())
+    });
+
     app.on_frappe_sort_column({
         let app = app.as_weak();
         let state = state.clone();
