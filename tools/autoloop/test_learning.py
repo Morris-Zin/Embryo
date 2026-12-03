@@ -47,8 +47,8 @@ def _repo_template():
     with tempfile.TemporaryDirectory(prefix="autoloop-learning-template-") as temp:
         root = Path(temp)
         _git(root, "init", "-q", "--template=")
-        _git(root, "config", "user.email", "t@example.com")
-        _git(root, "config", "user.name", "t")
+        with (root / ".git/config").open("ab") as config:
+            config.write(b"\n[user]\n\temail = t@example.com\n\tname = t\n[maintenance]\n\tauto = false\n")
         (root / "apps").mkdir()
         (root / "apps" / "app.py").write_text("x = 1\n", encoding="utf-8")
         (root / ".autoloop" / "lessons").mkdir(parents=True)

@@ -81,6 +81,8 @@ def _main_fixture() -> tuple[RepoTemplate, str]:
     with tempfile.TemporaryDirectory(prefix="stack-refresh-main-") as temp:
         repo = Path(temp)
         _git(repo, "init", "--template=", "-b", "main")
+        with (repo / ".git/config").open("ab") as config:
+            config.write(b"\n[maintenance]\n\tauto = false\n")
         _write(repo / "b.txt", "base b\n")
         _write(repo / "shared.txt", "base shared\n")
         _write(repo / "unrelated.txt", "base unrelated\n")

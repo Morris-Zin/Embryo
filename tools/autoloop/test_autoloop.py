@@ -230,10 +230,13 @@ def _get_template_repo() -> tuple[RepoTemplate, str]:
 
 def _build_template_repo(repo: Path) -> tuple[RepoTemplate, str]:
     _git(repo, "init", "--template=", "-b", "main")
-    _git(repo, "config", "user.name", "Morris-Zin")
-    _git(repo, "config", "user.email", "morris@example.com")
-    _git(repo, "config", "core.autocrlf", "false")
-    _git(repo, "config", "gc.auto", "0")
+    # This short-lived repository does not need a maintenance subprocess after
+    # each commit. Keep the settings in the copied fixture's local config.
+    with (repo / ".git/config").open("ab") as config_file:
+        config_file.write(
+            b"\n[user]\n\tname = Morris-Zin\n\temail = morris@example.com\n"
+            b"[core]\n\tautocrlf = false\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
+        )
 
     # Copy real trusted config, rules, .gitignore, and synced SKILL.md into the fixture repo.
     shutil.copy2(REPO_ROOT / ".gitignore", repo / ".gitignore")
