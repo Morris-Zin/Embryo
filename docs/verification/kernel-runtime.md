@@ -12,3 +12,9 @@ Compare scheduling on the same checkout and fixed seed. For example, repeat each
 python -B tools/verify run --pack verify.packs.erpnext --tier edit --seed 0 --json parallel.json
 python -B tools/verify run --pack verify.packs.erpnext --tier edit --seed 0 --serial --json serial.json
 ```
+
+## Bounded verdict reference
+
+The four `kernel.aggregate_*` laws enumerate their bounded decision cases once per run. The reference checks exit precedence, terminal rows, required law IDs, and binding metadata. It crosses the three decision classes of two required laws and one candidate with the presence or absence of a kernel error. It also checks each terminal outcome and representative missing, duplicate, and reused rows on their own. Existing single-draw fixtures still replay. These checks cover a small state space. They rely on the typed worker interface and do not exercise every possible evidence record or process interleaving. [Reference law](../../tools/verify/packs/kernelself/laws/aggregate_fail_closed.py) · [Regression tests](../../tools/verify/tests/test_kernelself.py)
+
+The binding regression uses a world that returns the correct kernel error verdict but drops `parent_pins` on that path. The old law accepted it. The new law checks the binding separately from the exit code and fails on the missing pins. The first bounded implementation also detected four of six independently selected fault families that all escaped the original laws. Dedicated regressions now retain the other two families. [Sealed fault comparison](experiments/README.md#kernel-verdict-aggregation)
