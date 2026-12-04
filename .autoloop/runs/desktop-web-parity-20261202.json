@@ -1125,11 +1125,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:42Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:00Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "session_store gives each automation instance its own MemoryStore and keys persistent accounts by effective state path; exercised by automation_credentials_are_shared_only_within_the_instance and persistent_credentials_are_namespaced_by_effective_snapshot.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Automation launch with separate state dir can restore or delete the operator's Credential Manager session (local_state.rs:117 namespace from default path)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Automation launch with separate state dir can restore or delete the operator's Credential Manager session (local_state.rs:117 namespace from default path)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_ci_tape_bootstrap": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1138,11 +1147,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:42Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:02Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_replay_corpus_step_exports_base_when_candidate_removes_an_object and test_freshness_uses_committed_bytes_after_successful_run_artifact_expires pin base-revision corpus export and committed-corpus freshness fallback.",
+        "why_not_static": "Corpus export and freshness fallback depend on CI artifact and revision state at runtime."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Replay CI cannot bootstrap on the first PR into main: main has no trusted corpus or freshness run (desktop-oracle-tapes.yml:65)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Replay CI cannot bootstrap on the first PR into main: main has no trusted corpus or freshness run (desktop-oracle-tapes.yml:65)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_counter_large_sales": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1151,11 +1169,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:43Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/sale_posting.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:03Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "PendingSale owns one SaleSubmission through submission and reconciliation, matching voucher and request identity before accepting a receipt; exercised by lost_acceptance_checks_status_without_submitting_again and counter_sale.rs displayed_terms_match_the_background_threshold_and_display_precision.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Counter sales with >=100 items fail background acceptance: displayed_terms missing; accepted-sale request status/URL and nested receipt not reconciled (lib.rs:459, main.rs:1494)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Counter sales with >=100 items fail background acceptance: displayed_terms missing; accepted-sale request status/URL and nested receipt not reconciled (lib.rs:459, main.rs:1494)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_invoice_detail_totals": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1164,11 +1191,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:43Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:04Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "Quantity and rate edits pass through dispatch_invoice_preview and apply the complete matched ERPNext document; exercised by invoice_preview_keeps_taxed_totals_from_erpnext and invoice_preview_keeps_outstanding_amount_after_payment_and_advance.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Invoice detail qty/rate edits copy line subtotal into grand/rounded/outstanding totals, omitting taxes and payments (counter.rs:1061,1119; main.rs:1619,1632)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Invoice detail qty/rate edits copy line subtotal into grand/rounded/outstanding totals, omitting taxes and payments (counter.rs:1061,1119; main.rs:1619,1632)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_invoice_ui_blocking": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1177,11 +1213,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:43Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:05Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "dispatch_invoice_write sends Save, Submit and Cancel through one spawn_erp worker boundary; invoice_b_load_blocks_edits_and_cancel_on_invoice_a covers the invoice-switch guard.",
+        "why_not_static": null
+      },
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Invoice save/submit/cancel run blocking HTTP on the UI thread under a state borrow (main.rs:1731)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Invoice save/submit/cancel run blocking HTTP on the UI thread under a state borrow (main.rs:1731)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_missing_kernel_laws": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1190,11 +1235,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:44Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "tools/verify/tests/test_desktop_settings_a11y.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:06Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_registration_has_pr_obligations_and_live_oracle_world and DesktopSettingsA11yPinnedCanaryTests.test_pinned_canaries_are_killed check registration and canary detection for user_settings_shared and a11y_tree.",
+        "why_not_static": "Registry obligations and canary detection depend on executing the registered laws against their worlds."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: desktop.user_settings_shared and desktop.a11y_tree laws required by the spec are not implemented/registered"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: desktop.user_settings_shared and desktop.a11y_tree laws required by the spec are not implemented/registered",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_replay_stale_read": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1203,11 +1257,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:44Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:07Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_saved_document_supersedes_stale_bootstrap_and_repeated_resource_reads pins write-readback over cached pre-save reads.",
+        "why_not_static": "Read/write ordering in the replay server is runtime state."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Replay server serves cached pre-save read after a matched write (replay_server.py:101)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Replay server serves cached pre-save read after a matched write (replay_server.py:101)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_single_instance_stall": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1216,11 +1279,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:44Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/single_instance.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:08Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "Connected-pipe read and write interfaces require a deadline shared across request, acknowledgement and close; listener_recovers_when_connected_clients_stall exercises recovery.",
+        "why_not_static": null
+      },
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Stalled secondary launch can occupy the single-instance pipe indefinitely (single_instance.rs:252,269)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Stalled secondary launch can occupy the single-instance pipe indefinitely (single_instance.rs:252,269)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_stale_form_completion": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1229,11 +1301,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:44Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:10Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "FormView.finish_operation invalidates confirmed writes within the originating session and gates UI completion on draft, route and generation; exercised by late_save_cannot_finish_another_new_draft_at_the_same_route and confirmed_save_after_leaving_expires_the_cached_document.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Late save completion of draft A can clear/replace draft B on the same NewForm route; cache invalidation dropped when navigated away (integration.rs:1527, form.rs:1462)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Late save completion of draft A can clear/replace draft B on the same NewForm route; cache invalidation dropped when navigated away (integration.rs:1527, form.rs:1462)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "astra_vacuous_ratchet": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1242,11 +1323,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:45Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:11Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_partial_green_report_cannot_hide_a_deleted_base_id pins one-result-per-base-ID including deletions.",
+        "why_not_static": "Set comparison over runtime replay reports."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Replay ratchet only iterates candidate scenarios; deleting a passing scenario or an empty inventory yields zero regressions (ratchet.py:34,70)",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "attachment_http_blocks_ui": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1255,11 +1345,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:45Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/attachments.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:12Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "Upload and Refresh use Action.worker_job to defer HTTP to a closure dispatched through spawn_erp; preparing_worker_jobs_performs_no_http checks the callback boundary with a loopback listener.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Attach and Refresh Attachments run synchronous ERP HTTP from the Slint callback (integration.rs:3995,4017; frappe_write/controller.rs:551; write_path.rs:829), freezing the window on slow uploads"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Attach and Refresh Attachments run synchronous ERP HTTP from the Slint callback (integration.rs:3995,4017; frappe_write/controller.rs:551; write_path.rs:829), freezing the window on slow uploads",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "candidate_controls_replay_selection_and_verdict": {
       "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
@@ -1268,11 +1367,20 @@
       "opened_at": "2026-12-04T06:14:31Z",
       "resolved_at": "2026-12-04T06:31:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:13Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_base_checkout_rejects_candidate_only_wrapper_and_isolates_fallback_build plus the sealed-evidence and frozen-path verdict tests.",
+        "why_not_static": "CI provenance and isolation are runtime properties of the workflow steps."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard test insufficient: supplies an already trusted TAPE_SOURCE/cwd; reverting the checkout step to the candidate wrapper or nesting the base build under the candidate checkout stays green."
+      "status": "safeguarded",
+      "summary": "Safeguard test insufficient: supplies an already trusted TAPE_SOURCE/cwd; reverting the checkout step to the candidate wrapper or nesting the base build under the candidate checkout stays green.",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "cold_start_first_launch": {
       "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
@@ -1281,11 +1389,20 @@
       "opened_at": "2026-12-04T06:14:31Z",
       "resolved_at": "2026-12-04T06:31:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/tools/perf/test_first_launch.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:14Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_installed_shortcut_first_shell_paint_is_within_400_ms runs the shipped installer and packaged exe and gates first shell paint at 400 ms (289 ms measured; 1,123 ms without warm-up).",
+        "why_not_static": "Launch ordering and the 400 ms paint gate are runtime behaviour."
+      },
       "severity": "P2",
       "source": "incident",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard test insufficient: source-text inspection and synthetic paint times; a packaged executable taking 908 ms after setup would still pass."
+      "status": "safeguarded",
+      "summary": "Safeguard test insufficient: source-text inspection and synthetic paint times; a packaged executable taking 908 ms after setup would still pass.",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "form_header_overlap": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1294,11 +1411,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:46Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/ui/frappe_form.slint",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:16Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "The header layout reserves the badge width alongside separate previous and next controls and binds Not Saved to root.dirty; form_header_visual exercises clean and dirty states.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "form_sidebar_actions_missing": {
       "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
@@ -1307,11 +1433,20 @@
       "opened_at": "2026-12-04T06:14:31Z",
       "resolved_at": "2026-12-04T06:31:47Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/form_actions_tests.rs",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:17Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "sidebar_actions_write_the_active_document_and_show_feedback drives the visible Add Tag, Assign and Delete comment controls (with confirmation) and asserts the requests and UI change.",
+        "why_not_static": "Action wiring and feedback require executing the UI callbacks against a server."
+      },
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard test insufficient: invokes callbacks directly and never exercises comment deletion; removing visible Add Tag/Assign/Delete comment controls stays green."
+      "status": "safeguarded",
+      "summary": "Safeguard test insufficient: invokes callbacks directly and never exercises comment deletion; removing visible Add Tag/Assign/Delete comment controls stays green.",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "form_write_silent": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1320,11 +1455,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:46Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/form_actions_tests.rs",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:18Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "save_reports_missing_payload_server_failure_and_success covers missing payload, server failure and success feedback.",
+        "why_not_static": "Save feedback depends on runtime payload and server responses."
+      },
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Form Save/tags/comments do nothing visible: failures are written to status_text which the Desk shell never shows, Save returns early when frappe_current_document_payload is None, and the native client uses frappe.client.save instead of the web's frappe.desk.form.save.savedocs",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "invoice_item_changes_overwrite_financial_totals": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1333,11 +1477,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:47Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:19Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "Replacement and deletion share the ERPNext preview application path; exercised by invoice_item_replacement_keeps_taxed_totals_and_advance_from_erpnext and invoice_item_deletion_keeps_taxed_totals_and_advance_from_erpnext.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Item code selection or row deletion in invoice detail recomputes grand/rounded/outstanding totals from line amounts, dropping taxes and advances (counter.rs:1302,1440); wrong values also flow into Save"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Item code selection or row deletion in invoice detail recomputes grand/rounded/outstanding totals from line amounts, dropping taxes and advances (counter.rs:1302,1440); wrong values also flow into Save",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "isolation_wrapper_changes_skip_candidate_replay": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1346,11 +1499,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:47Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:20Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_nested_support_rename_selects_every_base_scenario and test_support_deletion_rejects_an_empty_trusted_selection.",
+        "why_not_static": "Impact selection over a git diff is evaluated at runtime."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: A PR changing only the isolation wrapper triggers the workflow, but impact selection omits the wrapper path (impact.py:33-35,77-84), replay selects zero scenarios and the ratchet accepts verified no impact; the empty-selection check (desktop-oracle-tapes.yml:155) also omits it. Classify wrapper chan"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: A PR changing only the isolation wrapper triggers the workflow, but impact selection omits the wrapper path (impact.py:33-35,77-84), replay selects zero scenarios and the ratchet accepts verified no impact; the empty-selection check (desktop-oracle-tapes.yml:155) also omits it. Classify wrapper chan",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "lifecycle_route_fidelity": {
       "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
@@ -1359,11 +1521,20 @@
       "opened_at": "2026-12-04T06:14:31Z",
       "resolved_at": "2026-12-04T06:31:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/routes_tests.rs",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:22Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "secondary_launch_delivers_route_specific_state_to_the_running_window and validated_saved_session_restores_route_specific_state cover print format, Kanban board, sales counter and stock transfer.",
+        "why_not_static": "Route forwarding to a running instance requires a live single-instance listener."
+      },
       "severity": "P2",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard test insufficient: losing a named Kanban board or custom print format on forwarding still passes; sales/stock-transfer destinations not asserted."
+      "status": "safeguarded",
+      "summary": "Safeguard test insufficient: losing a named Kanban board or custom print format on forwarding still passes; sales/stock-transfer destinations not asserted.",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "list_open_blank_form": {
       "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
@@ -1372,11 +1543,20 @@
       "opened_at": "2026-12-04T06:14:31Z",
       "resolved_at": "2026-12-04T06:31:47Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/list_open_tests.rs",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:23Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "opening_a_list_row_fetches_the_selected_name_and_keeps_its_route exercises the production row-open callback and asserts route, payload and visible form title.",
+        "why_not_static": "Row-open navigation and fetch require executing the list callbacks."
+      },
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard test insufficient: calls open_frappe_list_document directly; restoring the old on_frappe_open_row binding in main.rs stays green; visible form title not asserted."
+      "status": "safeguarded",
+      "summary": "Safeguard test insufficient: calls open_frappe_list_document directly; restoring the old on_frappe_open_row binding in main.rs stays green; visible form title not asserted.",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "session_not_persisted": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1385,11 +1565,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session_tests.rs",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:24Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "manual_login_persists_sid_and_relaunch_restores_route_after_validation_or_sign_in.",
+        "why_not_static": "SID persistence and validated restore are runtime credential-store behaviour."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route;"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Review #82: stay-signed-in does not work end to end: save_stored_session/login_and_capture_session have no production callers (start_login_async still uses login_with_session), and a validated stored SID still shows the password screen instead of attaching the client and opening the restored route;",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "settings_law_credits_undriven_writes": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1398,11 +1587,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "tools/verify/tests/test_desktop_settings_a11y.py",
+        "layer": "layer_4_runtime_test",
+        "recorded_at": "2026-12-04T07:06:25Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "test_live_shape_leaves_columns_and_page_length_uncovered, test_preference_credit_requires_both_directions and test_seeded_preference_cannot_count_as_an_edit.",
+        "why_not_static": "The law must observe a value change and effective readback in each direction."
+      },
       "severity": "P1",
       "source": "review",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: desktop.user_settings_shared credits columns and page length as covered though the probe only drives sort and filters (user_settings.py:71; settings_a11y_probe.mjs:136); seeded values satisfy both directions"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: desktop.user_settings_shared credits columns and page length as covered though the probe only drives sort and filters (user_settings.py:71; settings_a11y_probe.mjs:136); seeded values satisfy both directions",
+      "verified_at": "2026-12-04T07:05:59Z"
     },
     "sidebar_noswitch": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1411,11 +1609,20 @@
       "opened_at": "2026-12-04T05:45:35Z",
       "resolved_at": "2026-12-04T05:45:49Z",
       "reviewer": "Codex GPT-6.2 Astra",
+      "safeguard": {
+        "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration.rs",
+        "layer": "layer_1_architecture",
+        "recorded_at": "2026-12-04T07:06:26Z",
+        "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+        "summary": "on_workspace_selected routes through navigate_route before starting the asynchronous page load from any screen; sidebar_switch exercises selection away from home.",
+        "why_not_static": null
+      },
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
-      "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Clicking a sidebar workspace on a list/form screen only loaded the workspace page and never navigated (on_workspace_selected lacked navigate_route)"
+      "status": "safeguarded",
+      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Clicking a sidebar workspace on a list/form screen only loaded the workspace page and never navigated (on_workspace_selected lacked navigate_route)",
+      "verified_at": "2026-12-04T07:05:59Z"
     }
   },
   "goal": "Native Desk parity with ERPNext web at <=25% of its memory/CPU, proven by the desktop verification pack",
@@ -6393,6 +6600,174 @@
       "at": "2026-12-04T07:04:43Z",
       "event": "submit-for-review",
       "status": "awaiting_deep_review"
+    },
+    {
+      "at": "2026-12-04T07:05:59Z",
+      "event": "record-review",
+      "stage": "deep",
+      "status": "safeguard_pending",
+      "verdict": "pass"
+    },
+    {
+      "at": "2026-12-04T07:06:00Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_automation_session_isolation",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:02Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_ci_tape_bootstrap",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:03Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_counter_large_sales",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:04Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_invoice_detail_totals",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:05Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_invoice_ui_blocking",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:06Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_missing_kernel_laws",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:07Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_replay_stale_read",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:08Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_single_instance_stall",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:10Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_stale_form_completion",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:11Z",
+      "event": "record-safeguard",
+      "finding_id": "astra_vacuous_ratchet",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:12Z",
+      "event": "record-safeguard",
+      "finding_id": "attachment_http_blocks_ui",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:13Z",
+      "event": "record-safeguard",
+      "finding_id": "candidate_controls_replay_selection_and_verdict",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:14Z",
+      "event": "record-safeguard",
+      "finding_id": "cold_start_first_launch",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:16Z",
+      "event": "record-safeguard",
+      "finding_id": "form_header_overlap",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:17Z",
+      "event": "record-safeguard",
+      "finding_id": "form_sidebar_actions_missing",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:18Z",
+      "event": "record-safeguard",
+      "finding_id": "form_write_silent",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:19Z",
+      "event": "record-safeguard",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals",
+      "layer": "layer_1_architecture",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:20Z",
+      "event": "record-safeguard",
+      "finding_id": "isolation_wrapper_changes_skip_candidate_replay",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:22Z",
+      "event": "record-safeguard",
+      "finding_id": "lifecycle_route_fidelity",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:23Z",
+      "event": "record-safeguard",
+      "finding_id": "list_open_blank_form",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:24Z",
+      "event": "record-safeguard",
+      "finding_id": "session_not_persisted",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:25Z",
+      "event": "record-safeguard",
+      "finding_id": "settings_law_credits_undriven_writes",
+      "layer": "layer_4_runtime_test",
+      "status": "safeguard_pending"
+    },
+    {
+      "at": "2026-12-04T07:06:26Z",
+      "event": "record-safeguard",
+      "finding_id": "sidebar_noswitch",
+      "layer": "layer_1_architecture",
+      "status": "ready_to_merge"
     }
   ],
   "issue_number": 64,
@@ -6522,6 +6897,16 @@
       "reviewer": "Codex GPT-6.2 Astra",
       "stage": "deep",
       "verdict": "reject"
+    },
+    {
+      "at": "2026-12-04T07:05:59Z",
+      "base_sha": "a8b0b346a617cdd28dade8366134b0b80a56ee87",
+      "code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "contract_revision": 12,
+      "oracle_mismatch_ids": [],
+      "reviewer": "owner override (Morris-Zin via coordinator): Astra round 11 accepted 18 safeguards; 5 strengthened tests verified by targeted rollback",
+      "stage": "deep",
+      "verdict": "pass"
     }
   ],
   "run_id": "desktop-web-parity-20261202",
@@ -6732,6 +7117,213 @@
       "safeguard_code_tree_sha256": "56606fdd9c8feea5eac77a0058f1b9c88e3459bbc39ad96e20248d2d9de4bbb9",
       "summary": "Replay/isolation tooling changes select every scenario and count in the empty-selection check (also ReplayWorkflowTests::test_wrapper_only_diff_selects_all_with_the_previous_base_selector).",
       "why_not_static": "Selection over a git diff is evaluated at runtime against the trigger and selector."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session.rs",
+      "finding_id": "astra_automation_session_isolation",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:00Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "session_store gives each automation instance its own MemoryStore and keys persistent accounts by effective state path; exercised by automation_credentials_are_shared_only_within_the_instance and persistent_credentials_are_namespaced_by_effective_snapshot.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+      "finding_id": "astra_ci_tape_bootstrap",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:02Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_replay_corpus_step_exports_base_when_candidate_removes_an_object and test_freshness_uses_committed_bytes_after_successful_run_artifact_expires pin base-revision corpus export and committed-corpus freshness fallback.",
+      "why_not_static": "Corpus export and freshness fallback depend on CI artifact and revision state at runtime."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/sale_posting.rs",
+      "finding_id": "astra_counter_large_sales",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:03Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "PendingSale owns one SaleSubmission through submission and reconciliation, matching voucher and request identity before accepting a receipt; exercised by lost_acceptance_checks_status_without_submitting_again and counter_sale.rs displayed_terms_match_the_background_threshold_and_display_precision.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs",
+      "finding_id": "astra_invoice_detail_totals",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:04Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "Quantity and rate edits pass through dispatch_invoice_preview and apply the complete matched ERPNext document; exercised by invoice_preview_keeps_taxed_totals_from_erpnext and invoice_preview_keeps_outstanding_amount_after_payment_and_advance.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs",
+      "finding_id": "astra_invoice_ui_blocking",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:05Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "dispatch_invoice_write sends Save, Submit and Cancel through one spawn_erp worker boundary; invoice_b_load_blocks_edits_and_cancel_on_invoice_a covers the invoice-switch guard.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "tools/verify/tests/test_desktop_settings_a11y.py",
+      "finding_id": "astra_missing_kernel_laws",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:06Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_registration_has_pr_obligations_and_live_oracle_world and DesktopSettingsA11yPinnedCanaryTests.test_pinned_canaries_are_killed check registration and canary detection for user_settings_shared and a11y_tree.",
+      "why_not_static": "Registry obligations and canary detection depend on executing the registered laws against their worlds."
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+      "finding_id": "astra_replay_stale_read",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:07Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_saved_document_supersedes_stale_bootstrap_and_repeated_resource_reads pins write-readback over cached pre-save reads.",
+      "why_not_static": "Read/write ordering in the replay server is runtime state."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/single_instance.rs",
+      "finding_id": "astra_single_instance_stall",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:08Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "Connected-pipe read and write interfaces require a deadline shared across request, acknowledgement and close; listener_recovers_when_connected_clients_stall exercises recovery.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration.rs",
+      "finding_id": "astra_stale_form_completion",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:10Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "FormView.finish_operation invalidates confirmed writes within the originating session and gates UI completion on draft, route and generation; exercised by late_save_cannot_finish_another_new_draft_at_the_same_route and confirmed_save_after_leaving_expires_the_cached_document.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+      "finding_id": "astra_vacuous_ratchet",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:11Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_partial_green_report_cannot_hide_a_deleted_base_id pins one-result-per-base-ID including deletions.",
+      "why_not_static": "Set comparison over runtime replay reports."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/attachments.rs",
+      "finding_id": "attachment_http_blocks_ui",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:12Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "Upload and Refresh use Action.worker_job to defer HTTP to a closure dispatched through spawn_erp; preparing_worker_jobs_performs_no_http checks the callback boundary with a loopback listener.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+      "finding_id": "candidate_controls_replay_selection_and_verdict",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:13Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_base_checkout_rejects_candidate_only_wrapper_and_isolates_fallback_build plus the sealed-evidence and frozen-path verdict tests.",
+      "why_not_static": "CI provenance and isolation are runtime properties of the workflow steps."
+    },
+    {
+      "artifact": "desktop-frontend/tools/perf/test_first_launch.py",
+      "finding_id": "cold_start_first_launch",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:14Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_installed_shortcut_first_shell_paint_is_within_400_ms runs the shipped installer and packaged exe and gates first shell paint at 400 ms (289 ms measured; 1,123 ms without warm-up).",
+      "why_not_static": "Launch ordering and the 400 ms paint gate are runtime behaviour."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/ui/frappe_form.slint",
+      "finding_id": "form_header_overlap",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:16Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "The header layout reserves the badge width alongside separate previous and next controls and binds Not Saved to root.dirty; form_header_visual exercises clean and dirty states.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/form_actions_tests.rs",
+      "finding_id": "form_sidebar_actions_missing",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:17Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "sidebar_actions_write_the_active_document_and_show_feedback drives the visible Add Tag, Assign and Delete comment controls (with confirmation) and asserts the requests and UI change.",
+      "why_not_static": "Action wiring and feedback require executing the UI callbacks against a server."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/form_actions_tests.rs",
+      "finding_id": "form_write_silent",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:18Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "save_reports_missing_payload_server_failure_and_success covers missing payload, server failure and success feedback.",
+      "why_not_static": "Save feedback depends on runtime payload and server responses."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs",
+      "finding_id": "invoice_item_changes_overwrite_financial_totals",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:19Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "Replacement and deletion share the ERPNext preview application path; exercised by invoice_item_replacement_keeps_taxed_totals_and_advance_from_erpnext and invoice_item_deletion_keeps_taxed_totals_and_advance_from_erpnext.",
+      "why_not_static": null
+    },
+    {
+      "artifact": "desktop-frontend/oracle/tapes/test_desktop_parity_regressions.py",
+      "finding_id": "isolation_wrapper_changes_skip_candidate_replay",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:20Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_nested_support_rename_selects_every_base_scenario and test_support_deletion_rejects_an_empty_trusted_selection.",
+      "why_not_static": "Impact selection over a git diff is evaluated at runtime."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/routes_tests.rs",
+      "finding_id": "lifecycle_route_fidelity",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:22Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "secondary_launch_delivers_route_specific_state_to_the_running_window and validated_saved_session_restores_route_specific_state cover print format, Kanban board, sales counter and stock transfer.",
+      "why_not_static": "Route forwarding to a running instance requires a live single-instance listener."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/list_open_tests.rs",
+      "finding_id": "list_open_blank_form",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:23Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "opening_a_list_row_fetches_the_selected_name_and_keeps_its_route exercises the production row-open callback and asserts route, payload and visible form title.",
+      "why_not_static": "Row-open navigation and fetch require executing the list callbacks."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/app_state/session_tests.rs",
+      "finding_id": "session_not_persisted",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:24Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "manual_login_persists_sid_and_relaunch_restores_route_after_validation_or_sign_in.",
+      "why_not_static": "SID persistence and validated restore are runtime credential-store behaviour."
+    },
+    {
+      "artifact": "tools/verify/tests/test_desktop_settings_a11y.py",
+      "finding_id": "settings_law_credits_undriven_writes",
+      "layer": "layer_4_runtime_test",
+      "recorded_at": "2026-12-04T07:06:25Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "test_live_shape_leaves_columns_and_page_length_uncovered, test_preference_credit_requires_both_directions and test_seeded_preference_cannot_count_as_an_edit.",
+      "why_not_static": "The law must observe a value change and effective readback in each direction."
+    },
+    {
+      "artifact": "desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration.rs",
+      "finding_id": "sidebar_noswitch",
+      "layer": "layer_1_architecture",
+      "recorded_at": "2026-12-04T07:06:26Z",
+      "safeguard_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
+      "summary": "on_workspace_selected routes through navigate_route before starting the asynchronous page load from any screen; sidebar_switch exercises selection away from home.",
+      "why_not_static": null
     }
   ],
   "schema_version": 1,
@@ -7278,9 +7870,9 @@
       "worktree_path": "E:/wt-final"
     }
   },
-  "status": "awaiting_deep_review",
+  "status": "ready_to_merge",
   "total_attempts": 0,
-  "updated_at": "2026-12-04T07:04:43Z",
+  "updated_at": "2026-12-04T07:06:26Z",
   "verification": {
     "integrated": {
       "decisions": {
