@@ -1,5 +1,5 @@
 use super::*;
-use super::super::form::set_edited_field;
+use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::transaction_defaults;
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
@@ -91,11 +91,12 @@ pub(super) fn bind_grid(
                 return;
             }
             let rows = app.get_frappe_child_rows();
-            let Some((position, mut row)) = rows.iter().enumerate()
-                .find(|(_, row)| row.table_key == key && row.row_index == index && row.selectable)
-            else { return };
-            row.selected = selected;
-            rows.set_row_data(position, row);
+            for (position, mut row) in rows.iter().enumerate() {
+                if row.table_key == key && row.selectable && (index == -1 || row.row_index == index) {
+                    row.selected = selected;
+                    rows.set_row_data(position, row);
+                }
+            }
             let tables = app.get_frappe_child_tables();
             if let Some((position, mut table)) = tables.iter().enumerate()
                 .find(|(_, table)| table.key == key)
@@ -167,6 +168,120 @@ pub(super) fn bind_grid(
             refresh_frappe_form(&app, &mut state, &name);
         }
     });
+    app.on_frappe_grid_download({
+        let state = state.clone();
+        move |key| {
+            let state = state.borrow();
+            let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
+            let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
+            if !value_is_truthy(table.get("allow_bulk_edit")) {
+                return;
+            }
+            show_export_outcome(export_grid_csv(doc, key.as_str(), &table, &child));
+        }
+    });
+    app.on_frappe_grid_bulk_add({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, upload, values| {
+            let app = app.unwrap();
+            let mut state = state.borrow_mut();
+            let Some((table, child)) = grid_fields(&state, key.as_str()) else { return false };
+            let Some(original) = state.frappe_current_document_payload.as_ref() else { return false };
+            if grid_read_only(&app, original, &table) || value_is_truthy(table.get("cannot_add_rows")) {
+                return false;
+            }
+            let parsed = if upload && value_is_truthy(table.get("allow_bulk_edit")) {
+                parse_grid_csv(values.as_str(), &child)
+            } else if !upload {
+                let metadata = state.frappe_metadata.get(active_frappe_doctype(&state));
+                match metadata.and_then(|metadata| frappe_child_table_multiple_add(metadata, &table)) {
+                    Some((field, qty)) => Ok(values.lines().map(str::trim).filter(|value| !value.is_empty())
+                        .map(|value| vec![(field.clone(), value.to_owned()), (qty.clone(), "1".to_owned())])
+                        .collect()),
+                    None => return false,
+                }
+            } else {
+                return false;
+            };
+            let rows = match parsed {
+                Ok(rows) if !rows.is_empty() => rows,
+                Ok(_) => {
+                    show_alert("Enter at least one row.", "red");
+                    return false;
+                }
+                Err(error) => {
+                    show_alert(error, "red");
+                    return false;
+                }
+            };
+            let mut draft = original.clone();
+            let child_doctype = table["options"].as_str().unwrap_or_default();
+            let fields = frappe_fields(&child);
+            // Drop the untouched starter row (unsaved, no required value set) so bulk entry
+            // doesn't leave an invalid first row behind, as Frappe's empty-row cleanup does.
+            let required: Vec<&str> = fields.iter()
+                .filter(|field| value_is_truthy(field.get("reqd")))
+                .filter_map(|field| field["fieldname"].as_str())
+                .collect();
+            let untouched: Vec<usize> = draft[key.as_str()].as_array().into_iter().flatten().enumerate()
+                .filter(|(_, row)| value_is_truthy(row.get("__islocal")) && !required.is_empty()
+                    && required.iter().all(|field| !js_truthy(row.get(*field))))
+                .map(|(index, _)| index)
+                .collect();
+            for index in untouched.into_iter().rev() {
+                delete_child_row(&mut draft, key.as_str(), index);
+            }
+            let mut item_rows = Vec::new();
+            for row in rows {
+                let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
+                for (field, value) in row {
+                    let fieldtype = fields.iter().find(|definition| definition["fieldname"] == field.as_str())
+                        .and_then(|definition| definition["fieldtype"].as_str()).unwrap_or_default();
+                    update_child_row_field(&mut draft, key.as_str(), index, &field, &value, fieldtype);
+                    if field == "item_code" && !value.is_empty() {
+                        item_rows.push(index + 1);
+                    }
+                }
+            }
+            if !item_rows.is_empty() && transaction_item_doctype(active_frappe_doctype(&state)) {
+                let Some(client) = state.erp_client.clone() else { return false };
+                let original = original.clone();
+                let table_key = key.to_string();
+                return spawn_form_operation(&app, &desk.borrow(), move || -> Result<Value, String> {
+                    for row in item_rows {
+                        let preview = khitmee_erp::views::retry_when_busy(|| client.process_transaction_item(&draft, &table_key, row))
+                            .map_err(|error| friendly_message(error.as_ref()))?;
+                        if let Some(mut preview) = preview {
+                            for key in ["__islocal", "__onload"] {
+                                if let Some(value) = draft.get(key) {
+                                    preview[key] = value.clone();
+                                }
+                            }
+                            draft = preview;
+                        }
+                    }
+                    Ok(draft)
+                }, move |app, state, _, result| {
+                    if state.frappe_current_document_payload.as_ref() != Some(&original) {
+                        return;
+                    }
+                    match result {
+                        Ok(doc) => {
+                            state.frappe_current_document_payload = Some(doc);
+                            refresh_grid(app, state);
+                        }
+                        Err(error) => show_alert(error, "red"),
+                    }
+                });
+            } else {
+                state.frappe_current_document_payload = Some(draft);
+                refresh_grid(&app, &mut state);
+            }
+            true
+        }
+    });
     app.on_frappe_grid_open({
         let app = app.as_weak();
         let state = state.clone();
@@ -220,6 +335,75 @@ pub(super) fn bind_grid(
             }
         }
     });
+}
+
+/// JavaScript truthiness, as Frappe uses to decide whether a grid cell holds a value.
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn grid_transfer_fields(child: &Value) -> impl Iterator<Item = &Value> {
+    frappe_fields(child).iter().filter(|field| {
+        field["fieldname"].is_string()
+            && !value_is_truthy(field.get("hidden"))
+            && !value_is_truthy(field.get("is_virtual"))
+            && !value_is_truthy(field.get("read_only"))
+            && !matches!(field["fieldtype"].as_str(),
+                Some("Tab Break" | "Section Break" | "Column Break" | "Read Only" | "Button"
+                    | "Heading" | "HTML" | "Table" | "Table MultiSelect" | "Fold"))
+    })
+}
+
+fn parse_grid_csv(text: &str, child: &Value) -> Result<Vec<Vec<(String, String)>>, String> {
+    let mut reader = csv::Reader::from_reader(text.trim_start_matches('\u{feff}').as_bytes());
+    let fields = grid_transfer_fields(child).collect::<Vec<_>>();
+    let keys = reader.headers().map_err(|error| error.to_string())?.iter()
+        .map(|header| fields.iter().find(|field| field["fieldname"] == header || field["label"] == header)
+            .and_then(|field| field["fieldname"].as_str())
+            .ok_or_else(|| format!("Unknown or read-only column: {header}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    reader.records().map(|record| record.map_err(|error| error.to_string()).map(|record| {
+        keys.iter().zip(record.iter()).map(|(key, value)| ((*key).to_owned(), value.to_owned())).collect()
+    })).collect()
+}
+
+fn export_grid_csv(doc: &Value, key: &str, table: &Value, child: &Value) -> Result<ExportOutcome, String> {
+    use crate::frappe_report::export::{default_export_dir, export_report_to_dir, ExportFormat};
+    use khitmee_erp::report::{ReportColumn, ReportResult, ReportRow};
+
+    let label = table["label"].as_str().unwrap_or(key);
+    let columns: Vec<_> = grid_transfer_fields(child).filter_map(|field| Some(ReportColumn {
+        fieldname: field["fieldname"].as_str()?.to_owned(),
+        label: field["fieldname"].as_str()?.to_owned(),
+        fieldtype: field["fieldtype"].as_str()?.to_owned(),
+        options: String::new(),
+        width: 0.0,
+        hidden: false,
+    })).collect();
+    let rows = doc[key].as_array().into_iter().flatten().map(|row| ReportRow {
+        values: columns.iter().map(|column| row[&column.fieldname].clone()).collect(),
+        indent: 0,
+        is_total_row: false,
+        bold: false,
+    }).collect();
+    let result = ReportResult {
+        report_name: format!("{} {label}", doc["name"].as_str().unwrap_or_default()),
+        columns,
+        rows,
+        report_summary: Vec::new(),
+        chart: None,
+        skip_total_row: true,
+        add_total_row: false,
+        execution_time: None,
+        message: None,
+    };
+    export_report_to_dir(&result, &default_export_dir(), ExportFormat::Csv).map_err(|error| error.to_string())
 }
 
 fn transaction_item_doctype(doctype: &str) -> bool {

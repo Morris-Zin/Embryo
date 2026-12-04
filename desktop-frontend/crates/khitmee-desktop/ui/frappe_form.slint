@@ -1,56 +1,65 @@
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
-import { ActionHitTarget, Button, IconButton, Checkbox, Badge, DeskFieldBoundary, EmptyState } from "design-system.slint";
+import { ActionHitTarget, Button, IconButton, Checkbox, Badge, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
-import { ComboBox } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskInputAccessibility } from "generated/desk_controls.slint";
-import { DeskLineInputPaint, DeskReadOnlyPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
+import { DeskLineInputPaint, DeskSectionRule } from "generated/desk_live.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
 component FormLineInput inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
     in property <bool> numeric: false;
-    in property <bool> dropdown: false;
+    in property <bool> form-control: false;
+    in property <bool> required: false;
+    in property <bool> bold: false;
+    in property <bool> reserve-end: false;
     in property <bool> read-only: false;
     in property <string> placeholder-text: "";
     callback edited(string);
     callback accepted(string);
-    callback choice-opened(string);
     out property <bool> has-focus: input.has-focus;
     height: Theme.control-height-sm;
     forward-focus: input;
     accessible-text: root.text;
     accessible-editable: !root.read-only;
     test-keyboard-focused: input.has-focus;
-    DeskLineInputPaint {
+    if !root.form-control: DeskLineInputPaint {
         width: parent.width;
         height: parent.height;
         dark: Theme.dark;
         state: root.read-only ? "disabled" : "default";
     }
-    DeskFieldBoundary {
+    if !root.form-control: DeskFieldBoundary {
         enabled: !root.read-only;
         focused: input.has-focus;
     }
+    if root.form-control: DeskFormFieldPaint {
+        focused: input.has-focus;
+        required-empty: root.required && root.text == "" && !root.read-only;
+        read-only: root.read-only;
+    }
     input := TextInput {
-        x: Theme.spacing-3;
-        width: parent.width - Theme.spacing-4 - (root.dropdown ? 18px : 0px);
+        x: root.form-control ? 8px : Theme.spacing-3;
+        width: parent.width - (root.form-control ? 16px : Theme.spacing-4) - (root.reserve-end ? 24px : 0px);
         height: parent.height;
         read-only: root.read-only;
         color: Theme.text;
         font-family: Theme.font-family;
         font-size: Theme.font-size-14;
-        horizontal-alignment: root.numeric ? right : left;
+        font-weight: root.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
+        // Frappe 16 form inputs left-align numbers; only grid cell editors right-align them.
+        horizontal-alignment: root.numeric && !root.form-control ? right : left;
         vertical-alignment: center;
         accessible-role: none;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
     }
     if root.text == "" && root.placeholder-text != "": Text {
-        x: Theme.spacing-3;
+        x: root.form-control ? 8px : Theme.spacing-3;
         width: parent.width - Theme.spacing-6;
         height: parent.height;
         text: root.placeholder-text;
@@ -61,40 +70,23 @@ component FormLineInput inherits DeskInputAccessibility {
         overflow: elide;
         accessible-role: none;
     }
-    if root.dropdown: Image {
-        x: parent.width - 22px;
-        y: parent.height / 2 - 7px;
-        width: 14px;
-        height: 14px;
-        source: @image-url("icons/chevron-down.svg");
-        colorize: Theme.text-subtle;
-    }
-    if root.dropdown && !root.read-only: ActionHitTarget {
-        x: parent.width - 26px; width: 26px; height: parent.height;
-        label: "Choose " + root.accessible-name;
-        activated => { root.choice-opened(root.text); }
-    }
 }
 
 component FormTextArea inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
     in property <bool> read-only: false;
     in property <bool> monospace: false;
+    in property <bool> required: false;
     in property <length> left-padding: Theme.spacing-3;
     callback edited(string);
     forward-focus: input;
     accessible-text: root.text;
     accessible-editable: !root.read-only;
     test-keyboard-focused: input.has-focus;
-    DeskTextAreaPaint {
-        width: parent.width;
-        height: parent.height;
-        dark: Theme.dark;
-        state: root.read-only ? "disabled" : "default";
-    }
-    DeskFieldBoundary {
-        enabled: !root.read-only;
-        focused: input.has-focus;
+    DeskFormFieldPaint {
+        focused: input.has-focus && !root.read-only;
+        required-empty: root.required && root.text == "" && !root.read-only;
+        read-only: root.read-only;
     }
     text-viewport := Flickable {
         x: root.left-padding;
@@ -137,41 +129,74 @@ component FormFieldControl inherits Rectangle {
     callback link-search(string, string, string, string);
     property <bool> multiline: field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON";
     property <bool> numeric: field.fieldtype == "Int" || field.fieldtype == "Long Int" || field.fieldtype == "Float" || field.fieldtype == "Currency" || field.fieldtype == "Percent" || field.fieldtype == "Duration";
-    property <bool> choice: field.fieldtype == "Select" || field.fieldtype == "Link" || field.fieldtype == "Dynamic Link" || field.fieldtype == "Date" || field.fieldtype == "Datetime" || field.fieldtype == "Time" || field.fieldtype == "Autocomplete";
-    property <bool> has-link: field.link-doctype != "" && field.value != "";
+    property <bool> has-link: field.link-doctype != "" && field.link-value != "";
+    property <length> input-y: 27px;
     property <length> control-width: field.input-max-width && !root.multiline ? root.width * 0.5 - Theme.spacing-3 : root.width;
 
-    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Button" && field.fieldtype != "Heading": Text {
-        x: 0px; y: 0px; width: parent.width; height: 20px;
-        text: field.label + (field.required ? " *" : "");
-        color: Theme.text-muted;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-14;
-        font-weight: Theme.font-weight-regular;
-        vertical-alignment: center;
-        overflow: elide;
+    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Button" && field.fieldtype != "Heading": Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: 21px;
+        caption := Text {
+            x: 0px; width: parent.width - (field.required ? 12px : 0px); height: parent.height;
+            text: field.label;
+            color: Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-14;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if field.required: Text {
+            x: min(caption.preferred-width + 4px, caption.width); width: 9px; height: parent.height;
+            text: "*"; color: Theme.desk-required-mark;
+            font-family: Theme.font-family; font-size: Theme.font-size-14; vertical-alignment: center;
+        }
     }
-    if field.fieldtype == "Check": field-check := Checkbox {
-        x: 0px; y: 2px; width: parent.width;
-        text: field.label + (field.required ? " *" : "");
-        accessible-name: field.label;
-        accessible-description: field.key;
-        checked: field.checked;
-        enabled: !field.read-only && !root.busy;
-        toggled(value) => { root.field-edited(field.key, value ? "1" : "0"); }
+    if field.fieldtype == "Check": Rectangle {
+        x: 0px; y: -4px; width: parent.width; height: 28px;
+        field-check := Checkbox {
+            x: 0px; width: min(self.label-width, parent.width - (field.description == "" ? 0px : 24px));
+            text: field.label + (field.required ? " *" : "");
+            desk-field: true;
+            accessible-name: field.label;
+            accessible-description: field.key;
+            checked: field.checked;
+            enabled: !field.read-only && !root.busy;
+            toggled(value) => { root.field-edited(field.key, value ? "1" : "0"); }
+        }
+        if field.description != "": Rectangle {
+            x: field-check.width; width: 24px; height: 28px;
+            Image { width: 12px; height: 12px; source: @image-url("icons/info.svg"); colorize: Theme.text-muted; }
+            ActionHitTarget {
+                label: "About " + field.label;
+                accessible-description: field.description;
+                activated => { description-popup.show(); }
+            }
+            description-popup := PopupWindow {
+                y: 28px; width: min(root.width, 300px); height: description-copy.preferred-height + 16px;
+                close-policy: close-on-click-outside;
+                Rectangle {
+                    background: Theme.surface; border-color: Theme.border; border-width: 1px; border-radius: 8px;
+                    description-copy := Text {
+                        x: 8px; y: 8px; width: parent.width - 16px;
+                        text: field.description; wrap: word-wrap; color: Theme.text;
+                        font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    }
+                }
+            }
+        }
     }
     if field.fieldtype != "Check" && root.multiline: field-multiline := FormTextArea {
-        x: 0px; y: 24px; width: parent.width; height: field.height;
+        x: 0px; y: root.input-y; width: parent.width; height: field.height;
         text: field.value;
         accessible-name: field.label;
         accessible-description: field.key;
         read-only: field.read-only || root.busy;
+        required: field.required;
         monospace: field.fieldtype == "Code" || field.fieldtype == "JSON";
         left-padding: field.code-gutter != "" ? 40px : Theme.spacing-3;
         edited(value) => { root.field-edited(field.key, value); }
     }
     if field.code-gutter != "": Rectangle {
-        x: 0px; y: 24px; width: 32px; height: field.height;
+        x: 0px; y: root.input-y; width: 32px; height: field.height;
         background: Theme.surface-muted;
         border-top-left-radius: Theme.radius-md;
         border-bottom-left-radius: Theme.radius-md;
@@ -182,95 +207,111 @@ component FormFieldControl inherits Rectangle {
             horizontal-alignment: right; vertical-alignment: top; wrap: no-wrap;
         }
     }
-    if field.fieldtype == "Select" && !field.read-only: Rectangle {
-        x: 0px; y: 24px; width: root.control-width; height: Theme.control-height-sm;
-        field-select := ComboBox {
-            width: parent.width; height: parent.height;
-            model: field.select-options;
-            current-index: field.select-index;
-            current-value: field.value;
-            accessible-label: field.label;
-            accessible-description: field.key;
-            enabled: !root.busy;
-            selected(value) => { root.field-edited(field.key, value); }
-        }
-        DeskFieldBoundary { enabled: !root.busy; focused: field-select.has-focus; }
-    }
-    if field.fieldtype != "Select" && field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && !field.read-only: field-input := FormLineInput {
-        x: 0px; y: 24px; width: root.control-width - (root.has-link ? 28px : 0px); height: Theme.control-height-sm;
-        text: field.value;
+    if field.fieldtype == "Select" && !field.read-only: Select {
+        x: 0px; y: root.input-y; width: root.control-width; height: Theme.control-height-sm;
+        desk-field: true;
+        model: field.select-options;
+        selected-index: field.select-index;
         accessible-name: field.label;
         accessible-description: field.key;
-        numeric: root.numeric;
-        dropdown: root.choice;
-        read-only: root.busy;
-        edited(value) => {
-            if field.link-doctype != "" && value != "" {
-                root.link-search(field.key, field.label, field.link-doctype, value);
-            } else {
-                root.field-edited(field.key, value);
+        enabled: !root.busy;
+        required-empty: field.required && field.value == "";
+        bold: field.bold;
+        placeholder-text: "";
+        selected(value) => { root.field-edited(field.key, value); }
+    }
+    if field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && (field.fieldtype != "Select" || field.read-only): Rectangle {
+        x: 0px; y: root.input-y; width: root.control-width; height: field.height;
+        if field.read-only: DeskFormFieldPaint {
+            read-only: true;
+            property <bool> wraps: field.fieldtype == "Table MultiSelect" && parent.height > 32px;
+            Text {
+                x: 8px;
+                y: parent.wraps ? 4px : 0px;
+                width: max(0px, parent.width - 16px - (root.has-link ? 24px : 0px));
+                height: parent.height - (parent.wraps ? 8px : 0px);
+                text: field.value;
+                accessible-role: text;
+                accessible-label: field.label;
+                accessible-value: field.value;
+                color: root.has-link ? Theme.text : Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-14;
+                font-weight: field.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
+                vertical-alignment: parent.wraps ? top : center;
+                wrap: parent.wraps ? word-wrap : no-wrap;
+                overflow: elide;
             }
         }
-        accepted(value) => {
-            if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
-        }
-        choice-opened(value) => {
-            if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
-        }
-    }
-    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && !root.multiline && field.read-only: DeskReadOnlyPaint {
-        x: 0px; y: 24px; width: root.control-width; height: field.height;
-        dark: Theme.dark;
-        property <bool> wraps: field.fieldtype == "Table MultiSelect" && parent.height > 32px;
-        field-readonly := Text {
-            x: Theme.spacing-3;
-            y: parent.wraps ? Theme.spacing-1 : 0px;
-            width: max(0px, parent.width - Theme.spacing-6 - (root.has-link ? 28px : 0px));
-            height: parent.height - (parent.wraps ? Theme.spacing-2 : 0px);
-            text: field.value;
-            accessible-role: text;
-            accessible-label: field.label;
-            accessible-value: field.value;
-            color: Theme.text;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-14;
-            horizontal-alignment: root.numeric ? right : left;
-            vertical-alignment: parent.wraps ? top : center;
-            wrap: parent.wraps ? word-wrap : no-wrap;
-            overflow: elide;
-        }
-    }
-    if root.has-link: Rectangle {
-        x: root.control-width - 28px; y: 24px; width: 28px; height: Theme.control-height-sm;
-        background: open-link-touch.has-hover ? Theme.surface-hover : transparent;
-        border-radius: Theme.radius-md;
-        Text {
-            text: "↗";
-            color: Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        open-link-touch := ActionHitTarget {
+        link-hover := TouchArea { width: parent.width; height: parent.height; enabled: root.has-link; }
+        field-input := FormLineInput {
             width: parent.width; height: parent.height;
-            label: "Open " + field.value;
-            activated => { root.link-opened(field.link-doctype, field.value); }
+            visible: !field.read-only;
+            text: field.value;
+            accessible-name: field.label;
+            accessible-description: field.key;
+            form-control: true;
+            required: field.required;
+            bold: field.bold;
+            reserve-end: root.has-link;
+            numeric: root.numeric;
+            read-only: root.busy || field.read-only;
+            edited(value) => {
+                if field.link-doctype != "" && value != "" {
+                    root.link-search(field.key, field.label, field.link-doctype, value);
+                } else {
+                    root.field-edited(field.key, value);
+                }
+            }
+            accepted(value) => {
+                if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
+            }
+        }
+        if root.has-link: Rectangle {
+            x: parent.width - 26px; width: 26px; height: parent.height;
+            Text {
+                text: "→"; color: Theme.text; font-size: Theme.font-size-14;
+                horizontal-alignment: center; vertical-alignment: center;
+                visible: link-hover.has-hover || open-link-touch.has-hover || open-link-touch.has-focus || field-input.has-focus;
+            }
+            open-link-touch := ActionHitTarget {
+                width: parent.width; height: parent.height;
+                label: "Open " + field.link-value;
+                activated => { root.link-opened(field.link-doctype, field.link-value); }
+            }
         }
     }
     if field.fieldtype == "Heading": Text {
-        x: 0px; y: 24px; width: parent.width; height: field.height;
+        x: 0px; y: root.input-y; width: parent.width; height: field.height;
         text: field.value; accessible-role: text; accessible-label: field.value;
         color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold;
         vertical-alignment: top; wrap: word-wrap; overflow: elide;
     }
     if field.fieldtype == "HTML": Text {
-        x: 0px; y: 24px; width: parent.width; height: field.height;
+        x: 0px; y: root.input-y; width: parent.width; height: field.height;
         text: field.value; accessible-role: text; accessible-label: field.label;
         color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13;
         vertical-alignment: top; wrap: word-wrap; overflow: elide;
     }
     if field.fieldtype == "Button": Button {
-        x: 0px; y: 24px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
+        x: 0px; y: 0px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
         text: field.label; variant: "secondary"; enabled: false;
+    }
+}
+
+component GridButton inherits ActionHitTarget {
+    in property <string> accessible-name: root.label;
+    accessible-label: root.accessible-name;
+    height: 28px;
+    Rectangle {
+        background: root.has-hover ? Theme.surface-hover : Theme.input-surface;
+        border-radius: 8px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
+        border-color: Theme.focus-ring;
+        Text {
+            text: root.label; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
     }
 }
 
@@ -446,12 +487,12 @@ export component FrappeFormView inherits Rectangle {
     property <length> tabs-height: root.tabs.length > 0 ? 40px : 0px;
     property <length> content-top: root.tabs.length > 0 ? 90px : 48px;
     property <length> column-gutter: 2 * Theme.desk-form-column-inset;
-    property <length> layout-width: min(Theme.desk-form-track, root.main-width - root.column-gutter) - root.column-gutter;
+    property <length> layout-width: min(Theme.desk-form-track, root.main-width) - root.column-gutter;
     property <length> layout-x: (root.main-width - root.layout-width) / 2;
     // Rust projects the metadata at a 720px basis with 30px between columns.
     // Resize column tracks while preserving Desk's fixed interior gutters.
     property <float> column-scale: (root.layout-width + root.column-gutter) / (720px + root.column-gutter);
-    property <float> content-scale: root.layout-width / 720px;
+    property <float> content-scale: root.layout-width / 870px;
     callback nav-selected(int);
     callback tab-selected(int);
     callback section-toggled(string);
@@ -473,6 +514,8 @@ export component FrappeFormView inherits Rectangle {
     callback grid-move(string, int, int);
     callback grid-select(string, int, bool);
     callback grid-delete-selected(string);
+    callback grid-download(string);
+    callback grid-bulk-add(string, bool, string) -> bool;
     callback link-search(string, string, string, string, length, length);
     callback dashboard-link(string, string, bool);
     callback dashboard-create(string, string);
@@ -650,7 +693,7 @@ export component FrappeFormView inherits Rectangle {
         height: root.height - self.y;
         content-width: root.main-width; content-height: root.form-content-height + 48px;
         Rectangle {
-            x: root.layout-x; y: root.compact-head ? Theme.spacing-1 : Theme.spacing-4;
+            x: root.layout-x; y: 12px;
             width: root.layout-width; height: root.form-content-height; background: transparent;
             // A tab whose sections are all collapsed has no fields but is not empty.
             if root.fields.length == 0 && root.child-tables.length == 0 && root.sections.length == 0
@@ -704,16 +747,16 @@ export component FrappeFormView inherits Rectangle {
                 color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
             }
             for section-break in root.section-breaks: DeskSectionRule {
-                x: max(0px, section-break.x);
+                x: -root.layout-x;
                 y: section-break.y - root.content-top;
-                width: min(root.layout-width, section-break.width);
+                width: root.main-width;
                 height: 1px;
                 dark: Theme.dark;
             }
             for section in root.sections: Rectangle {
                 x: section.x; y: section.y - root.content-top; width: root.layout-width;
                 if section.collapsible: Image {
-                    x: 0px; y: 5px; width: 14px; height: 14px;
+                    x: min(heading.preferred-width + 6px, heading.width); y: 5px; width: 14px; height: 14px;
                     source: section.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
                     colorize: Theme.text-subtle;
                 }
@@ -722,10 +765,10 @@ export component FrappeFormView inherits Rectangle {
                     label: section.label;
                     activated => { root.section-toggled(section.key); }
                 }
-                Text {
-                    x: section.collapsible ? 20px : 0px; y: 0px; width: parent.width; height: 24px; text: section.label;
+                heading := Text {
+                    x: 0px; y: 0px; width: parent.width - 20px; height: 24px; text: section.label;
                     accessible-role: text; accessible-label: section.label; color: Theme.text; font-family: Theme.font-family;
-                    font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center; overflow: elide;
+                    font-size: Theme.font-size-14; font-weight: Theme.font-weight-medium; vertical-alignment: center; overflow: elide;
                 }
                 if section.description != "": Text {
                     x: 0px; y: 24px; width: parent.width; text: section.description; accessible-role: text; accessible-label: section.description;
@@ -755,52 +798,152 @@ export component FrappeFormView inherits Rectangle {
                 font-weight: block.kind == "heading" ? Theme.font-weight-semibold : Theme.font-weight-regular;
                 wrap: block.kind == "pre" ? no-wrap : word-wrap; vertical-alignment: top;
             }
-            for table in root.child-tables: Rectangle {
+            for table in root.child-tables: grid-frame := Rectangle {
+                property <bool> upload-mode;
                 x: table.x * root.content-scale; y: table.y - root.content-top; width: table.width * root.content-scale; height: table.height;
                 accessible-role: AccessibleRole.table;
                 accessible-label: table.label;
                 accessible-description: table.key;
                 if table.title != "": Text {
-                    x: 0px; y: -26px - table.desc-height; width: parent.width; height: 20px; text: table.title;
-                    color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold;
+                    x: 0px; y: -28px - table.desc-height; width: parent.width; height: 21px; text: table.title;
+                    color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-14;
                 }
-                Rectangle { width: parent.width; height: parent.height; background: Theme.surface; border-color: Theme.border; border-width: 1px; border-radius: Theme.radius-md; }
-                Rectangle { x: 0px; y: 0px; width: parent.width; height: 32px; background: Theme.surface-muted; border-top-left-radius: Theme.radius-md; border-top-right-radius: Theme.radius-md; }
+                Rectangle {
+                    width: parent.width; height: parent.height; background: Theme.surface;
+                    border-color: Theme.border; border-width: 1px; border-radius: 10px;
+                }
+                Rectangle {
+                    x: 1px; y: 1px; width: parent.width - 2px; height: 31px; background: Theme.input-surface;
+                    border-top-left-radius: 9px; border-top-right-radius: 9px;
+                }
+                Rectangle { x: 1px; y: 32px; width: parent.width - 2px; height: 1px; background: Theme.border; }
+                Checkbox {
+                    x: 3px; y: 2px; width: 24px;
+                    desk-field: true;
+                    accessible-name: "Select all " + table.label + " rows";
+                    checked: table.selectable-count > 0 && table.selected-count == table.selectable-count;
+                    enabled: table.selectable-count > 0 && !root.busy;
+                    toggled(value) => { root.grid-select(table.key, -1, value); }
+                }
+                IconButton {
+                    x: parent.width - 30px; y: 2px; width: 28px; height: 28px;
+                    icon: @image-url("icons/settings.svg");
+                    accessible-name: table.label + " grid settings";
+                    clicked => { column-settings.show(); }
+                }
+                column-settings := PopupWindow {
+                    x: parent.width - self.width; y: 32px; width: 230px; height: 220px;
+                    close-policy: close-on-click-outside;
+                    Rectangle {
+                        border-width: 1px; border-color: Theme.border; border-radius: 8px; background: Theme.surface;
+                        VerticalLayout {
+                            padding: 12px; spacing: 5px;
+                            Text { text: table.label + " columns"; color: Theme.text; font-weight: Theme.font-weight-semibold; }
+                            ScrollView {
+                                VerticalLayout {
+                                    for column in root.child-columns: Text {
+                                        visible: column.y == table.y && column.label != "No.";
+                                        height: self.visible ? 20px : 0px;
+                                        text: column.label; color: Theme.text; font-size: Theme.font-size-13;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if table.empty: Text {
                     x: 0px; y: 32px; width: parent.width; height: 44px; text: "No rows"; color: Theme.text-subtle;
                     font-family: Theme.font-family; font-size: Theme.font-size-13; horizontal-alignment: center; vertical-alignment: center;
                 }
-                if table.show-add-row: Button {
-                    x: 0px; y: parent.height + 6px; width: 80px; height: 25px;
-                    text: "Add Row";
+                if table.show-add-row && table.selected-count == 0: GridButton {
+                    x: 0px; y: parent.height + 6px; width: 70px;
+                    label: "Add row";
                     accessible-name: table.label + " Add Row";
-                    variant: "secondary";
                     enabled: !root.busy;
-                    clicked => { root.grid-add(table.key); }
+                    activated => { root.grid-add(table.key); }
                 }
-                if table.selected-count > 0: Button {
-                    x: table.show-add-row ? 87px : 0px; y: parent.height + 6px; width: 104px; height: 25px;
+                if table.show-add-multiple && table.selected-count == 0: GridButton {
+                    x: 76px; y: parent.height + 6px; width: 102px;
+                    label: "Add multiple";
+                    accessible-name: table.label + " Add multiple";
+                    enabled: !root.busy;
+                    activated => { grid-frame.upload-mode = false; bulk-input.show(); }
+                }
+                if table.show-upload: GridButton {
+                    x: parent.width - self.width; y: parent.height + 6px; width: 65px;
+                    label: "Upload";
+                    accessible-name: table.label + " Upload";
+                    enabled: !root.busy;
+                    activated => { grid-frame.upload-mode = true; bulk-input.show(); }
+                }
+                if table.show-download: GridButton {
+                    x: parent.width - self.width; y: parent.height + 6px; width: 84px;
+                    label: "Download";
+                    accessible-name: table.label + " Download";
+                    enabled: !root.busy;
+                    activated => { root.grid-download(table.key); }
+                }
+                if table.selected-count > 0 && table.can-delete: Button {
+                    x: 0px; y: parent.height + 6px; width: 104px; height: 28px;
                     text: "Delete";
                     accessible-name: "Delete selected " + table.label + " rows";
                     variant: "danger";
                     enabled: !root.busy;
                     clicked => { root.grid-delete-selected(table.key); }
                 }
+                bulk-input := PopupWindow {
+                    x: min(parent.width - self.width, 36px);
+                    y: parent.height + 36px;
+                    width: min(parent.width, 400px); height: 212px;
+                    close-policy: close-on-click-outside;
+                    Rectangle {
+                        border-width: 1px; border-color: Theme.border; border-radius: 8px; background: Theme.surface;
+                        VerticalLayout {
+                            padding: 12px; spacing: 8px;
+                            Text {
+                                text: grid-frame.upload-mode ? "Paste CSV with column names on the first line" : "Enter one link value per line";
+                                font-family: Theme.font-family; font-size: Theme.font-size-13; color: Theme.text;
+                            }
+                            values := FormTextArea { accessible-name: grid-frame.upload-mode ? "CSV rows" : "Link values"; }
+                            GridButton {
+                                width: 95px;
+                                label: "Add rows"; enabled: values.text != "";
+                                activated => {
+                                    if root.grid-bulk-add(table.key, grid-frame.upload-mode, values.text) {
+                                        values.text = "";
+                                        bulk-input.close();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            for column in root.child-columns: Text {
-                x: column.x * root.content-scale + Theme.spacing-2; y: column.y - root.content-top + 8px;
-                width: max(0px, column.width * root.content-scale - Theme.spacing-4); height: 18px;
-                text: column.label + (column.reqd ? " *" : ""); color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12;
-                horizontal-alignment: column.numeric ? right : left; overflow: elide;
+            for column in root.child-columns: Rectangle {
+                x: column.x * root.content-scale; y: column.y - root.content-top + 1px;
+                width: column.width * root.content-scale; height: 31px;
+                visible: self.width > 0px;
+                Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
+                header-label := Text {
+                    x: 8px; width: max(0px, parent.width - (column.reqd ? 30px : 16px)); height: parent.height;
+                    text: column.label; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    horizontal-alignment: column.numeric ? right : left; vertical-alignment: center; overflow: elide;
+                }
+                if column.reqd: Text {
+                    x: column.numeric ? parent.width - 18px : min(header-label.preferred-width + 12px, parent.width - 16px);
+                    width: 8px; height: parent.height; text: "*"; color: Theme.desk-required-mark;
+                    font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center;
+                }
             }
             for row in root.child-rows: Rectangle {
                 x: row.x * root.content-scale; y: row.y - root.content-top; width: row.width * root.content-scale; height: 44px;
                 Rectangle { x: 0px; y: 43px; width: parent.width; height: 1px; background: Theme.border; }
-                if row.selectable: Checkbox {
-                    x: 7px; y: 5px; width: 24px; height: 34px;
+                Checkbox {
+                    x: 3px; y: 5px; width: 24px; height: 34px;
+                    desk-field: true;
                     accessible-name: "Select " + row.table-title + " row " + (row.row-index + 1);
                     checked: row.selected;
-                    enabled: !root.busy;
+                    enabled: row.selectable && !root.busy;
                     toggled(value) => { root.grid-select(row.table-key, row.row-index, value); }
                 }
                 if row.reorderable: TouchArea {
@@ -816,16 +959,19 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for cell in root.child-cells: Rectangle {
-                x: cell.x * root.content-scale + Theme.spacing-2; y: cell.y - root.content-top;
-                width: max(0px, cell.width * root.content-scale - Theme.spacing-4); height: 44px;
+                x: cell.x * root.content-scale; y: cell.y - root.content-top;
+                width: max(0px, cell.width * root.content-scale); height: 44px;
+                visible: self.width > 0px;
                 property <bool> editing: false;
                 property <bool> changed-value: false;
                 property <string> display-text: cell.text;
+                Rectangle { x: 0px; y: 1px; width: 1px; height: parent.height - 2px; background: Theme.border; }
                 Text {
                     // Explicit geometry: an unsized Text is centred, which ignores the alignment below.
-                    x: 0px; y: 0px; width: parent.width; height: parent.height;
+                    x: 8px; y: 0px; width: max(0px, parent.width - 16px); height: parent.height;
                     visible: !parent.editing;
-                    text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14;
+                    font-weight: cell.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
                     accessible-role: text;
                     accessible-label: cell.label + " row " + (cell.row-index + 1);
                     accessible-value: parent.display-text;
@@ -844,6 +990,7 @@ export component FrappeFormView inherits Rectangle {
                     text: cell.value;
                     accessible-name: cell.label + " row " + (cell.row-index + 1);
                     numeric: cell.numeric;
+                    form-control: true;
                     read-only: root.busy;
                     edited(value) => {
                         parent.display-text = value;

@@ -102,6 +102,7 @@ export struct FrappeField {
     value: string,
     fieldtype: string,
     link-doctype: string,
+    link-value: string,
     select-options: [string],
     select-index: int,
     x: length,
@@ -109,6 +110,7 @@ export struct FrappeField {
     width: length,
     height: length,
     required: bool,
+    bold: bool,
     checked: bool,
     read-only: bool,
     input-max-width: bool,
@@ -181,6 +183,9 @@ export struct FrappeChildTable {
     show-add-row: bool,
     show-add-multiple: bool,
     show-upload: bool,
+    show-download: bool,
+    selectable-count: int,
+    can-delete: bool,
     x: length,
     y: length,
     width: length,
@@ -222,6 +227,7 @@ export struct FrappeChildCell {
     width: length,
     text: string,
     numeric: bool,
+    bold: bool,
 }
 
 export struct FrappeSectionBreak {
