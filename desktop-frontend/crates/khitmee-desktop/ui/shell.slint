@@ -62,6 +62,8 @@ export component AppShell inherits FocusScope {
     in property <string> doctype-crumb;
     in property <bool> show-workspace-crumb: false;
     in property <bool> compact-head: false;
+    in property <bool> dock-only: false;
+    in property <bool> dedicated-head: false;
     callback doctype-clicked();
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
@@ -86,7 +88,7 @@ export component AppShell inherits FocusScope {
     }
 
     out property <length> sidebar-width: root.desk-sidebar-loaded
-        ? (root.desk-sidebar-hidden ? 0px : root.sidebar-collapsed ? 57px : 281px)
+        ? (root.desk-sidebar-hidden ? 0px : (root.sidebar-collapsed || root.dock-only) ? 57px : 281px)
         : (root.sidebar-collapsed ? 0px : 281px);
     out property <length> content-x: root.sidebar-width;
     out property <length> content-y: 48px;
@@ -112,7 +114,7 @@ export component AppShell inherits FocusScope {
         app-logo: root.desk-sidebar-logo;
         title-icon-name: root.desk-sidebar-icon-name;
         user-initial: root.user-initial;
-        show-panel: !root.sidebar-collapsed;
+        show-panel: !root.sidebar-collapsed && !root.dock-only;
         grid-open <=> root.module-grid-open;
         search => { root.open-awesomebar(); }
         logout => { root.logout(); }
@@ -353,6 +355,7 @@ export component AppShell inherits FocusScope {
     }
 
     DeskPageHead {
+        visible: !root.dedicated-head;
         x: root.sidebar-width;
         y: 0px;
         width: root.width - root.sidebar-width;

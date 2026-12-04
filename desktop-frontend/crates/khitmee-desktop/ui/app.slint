@@ -263,6 +263,10 @@ export component AppWindow inherits Window {
     in property <int> report-sort-column-index: -1;
     in property <bool> report-sort-ascending: true;
     in property <bool> report-builder-ascending;
+    in property <bool> report-grouped-filters;
+    in property <string> report-builder-doctype;
+    in property <string> report-builder-sort-label;
+    in property <int> report-builder-filter-count;
     in property <bool> report-builder-has-more;
     in property <string> report-filter-choice-key;
     in property <[string]> report-filter-choices;
@@ -344,8 +348,14 @@ export component AppWindow inherits Window {
     in property <bool> calendar-loading: false;
     in property <[string]> print-formats: [];
     in property <string> print-paper-size;
+    in property <string> print-orientation;
+    in property <bool> print-compact-items;
+    in property <bool> print-uom-after-quantity;
+    in property <bool> print-show-zero-taxes;
     in property <string> print-font;
     callback print-paper-size-selected(string);
+    callback print-orientation-selected(string);
+    callback print-option-toggled(string, bool);
     callback print-font-selected(string);
     in property <string> print-active-format: "Standard";
     in property <[string]> print-letterheads: [];
@@ -488,6 +498,7 @@ export component AppWindow inherits Window {
     callback report-sort-column(int);
     callback report-builder-page-changed(int);
     callback report-builder-load-more();
+    callback report-builder-group-chosen(string);
     callback report-filter-link-chosen(string, string);
     callback report-cell-link-clicked(string, string);
     callback report-visible-rows(int, int);
@@ -568,6 +579,7 @@ export component AppWindow inherits Window {
     out property <length> content-top: root.shell-visible ? 48px : 0px;
     // The Frappe 16 sidebar keeps a full-height top bar, so views must not slide their
     // page head under it; compact heads only apply to the legacy workspace sidebar.
+    property <bool> report-or-print: root.current-screen == 10 || root.current-screen == 14;
     property <bool> compact-desk-head: !root.desk-sidebar-loaded && !root.shell-sidebar-collapsed && root.width >= 1180px &&
         ((root.current-screen == 6 && root.width >= 1600px) || root.current-screen == 7 ||
             (root.current-screen == 5 && root.frappe-doctype-title == "Sales Invoice"));
@@ -1007,9 +1019,9 @@ export component AppWindow inherits Window {
 
     if current-screen == 10: FrappeReportView {
         x: root.content-left - 281px;
-        y: 48px;
+        y: 0px;
         width: parent.width - root.content-left + 281px;
-        height: parent.height - 48px;
+        height: parent.height;
         clip: true;
         embedded: true;
         desk-path: root.shell-desk-path;
@@ -1024,6 +1036,12 @@ export component AppWindow inherits Window {
         sort-column-index: root.report-sort-column-index;
         sort-ascending: root.report-sort-ascending;
         builder-ascending: root.report-builder-ascending;
+        grouped-filters: root.report-grouped-filters;
+        builder-doctype: root.report-builder-doctype;
+        builder-sort-label: root.report-builder-sort-label;
+        builder-filter-count: root.report-builder-filter-count;
+        add-clicked => { root.frappe-add-clicked(); }
+        group-chosen(field) => { root.report-builder-group-chosen(field); }
         builder-page-size: root.report-builder-page-size;
         builder-has-more: root.report-builder-has-more;
         builder-page-changed(size) => { root.report-builder-page-changed(size); }
@@ -1142,11 +1160,12 @@ export component AppWindow inherits Window {
 
     if current-screen == 14: FrappePrintPreviewView {
         x: root.content-left - 281px;
-        y: 48px;
+        y: 0px;
         width: parent.width - root.content-left + 281px;
-        height: parent.height - 48px;
+        height: parent.height;
         clip: true;
         embedded: true;
+        desk-path: root.shell-desk-path;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         document-name: root.frappe-document-name;
@@ -1155,6 +1174,12 @@ export component AppWindow inherits Window {
         print-formats: root.print-formats;
         active-print-format: root.print-active-format;
         paper-size: root.print-paper-size;
+        orientation: root.print-orientation;
+        compact-items: root.print-compact-items;
+        uom-after-quantity: root.print-uom-after-quantity;
+        show-zero-taxes: root.print-show-zero-taxes;
+        orientation-selected(value) => { root.print-orientation-selected(value); }
+        option-toggled(key, checked) => { root.print-option-toggled(key, checked); }
         print-font: root.print-font;
         paper-size-selected(value) => { root.print-paper-size-selected(value); }
         print-font-selected(value) => { root.print-font-selected(value); }
@@ -1189,9 +1214,11 @@ export component AppWindow inherits Window {
         height: parent.height;
         visible: root.shell-visible;
         compact-head: root.compact-desk-head;
+        dock-only: root.current-screen == 14;
+        dedicated-head: root.report-or-print;
         sidebar-items: root.workspace-sidebar-items;
         desk-sidebar-loaded: root.desk-sidebar-loaded;
-        desk-sidebar-hidden: root.desk-sidebar-hidden;
+        desk-sidebar-hidden: root.desk-sidebar-hidden && root.current-screen != 14;
         desk-sidebar-desktop: root.desk-sidebar-desktop;
         desk-sidebar-title: root.desk-sidebar-title;
         desk-sidebar-icon: root.desk-sidebar-icon;
@@ -1206,11 +1233,11 @@ export component AppWindow inherits Window {
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
         breadcrumb: root.counter-screen ? root.shell-breadcrumb :
-            (root.current-screen == 6 || (root.compact-desk-head && root.current-screen == 7) ? "" :
+            (root.report-or-print || root.current-screen == 6 || (root.compact-desk-head && root.current-screen == 7) ? "" :
             (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
             (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
         show-workspace-crumb: root.counter-screen;
-        doctype-crumb: root.counter-screen || (root.compact-desk-head && (root.current-screen == 6 || root.current-screen == 7))
+        doctype-crumb: root.report-or-print || root.counter-screen || (root.compact-desk-head && (root.current-screen == 6 || root.current-screen == 7))
             ? "" : root.shell-doctype-crumb;
         doctype-clicked => { root.shell-doctype-clicked(); }
         can-go-back: root.shell-can-go-back;

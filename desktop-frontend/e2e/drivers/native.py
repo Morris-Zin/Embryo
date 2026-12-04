@@ -408,7 +408,10 @@ class NativeDriver:
         except WINDOW_POLL_ERRORS:
             return False
         buttons = {label(element) for element in tree if element.get("accessibleRole") == "Button"}
-        if "Back" in buttons:
+        views = type_names(tree)
+        # Report and print pages provide their own Desk headers, without the
+        # shell's Back button.
+        if "Back" in buttons or views.intersection({"FrappeReportView", "FrappePrintPreviewView"}):
             if self.builder_heading:
                 labels = {label(element) for element in tree}
                 error = next((text for text in labels if text.startswith("Failed to run report:")), None)
@@ -776,7 +779,9 @@ class NativeDriver:
     def focus_field(self, field):
         print_fields = {"print_format": "Print Format", "pdf_page_size": "Paper Size", "print_font": "Font"}
         if field in print_fields:
-            self.click(self.find(re.escape(print_fields[field]), "ComboBox"))
+            self.click_current(lambda: self.named_action(
+                print_fields[field], {"ComboBox"}, timeout=25, require_enabled=True,
+            ))
             self.press("Escape")
             return
         names = {field.casefold(), field_label(field).casefold()}
@@ -837,18 +842,25 @@ class NativeDriver:
         self.click(self.find("|".join((re.escape(field), re.escape(field_label(field)))), timeout=2))
 
     def load_more(self):
+        if "FrappeReportView" in type_names(self.tree()):
+            self.click_current(lambda: self.named_action("Load More", {"Button"}))
+            return
         self.click(self.find("Load More|Load more", "Button"))
 
     def set_page_size(self, size):
+        tree = self.tree()
+        if "FrappeReportView" in type_names(tree):
+            self.click_current(lambda: self.named_action(f"{size} rows per page", {"Button"}))
+            return
         page_size = next((
-            element for element in self.tree()
+            element for element in tree
             if element.get("accessibleRole") == "RadioButton" and label(element) == str(size)
         ), None)
         if page_size is not None:
             self.click(page_size)
             return
         legacy_button = next((
-            element for element in self.tree()
+            element for element in tree
             if element.get("accessibleRole") == "Button" and label(element) == f"{size} rows per page"
         ), None)
         if legacy_button is not None:
@@ -936,7 +948,7 @@ class NativeDriver:
 
     def route(self):
         tree = self.tree()
-        heading = self.report_header(tree)
+        heading = self.report_header(tree) or self.print_header(tree)
         if heading and heading.get("accessibleValue"):
             return unquote(heading["accessibleValue"])
         labels = {label(element) for element in tree}
@@ -1016,7 +1028,7 @@ class NativeDriver:
         tree = self.tree()
         if any(label(element) == "Back to list" for element in tree):
             return self.form_title(tree)
-        heading = self.tree_header(tree) or self.report_header(tree)
+        heading = self.tree_header(tree) or self.report_header(tree) or self.print_header(tree)
         if heading:
             return label(heading)
         return " / ".join(self.shell_breadcrumb(tree))
@@ -1030,6 +1042,11 @@ class NativeDriver:
     def report_header(tree):
         return next((element for element in tree
                      if "FrappeReportPanel::report-heading" in element_types(element)), None)
+
+    @staticmethod
+    def print_header(tree):
+        return next((element for element in tree
+                     if "FrappePrintPreviewView::print-heading" in element_types(element)), None)
 
     @staticmethod
     def form_header(tree):

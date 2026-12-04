@@ -503,6 +503,25 @@ impl ErpClient {
         Ok(parse_letter_heads(&payload))
     }
 
+    pub fn list_print_languages(&self) -> ErpResult<Vec<crate::write_path::LinkSearchOption>> {
+        let payload = self.post_method(
+            "frappe.client.get_list",
+            &json!({
+                "doctype": "Language",
+                "fields": ["name", "language_name"],
+                "filters": {"enabled": 1},
+                "order_by": "language_name asc",
+                "limit_page_length": 0,
+            }),
+        )?;
+        Ok(payload.as_array().into_iter().flatten().filter_map(|row| {
+            Some(crate::write_path::LinkSearchOption {
+                value: row["name"].as_str()?.to_owned(),
+                description: row["language_name"].as_str()?.to_owned(),
+            })
+        }).collect())
+    }
+
     pub fn get_print_html_and_style(
         &self,
         doctype: &str,
@@ -510,10 +529,14 @@ impl ErpClient {
         print_format: Option<&str>,
         no_letterhead: bool,
         letterhead: Option<&str>,
+        language: &str,
+        settings: &Value,
     ) -> ErpResult<PrintHtmlAndStyle> {
         let mut body = serde_json::Map::new();
         body.insert("doc".to_owned(), json!(doctype));
         body.insert("name".to_owned(), json!(name));
+        body.insert("_lang".to_owned(), json!(language));
+        body.insert("settings".to_owned(), settings.clone());
         if let Some(format) = print_format.filter(|value| !value.trim().is_empty()) {
             body.insert("print_format".to_owned(), json!(format));
         }

@@ -595,6 +595,23 @@ fn enter_counter_route(
     }
 }
 
+pub(super) fn open_single_form(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    doctype: String,
+) {
+    let route = Route::Form { name: doctype.clone(), doctype };
+    desk.router.replace_current(route.clone());
+    reset_form_view(app, state, desk);
+    state.frappe_form_dirty = false;
+    state.frappe_active_tab = 0;
+    apply_route_context(state, desk, &route);
+    apply_router_route(app, &route, desk.router.can_go_back(), desk.router.can_go_forward());
+    sync_route_sidebar(app, desk);
+    restore_route_context(app, state, desk, &route);
+}
+
 pub(crate) fn navigate_frappe_browser(
     app: &AppWindow,
     state: &mut PilotState,
@@ -707,6 +724,14 @@ fn open_report_async(
     builder: bool,
     mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
+    if !builder {
+        let defaults = crate::frappe_views::dashboard::DynamicContext::from_boot(
+            state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
+        );
+        if !defaults.default_company.is_empty() {
+            filters.entry("company").or_insert_with(|| defaults.default_company.into());
+        }
+    }
     if !builder && name == "General Ledger" {
         // Desk derives this checkbox from the boot setting. The report uses it to order entries.
         let disabled = state.frappe_boot.as_ref().is_some_and(|boot| {
@@ -714,7 +739,10 @@ fn open_report_async(
         });
         filters.entry("include_dimensions").or_insert_with(|| serde_json::json!(if disabled { 0 } else { 1 }));
     }
-    desk.report.begin_route_load(if builder { format!("{name} Report") } else { name.to_owned() }, builder);
+    desk.report.begin_route_load(if builder { format!("Report: {name}") } else { name.to_owned() }, builder);
+    if builder {
+        desk.report.state_mut().ref_doctype = name.to_owned();
+    }
     let Some(client) = state.erp_client.clone() else {
         desk.report.state_mut().is_loading = false;
         desk.report.state_mut().error_message = Some("Sign in to load reports".into());
@@ -755,7 +783,7 @@ fn open_report_async(
             .filter(|_| state.desk_loads.write_revision == write_revision)
         {
             let columns = result.columns.iter().map(|col| crate::frappe_report::GridColumnDto {
-                fieldname: col.fieldname.clone(), label: col.label.clone(), numeric: col.is_numeric(), width_px: col.width,
+                fieldname: col.fieldname.clone(), filter_value: String::new(), label: col.label.clone(), numeric: col.is_numeric(), width_px: col.width,
             }).collect();
             let pages = &mut state.desk_loads.report_columns;
             pages.retain(|(key, _)| key != &route);
@@ -773,7 +801,13 @@ fn open_report_async(
 }
 
 fn run_report_async(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, ignore_prepared: bool) {
-    let report = desk.report.for_run();
+    let mut report = desk.report.for_run();
+    if report.wait_for_required_filters() {
+        state.desk_loads.report.bump();
+        desk.report.finish_run(report);
+        sync_report_to_ui(app, desk);
+        return;
+    }
     run_report_page_async(app, state, desk, report, ignore_prepared);
 }
 
@@ -842,7 +876,10 @@ fn queue_view_work(
         job(&mut views, &client);
         set_active_view_loading(&mut views, false);
         views
-    }, |app, _, desk, views| {
+    }, |app, _, desk, mut views| {
+        if matches!(desk.router.current(), Route::Print { .. }) {
+            views.error_dialog = std::mem::take(&mut desk.views.error_dialog);
+        }
         let resolved_route = match desk.router.current() {
             Route::Kanban { doctype, board } if board != &views.kanban.active_board_name
                 && !views.kanban.active_board_name.is_empty() => Some(Route::Kanban {
@@ -892,6 +929,7 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
         }
         Route::Print { doctype, name, format } => {
             desk_print::prepare(state, desk, doctype, name, format);
+            desk_print::load_startup_warning(app, state, desk);
             (doctype, FrappeViewMode::PrintPreview)
         }
         _ => return,
@@ -899,7 +937,7 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.views.active_doctype = doctype.clone();
     desk.views.active_view = mode;
     desk.views.error_dialog.clear();
-    let startup_context = (matches!(mode, FrappeViewMode::Kanban | FrappeViewMode::PrintPreview)
+    let startup_context = (mode == FrappeViewMode::Kanban
         && !desk.views.startup_warning_checked)
         .then(|| crate::frappe_views::dashboard::DynamicContext::from_boot(
             state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null),
@@ -2156,7 +2194,7 @@ pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 
 fn apply_report_columns(app: &AppWindow, columns: impl Iterator<Item = crate::frappe_report::GridColumnDto>) {
     app.set_report_columns(slint_model(columns.map(|col| ReportGridColumn {
-        fieldname: col.fieldname.into(), label: col.label.into(), numeric: col.numeric, width: col.width_px,
+        fieldname: col.fieldname.into(), filter_value: col.filter_value.into(), label: col.label.into(), numeric: col.numeric, width: col.width_px,
     }).collect()));
 }
 
@@ -2223,8 +2261,12 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_report_sort_column_index(view.sort_column_index);
     app.set_report_sort_ascending(view.sort_ascending);
     let page = desk.report.builder_page();
+    app.set_report_builder_doctype(desk.report.state().ref_doctype.as_str().into());
+    app.set_report_builder_sort_label(desk.report.builder_sort_label().into());
+    app.set_report_builder_filter_count(desk.report.builder_filter_count() as i32);
     app.set_report_builder_page_size(page.map_or(20, |(size, ..)| size as i32));
     app.set_report_builder_ascending(page.is_some_and(|(_, ascending, _)| ascending));
+    app.set_report_grouped_filters(desk.report.state().grouped_filters);
     app.set_report_builder_has_more(page.is_some_and(|(_, _, more)| more));
     apply_report_filters(app, view.filters);
     app.set_report_summary_cards(slint_model(
@@ -3405,7 +3447,7 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let state_ref = state.borrow();
             let mut desk_ref = desk.borrow_mut();
-            run_report_async(&app, &state_ref, &mut desk_ref, false);
+            run_report_async(&app, &state_ref, &mut desk_ref, true);
         }
     });
     app.on_report_clear_filters_clicked({
@@ -3419,9 +3461,7 @@ pub fn bind_full_desk_callbacks(
             apply_report_filters(&app, desk_ref.report.project_filters());
             app.set_report_error_message("".into());
             app.set_report_status_message(desk_ref.report.state().status_message.as_deref().unwrap_or_default().into());
-            if desk_ref.report.builder_page().is_some() {
-                run_report_async(&app, &state.borrow(), &mut desk_ref, false);
-            }
+            run_report_async(&app, &state.borrow(), &mut desk_ref, true);
         }
     });
     app.on_report_builder_page_changed({
@@ -3450,6 +3490,17 @@ pub fn bind_full_desk_callbacks(
             }
         }
     });
+    app.on_report_builder_group_chosen({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |field| {
+            let mut desk = desk.borrow_mut();
+            if desk.report.set_builder_group(field.as_str()) {
+                run_report_async(&app.unwrap(), &state.borrow(), &mut desk, false);
+            }
+        }
+    });
     app.on_report_filter_edited({
         let desk = desk.clone();
         move |key, val| {
@@ -3466,7 +3517,7 @@ pub fn bind_full_desk_callbacks(
             let state_ref = state.borrow();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
-            run_report_async(&app, &state_ref, &mut desk_ref, false);
+            run_report_async(&app, &state_ref, &mut desk_ref, true);
         }
     });
     app.on_report_filter_toggled({
@@ -3478,9 +3529,7 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.toggle_filter_check(key.as_str(), checked);
             apply_report_filters(&app, desk_ref.report.project_filters());
-            if desk_ref.report.builder_page().is_some() {
-                run_report_async(&app, &state.borrow(), &mut desk_ref, false);
-            }
+            run_report_async(&app, &state.borrow(), &mut desk_ref, true);
         }
     });
     app.on_report_filter_select_clicked({
@@ -3516,9 +3565,7 @@ pub fn bind_full_desk_callbacks(
             let mut desk = desk.borrow_mut();
             desk.report.choose_filter_link(key.as_str(), value.as_str());
             apply_report_filters(&app, desk.report.project_filters());
-            if desk.report.builder_page().is_some() {
-                run_report_async(&app, &state.borrow(), &mut desk, false);
-            }
+            run_report_async(&app, &state.borrow(), &mut desk, true);
         }
     });
     app.on_report_sort_column({

@@ -42,6 +42,10 @@ pub struct PrintPreviewState {
     pub status_message: String,
     pub status_is_error: bool,
     pub paper_size: String,
+    pub orientation: String,
+    pub compact_items: bool,
+    pub uom_after_quantity: bool,
+    pub show_zero_taxes: bool,
     pub print_font: String,
     pub loading: bool,
 }
@@ -175,7 +179,7 @@ impl PrintPreviewState {
         self.letterheads = letterheads;
 
         self.document_language = text(&document, "language").to_owned();
-        self.languages = retry_when_busy(|| client.search_link("Language", "", None, None, 100))
+        self.languages = retry_when_busy(|| client.list_print_languages())
             .unwrap_or_default();
         self.set_default_language();
         self.initialized = true;
@@ -204,7 +208,7 @@ impl PrintPreviewState {
         {
             self.languages.push(LinkSearchOption {
                 value: self.language.clone(),
-                description: String::new(),
+                description: if self.language == "en" { "English".into() } else { String::new() },
             });
         }
     }
@@ -243,8 +247,30 @@ impl PrintPreviewState {
         if format == STANDARD && !self.print_font.is_empty() {
             settings.insert("print_font".into(), self.print_font.as_str().into());
         }
-        let settings = (!settings.is_empty()).then_some(Value::Object(settings));
-        let pdf = retry_when_busy(|| {
+        if !self.orientation.is_empty() {
+            settings.insert("orientation".into(), self.orientation.as_str().into());
+        }
+        for (key, enabled) in [
+            ("compact_item_print", self.compact_items),
+            ("print_uom_after_quantity", self.uom_after_quantity),
+            ("print_taxes_with_zero_amount", self.show_zero_taxes),
+        ] {
+            if enabled {
+                settings.insert(key.into(), json!(1));
+            }
+        }
+        let has_settings = !settings.is_empty();
+        let settings = Value::Object(settings);
+        #[cfg(windows)]
+        let html_error = {
+            // Desk renders HTML directly. Start with the same representation so
+            // an unavailable server-side PDF generator cannot block the preview.
+            match self.render_html_pdf(client, format, &settings) {
+                Ok(pdf) => return Ok(Arc::new(pdf)),
+                Err(error) => error,
+            }
+        };
+        let result = retry_when_busy(|| {
             if self.uses_generator() {
                 client.download_builder_pdf(
                     &self.doctype,
@@ -261,15 +287,46 @@ impl PrintPreviewState {
                     self.letterhead().is_none(),
                     self.letterhead(),
                     &self.language,
-                    settings.as_ref(),
+                    has_settings.then_some(&settings),
                 )
             }
-        })
-        .map_err(|err| err.to_string())?;
+        });
+        let pdf = match result {
+            Ok(pdf) if pdf.starts_with(b"%PDF-") => pdf,
+            result => {
+                let reason = result.err().map(|err| err.to_string())
+                    .unwrap_or_else(|| "ERPNext did not return a PDF".into());
+                #[cfg(windows)]
+                let reason = format!("HTML preview: {html_error}. ERP PDF: {reason}");
+                return Err(reason);
+            }
+        };
         if !pdf.starts_with(b"%PDF-") {
             return Err("ERPNext did not return a PDF".to_owned());
         }
         Ok(Arc::new(pdf))
+    }
+
+    #[cfg(windows)]
+    fn render_html_pdf(&self, client: &ErpClient, format: &str, settings: &Value) -> Result<Vec<u8>, String> {
+        let preview = retry_when_busy(|| client.get_print_html_and_style(
+            &self.doctype,
+            &self.document_name,
+            Some(format),
+            self.letterhead().is_none(),
+            self.letterhead(),
+            &self.language,
+            settings,
+        )).map_err(|err| err.to_string())?;
+        if preview.html.trim().is_empty() {
+            return Err("ERPNext returned an empty print format".into());
+        }
+        let pdf = super::print_html::to_pdf(client.base_url(), &preview, &self.paper_size, &self.orientation)?;
+        if pdf.starts_with(b"%PDF-") {
+            Ok(pdf)
+        } else {
+            Err("Microsoft Edge returned an invalid PDF".into())
+        }
     }
 
     pub fn discard_pdf(&mut self) {

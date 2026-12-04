@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { ActionHitTarget, Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
+import { DeskCheck } from "generated/desk_controls.slint";
 import { DeskDropdownMenu, DeskModal } from "generated/desk_chrome.slint";
 import { FrappeDockItem, FrappeNavItem } from "frappe.slint";
 
@@ -1732,6 +1733,7 @@ export component FrappeCalendarView inherits Rectangle {
 
 export component FrappePrintPreviewView inherits Rectangle {
     in property <bool> embedded: false;
+    in property <string> desk-path;
     in property <string> module-title;
     in property <string> doctype-title;
     in property <string> document-name;
@@ -1740,6 +1742,12 @@ export component FrappePrintPreviewView inherits Rectangle {
     in property <[string]> print-formats;
     in property <string> active-print-format: "Standard";
     in property <string> paper-size;
+    in property <string> orientation;
+    in property <bool> compact-items;
+    in property <bool> uom-after-quantity;
+    in property <bool> show-zero-taxes;
+    callback orientation-selected(string);
+    callback option-toggled(string, bool);
     in property <string> print-font;
     callback paper-size-selected(string);
     callback print-font-selected(string);
@@ -1773,8 +1781,11 @@ export component FrappePrintPreviewView inherits Rectangle {
 
     VerticalLayout {
         padding-left: ViewTokens.chrome-inset;
-        PageHead {
+        print-heading := PageHead {
             title: root.title == "" ? "Print" : root.title;
+            accessible-role: text;
+            accessible-label: self.title;
+            accessible-value: root.desk-path;
             IconButton {
                 icon: @image-url("icons/download.svg");
                 accessible-name: "Download PDF";
@@ -1795,6 +1806,12 @@ export component FrappePrintPreviewView inherits Rectangle {
                 loading: root.loading;
                 clicked => { root.refresh-clicked(); }
             }
+            IconButton {
+                icon: @image-url("icons/more-horizontal.svg");
+                accessible-name: "Print Settings";
+                variant: "secondary";
+                clicked => { root.settings-clicked(); }
+            }
             Button {
                 text: "Print";
                 width: 80px;
@@ -1810,11 +1827,12 @@ export component FrappePrintPreviewView inherits Rectangle {
         HorizontalLayout {
             vertical-stretch: 1;
             Rectangle {
-                width: root.width - ViewTokens.chrome-inset >= 900px ? 264px : 220px;
+                width: 288px;
                 VerticalLayout {
                     padding: Theme.spacing-4;
                     spacing: Theme.spacing-2;
                     alignment: start;
+                    ViewLabel { text: "Format"; color: Theme.text-muted; }
                     ViewLabel {
                         text: "Print Format";
                         color: Theme.text-muted;
@@ -1829,19 +1847,6 @@ export component FrappePrintPreviewView inherits Rectangle {
                         picked(index, name) => { root.print-format-selected(name); }
                     }
                     ViewLabel {
-                        text: "Letter Head";
-                        color: Theme.text-muted;
-                    }
-                    MenuButton {
-                        text: root.active-letterhead == "" ? "No Letterhead" : root.active-letterhead;
-                        selected: self.text;
-                        items: root.letterheads;
-                        enabled: !root.loading && self.items.length > 0;
-                        menu-width: 0px;
-                        accessible-name: "Letter Head";
-                        picked(index, name) => { root.letterhead-selected(name); }
-                    }
-                    ViewLabel {
                         text: "Language";
                         color: Theme.text-muted;
                     }
@@ -1853,6 +1858,19 @@ export component FrappePrintPreviewView inherits Rectangle {
                         menu-width: 0px;
                         accessible-name: "Language";
                         picked(index, name) => { root.language-selected(index); }
+                    }
+                    ViewLabel {
+                        text: "Letter Head";
+                        color: Theme.text-muted;
+                    }
+                    MenuButton {
+                        text: root.active-letterhead == "" ? "No Letterhead" : root.active-letterhead;
+                        selected: self.text;
+                        items: root.letterheads;
+                        enabled: !root.loading && self.items.length > 0;
+                        menu-width: 0px;
+                        accessible-name: "Letter Head";
+                        picked(index, name) => { root.letterhead-selected(name); }
                     }
                     if root.active-print-format == "Standard": ViewLabel {
                         text: "Font";
@@ -1867,6 +1885,7 @@ export component FrappePrintPreviewView inherits Rectangle {
                             "IBM Plex Sans", "Lora", "Merriweather"];
                         picked(index, name) => { root.print-font-selected(index == 0 ? "" : name); }
                     }
+                    ViewLabel { text: "Page"; color: Theme.text-muted; }
                     ViewLabel {
                         text: "Paper Size";
                         color: Theme.text-muted;
@@ -1879,10 +1898,29 @@ export component FrappePrintPreviewView inherits Rectangle {
                         items: ["Default", "A4", "A5", "A3", "Letter", "Legal", "Tabloid"];
                         picked(index, name) => { root.paper-size-selected(index == 0 ? "" : name); }
                     }
-                    Button {
-                        text: "Print Settings";
-                        variant: "secondary";
-                        clicked => { root.settings-clicked(); }
+                    ViewLabel { text: "Orientation"; color: Theme.text-muted; }
+                    MenuButton {
+                        text: root.orientation == "" ? "Default" : root.orientation;
+                        selected: self.text;
+                        accessible-name: "Orientation";
+                        menu-width: 0px;
+                        items: ["Default", "Portrait", "Landscape"];
+                        picked(index, name) => { root.orientation-selected(index == 0 ? "" : name); }
+                    }
+                    DeskCheck {
+                        text: "Compact Item Print"; dark: Theme.dark;
+                        checked: root.compact-items; height: 26px;
+                        toggled(checked) => { root.option-toggled("compact_item_print", checked); }
+                    }
+                    DeskCheck {
+                        text: "Print UOM after Quantity"; dark: Theme.dark;
+                        checked: root.uom-after-quantity; height: 26px;
+                        toggled(checked) => { root.option-toggled("print_uom_after_quantity", checked); }
+                    }
+                    DeskCheck {
+                        text: "Print taxes with zero amount"; dark: Theme.dark;
+                        checked: root.show-zero-taxes; height: 26px;
+                        toggled(checked) => { root.option-toggled("print_taxes_with_zero_amount", checked); }
                     }
                 }
                 Rectangle {

@@ -1,6 +1,36 @@
 use super::*;
 use crate::frappe_views::PrintPreviewState;
 
+pub(super) fn load_startup_warning(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+) {
+    if desk.views.startup_warning_checked {
+        return;
+    }
+    let Some(client) = state.erp_client.clone() else { return };
+    let context = crate::frappe_views::dashboard::DynamicContext::from_boot(
+        state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
+    );
+    let generation = desk.view_generation.clone();
+    let token = generation.current();
+    desk.views.startup_warning_checked = true;
+    let app = app.as_weak();
+    crate::runtime::spawn_erp_background(
+        app,
+        move || crate::frappe_views::dashboard::startup_filter_error(&client, &context),
+        move |app, warning| with_desk_state(|_, desk| {
+            if generation.is_current(token) {
+                if let Some(warning) = warning {
+                    app.set_view_error_message(warning.clone().into());
+                    desk.views.error_dialog = warning;
+                }
+            }
+        }),
+    );
+}
+
 pub(super) fn prepare(
     state: &PilotState,
     desk: &mut FullDeskControllers,
@@ -38,6 +68,10 @@ pub(super) fn sync(app: &AppWindow, desk: &FullDeskControllers) {
     ));
     app.set_print_active_format(preview.active_print_format.as_str().into());
     app.set_print_paper_size(preview.paper_size.as_str().into());
+    app.set_print_orientation(preview.orientation.as_str().into());
+    app.set_print_compact_items(preview.compact_items);
+    app.set_print_uom_after_quantity(preview.uom_after_quantity);
+    app.set_print_show_zero_taxes(preview.show_zero_taxes);
     app.set_print_font(preview.print_font.as_str().into());
     app.set_print_letterheads(slint_model(
         preview
@@ -54,7 +88,7 @@ pub(super) fn sync(app: &AppWindow, desk: &FullDeskControllers) {
             if language.description.is_empty() {
                 language.value.as_str().into()
             } else {
-                format!("{} ({})", language.description, language.value).into()
+                language.description.as_str().into()
             }
         })
         .collect();
@@ -110,10 +144,12 @@ pub(super) fn bind(
             let (app, state, desk) = context();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
-            if !navigate_router_history(&app, &mut state, &mut desk, false) {
-                let doctype = active_frappe_doctype(&state).to_owned();
-                let name = state.frappe_current_document.clone();
-                navigate_route(&app, &mut state, &mut desk, Route::Form { doctype, name });
+            let preview = &desk.views.print_preview;
+            let route = Route::Form { doctype: preview.doctype.clone(), name: preview.document_name.clone() };
+            if desk.router.previous() != Some(&route)
+                || !navigate_router_history(&app, &mut state, &mut desk, false)
+            {
+                navigate_and_load(&app, &mut state, &mut desk, route);
             }
         }
     });
@@ -181,6 +217,31 @@ pub(super) fn bind(
             let (app, state, desk) = context();
             update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
                 preview.print_font = font.to_string();
+                let _ = preview.refresh_preview(client);
+            });
+        }
+    });
+    app.on_print_orientation_selected({
+        let context = context.clone();
+        move |orientation| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
+                preview.orientation = orientation.to_string();
+                let _ = preview.refresh_preview(client);
+            });
+        }
+    });
+    app.on_print_option_toggled({
+        let context = context.clone();
+        move |option, checked| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
+                match option.as_str() {
+                    "compact_item_print" => preview.compact_items = checked,
+                    "print_uom_after_quantity" => preview.uom_after_quantity = checked,
+                    "print_taxes_with_zero_amount" => preview.show_zero_taxes = checked,
+                    _ => return,
+                }
                 let _ = preview.refresh_preview(client);
             });
         }

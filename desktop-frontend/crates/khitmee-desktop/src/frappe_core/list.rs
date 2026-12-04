@@ -1188,6 +1188,7 @@ pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
 enum BrowserData {
     List(LoadedList),
     Tree(super::tree::LoadedTree),
+    Single,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1500,7 +1501,9 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
             let boot = super::boot::route_boot(&client, boot);
-            let data = if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
+            let data = if frappe_boolish(meta.get("issingle")) {
+                BrowserData::Single
+            } else if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
                 BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded, include_disabled))
             } else {
                 BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
@@ -1523,6 +1526,12 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 }
                 let boot = state.frappe_boot.clone();
                 match data {
+                    BrowserData::Single => {
+                        app.set_frappe_list_loading(false);
+                        app.set_frappe_tree_loading(false);
+                        super::integration::open_single_form(app, state, desk, doctype);
+                        return;
+                    }
                     BrowserData::Tree(tree) => {
                         apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
                         if desk.router.current() == &(Route::List { doctype: doctype.clone() }) {
