@@ -78,9 +78,18 @@ class NativeReplayTest(unittest.TestCase):
             replay.extract(events, legacy, "2026-11-27")
         with self.assertRaisesRegex(ValueError, "closing receipt has a different posting capture schema"):
             replay.extract(events, before, "2026-11-27", after=legacy)
+        unversioned = {key: value for key, value in before.items() if key != "schema"}
+        with self.assertRaisesRegex(ValueError, "opening receipt has a different posting capture schema"):
+            replay.extract(events, unversioned, "2026-11-27")
+        with self.assertRaisesRegex(ValueError, "closing receipt has a different posting capture schema"):
+            replay.extract(events, before, "2026-11-27", after=unversioned)
         plan = replay.extract(events, before, "2026-11-27")
         self.assertEqual(plan["posting_capture_schema"], evidence.SCHEMA)
         replay.validate_plan(plan)
+        legacy_plan = dict(plan, schema="khitmee-native-replay-plan-v1")
+        del legacy_plan["posting_capture_schema"]
+        with self.assertRaisesRegex(ValueError, "unsupported stock plan"):
+            replay.validate_plan(legacy_plan)
         plan["posting_capture_schema"] = legacy["schema"]
         with self.assertRaisesRegex(ValueError, "replay plan has a different posting capture schema"):
             replay.validate_plan(plan)
