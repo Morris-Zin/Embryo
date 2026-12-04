@@ -599,18 +599,23 @@ def _batch_metadata(batches):
 	return flags["currency_precision"], flags["float_precision"], flags["rounding_method"]
 
 
-def _run_detail(filters, eligibility, message=None) -> QueryProfitResult:
+def _run_detail(filters, eligibility, message=None, *, _probe_empty_invoice_span=False) -> QueryProfitResult:
 	if filters.get("group_by") == "Invoice" and filters.get("invoice_page") not in (None, ""):
 		from khitmee_ops.khitmee_ops.report.fast_gross_profit.invoice_batches import (
 			MAX_SINGLE_FAMILY_ROWS,
+			_invoice_read_session,
 			invoice_detail_columns,
 			iter_invoice_detail_batches,
 			read_invoice_page_number,
 		)
 
 		page = read_invoice_page_number(filters["invoice_page"])
+		# This private experiment stays out of normal dispatch until a live
+		# same-view proof covers optimizer-elided counted and Total reads.
+		session = _invoice_read_session() if _probe_empty_invoice_span and page == 1 else None
+		session_options = {"_empty_span_session": session} if session is not None else {}
 		columns, data = [], []
-		for batch_columns, rows in iter_invoice_detail_batches(filters, page=page):
+		for batch_columns, rows in iter_invoice_detail_batches(filters, page=page, **session_options):
 			if len(data) + len(rows) > MAX_SINGLE_FAMILY_ROWS:
 				raise frappe.ValidationError("Invoice page exceeds the row budget. Narrow the date range.")
 			columns = batch_columns
