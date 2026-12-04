@@ -12,6 +12,7 @@ const baseUrl = arg('base-url', 'http://127.0.0.1:18087').replace(/\/$/, '');
 const route = arg('route', '/app');
 const fixedInvoicePage = process.argv.includes('--fixed-invoice-page');
 const formValues = process.argv.includes('--form-values');
+const itemCurrency = process.argv.includes('--item-currency');
 const reportValues = process.argv.includes('--report-values');
 const width = Number(arg('width', '1180'));
 const height = Number(arg('height', '760'));
@@ -57,7 +58,7 @@ async function main() {
     await assertDeskRendered(page);
     await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
     await assertDeskRendered(page);
-    const dom = await page.evaluate(({ fixedInvoicePage, formValues }) => {
+    const dom = await page.evaluate(({ fixedInvoicePage, formValues, itemCurrency }) => {
       const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
       const breadcrumb = [...document.querySelectorAll('.navbar-breadcrumbs .es-breadcrumbs__item')]
         .map((element) => clean(element.innerText || element.getAttribute('aria-label'))).filter(Boolean);
@@ -112,7 +113,17 @@ async function main() {
         }).sort(([a, av], [b, bv]) => a === b ? (av < bv ? -1 : av > bv ? 1 : 0) : (a < b ? -1 : 1))
           .map((field) => JSON.stringify(field));
       };
-      const values = fixedInvoicePage ? invoiceRows() : formValues ? fields() :
+      const itemCurrencyValues = () => {
+        const row = window.cur_frm?.fields_dict.items?.grid?.grid_rows[0]?.row?.[0];
+        return ['rate', 'amount'].map((field) => {
+          const cell = row?.querySelector(`[data-fieldname="${field}"]`);
+          const rect = cell?.getBoundingClientRect();
+          return rect && rect.width > 0 && rect.height > 0 &&
+            rect.left >= 0 && rect.left < innerWidth && rect.top >= 0 && rect.top < innerHeight
+            ? clean(cell.innerText) : '';
+        });
+      };
+      const values = itemCurrency ? itemCurrencyValues() : fixedInvoicePage ? invoiceRows() : formValues ? fields() :
         [...new Set([...listValues, ...reportValues, ...labels, ...controlValues])].slice(0, 120);
       const visibleText = clean(document.body.innerText).split(/ (?=[A-Z0-9])/).filter(Boolean).slice(0, 120);
       return {
@@ -121,7 +132,7 @@ async function main() {
         values,
         visibleText,
       };
-    }, { fixedInvoicePage, formValues });
+    }, { fixedInvoicePage, formValues, itemCurrency });
     if (reportValues) {
       dom.values = await page.evaluate(async () => {
         const table = frappe.query_report?.datatable;

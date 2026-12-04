@@ -155,7 +155,7 @@ def run_capture_native_mcp(port: int, screen: str, out_dir: Path, *, actions=(),
 		raise RuntimeError("native MCP capture failed; see capture stderr artifact")
 
 
-def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False) -> dict:
+def capture_native(route: str, width: int, height: int, theme: str, work: Path, base_url: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False, item_currency: bool = False) -> dict:
 	query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route).query))
 	filters = {key: query[key] for key in ("company", "from_date", "to_date")} if query else {}
 	gateway = (
@@ -164,7 +164,7 @@ def capture_native(route: str, width: int, height: int, theme: str, work: Path, 
 	)
 	with gateway as (native_url, wait_for_data):
 		return _capture_native(
-			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters, form_values=form_values, report_values=report_values,
+			route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, report_filters=filters, form_values=form_values, report_values=report_values, item_currency=item_currency,
 		)
 
 
@@ -197,6 +197,24 @@ def _native_form_values(elements: list[dict], width: int, height: int) -> list[s
 			value = "1" if item.get("accessibleChecked") else "0"
 		fields.append([" ".join(item["accessibleLabel"].split()), " ".join(str(value).split())])
 	return [json.dumps(field, ensure_ascii=False, separators=(",", ":")) for field in sorted(fields)]
+
+
+def _native_item_currency_values(elements: list[dict], width: int, height: int) -> list[str]:
+	cells: dict[str, str] = {}
+	for element in elements:
+		label = element.get("accessibleLabel")
+		if label not in {"Rate row 1", "Amount row 1"} or element.get("accessibleRole") != "Text":
+			continue
+		point, size = element.get("absolutePosition", {}), element.get("size", {})
+		x, y = point.get("x", -1), point.get("y", -1)
+		if element.get("computedOpacity", 1) == 0 or not (
+			0 <= x < width and 0 <= y < height and size.get("width", 0) > 0 and size.get("height", 0) > 0
+		):
+			continue
+		if label in cells:
+			raise RuntimeError(f"native oracle exposed more than one visible {label}")
+		cells[label] = str(element.get("accessibleValue", ""))
+	return [cells[label] for label in ("Rate row 1", "Amount row 1") if label in cells]
 
 
 def _native_invoice_page_values(elements: list[dict]) -> list[str]:
@@ -253,7 +271,7 @@ def _capture_native_invoice_page(port, screen, native_dir, elements, width, heig
 	return values
 
 
-def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters, form_values, report_values):
+def _capture_native(route, width, height, theme, work, native_url, wait_for_data, fixed_invoice_page, *, report_filters, form_values, report_values, item_currency):
 	work = work.resolve()
 	exe = executable()
 	port = free_port()
@@ -337,6 +355,8 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 		values = unique
 		if fixed_invoice_page:
 			values = _capture_native_invoice_page(port, screen, native_dir, elements, width, height)
+		elif item_currency:
+			values = _native_item_currency_values(elements, width, height)
 		elif form_values:
 			values = _native_form_values(elements, width, height)
 		elif report_values:
@@ -401,7 +421,7 @@ def edge_capture_slot():
 			msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False) -> dict:
+def capture_web(base_url: str, route: str, width: int, height: int, theme: str, work: Path, browser: str, *, fixed_invoice_page: bool = False, form_values: bool = False, report_values: bool = False, item_currency: bool = False) -> dict:
 	out = work / "web.json"
 	command = [
 		"node", str(Path(__file__).with_name("web_capture.mjs")),
@@ -411,7 +431,9 @@ def capture_web(base_url: str, route: str, width: int, height: int, theme: str, 
 	]
 	if fixed_invoice_page:
 		command.append("--fixed-invoice-page")
-	if form_values:
+	if item_currency:
+		command.append("--item-currency")
+	elif form_values:
 		command.append("--form-values")
 	if report_values:
 		command.append("--report-values")
@@ -437,6 +459,7 @@ def main() -> int:
 	)
 	parser.add_argument("--browser", default=os.environ.get("KHITMEE_VERIFY_WEB_BROWSER", "msedge"))
 	parser.add_argument("--data-parity", action="store_true")
+	parser.add_argument("--item-currency", action="store_true")
 	args = parser.parse_args()
 	out = Path(args.out)
 	work = (out.parent / (out.stem + "-work")).resolve()
@@ -454,11 +477,11 @@ def main() -> int:
 		report_values = args.data_parity and route.startswith("/app/query-report/")
 		capture_edge = partial(
 			capture_web, args.base_url, route, args.width, args.height, args.theme, work, args.browser,
-			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
+			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values, item_currency=args.item_currency,
 		)
 		capture_slint = partial(
 			capture_native, route, args.width, args.height, args.theme, work, args.base_url,
-			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values,
+			fixed_invoice_page=fixed_page, form_values=form_values, report_values=report_values, item_currency=args.item_currency,
 		)
 		if route.startswith("/app/query-report/"):
 			# Running the same expensive report concurrently can exhaust the

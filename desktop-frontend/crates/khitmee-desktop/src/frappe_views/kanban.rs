@@ -204,20 +204,33 @@ impl CardContext {
                 add(name);
             }
         }
-        for field in self.card_fields(board) {
-            add(&field.fieldname);
+        let title = self.title_field_for(board);
+        let cards = self.card_fields(board);
+        for name in cards.iter().map(|field| field.fieldname.as_str())
+            .chain([self.title_field.as_str(), title.as_str()])
+        {
+            add(name);
+            if let Some(field) = self.field(name).filter(|field| text(field, "fieldtype") == "Currency") {
+                let options = text(field, "options").trim();
+                if self.field(options).is_some() {
+                    add(options);
+                }
+            }
         }
-        add(&self.title_field);
-        add(&self.title_field_for(board));
         fields
     }
 
     fn display(&self, document: &Map<String, Value>, fieldname: &str) -> String {
         let value = document.get(fieldname).unwrap_or(&Value::Null);
-        let fieldtype = self
-            .field(fieldname)
-            .map(|field| text(field, "fieldtype"))
-            .unwrap_or_default();
+        let field = self.field(fieldname).unwrap_or(&Value::Null);
+        let fieldtype = text(field, "fieldtype");
+        if fieldtype == "Currency" {
+            let number = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok());
+            if let Some(number) = number {
+                let currency = format::currency_from_options(text(field, "options"), |key| document.get(key)?.as_str());
+                return format::format_currency(number, currency, &self.defaults);
+            }
+        }
         match value {
             Value::Null => String::new(),
             Value::String(raw) if raw.is_empty() => String::new(),
@@ -228,7 +241,6 @@ impl CardContext {
             Value::Number(number) => {
                 let number = number.as_f64().unwrap_or(0.0);
                 match fieldtype {
-                    "Currency" => format::format_currency(number, None, &self.defaults),
                     "Float" | "Percent" => {
                         format::format_number(number, self.defaults.float_precision, &self.defaults)
                     }

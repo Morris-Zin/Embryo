@@ -1,4 +1,4 @@
-use crate::format::{format_currency as format_site_currency, format_date, format_number, site_sysdefaults};
+use crate::format::{currency_from_options, format_currency as format_site_currency, format_date, format_number, site_sysdefaults};
 use khitmee_erp::report::{ReportColumn, ReportSummaryItem};
 use serde_json::Value;
 
@@ -12,7 +12,7 @@ pub fn format_cell_value(value: &Value, column: &ReportColumn, default_currency:
             if let Some(num) = value_as_f64(value) {
                 format_site_currency(
                     num,
-                    Some(&static_currency_or_default(&column.options, default_currency)),
+                    Some(currency_from_options(&column.options, |_| None).unwrap_or(default_currency)),
                     &site_sysdefaults(),
                 )
             } else {
@@ -69,15 +69,6 @@ fn parenthesized_currency_code(label: &str) -> Option<String> {
     }
 }
 
-fn static_currency_or_default(options: &str, default_currency: &str) -> String {
-    let options = options.trim();
-    if options.is_empty() || options.eq_ignore_ascii_case("currency") || options.chars().any(|ch| ch.is_ascii_lowercase()) {
-        default_currency.to_owned()
-    } else {
-        options.to_owned()
-    }
-}
-
 /// Formats a cell while resolving dynamic Frappe currency references such as
 /// `options: "presentation_currency"` against the column values in the same row.
 pub fn format_row_cell_value(
@@ -94,20 +85,14 @@ pub fn format_row_cell_value(
         return if value.is_null() { String::new() } else { strip_html_tags(&value_to_text(value)) };
     };
     let options = column.options.trim();
-    let mut currency = static_currency_or_default(options, default_currency);
-    if !options.is_empty() && !options.eq_ignore_ascii_case("currency") {
-        if let Some(currency_idx) = columns.iter().position(|col| col.fieldname == options) {
-            if let Some(row_currency) = row_values.get(currency_idx).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
-                currency = row_currency.to_owned();
-            }
-        }
-        if currency == default_currency {
-            if let Some(label_currency) = parenthesized_currency_code(&column.label) {
-                currency = label_currency;
-            }
-        }
-    }
-    format_site_currency(num, Some(&currency), &site_sysdefaults())
+    let currency = currency_from_options(options, |field| {
+        let index = columns.iter().position(|col| col.fieldname == field)?;
+        row_values.get(index)?.as_str()
+    });
+    let label_currency = (!options.is_empty() && options != "currency" && currency.is_none())
+        .then(|| parenthesized_currency_code(&column.label)).flatten();
+    let code = currency.or(label_currency.as_deref()).unwrap_or(default_currency);
+    format_site_currency(num, Some(code), &site_sysdefaults())
 }
 
 /// Formats a `ReportSummaryItem` value for KPI summary card display.
@@ -227,7 +212,7 @@ mod tests {
 
     #[test]
     fn resolves_dynamic_row_currency_instead_of_printing_fieldname() {
-        let cols = vec![
+        let mut cols = vec![
             ReportColumn {
                 fieldname: "debit".to_owned(),
                 label: "Debit".to_owned(),
@@ -252,6 +237,9 @@ mod tests {
         labelled.label = "Debit (USD)".to_owned();
         assert_eq!(format_row_cell_value(&unresolvable[0], &labelled, &unresolvable, &cols[..1], "MMK"), "USD 200.00");
         assert_eq!(format_cell_value(&row[0], &cols[0], "MMK"), "MMK 200.00");
+        cols[0].options = "currency".to_owned();
+        cols[1].fieldname = "currency".to_owned();
+        assert_eq!(format_row_cell_value(&row[0], &cols[0], &row, &cols, "MMK"), "USD 200.00");
     }
 
     #[test]

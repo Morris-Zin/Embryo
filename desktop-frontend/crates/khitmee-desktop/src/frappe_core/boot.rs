@@ -596,33 +596,46 @@ pub(super) fn frappe_company_currency<'a>(
         ["default_currency"].as_str()
 }
 
-pub(super) fn frappe_currency_code(
-    boot: Option<&serde_json::Value>,
-    document: &serde_json::Value,
-    meta: &serde_json::Value,
+pub(super) fn frappe_currency_options<'a>(
+    meta: &'a serde_json::Value,
     fieldname: &str,
-) -> String {
-    let default_code = boot
-        .and_then(|boot| boot.get("sysdefaults"))
-        .and_then(|defaults| defaults.get("currency"))
-        .and_then(|value| value.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| crate::format::site_sysdefaults().default_currency);
-    let field_options = frappe_fields(meta)
+) -> &'a str {
+    frappe_fields(meta)
         .iter()
         .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname))
-        .and_then(|field| field.get("options"))
-        .and_then(|value| value.as_str())
-        .unwrap_or_default();
-    if field_options == "Company:company:default_currency" {
-        frappe_company_currency(boot, document).map(str::to_owned).unwrap_or(default_code)
-    } else if !field_options.contains(':') && document.get(field_options).and_then(|value| value.as_str()).is_some() {
-        document.get(field_options).and_then(|value| value.as_str()).unwrap_or(&default_code).to_owned()
-    } else if field_options.len() == 3 && field_options.chars().all(|character| character.is_ascii_uppercase()) {
-        field_options.to_owned()
-    } else {
-        default_code
-    }
+        .and_then(|field| field["options"].as_str())
+        .unwrap_or_default()
+}
+
+pub(super) fn frappe_currency_code<'a>(
+    boot: Option<&'a serde_json::Value>,
+    row: &'a serde_json::Value,
+    parent: &'a serde_json::Value,
+    options: &'a str,
+    default_code: &'a str,
+) -> &'a str {
+    let nonempty = |value: &'a serde_json::Value| {
+        value.as_str().map(str::trim).filter(|text| !text.is_empty())
+    };
+    let row_or_parent = |field: &str| nonempty(&row[field]).or_else(|| nonempty(&parent[field]));
+    crate::format::currency_from_options(options, |option| {
+        let mut parts = option.split(':');
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(doctype), Some(link), Some(field), None) => {
+                let name = row_or_parent(link)
+                    .or_else(|| nonempty(&boot?["user"]["defaults"][link]))?;
+                boot?["docs"].as_array()?.iter()
+                    .find(|doc| doc["name"] == name && doc["doctype"].as_str()
+                        .is_some_and(|kind| kind.trim_start_matches(':') == doctype))
+                    .and_then(|doc| nonempty(&doc[field]))
+            }
+            (Some(field), None, None, None) => row_or_parent(field),
+            _ => None,
+        }
+    })
+    .or_else(|| frappe_company_currency(boot, row))
+    .or_else(|| frappe_company_currency(boot, parent))
+    .unwrap_or(default_code)
 }
 
 pub(super) fn load_currency_symbol(client: &ErpClient, code: &str) -> String {
@@ -632,23 +645,38 @@ pub(super) fn load_currency_symbol(client: &ErpClient, code: &str) -> String {
         .unwrap_or_else(|| code.to_owned())
 }
 
+pub(super) fn frappe_boot_currency_symbol<'a>(boot: Option<&'a serde_json::Value>, code: &str) -> Option<&'a str> {
+    boot?["docs"].as_array()?.iter()
+        .find(|doc| doc["doctype"] == ":Currency" && doc["name"] == code)
+        .and_then(|doc| doc["symbol"].as_str())
+        .filter(|symbol| !symbol.is_empty())
+}
+
+fn frappe_currency_symbol<'a>(
+    boot: Option<&'a serde_json::Value>,
+    cached: &'a HashMap<String, String>,
+    defaults: &'a crate::SysDefaults,
+    code: &'a str,
+) -> &'a str {
+    frappe_boot_currency_symbol(boot, code)
+        .or_else(|| cached.get(code).map(String::as_str))
+        .or_else(|| {
+            (code == defaults.default_currency && !defaults.currency_symbol.is_empty())
+                .then_some(defaults.currency_symbol.as_str())
+        })
+        .unwrap_or(code)
+}
+
 pub(crate) fn frappe_currency_symbol_for_field(
     state: &PilotState,
     boot: Option<&serde_json::Value>,
-    document: &serde_json::Value,
-    meta: &serde_json::Value,
-    fieldname: &str,
+    row: &serde_json::Value,
+    parent: &serde_json::Value,
+    options: &str,
+    fallback: &str,
 ) -> String {
-    let code = frappe_currency_code(boot, document, meta, fieldname);
-    let boot_symbol = boot.and_then(|boot| boot["docs"].as_array()).and_then(|docs| {
-        docs.iter()
-            .find(|doc| doc["doctype"] == ":Currency" && doc["name"] == code)
-            .and_then(|doc| doc["symbol"].as_str())
-            .filter(|symbol| !symbol.is_empty())
-    });
-    boot_symbol.map(str::to_owned)
-        .or_else(|| state.frappe_currency_symbols.get(&code).cloned())
-        .unwrap_or(code)
+    let code = frappe_currency_code(boot, row, parent, options, fallback);
+    frappe_currency_symbol(boot, &state.frappe_currency_symbols, &state.sysdefaults, code).to_owned()
 }
 
 pub(crate) fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: &str) -> Option<String> {

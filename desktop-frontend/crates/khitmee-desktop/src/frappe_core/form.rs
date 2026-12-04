@@ -984,6 +984,14 @@ pub(crate) fn frappe_child_table_multiple_add(metadata_payload: &serde_json::Val
     js.contains(&double_quoted) || js.contains(&single_quoted)
 }
 
+fn child_table_meta<'a>(
+    metadata: &'a serde_json::Value,
+    table: &serde_json::Value,
+) -> Option<&'a serde_json::Value> {
+    let child_doctype = table["options"].as_str()?;
+    frappe_meta_docs(metadata).iter().find(|doc| doc["name"] == child_doctype)
+}
+
 pub(crate) fn append_frappe_child_table(
     table: &serde_json::Value,
     table_y: f32,
@@ -996,17 +1004,13 @@ pub(crate) fn append_frappe_child_table(
     child_columns: &mut Vec<FrappeChildColumn>,
     child_cells: &mut Vec<FrappeChildCell>,
     child_rows: &mut Vec<FrappeChildRow>,
-    default_currency_symbol: &str,
+    currency_symbol: impl Fn(&serde_json::Value, &str) -> String,
     form_read_only: bool,
 ) -> f32 {
     let table_fieldname = table
         .get("fieldname")
         .and_then(|value| value.as_str())
         .unwrap_or("items");
-    let options = table
-        .get("options")
-        .and_then(|value| value.as_str())
-        .unwrap_or_default();
     let table_read_only = form_read_only || frappe_boolish(table.get("read_only"));
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let mut child_title = table.get("label").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
@@ -1014,10 +1018,7 @@ pub(crate) fn append_frappe_child_table(
         child_title.clear();
     }
     let mut row_count = 0usize;
-    if let Some(child_meta) = frappe_meta_docs(metadata_payload)
-        .iter()
-        .find(|doc| doc.get("name").and_then(|value| value.as_str()) == Some(options))
-    {
+    if let Some(child_meta) = child_table_meta(metadata_payload, table) {
         let in_list = frappe_fields(child_meta)
             .iter()
             .filter(|field| frappe_boolish(field.get("in_list_view")) && !frappe_boolish(field.get("hidden")))
@@ -1088,6 +1089,7 @@ pub(crate) fn append_frappe_child_table(
                     frappe_boolish(field.get("reqd")),
                     !table_read_only && !frappe_boolish(field.get("read_only"))
                         && !matches!(fieldtype, "Read Only" | "HTML" | "Button" | "Check"),
+                    field["options"].as_str().unwrap_or_default(),
                 ))
             })
             .collect::<Vec<_>>();
@@ -1101,8 +1103,8 @@ pub(crate) fn append_frappe_child_table(
         let fill_scale = if width_sum > 0.0 && width_sum < available { available / width_sum } else { 1.0 };
         let in_list: Vec<_> = in_list
             .into_iter()
-            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd, editable)| {
-                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd, editable)
+            .map(|(fieldname, label, numeric, fieldtype, precision, width, reqd, editable, options)| {
+                (fieldname, label, numeric, fieldtype, precision, width * fill_scale, reqd, editable, options)
             })
             .collect();
         let grid_x = child_x + selector_width + number_width;
@@ -1115,7 +1117,7 @@ pub(crate) fn append_frappe_child_table(
             reqd: false,
         });
         let mut column_x = grid_x;
-        for (_, label, numeric, _, _, column_width, reqd, _) in in_list.iter() {
+        for (_, label, numeric, _, _, column_width, reqd, _, _) in in_list.iter() {
             child_columns.push(FrappeChildColumn {
                 label: label.clone().into(),
                 x: column_x,
@@ -1154,7 +1156,7 @@ pub(crate) fn append_frappe_child_table(
                     ..Default::default()
                 });
                 let mut cell_x = grid_x;
-                for (fieldname, label, numeric, fieldtype, precision, column_width, _, editable) in in_list.iter() {
+                for (fieldname, label, numeric, fieldtype, precision, column_width, _, editable, options) in in_list.iter() {
                     // oracle grid rows render Check fields as checkbox glyphs,
                     // never the raw 0/1 value; unchecked cells are empty.
                     let cell_text = if fieldtype == "Check" {
@@ -1162,7 +1164,12 @@ pub(crate) fn append_frappe_child_table(
                             || item.get(fieldname).and_then(|value| value.as_bool()).unwrap_or(false);
                         if checked { "\u{2611}" } else { "\u{2610}" }.to_owned()
                     } else {
-                        frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, default_currency_symbol)
+                        let symbol = if fieldtype == "Currency" {
+                            currency_symbol(item, options)
+                        } else {
+                            String::new()
+                        };
+                        frappe_scalar_text_with_type(item.get(fieldname), fieldtype, *precision, &symbol)
                     };
                     child_cells.push(FrappeChildCell {
                         table_key: table_fieldname.into(),
@@ -1885,7 +1892,8 @@ fn load_deferred_form_data(
     known_currencies: Vec<String>,
 ) {
     let Some(client) = state.erp_client.clone() else { return };
-    let Some(meta) = state.frappe_metadata.get(&doctype).and_then(|metadata| frappe_root_meta(metadata, &doctype)) else { return };
+    let Some(metadata) = state.frappe_metadata.get(&doctype).cloned() else { return };
+    let Some(meta) = frappe_root_meta(&metadata, &doctype) else { return };
     let boot = state.frappe_boot.clone();
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
@@ -1897,7 +1905,7 @@ fn load_deferred_form_data(
         extras.hide_empty_read_only_fields = hide_empty;
         extras.timeline = load_timeline(Some(&client), &doctype, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref());
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
-        let (extras, currencies) = load_form_extras(&client, &doctype, &meta, &document, boot.as_ref(), &known_currencies, extras);
+        let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
     }, |app, state, _, (extras, sprites, currencies)| {
         state.desk_loads.form_enriched = true;
@@ -1915,6 +1923,7 @@ fn load_deferred_form_data(
 fn load_form_extras(
     client: &ErpClient,
     doctype: &str,
+    metadata: &serde_json::Value,
     meta: &serde_json::Value,
     document: &serde_json::Value,
     boot: Option<&serde_json::Value>,
@@ -1950,6 +1959,21 @@ fn load_form_extras(
     }
     let mut target_meta = HashMap::new();
     let mut currencies = HashMap::new();
+    let defaults = crate::format::site_sysdefaults();
+    let fallback_currency = extras.company_currency.as_ref()
+        .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
+        .map(|(_, code)| code.as_str())
+        .unwrap_or(&defaults.default_currency);
+    let mut load_currency = |row: &serde_json::Value, field: &serde_json::Value| {
+        let options = field["options"].as_str().unwrap_or_default();
+        let code = super::boot::frappe_currency_code(boot, row, document, options, fallback_currency);
+        if !known_currencies.iter().any(|known| known == code)
+            && super::boot::frappe_boot_currency_symbol(boot, code).is_none()
+            && !(code == defaults.default_currency && !defaults.currency_symbol.is_empty())
+        {
+            currencies.entry(code.to_owned()).or_insert_with(|| super::boot::load_currency_symbol(client, code));
+        }
+    };
     for field in frappe_fields(meta) {
         let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else { continue };
         match field.get("fieldtype").and_then(|value| value.as_str()) {
@@ -1960,9 +1984,15 @@ fn load_form_extras(
                 }
             }
             Some("Currency") => {
-                let code = super::boot::frappe_currency_code(boot, document, meta, fieldname);
-                if !known_currencies.contains(&code) {
-                    currencies.entry(code.clone()).or_insert_with(|| super::boot::load_currency_symbol(client, &code));
+                load_currency(document, field);
+            }
+            Some("Table") => {
+                if let (Some(child_meta), Some(rows)) = (child_table_meta(metadata, field), document[fieldname].as_array()) {
+                    for child_field in frappe_fields(child_meta).iter().filter(|child| child["fieldtype"] == "Currency") {
+                        for row in rows {
+                            load_currency(row, child_field);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -2052,6 +2082,7 @@ fn apply_frappe_form(
         .filter(|(company, _)| document["company"].as_str() == Some(company.as_str()))
         .map(|(_, currency)| currency.as_str())
         .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
+    let fallback_currency = company_currency.unwrap_or(&state.sysdefaults.default_currency).to_owned();
     let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
     let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
@@ -2665,7 +2696,8 @@ fn apply_frappe_form(
                         .and_then(|value| value.as_str().and_then(|text| text.parse::<usize>().ok()).or_else(|| value.as_u64().map(|number| number as usize)))
                         .unwrap_or(2);
                     let currency_symbol = if fieldtype == "Currency" {
-                        frappe_currency_symbol_for_field(state, boot.as_ref(), &document, &meta, fieldname)
+                        let options = field["options"].as_str().unwrap_or_default();
+                        frappe_currency_symbol_for_field(state, boot.as_ref(), document, document, options, &fallback_currency)
                     } else {
                         String::new()
                     };
@@ -2673,7 +2705,7 @@ fn apply_frappe_form(
                 };
                 let control_height = if crate::frappe_is_multiline_readonly(field_read_only, is_multiline_control) {
                     let chars_per_line = ((column_width - 18.0) / 6.8).max(12.0) as usize;
-                    (frappe_text_line_count(&display_value, chars_per_line) * 20.0 + 8.0).max(28.0)
+                    frappe_text_line_count(&display_value, chars_per_line) * 20.0 + 16.0
                 } else {
                     // oracle-verified: plain textareas keep fixed heights even when empty
                     // (Text/Long Text 300px, Small Text 150px — measured in oracle DOM), while
@@ -2791,7 +2823,7 @@ fn apply_frappe_form(
                 &mut child_columns,
                 &mut child_cells,
                 &mut child_rows,
-                &frappe_currency_symbol_for_field(state, boot.as_ref(), &document, &meta, "currency"),
+                |row, options| frappe_currency_symbol_for_field(state, boot.as_ref(), row, document, options, &fallback_currency),
                 form_read_only,
             );
             cursor_y = table_end_y + 12.0;
@@ -3007,6 +3039,55 @@ pub(crate) fn show_form_pick_document_empty_state(
 mod form_write_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn child_grid_displays_row_and_parent_currency_without_changing_edit_values() {
+        let parent = json!({
+            "company": "Branch Company", "currency": "USD",
+            "items": [
+                {"rate": 38.09, "amount": -38.09, "base_amount": -152.36, "unconfigured": 2},
+                {"currency": "EUR", "rate": 5, "amount": 10},
+                {"currency": " ", "rate": 7}
+            ]
+        });
+        let boot = json!({"docs": [
+            {"doctype": ":Company", "name": "Branch Company", "default_currency": "GBP"},
+            {"doctype": ":Currency", "name": "USD", "symbol": "$"},
+            {"doctype": ":Currency", "name": "EUR", "symbol": "€"},
+            {"doctype": ":Currency", "name": "GBP", "symbol": "£"}
+        ]});
+        let meta = json!({"docs": [{"name": "Sales Invoice Item", "fields": [
+            {"fieldname": "rate", "fieldtype": "Currency", "options": "currency", "in_list_view": 1},
+            {"fieldname": "amount", "fieldtype": "Currency", "options": "currency", "in_list_view": 1},
+            {"fieldname": "base_amount", "fieldtype": "Currency", "options": "Company:company:default_currency", "in_list_view": 1},
+            {"fieldname": "unconfigured", "fieldtype": "Currency", "in_list_view": 1}
+        ]}]});
+        let defaults = crate::SysDefaults {
+            default_currency: "INR".into(),
+            currency_symbol: "₹".into(),
+            ..Default::default()
+        };
+        let mut cells = Vec::new();
+        let mut state = PilotState::default();
+        state.sysdefaults = defaults;
+        append_frappe_child_table(
+            &json!({"fieldname": "items", "options": "Sales Invoice Item"}),
+            0.0, "", 0.0, 700.0, &meta, &parent,
+            &mut Vec::new(), &mut Vec::new(), &mut cells, &mut Vec::new(),
+            |row, options| frappe_currency_symbol_for_field(&state, Some(&boot), row, &parent, options, &state.sysdefaults.default_currency),
+            true,
+        );
+        let cell = |row, key| cells.iter().find(|cell| cell.row_index == row && cell.field_key.as_str() == key).unwrap();
+        assert_eq!(cell(0, "rate").text.as_str(), "$ 38.09");
+        assert_eq!(cell(0, "amount").text.as_str(), "$ -38.09");
+        assert_eq!(cell(0, "amount").value.as_str(), "-38.09");
+        assert_eq!(cell(0, "base_amount").text.as_str(), "£ -152.36");
+        assert_eq!(cell(0, "unconfigured").text.as_str(), "£ 2.00");
+        assert_eq!(cell(1, "rate").text.as_str(), "€ 5.00");
+        assert_eq!(cell(1, "amount").text.as_str(), "€ 10.00");
+        assert_eq!(cell(2, "rate").text.as_str(), "$ 7.00");
+        assert!(cell(2, "amount").text.is_empty());
+    }
 
     #[test]
     fn form_edits_only_change_values_that_differ() {

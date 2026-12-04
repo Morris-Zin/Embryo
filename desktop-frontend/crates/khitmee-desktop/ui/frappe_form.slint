@@ -96,20 +96,36 @@ component FormTextArea inherits DeskInputAccessibility {
         enabled: !root.read-only;
         focused: input.has-focus;
     }
-    input := TextInput {
+    text-viewport := Flickable {
         x: root.left-padding;
         y: Theme.spacing-2;
         width: parent.width - root.left-padding - Theme.spacing-3;
         height: parent.height - Theme.spacing-4;
-        single-line: false;
-        wrap: word-wrap;
-        read-only: root.read-only;
-        color: Theme.text;
-        font-family: root.monospace ? "monospace" : Theme.font-family;
-        font-size: Theme.font-size-14;
-        vertical-alignment: top;
-        accessible-role: none;
-        edited => { root.edited(self.text); }
+        content-width: self.width;
+        content-height: max(self.height, input.preferred-height);
+        interactive: self.content-height > self.height;
+        input := TextInput {
+            width: text-viewport.width;
+            height: text-viewport.content-height;
+            single-line: false;
+            wrap: word-wrap;
+            read-only: root.read-only;
+            color: Theme.text;
+            font-family: root.monospace ? "monospace" : Theme.font-family;
+            font-size: Theme.font-size-14;
+            vertical-alignment: top;
+            page-height: text-viewport.height;
+            accessible-role: none;
+            edited => { root.edited(self.text); }
+            cursor-position-changed(position) => {
+                // Reserve the full line around the caret, including descenders.
+                text-viewport.content-y = clamp(
+                    min(max(text-viewport.content-y, -position.y),
+                        text-viewport.height - position.y - 20px),
+                    text-viewport.height - text-viewport.content-height,
+                    0px);
+            }
+        }
     }
 }
 
@@ -205,18 +221,22 @@ component FormFieldControl inherits Rectangle {
     if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && !root.multiline && field.read-only: DeskReadOnlyPaint {
         x: 0px; y: 24px; width: root.control-width; height: field.height;
         dark: Theme.dark;
+        property <bool> wraps: field.fieldtype == "Table MultiSelect" && parent.height > 32px;
         field-readonly := Text {
-            x: Theme.spacing-2; y: Theme.spacing-1; width: parent.width - Theme.spacing-4; height: parent.height - Theme.spacing-2;
+            x: Theme.spacing-3;
+            y: parent.wraps ? Theme.spacing-1 : 0px;
+            width: max(0px, parent.width - Theme.spacing-6 - (root.has-link ? 28px : 0px));
+            height: parent.height - (parent.wraps ? Theme.spacing-2 : 0px);
             text: field.value;
             accessible-role: text;
             accessible-label: field.label;
             accessible-value: field.value;
             color: Theme.text;
-            font-family: field.fieldtype == "Code" || field.fieldtype == "JSON" ? "monospace" : Theme.font-family;
-            font-size: Theme.font-size-13;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-14;
             horizontal-alignment: root.numeric ? right : left;
-            vertical-alignment: parent.height <= 32px ? center : top;
-            wrap: word-wrap;
+            vertical-alignment: parent.wraps ? top : center;
+            wrap: parent.wraps ? word-wrap : no-wrap;
             overflow: elide;
         }
     }
