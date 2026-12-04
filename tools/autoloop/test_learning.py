@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 from functools import cache
 import importlib.util
+import io
 import json
 import os
 import py_compile
@@ -19,6 +21,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 from autoloop._test_repo import RepoTemplate
+from autoloop.cli import main as cli_main
 from autoloop.consolidate import apply, consolidation_due, plan
 from autoloop.guard import GuardError, _GIT_BIN
 from autoloop.guards import attach_guard, lesson_status, plan_guard, verify_guard, verify_lessons
@@ -44,8 +47,8 @@ def _repo_template():
     with tempfile.TemporaryDirectory(prefix="autoloop-learning-template-") as temp:
         root = Path(temp)
         _git(root, "init", "-q", "--template=")
-        _git(root, "config", "user.email", "t@example.com")
-        _git(root, "config", "user.name", "t")
+        with (root / ".git/config").open("ab") as config:
+            config.write(b"\n[user]\n\temail = t@example.com\n\tname = t\n[maintenance]\n\tauto = false\n")
         (root / "apps").mkdir()
         (root / "apps" / "app.py").write_text("x = 1\n", encoding="utf-8")
         (root / ".autoloop" / "lessons").mkdir(parents=True)
@@ -572,12 +575,11 @@ class GuardTests(unittest.TestCase):
         self.repo.lesson_file("a.json", V1)
 
         def cli(*args):
-            result = subprocess.run(
-                [sys.executable, str(TOOLS / "autoloop" / "cli.py"), "--repo", str(root), *args],
-                check=False, capture_output=True, text=True, cwd=root,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            return json.loads(result.stdout)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = cli_main(["--repo", str(root), *args])
+            self.assertEqual(code, 0, stdout.getvalue() + stderr.getvalue())
+            return json.loads(stdout.getvalue())
 
         attached = cli("guard-attach", "--lesson", "a.json", "--type", "property_law", "--ref", ref, "--run")
         self.assertEqual(attached["status"], "guarded", attached)

@@ -92,6 +92,14 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
     def gate(events):
         return evaluator.steady_arrival_gates(evaluator.normalize_events(events))[0]
 
+    def copy_events(self, rate):
+        # The native fixture's clock events contain only scalars. The config
+        # event has nested schedule data and needs a recursive copy.
+        return [
+            copy.deepcopy(event) if event["event"] == "config" else event.copy()
+            for event in self.events[rate]
+        ]
+
     def test_native_javascript_plan_and_fractional_clocks_at_both_rates(self):
         for rate, events in self.events.items():
             with self.subTest(rate=rate):
@@ -100,7 +108,7 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
                 self.assertEqual(gate.observed, f"{rate * 60} voucher starts matched")
 
     def test_complete_mix_and_fast_terminals_in_two_minutes_do_not_make_an_hour(self):
-        events = copy.deepcopy(self.events[100])
+        events = self.copy_events(100)
         stamps = {}
         for event in events:
             if event["event"] == "voucher_start":
@@ -119,7 +127,7 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
         self.assertIn("scheduled timestamp disagrees", gate.observed)
 
     def test_preserved_lattice_and_fast_terminals_cannot_hide_late_observed_starts(self):
-        events = copy.deepcopy(self.events[100])
+        events = self.copy_events(100)
         end = next(datetime.fromisoformat(event["at"]) for event in events if event["event"] == "measured_window_end")
         started = [event for event in events if event["event"] == "voucher_start"]
         for index, event in enumerate(started):
@@ -135,7 +143,7 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
         self.assertIn("completion is outside its start-to-close interval", gate.observed)
 
     def test_matching_start_and_completion_can_share_a_millisecond(self):
-        events = copy.deepcopy(self.events[100])
+        events = self.copy_events(100)
         start = next(event for event in events if event["event"] == "voucher_start")
         complete = next(event for event in events if event["event"] == "voucher_complete"
                         and event["client_voucher_id"] == start["client_voucher_id"])
@@ -147,7 +155,7 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
         self.assertEqual([gate.status for gate in evaluator.steady_schedule_gates(bundle)], ["PASS", "PASS"])
 
     def test_missing_or_extra_completion_fails_with_its_exact_identity(self):
-        events = copy.deepcopy(self.events[100])
+        events = self.copy_events(100)
         complete = next(event for event in events if event["event"] == "voucher_complete")
         events.remove(complete)
         self.assertIn("no matching completion", self.gate(events).observed)
@@ -158,19 +166,19 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
     def test_fanout_child_must_use_the_same_slot_timestamp(self):
         for mix in ("contention_transfer", "purchase_invoice"):
             with self.subTest(mix=mix):
-                events = copy.deepcopy(self.events[125])
+                events = self.copy_events(125)
                 start = next(event for event in events if event["event"] == "voucher_start" and event["mix_key"] == mix)
                 start["scheduled_at_ms"] += 1
                 self.assertEqual(self.gate(events).status, "FAIL")
 
     def test_exact_schedule_does_not_cover_an_early_observed_dispatch(self):
-        events = copy.deepcopy(self.events[125])
+        events = self.copy_events(125)
         start = next(event for event in events if event["event"] == "voucher_start" and event["minute"] == 50)
         start["at"] = "2027-01-15T08:01:00.000Z"
         self.assertIn("outside its dispatch interval at minute 50", self.gate(events).observed)
 
     def test_iteration_identity_cannot_be_reused_with_different_client_id(self):
-        events = copy.deepcopy(self.events[125])
+        events = self.copy_events(125)
         sales = [event for event in events if event["event"] == "voucher_start"
                  and event["minute"] == 0 and event["mix_key"] == "sale_small"]
         sales[1]["sequence"] = sales[0]["sequence"]
@@ -185,7 +193,7 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
     def test_exact_clocks_outside_measured_interval_fail(self):
         for shift in (-1000, 100, 120_000):
             with self.subTest(shift=shift):
-                events = copy.deepcopy(self.events[100])
+                events = self.copy_events(100)
                 for event in events:
                     if event["event"] == "voucher_start":
                         event["scheduled_at_ms"] += shift
@@ -193,7 +201,7 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
                 self.assertIn("outside the measured window", self.gate(events).observed)
 
     def test_unfrozen_rate_and_duplicate_measured_marker_fail_closed(self):
-        events = copy.deepcopy(self.events[100])
+        events = self.copy_events(100)
         events[0]["config"]["phases"][0]["regular_rate"]["rate"] += 1
         self.assertIn("unexpected steady regular_rate", self.gate(events).observed)
         events = self.events[100] + [self.events[100][1]]

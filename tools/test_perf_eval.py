@@ -1276,10 +1276,10 @@ class PerfEvalOrchestratorMirrorTests(unittest.TestCase):
         shutil.copy2(TOOLS_DIR / "perf_env.py", root / "tools/perf_env.py")
         (root / "tools/khitmee-dev.sh").write_text("#!/usr/bin/env bash\necho mock-fast-check\n", encoding="utf-8", newline="\n")
         (root / "perf-suite/scripts/up.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        docker = bin_dir / "docker"
-        docker.write_text(r'''#!/usr/bin/env bash
+        # The mirror exercises the Bash orchestrator with synthetic Docker
+        # replies. Export the stub so each Docker call can reuse its shell.
+        stubs = root / "mirror-stubs.bash"
+        stubs.write_text(r'''docker() (
 set -u
 args="$*"
 if [[ "${1:-}" == "ps" ]]; then
@@ -1331,16 +1331,17 @@ if [[ "${1:-}" == "exec" ]]; then
   exit 0
 fi
 exit 0
+)
+python3() { "$REAL_PYTHON" "$@"; }
+export -f docker python3
 ''', encoding="utf-8", newline="\n")
-        python3 = bin_dir / "python3"
-        python3.write_text("#!/usr/bin/env bash\nexec \"$REAL_PYTHON\" \"$@\"\n", encoding="utf-8", newline="\n")
-        for executable in (docker, python3, root / "tools/khitmee-dev.sh", root / "perf-suite/scripts/up.sh"):
+        for executable in (root / "tools/khitmee-dev.sh", root / "perf-suite/scripts/up.sh"):
             executable.chmod(0o755)
-        return root, bin_dir
+        return root, stubs
 
-    def run_mirror(self, root, bin_dir, args):
+    def run_mirror(self, root, stubs, args):
         script = (
-            f"export PATH={shlex.quote(bash_path(bin_dir))}:\"$PATH\"; "
+            f"source {shlex.quote(bash_path(stubs))} && "
             f"exec {shlex.join(['bash', bash_path(Path(root) / 'tools/perf_eval.sh'), *args])}"
         )
         return run_bash_script(script, REAL_PYTHON=bash_path(Path(sys.executable)))
@@ -1353,11 +1354,11 @@ exit 0
 
     def test_no_overwrite_aborts_before_fast_check_or_artifact_side_effects(self):
         with tempfile.TemporaryDirectory() as tempdir:
-            root, bin_dir = self.make_mirror(tempdir)
+            root, stubs = self.make_mirror(tempdir)
             results = Path(root) / "perf-suite/results"
             stale = results / "pass-3-4gb-sustained-scorecard.md"
             stale.write_text("stale", encoding="utf-8")
-            result = self.run_mirror(root, bin_dir, self.strict_skip_args() + ["--no-overwrite"])
+            result = self.run_mirror(root, stubs, self.strict_skip_args() + ["--no-overwrite"])
             self.assertEqual(result.returncode, 6)
             self.assertIn("Refusing to overwrite", result.stderr)
             self.assertNotIn("mock-fast-check", result.stdout)
@@ -1366,8 +1367,8 @@ exit 0
 
     def test_strict_ledger_no_go_forces_nonzero_orchestrator_exit(self):
         with tempfile.TemporaryDirectory() as tempdir:
-            root, bin_dir = self.make_mirror(tempdir)
-            result = self.run_mirror(root, bin_dir, self.strict_skip_args())
+            root, stubs = self.make_mirror(tempdir)
+            result = self.run_mirror(root, stubs, self.strict_skip_args())
             self.assertEqual(result.returncode, 6)
             self.assertIn("strict ledger verdict is NO-GO, not GO", result.stderr)
             self.assertTrue((Path(root) / "perf-suite/results/eval-history.json").exists())

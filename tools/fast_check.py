@@ -11,6 +11,7 @@ import sys
 import sysconfig
 import time
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 DEV_BOOTSTRAP_COMMAND = "python -m pip install --group apps/khitmee_ops/pyproject.toml:dev"
@@ -243,9 +244,9 @@ def attribute_chain(node):
 	return list(reversed(parts))
 
 
-def core_import_bindings(tree):
+def _core_import_bindings(nodes):
 	bindings = {}
-	for node in ast.walk(tree):
+	for node in nodes:
 		if isinstance(node, ast.Import):
 			for alias in node.names:
 				root = alias.name.split(".", 1)[0]
@@ -363,11 +364,11 @@ def _collect_module_constants(tree):
 	return values
 
 
-def _dynamic_import_helpers(tree):
+def _dynamic_import_helpers(function_nodes):
 	helpers = set()
-	for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+	for function, children in function_nodes.items():
 		params = {arg.arg for arg in function.args.args}
-		for node in ast.walk(function):
+		for node in children:
 			if not isinstance(node, ast.Return) or node.value is None:
 				continue
 			for param in params:
@@ -408,12 +409,12 @@ def _mutation_root_and_attr(target, values, setattr_node=None):
 	return chain[0], ".".join(chain[1:])
 
 
-def _collect_function_param_mutations(tree):
+def _collect_function_param_mutations(function_nodes):
 	mutations = {}
-	for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+	for function, children in function_nodes.items():
 		params = [arg.arg for arg in function.args.args]
 		entries = []
-		for node in ast.walk(function):
+		for node in children:
 			candidates = []
 			if isinstance(node, ast.Assign):
 				candidates = [target for assignment_target in node.targets for target in _iter_assignment_targets(assignment_target)]
@@ -633,13 +634,18 @@ class _MonkeyPatchScopeScanner:
 				self.visit_expr(node.value)
 
 
-def scan_monkey_patch_file(path, display_path=None):
+def scan_monkey_patch_file(path, display_path=None, *, read_tree=parse_python):
 	display_path = display_path or _posix(path)
-	tree = parse_python(path)
-	bindings = core_import_bindings(tree)
+	tree = read_tree(path)
+	nodes = tuple(ast.walk(tree))
+	function_nodes = {
+		node: tuple(ast.walk(node))
+		for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+	}
+	bindings = _core_import_bindings(nodes)
 	module_values = _collect_module_constants(tree)
-	import_helpers = _dynamic_import_helpers(tree)
-	param_mutations = _collect_function_param_mutations(tree)
+	import_helpers = _dynamic_import_helpers(function_nodes)
+	param_mutations = _collect_function_param_mutations(function_nodes)
 	violations = []
 
 	def scan_scope(nodes, values):
@@ -654,15 +660,15 @@ def scan_monkey_patch_file(path, display_path=None):
 		scanner.visit_statements(nodes)
 
 	scan_scope(tree.body, module_values)
-	for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+	for function in function_nodes:
 		scan_scope(function.body, module_values)
 	return violations
 
 
-def scan_monkey_patches(root):
+def scan_monkey_patches(root, *, read_tree=parse_python):
 	violations = []
 	for path in production_python_files(root):
-		violations.extend(scan_monkey_patch_file(path, _rel_to_root(path, root)))
+		violations.extend(scan_monkey_patch_file(path, _rel_to_root(path, root), read_tree=read_tree))
 	return violations
 
 
@@ -881,13 +887,17 @@ def _export_boundary_allowed(app_rel, tools_rel):
 	)
 
 
-def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None):
-	tree = parse_python(path)
+def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None, *, read_tree=parse_python):
+	tree = read_tree(path)
+	summary_allowed = _summary_boundary_allowed(app_rel, tools_rel)
+	export_allowed = _export_boundary_allowed(app_rel, tools_rel)
+	if summary_allowed and export_allowed:
+		return []
 	violations = []
 	for node in ast.walk(tree):
 		if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
 			continue
-		if not _summary_boundary_allowed(app_rel, tools_rel):
+		if not summary_allowed:
 			matched = [term for term in SUMMARY_BOUNDARY_TERMS if term in node.value]
 			matched = [term for term in matched if term.startswith("tab") or "tab" + term not in matched]
 			for term in matched:
@@ -897,7 +907,7 @@ def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None)
 					"package-boundary",
 					f"forbidden summary storage reference {term!r}; callers must use {QUERY_PROFIT_HINT}",
 				))
-		if not _export_boundary_allowed(app_rel, tools_rel):
+		if not export_allowed:
 			matched = [term for term in EXPORT_BOUNDARY_TERMS if term in node.value]
 			matched = [term for term in matched if term.startswith("tab") or "tab" + term not in matched]
 			for term in matched:
@@ -910,7 +920,7 @@ def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None)
 	return violations
 
 
-def scan_package_boundaries(root):
+def scan_package_boundaries(root, *, read_app_tree=parse_python):
 	violations = []
 	base = package_root(root)
 	if base.exists():
@@ -919,7 +929,9 @@ def scan_package_boundaries(root):
 			if "__pycache__" in rel_parts:
 				continue
 			app_rel = path.relative_to(base).as_posix()
-			violations.extend(scan_package_boundary_file(path, _rel_to_root(path, root), app_rel=app_rel))
+			violations.extend(scan_package_boundary_file(
+				path, _rel_to_root(path, root), app_rel=app_rel, read_tree=read_app_tree,
+			))
 	tools = root / "tools"
 	if tools.exists():
 		for path in sorted(tools.rglob("*.py")):
@@ -973,10 +985,10 @@ def _function_calls_batched(function):
 	)
 
 
-def scan_sql_footguns_file(path, display_path=None):
+def scan_sql_footguns_file(path, display_path=None, *, read_tree=parse_python):
 	display_path = display_path or _posix(path)
-	tree = parse_python(path)
-	parents = _parent_map(tree)
+	tree = read_tree(path)
+	parents = None
 	violations = []
 	seen = set()
 
@@ -988,6 +1000,9 @@ def scan_sql_footguns_file(path, display_path=None):
 		violations.append(GuardrailViolation(display_path, node.lineno, rule, message))
 
 	def dynamic_in_allowed(node):
+		nonlocal parents
+		if parents is None:
+			parents = _parent_map(tree)
 		function = _owning_function(node, parents)
 		function_name = function.name if function else "<module>"
 		allowlist_key = f"{display_path}:{function_name}"
@@ -1012,10 +1027,10 @@ def scan_sql_footguns_file(path, display_path=None):
 	return violations
 
 
-def scan_sql_footguns(root):
+def scan_sql_footguns(root, *, read_tree=parse_python):
 	violations = []
 	for path in production_python_files(root):
-		violations.extend(scan_sql_footguns_file(path, _rel_to_root(path, root)))
+		violations.extend(scan_sql_footguns_file(path, _rel_to_root(path, root), read_tree=read_tree))
 	return violations
 
 
@@ -1063,11 +1078,12 @@ def scan_oracle_registry(root):
 
 def run_guardrails(root):
 	violations = []
+	read_app_tree = cache(parse_python)
 	violations.extend(scan_core_file_changes(root))
 	violations.extend(scan_hooks_overrides(root))
-	violations.extend(scan_monkey_patches(root))
-	violations.extend(scan_package_boundaries(root))
-	violations.extend(scan_sql_footguns(root))
+	violations.extend(scan_monkey_patches(root, read_tree=read_app_tree))
+	violations.extend(scan_package_boundaries(root, read_app_tree=read_app_tree))
+	violations.extend(scan_sql_footguns(root, read_tree=read_app_tree))
 	violations.extend(scan_oracle_registry(root))
 	violations.extend(scan_verify_kernel_import_boundaries(root))
 	if violations:
@@ -1283,6 +1299,15 @@ def check(root):
 				future.result()
 
 	def bash_syntax():
+		bash = shutil.which("bash") or "bash"
+		if os.name == "nt":
+			git = shutil.which("git")
+			windows = Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()
+			if git and Path(bash).resolve().is_relative_to(windows):
+				# Avoid invoking the Windows WSL shim once for each local script.
+				native = Path(git).resolve().parent.parent / "bin/bash.exe"
+				if native.is_file():
+					bash = str(native)
 		files = subprocess.check_output(["git", "-c", "safe.directory=" + _git_safe_dir(root), "ls-files",
 										"--cached", "--others", "--exclude-standard", "-z", "--", "*.sh"],
 										cwd=root).decode().split("\0")
@@ -1293,7 +1318,7 @@ def check(root):
 			# Match Git's LF repository representation on Windows checkouts.
 			if name.startswith("tools/") and (b"\r" in source or source.startswith(b"\xef\xbb\xbf")):
 				return name, b"requires LF and UTF-8 without BOM"
-			result = subprocess.run(["bash", "-n"], input=source.replace(b"\r\n", b"\n"),
+			result = subprocess.run([bash, "-n"], input=source.replace(b"\r\n", b"\n"),
 									cwd=root, capture_output=True)
 			return name, result.stderr if result.returncode else b""
 
