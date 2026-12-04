@@ -236,19 +236,21 @@ pub(super) fn bind_grid(
             let mut draft = original.clone();
             let child_doctype = table["options"].as_str().unwrap_or_default();
             let fields = frappe_fields(&child);
-            // Drop the untouched starter row (unsaved, no required value set) so bulk entry
-            // doesn't leave an invalid first row behind, as Frappe's empty-row cleanup does.
-            let required: Vec<&str> = fields.iter()
-                .filter(|field| value_is_truthy(field.get("reqd")))
+            // Replace the untouched starter row so bulk entry doesn't leave an invalid first row
+            // behind. Only the lone unsaved row qualifies, and only when every required or
+            // visible editable column is still empty; partially edited rows are kept.
+            let checked: Vec<&str> = fields.iter()
+                .filter(|field| value_is_truthy(field.get("reqd"))
+                    || (value_is_truthy(field.get("in_list_view")) && !value_is_truthy(field.get("read_only"))))
                 .filter_map(|field| field["fieldname"].as_str())
                 .collect();
-            let untouched: Vec<usize> = draft[key.as_str()].as_array().into_iter().flatten().enumerate()
-                .filter(|(_, row)| value_is_truthy(row.get("__islocal")) && !required.is_empty()
-                    && required.iter().all(|field| !js_truthy(row.get(*field))))
-                .map(|(index, _)| index)
-                .collect();
-            for index in untouched.into_iter().rev() {
-                delete_child_row(&mut draft, key.as_str(), index);
+            let starter_untouched = match draft[key.as_str()].as_array().map(Vec::as_slice) {
+                Some([row]) => value_is_truthy(row.get("__islocal")) && !checked.is_empty()
+                    && checked.iter().all(|field| !js_truthy(row.get(*field))),
+                _ => false,
+            };
+            if starter_untouched {
+                delete_child_row(&mut draft, key.as_str(), 0);
             }
             let mut item_rows = Vec::new();
             for row in rows {
