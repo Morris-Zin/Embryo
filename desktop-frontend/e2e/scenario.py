@@ -17,6 +17,7 @@ SCHEMA_VERSION = 1
 ACTIONS = {
     "open_route",
     "click_sidebar",
+    "toggle_sidebar_section",
     "click_breadcrumb",
     "open_list_row",
     "set_field",
@@ -52,6 +53,7 @@ ASSERTIONS = {
     "form_number",
     "server_state",
     "ssim_vs_web",
+    "sidebar_matches_web",
     "rpc_shape",
     "dialog_fields",
     "dom_delta",
@@ -60,6 +62,7 @@ ASSERTIONS = {
 ACTION_REQUIRED_ARGS = {
     "open_route": ("route",),
     "click_sidebar": ("label",),
+    "toggle_sidebar_section": ("label",),
     "click_breadcrumb": ("index",),
     "open_list_row": (),
     "set_field": ("field", "value"),
@@ -88,6 +91,7 @@ ACTION_REQUIRED_ARGS = {
 SHORTHAND = {
     "open_route": "route",
     "click_sidebar": "label",
+    "toggle_sidebar_section": "label",
     "click_breadcrumb": "index",
     "open_list_row": "index",
     "press": "keys",
@@ -197,7 +201,7 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
             timeout = raw["timeout"]
             if type(timeout) not in (int, float) or not 0 < timeout <= 60:
                 raise ScenarioError(f"{where}: timeout must be in (0, 60] seconds")
-        if assertion not in {"server_state", "ssim_vs_web", "feedback_shown", "rpc_shape", "dom_delta"} and "value" not in raw and assertion != "route_is":
+        if assertion not in {"server_state", "ssim_vs_web", "sidebar_matches_web", "feedback_shown", "rpc_shape", "dom_delta"} and "value" not in raw and assertion != "route_is":
             raise ScenarioError(f"{where}: assertion {assertion!r} missing value")
         if assertion == "route_is" and "route" not in raw and "value" not in raw:
             raise ScenarioError(f"{where}: route_is missing route")
@@ -211,7 +215,7 @@ def parse_step(raw: Any, index: int) -> dict[str, Any]:
             margin = raw.get("margin")
             if type(margin) not in (float, int) or not 0 <= margin < 1:
                 raise ScenarioError(f"{where}: ssim_vs_web needs a margin in [0, 1)")
-            if raw.get("region") != "form_header":
+            if raw.get("region") not in {"form_header", "sidebar"}:
                 raise ScenarioError(f"{where}: unknown screenshot region")
         return dict(raw)
     raise ScenarioError(f"{where}: step needs an action or assert key")

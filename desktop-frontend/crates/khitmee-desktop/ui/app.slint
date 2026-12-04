@@ -15,6 +15,7 @@ import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, R
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
+import { DeskSidebarModule, DeskSidebarRow } from "desk_sidebar.slint";
 import { StartupSplash } from "splash.slint";
 
 export { Theme }
@@ -100,6 +101,20 @@ export component AppWindow inherits Window {
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
     in-out property <bool> shell-sidebar-collapsed: false;
+    in property <bool> desk-sidebar-loaded;
+    @testable in-out property <bool> test-desk-sidebar-loaded: root.desk-sidebar-loaded;
+    in property <bool> desk-sidebar-hidden;
+    in property <bool> desk-sidebar-desktop;
+    in property <string> desk-sidebar-title;
+    in property <image> desk-sidebar-icon;
+    in property <image> desk-sidebar-logo;
+    in property <string> desk-sidebar-icon-name;
+    in property <[DeskSidebarRow]> desk-sidebar-rows;
+    in property <[DeskSidebarModule]> desk-sidebar-dock;
+    in property <[DeskSidebarModule]> desk-sidebar-apps;
+    callback desk-sidebar-app-selected(string);
+    callback desk-sidebar-module-selected(string);
+    callback desk-sidebar-row-selected(int, bool);
     in property <bool> shell-busy: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
     in-out property <string> invoice-filter-text: "";
@@ -1171,8 +1186,21 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         visible: root.shell-visible;
-        compact-head: root.compact-desk-head;
+        compact-head: !root.desk-sidebar-loaded && root.compact-desk-head;
         sidebar-items: root.workspace-sidebar-items;
+        desk-sidebar-loaded: root.desk-sidebar-loaded;
+        desk-sidebar-hidden: root.desk-sidebar-hidden;
+        desk-sidebar-desktop: root.desk-sidebar-desktop;
+        desk-sidebar-title: root.desk-sidebar-title;
+        desk-sidebar-icon: root.desk-sidebar-icon;
+        desk-sidebar-logo: root.desk-sidebar-logo;
+        desk-sidebar-icon-name: root.desk-sidebar-icon-name;
+        desk-sidebar-rows: root.desk-sidebar-rows;
+        desk-sidebar-dock: root.desk-sidebar-dock;
+        desk-sidebar-apps: root.desk-sidebar-apps;
+        desk-sidebar-app-selected(path) => { root.desk-sidebar-app-selected(path); }
+        desk-sidebar-module-selected(name) => { root.desk-sidebar-module-selected(name); }
+        desk-sidebar-row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
         breadcrumb: root.counter-screen ? root.shell-breadcrumb :

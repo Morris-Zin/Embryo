@@ -4,6 +4,7 @@
 mod attachments;
 mod desk_print;
 mod desk_services;
+mod sidebar;
 pub(crate) mod desk_writes;
 
 use crate::frappe_core::{
@@ -155,7 +156,7 @@ enum WorkspaceAsyncMessage {
     },
     Sidebar {
         generation: u64,
-        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>, crate::SysDefaults), WorkspaceAsyncError>,
+        result: Result<(Vec<WorkspaceSidebarItem>, Option<serde_json::Value>, crate::SysDefaults, sidebar::SidebarAssets), WorkspaceAsyncError>,
     },
     WorkspacePage {
         generation: u64,
@@ -538,7 +539,16 @@ pub(crate) fn navigate_route(
     route: Route,
 ) {
     let route = normalize_route(route, state, desk);
-    let changed = desk.router.current() != &route;
+    let shell = desk.next_sidebar_shell.take().unwrap_or_else(|| {
+        if desk.router.current() == &route {
+            desk.router.current_shell().map(str::to_owned)
+        } else if !matches!(route, Route::Home { .. } | Route::Counter(_) | Route::Login) {
+            desk.sidebar.current_shell(desk).map(str::to_owned)
+        } else {
+            None
+        }
+    });
+    let changed = desk.router.current() != &route || desk.router.current_shell() != shell.as_deref();
     if changed || matches!(route, Route::Form { .. } | Route::NewForm { .. }) {
         reset_form_view(app, state, desk);
     }
@@ -556,7 +566,7 @@ pub(crate) fn navigate_route(
     }
     apply_route_context(state, desk, &route);
     let (current, can_go_back, can_go_forward) = {
-        let current = desk.router.navigate(route).clone();
+        let current = desk.router.navigate_in_shell(route, shell).clone();
         (
             current,
             desk.router.can_go_back(),
@@ -567,6 +577,7 @@ pub(crate) fn navigate_route(
     apply_router_route(app, &current, can_go_back, can_go_forward);
     if changed {
         enter_counter_route(app, state, desk, &current);
+        desk.reveal_active_sidebar_section();
     }
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
     sync_route_sidebar(app, desk);
@@ -1047,6 +1058,7 @@ pub(crate) fn navigate_router_history(
     enter_counter_route(app, state, desk, &route);
     desk_services::record_recent_route(desk, route);
     app.set_frappe_active_workspace(state.frappe_active_workspace.clone().into());
+    desk.reveal_active_sidebar_section();
     sync_route_sidebar(app, desk);
     true
 }
@@ -1075,9 +1087,35 @@ pub struct FullDeskControllers {
     pub(crate) saved_route_tables: super::router::RouteTables,
     pub(crate) sidebar_pending: bool,
     sidebar_generation: RouteGeneration,
+    sidebar: sidebar::DeskSidebar,
+    next_sidebar_shell: Option<Option<String>>,
 }
 
 impl FullDeskControllers {
+    fn reveal_active_sidebar_section(&mut self) {
+        if let Some(section) = self.sidebar.active_section(self) {
+            self.sidebar.sections.insert(section, true);
+        }
+    }
+
+    pub(crate) fn path_with_sidebar(&self, route: &Route) -> String {
+        let path = crate::app_state::route_to_frappe_path(route);
+        if route == self.router.current() && !matches!(route, Route::Home { .. }) {
+            if let (Some(shell), Some(suffix)) = (self.sidebar.current_shell(self), path.strip_prefix("/app/")) {
+                return format!("/app/{}/{suffix}", super::router::frappe_shell_slug(shell));
+            }
+        }
+        path
+    }
+
+    pub(crate) fn restore_sidebar_sections(&mut self, sections: std::collections::BTreeMap<String, bool>) {
+        self.sidebar.sections = sections;
+    }
+
+    pub(crate) fn sidebar_sections(&self) -> &std::collections::BTreeMap<String, bool> {
+        &self.sidebar.sections
+    }
+
     pub fn new(
         default_server_url: &str,
         session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
@@ -1106,6 +1144,8 @@ impl FullDeskControllers {
             saved_route_tables: super::router::RouteTables::new(),
             sidebar_pending: false,
             sidebar_generation: RouteGeneration::default(),
+            sidebar: sidebar::DeskSidebar::default(),
+            next_sidebar_shell: None,
         }
     }
 }
@@ -1245,6 +1285,7 @@ pub(crate) fn open_desk_path(
     if desk.workspace.client().is_none() {
         desk.pending_desk_path = Some(path);
     } else if let Some(route) = resolve_desk_path(&path, state, desk) {
+        desk.next_sidebar_shell = Some(sidebar::shell_from_path(state.frappe_boot.as_ref(), &path));
         if route == Route::Counter(3) {
             state.invoice_detail_name = env::var("KHITMEE_INVOICE_NAME").unwrap_or_default().trim().to_owned();
         }
@@ -1289,6 +1330,8 @@ fn finish_authenticated_navigation(
         let mut desk_ref = desk.borrow_mut();
         state_ref.erp_client = desk_ref.workspace.client().cloned();
         let pending_path = desk_ref.pending_desk_path.take();
+        desk_ref.next_sidebar_shell = pending_path.as_deref()
+            .map(|path| sidebar::shell_from_path(state_ref.frappe_boot.as_ref(), path));
         let legacy_route = desk_ref.pending_initial_route.take();
         pending_path
             .and_then(|path| resolve_desk_path(&path, &state_ref, &desk_ref))
@@ -1331,14 +1374,14 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
         desk_ref.sidebar_pending = true;
         (client, generation)
     };
-    let (needs_boot, cached_items) = WORKSPACE_ASYNC_CONTEXT.with(|slot| {
+    let (cached_boot, cached_items) = WORKSPACE_ASYNC_CONTEXT.with(|slot| {
         let slot = slot.borrow();
-        let Some((state, _)) = slot.as_ref() else { return (true, Vec::new()) };
+        let Some((state, _)) = slot.as_ref() else { return (None, Vec::new()) };
         let state = state.borrow();
         let items = state.frappe_boot.as_ref().and_then(|boot| boot.get("workspaces"))
             .map(parse_workspace_sidebar_items)
             .unwrap_or_default();
-        (state.frappe_boot.is_none(), items)
+        (state.frappe_boot.clone(), items)
     });
     {
         let mut desk_ref = desk.borrow_mut();
@@ -1352,7 +1395,7 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
     spawn_erp(
         app.as_weak(),
         move || {
-            let boot = needs_boot.then(|| khitmee_erp::views::retry_when_busy(|| client.app_html()).ok())
+            let boot = cached_boot.is_none().then(|| khitmee_erp::views::retry_when_busy(|| client.app_html()).ok())
                 .flatten()
                 .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
             let mut items = boot.as_ref().and_then(|boot| boot.get("workspaces"))
@@ -1362,7 +1405,9 @@ fn start_sidebar_async(app: &AppWindow, desk: &Rc<RefCell<FullDeskControllers>>)
                 items = khitmee_erp::views::retry_when_busy(|| client.workspace_sidebar_items())
                     .map_err(|err| workspace_async_error(err.as_ref()))?;
             }
-            Ok((items, boot, client.system_defaults()))
+            let assets = boot.as_ref().or(cached_boot.as_ref())
+                .map(|boot| sidebar::load_assets(&client, boot)).unwrap_or_default();
+            Ok((items, boot, client.system_defaults(), assets))
         },
         move |app, result| {
             dispatch_workspace_async_message(
@@ -1454,6 +1499,7 @@ fn force_session_expired(
             .expire_local_session("Session expired, please sign in again");
         desk_ref.sidebar_pending = false;
         desk_ref.sidebar_generation.bump();
+        desk_ref.sidebar.install(None, &Default::default());
         sync_login_to_ui(app, &desk_ref);
         sync_workspace_to_ui(app, &desk_ref);
         sync_awesomebar_to_ui(app, &desk_ref);
@@ -1514,13 +1560,15 @@ fn handle_workspace_async_message(
                 }
                 desk_ref.sidebar_pending = false;
                 let result = match result {
-                    Ok((items, boot, defaults)) => {
+                    Ok((items, boot, defaults, assets)) => {
                         let mut state = state.borrow_mut();
                         if let Some(boot) = boot {
                             state.frappe_boot = Some(boot);
                         }
                         state.sysdefaults = defaults;
                         crate::format::set_site_sysdefaults(state.sysdefaults.clone());
+                        desk_ref.sidebar.install(state.frappe_boot.as_ref(), &assets);
+                        desk_ref.reveal_active_sidebar_section();
                         desk_services::install_boot(app, &mut desk_ref, state.frappe_boot.as_ref());
                         Ok(items)
                     }
@@ -1950,6 +1998,7 @@ pub fn sync_login_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 }
 
 fn sync_route_sidebar(app: &AppWindow, desk: &FullDeskControllers) {
+    desk.sidebar.project(app, desk);
     let route = desk.router.current();
     let target = match route {
         Route::Home { workspace } if !workspace.is_empty() => workspace.clone(),
@@ -1989,7 +2038,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_server_display(snap.server_display.into());
     app.set_workspace_loading(snap.loading);
     app.set_workspace_error_message(snap.error_message.into());
-    let mut sidebar_items: Vec<_> = snap.sidebar_items
+    let sidebar_items: Vec<_> = snap.sidebar_items
             .into_iter()
             .map(|item| WorkspaceSidebarEntry {
                 name: item.name.into(),
@@ -2000,22 +2049,6 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 indent: item.indent,
             })
             .collect();
-    if desk.workspace.client().is_some() {
-        let after_home = sidebar_items.iter()
-            .position(|item| item.name.eq_ignore_ascii_case("Home"))
-            .map_or(0, |index| index + 1);
-        sidebar_items.splice(after_home..after_home, (0..=4).map(|screen| {
-            let route = Route::Counter(screen);
-            WorkspaceSidebarEntry {
-                name: route.format().into(),
-                label: route.page_title().into(),
-                module: "".into(),
-                icon: if screen == 1 { "stock" } else { "selling" }.into(),
-                active: false,
-                indent: 0,
-            }
-        }));
-    }
     app.set_workspace_sidebar_items(slint_model(sidebar_items));
     sync_route_sidebar(app, desk);
     app.set_workspace_shortcuts(slint_model(
@@ -2847,6 +2880,7 @@ pub fn bind_full_desk_callbacks(
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
     desk_services::bind(app, state, desk);
+    sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
@@ -3166,6 +3200,7 @@ pub fn bind_full_desk_callbacks(
             let _ = desk_ref.workspace.logout();
             desk_ref.sidebar_pending = false;
             desk_ref.sidebar_generation.bump();
+            desk_ref.sidebar.install(None, &Default::default());
             sync_login_to_ui(&app, &desk_ref);
             sync_awesomebar_to_ui(&app, &desk_ref);
             sync_write_dialogs_to_ui(&app, &desk_ref);

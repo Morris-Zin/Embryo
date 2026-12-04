@@ -394,6 +394,42 @@ class WebDriver:
         sidebar = self.page.locator("#desk-dock:visible")
         sidebar.get_by_role("button", name=label, exact=True).click()
 
+    def toggle_sidebar_section(self, label):
+        self.page.locator(".body-sidebar .section-item > .standard-sidebar-item").filter(
+            has=self.page.get_by_text(label, exact=True),
+        ).locator(".drop-icon").click()
+
+    def sidebar_snapshot(self):
+        return self.page.evaluate("""() => {
+            const panel = document.querySelector('.body-sidebar');
+            const icon = element => element?.querySelector('use')?.getAttribute('href')?.replace('#icon-', '') || '';
+            if (!panel?.getBoundingClientRect().width) return null;
+            const rows = [...panel.querySelectorAll('.sidebar-items .sidebar-item-container')]
+                .filter(row => row.getBoundingClientRect().height)
+                .map(row => {
+                    const item = row.querySelector(':scope > .standard-sidebar-item');
+                    const section = row.classList.contains('section-item');
+                    const toggle = section && item.querySelector('.drop-icon[data-state]');
+                    return {
+                        label: item.querySelector('.sidebar-item-label').textContent.trim(),
+                        icon: icon(item.querySelector('.sidebar-item-icon')),
+                        active: item.classList.contains('active-sidebar'),
+                        indent: Number(row.parentElement.classList.contains('nested-container')),
+                        section,
+                        collapsible: Boolean(toggle),
+                        expanded: Boolean(section && row.querySelector(':scope > .nested-container')
+                            ?.getBoundingClientRect().height),
+                    };
+                });
+            return {title: panel.querySelector('.header-title').textContent.trim(),
+                icon: icon(panel.querySelector('.header-logo')), rows};
+        }""")
+
+    def sidebar_region(self, path):
+        bounds = self.page.locator(".body-sidebar:visible").bounding_box()
+        self.screenshot(path)
+        return 0, bounds["y"], bounds["x"] + bounds["width"], bounds["y"] + bounds["height"]
+
     def click_breadcrumb(self, index):
         self.click_with_dialog_retry(self.page.locator(".page-head:visible a, #navbar-breadcrumbs a:visible").nth(index))
 

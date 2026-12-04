@@ -27,11 +27,11 @@ sys.path.insert(0, str(ROOT / "e2e"))
 
 from drivers import SetupError, canonical_route, until
 from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_port
-from run import Credentials, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
+from run import Credentials, LIVE_SCENARIO_DIRS, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
 from native_extra import NativeExtraRecorder
 from record import prepare_fixture
 from scenario import interpolate, load_scenarios, validate_scenario
-from visual import capture_header, compare
+from visual import capture_region, compare
 
 
 INVOCATION_ERROR = 3
@@ -258,13 +258,17 @@ def replay_scenario(store, tape, executable, directory, renderer, record_miss=No
                             raise SetupError(f"Visual comparison requires viewport {driver.viewport}, got {size}")
                         reference = directory / f"{index + 1}-web.png"
                         reference.write_bytes(store.read("png", image["png"]))
-                        candidate = capture_header(driver, directory, f"{index + 1}-native")
+                        candidate = capture_region(driver, directory, f"{index + 1}-native", step["region"])
                         metrics = compare({"crop": str(reference)}, candidate, directory,
                                           f"{index + 1}-ssim", image["threshold"])
                         result["ssim"] = {"value": metrics["meanSsim"],
                                           "threshold": image["threshold"], "passed": metrics["passed"]}
                     elif step.get("assert") == "server_state":
                         result["server_state"] = "recorded web readback; replay verifies preceding write traffic"
+                    elif step.get("assert") == "sidebar_matches_web":
+                        want = expected["sidebar"]
+                        got = until(driver.sidebar_snapshot, lambda value: value == want, timeout=7)
+                        result["assertion"] = {"passed": got == want, "expected": want, "actual": got}
                     elif "assert" in step:
                         passed, want, got = check_step(driver, None, tape["context"], step, 7, state)
                         result["assertion"] = {"passed": passed, "expected": want, "actual": got}
@@ -388,6 +392,7 @@ def run_repeated(run, out, repeat):
 
 def main():
     scenarios = load_scenarios(SCENARIO_DIRS)
+    selectable = load_scenarios(LIVE_SCENARIO_DIRS)
     parser = ReplayArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -397,7 +402,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=1, metavar="N",
                         help="Run N independent replays and report every scenario below 100%% pass")
     selection_args = parser.add_mutually_exclusive_group()
-    selection_args.add_argument("--scenario", action="append", choices=scenarios)
+    selection_args.add_argument("--scenario", action="append", choices=selectable)
     selection_args.add_argument("--base", help="Select the impact against this exact Git base")
     selection_args.add_argument("--selection", type=Path, help="Replay a frozen impact plan")
     parser.add_argument("--baseline-replay", action="store_true", help="Replay the plan against its base definitions")
@@ -435,6 +440,8 @@ def main():
         names = sorted(required & scenarios.keys())
     else:
         names = args.scenario or list(scenarios)
+        if args.scenario:
+            scenarios = selectable
     store = Store(args.corpus)
     recorder = None
     if args.record_on_miss:

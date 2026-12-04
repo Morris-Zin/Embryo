@@ -119,10 +119,11 @@ class NormalizationTests(unittest.TestCase):
         path = "/api/method/frappe.desk.form.load.getdoctype"
         self.assertTrue(live_read("POST", request_key("POST", path)))
 
-    def test_form_sideband_calculations_are_reads(self):
+    def test_sideband_calculations_are_reads(self):
         for rpc in (
             "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
             "erpnext.stock.dashboard.item_dashboard.get_data",
+            "erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get",
             "erpnext.controllers.taxes_and_totals.get_rounding_tax_settings",
             "erpnext.stock.get_item_details.apply_price_list",
             "frappe.printing.page.print.print.get_print_styles",
