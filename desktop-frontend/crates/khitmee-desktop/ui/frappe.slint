@@ -1,3 +1,4 @@
+import { PageTitle, PageHeadButton, PageHeadMenu, PageViewSwitcher, PageAddButton } from "page_head.slint";
 import "fonts/Inter-VariableFont.ttf";
 import { Design, FrappeTokens, Theme } from "theme.slint";
 import { ActionHitTarget } from "design-system.slint";
@@ -406,73 +407,6 @@ export component FrappeShell inherits Rectangle {
 }
 
 
-component FrappeListSwitcherTab inherits Rectangle {
-    in property <string> label;
-    in property <bool> active: false;
-    callback clicked;
-
-    height: 26px;
-    border-radius: 6px;
-    background: root.active ? FrappeTokens.surface : transparent;
-    border-width: root.active ? 1px : 0px;
-    border-color: FrappeTokens.border;
-    ActionHitTarget { width: parent.width; height: parent.height; label: root.label + " View"; activated => { root.clicked(); } }
-    Text {
-        x: 8px;
-        width: parent.width - 16px;
-        height: parent.height;
-        text: root.label;
-        color: root.active ? FrappeTokens.text-strong : FrappeTokens.text;
-        font-family: "Inter";
-        font-size: Theme.font-size-12;
-        font-weight: root.active ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
-component FrappeListViewSwitcher inherits Rectangle {
-    in property <string> active-view: "list";
-    callback view-selected(string);
-
-    width: 350px;
-    height: 32px;
-    border-radius: 8px;
-    background: FrappeTokens.control-bg;
-
-    FrappeListSwitcherTab {
-        x: 3px; y: 3px; width: 52px;
-        label: "List";
-        active: root.active-view == "list";
-        clicked => { root.view-selected("list"); }
-    }
-    FrappeListSwitcherTab {
-        x: 57px; y: 3px; width: 64px;
-        label: "Report";
-        active: root.active-view == "report";
-        clicked => { root.view-selected("report"); }
-    }
-    FrappeListSwitcherTab {
-        x: 123px; y: 3px; width: 82px;
-        label: "Dashboard";
-        active: root.active-view == "dashboard";
-        clicked => { root.view-selected("dashboard"); }
-    }
-    FrappeListSwitcherTab {
-        x: 207px; y: 3px; width: 66px;
-        label: "Kanban";
-        active: root.active-view == "kanban";
-        clicked => { root.view-selected("kanban"); }
-    }
-    FrappeListSwitcherTab {
-        x: 275px; y: 3px; width: 72px;
-        label: "Calendar";
-        active: root.active-view == "calendar";
-        clicked => { root.view-selected("calendar"); }
-    }
-}
-
 component FrappePageSizeButton inherits Rectangle {
     in property <string> label;
     in property <int> value;
@@ -505,10 +439,13 @@ component FrappePageSizeButton inherits Rectangle {
 }
 
 export component FrappeListView inherits Rectangle {
-    in property <bool> compact-head: false;
+    in property <[string]> view-options;
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> doctype-title;
+    in property <string> desk-path;
+    in property <[string]> add-options;
+    callback head-action(string);
     in property <string> add-label;
     in property <string> count-text;
     in property <[FrappeNavItem]> nav-items;
@@ -542,7 +479,6 @@ export component FrappeListView inherits Rectangle {
     property <int> filters-per-row: max(1, floor((root.width - 303px) / 158px));
     property <length> filter-wrap-height: max(0, ceil(root.filters.length / root.filters-per-row) - 1) * 36px;
     property <length> grid-top: root.table-top + root.filter-wrap-height;
-    in property <string> active-view: "list";
     in property <string> sort-label: "Created On";
     in property <bool> sort-ascending: false;
     in property <int> page-size: 20;
@@ -550,7 +486,6 @@ export component FrappeListView inherits Rectangle {
     in property <string> error-message: "";
     in property <string> empty-title: "No records yet";
     in property <string> empty-description: "Create the first document to see it here.";
-    property <length> add-action-width: max(90px, 62px + root.add-label.character-count * 7px);
     property <length> content-width: max(520px, root.width - 32px);
     property <length> row-inset: 7px;
     property <length> right-rail-width: 156px;
@@ -708,61 +643,45 @@ export component FrappeListView inherits Rectangle {
         width: parent.width;
         height: 49px;
         dark: Theme.dark;
-        structural-paint: root.compact-head;
     }
-
     HorizontalLayout {
         x: 16px;
         y: 10px;
-        width: root.width - 32px;
-        height: 32px;
-        spacing: 8px;
+        width: root.width - 41px;
+        height: 28px;
+        spacing: 10px;
 
-        if root.compact-head: Rectangle { horizontal-stretch: 1; }
-        FrappeListViewSwitcher {
-            width: 350px;
-            height: 32px;
-            active-view: root.active-view;
-            view-selected(view) => { if view != root.active-view { root.view-selected(view); } }
+        list-heading := PageTitle {
+            text: root.doctype-title == "ToDo" ? "To Do" : root.doctype-title;
+            accessible-value: root.desk-path;
         }
-        if !root.compact-head: Rectangle { horizontal-stretch: 1; }
-        FrappeButton {
-            width: 28px;
-            height: 28px;
-            leading-icon: @image-url("icons/refresh-cw.svg");
-            show-leading-icon: true;
+        PageViewSwitcher {
+            items: root.view-options;
+            view-selected(view) => { root.view-selected(view); }
+        }
+        PageHeadButton {
+            icon: @image-url("icons/refresh-cw.svg");
             accessible-name: "Reload List";
             clicked => { root.refresh-clicked(); }
         }
-        FrappeButton {
-            width: 28px;
-            height: 28px;
-            variant: "ghost";
-            text: "⋯";
+        PageHeadMenu {
+            icon: @image-url("icons/more-horizontal.svg");
             accessible-name: "Menu";
-            clicked => { list-menu.show(); }
-            list-menu := PopupWindow {
-                x: parent.width - self.width;
-                y: parent.height;
-                width: 144px;
-                height: 32px;
-                FrappeButton { text: "Refresh"; clicked => { root.refresh-clicked(); } }
-            }
+            items: ["Customize Quick Filters", "List Settings", "Settings - " + root.doctype-title,
+                "Customize", "User Permissions", "Role Permissions Manager", "Documentation"];
+            picked(index, item) => { root.head-action(item); }
         }
-        FrappeButton {
-            visible: root.show-add;
-            width: root.add-action-width;
-            height: 28px;
-            text: root.add-label;
-            primary: true;
-            accessible-name: root.add-label;
-            clicked => { root.add-clicked(); }
+        if root.show-add: PageAddButton {
+            text: root.add-label != "" ? root.add-label : "Add " + root.doctype-title;
+            items: root.add-options;
+            add => { root.add-clicked(); }
+            picked(index, item) => { root.head-action(item); }
         }
     }
 
     DeskFilterBar {
         x: 16px;
-        y: root.compact-head ? 60px : 52px;
+        y: 60px;
         width: root.width - 32px;
         height: 36px + root.filter-wrap-height;
         dark: Theme.dark;
@@ -1242,12 +1161,16 @@ export component FrappeListView inherits Rectangle {
 }
 
 export component FrappeTreeView inherits Rectangle {
-    in property <bool> compact-head: false;
+    in property <[string]> view-options;
     in property <bool> embedded: false;
     in property <string> module-title;
     in property <string> tree-title;
     in property <string> desk-path;
-    in property <string> add-label;
+    in property <string> doctype-title;
+    in property <bool> show-add: true;
+    in property <[string]> related-views;
+    in property <[string]> tree-menu-items: ["Print"];
+    callback head-action(string);
     in property <string> company;
     in-out property <string> search;
     in-out property <bool> include-disabled;
@@ -1256,7 +1179,6 @@ export component FrappeTreeView inherits Rectangle {
     in property <[FrappeTreeNode]> nodes;
     in property <bool> loading: false;
     in property <string> error-message: "";
-    property <length> add-action-width: max(90px, 62px + root.add-label.character-count * 7px);
     property <length> tree-width: min(870px, max(0px, root.width - 32px));
     property <length> tree-left: (root.width - root.tree-width) / 2;
     property <length> tree-filter-width: min(210px, root.tree-width * 0.24);
@@ -1265,7 +1187,7 @@ export component FrappeTreeView inherits Rectangle {
     callback open-node(string);
     callback add-clicked();
     callback refresh-clicked();
-    callback expand-collapse-clicked();
+    callback expand-collapse-clicked(bool);
     callback search-edited();
     callback include-disabled-changed();
     callback view-selected(string);
@@ -1279,74 +1201,43 @@ export component FrappeTreeView inherits Rectangle {
         width: parent.width;
         height: 49px;
         dark: Theme.dark;
-        structural-paint: root.compact-head;
     }
 
     HorizontalLayout {
         x: 16px;
         y: 10px;
-        width: root.width - 32px;
-        height: 32px;
-        spacing: 8px;
-
-        tree-heading := Text {
-            width: 300px;
-            height: 32px;
+        width: root.width - 41px;
+        height: 28px;
+        spacing: 10px;
+        tree-heading := PageTitle {
             text: root.tree-title;
-            accessible-label: self.text;
             accessible-value: root.desk-path;
-            color: FrappeTokens.text-strong;
-            font-family: "Inter";
-            font-size: Theme.font-size-16;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
         }
-        Rectangle { horizontal-stretch: 1; }
-        FrappeButton {
-            width: 66px;
+        PageViewSwitcher {
+            view: "Tree";
+            items: root.view-options;
+            view-selected(view) => { root.view-selected(view); }
+        }
+        if root.related-views.length > 0: PageHeadMenu {
             text: "View";
-            clicked => { tree-views.show(); }
-            tree-views := PopupWindow {
-                y: parent.height;
-                width: 130px;
-                height: 62px;
-                VerticalLayout {
-                    FrappeButton { text: "List View"; clicked => { root.view-selected("list"); } }
-                    FrappeButton { text: "Report View"; clicked => { root.view-selected("report"); } }
-                }
-            }
+            items: root.related-views;
+            menu-width: 256px;
+            picked(index, item) => { root.head-action(item); }
         }
-        FrappeButton {
-            width: 28px;
-            height: 28px;
-            leading-icon: @image-url("icons/refresh-cw.svg");
-            show-leading-icon: true;
+        PageHeadButton {
+            icon: @image-url("icons/refresh-cw.svg");
             accessible-name: "Refresh tree";
             clicked => { root.refresh-clicked(); }
         }
-        FrappeButton {
-            width: 28px;
-            height: 28px;
-            variant: "ghost";
-            text: "⋯";
+        PageHeadMenu {
+            icon: @image-url("icons/more-horizontal.svg");
             accessible-name: "Menu";
-            clicked => { tree-menu.show(); }
-            tree-menu := PopupWindow {
-                x: parent.width - self.width;
-                y: parent.height;
-                width: 150px;
-                height: 32px;
-                FrappeButton { text: "Refresh"; clicked => { root.refresh-clicked(); } }
-            }
+            items: root.tree-menu-items;
+            picked(index, item) => { root.head-action(item); }
         }
-        FrappeButton {
-            width: root.add-action-width;
-            height: 28px;
-            text: root.add-label;
-            primary: true;
-            accessible-name: root.add-label;
-            clicked => { root.add-clicked(); }
+        if root.show-add: PageAddButton {
+            text: "Add " + root.doctype-title;
+            add => { root.add-clicked(); }
         }
     }
 
@@ -1395,14 +1286,15 @@ export component FrappeTreeView inherits Rectangle {
                 root.include-disabled-changed();
             }
         }
-        FrappeButton {
-            x: parent.width - 156px;
+        PageHeadMenu {
+            x: parent.width - self.width;
             y: 2px;
-            width: 156px;
-            height: 28px;
+            width: 154px;
             text: "Expand/Collapse";
+            trailing-icon: @image-url("icons/chevron-down.svg");
+            items: ["Expand All", "Collapse All"];
             accessible-name: "Expand or collapse tree";
-            clicked => { root.expand-collapse-clicked(); }
+            picked(index) => { root.expand-collapse-clicked(index == 0); }
         }
     }
 
@@ -1418,7 +1310,7 @@ export component FrappeTreeView inherits Rectangle {
 
     tree-scroll := Flickable {
         x: root.tree-left;
-        y: root.compact-head ? 112px : 99px;
+        y: 99px;
         width: root.tree-width;
         height: max(120px, root.height - self.y);
         content-width: self.width;

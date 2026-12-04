@@ -564,6 +564,10 @@ class NativeDriver:
         return 0, top, origin.get("x", 0) + size["width"], top + size["height"]
 
     def click_breadcrumb(self, index):
+        crumb = self.form_breadcrumb(self.tree()) if index == 0 else None
+        if crumb:
+            self.click(crumb)
+            return
         breadcrumb = self.breadcrumb()
         self.click(next(element for element in self.tree()
                         if element_types(element) & {"WorkspaceBreadcrumb", "AppShell::doctype-breadcrumb"}
@@ -798,6 +802,8 @@ class NativeDriver:
 
         back = self.find("Back to list", "Button")
         cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
+        header = self.find("Form header", "GroupBox")
+        field_top = header["absolutePosition"].get("y", 0) + header["size"]["height"] + 49
         tabs = [label(e) for e in elements if e.get("accessibleRole") == "Tab" and label(e)]
         for tab in [None, *tabs]:
             if tab is not None:
@@ -806,7 +812,7 @@ class NativeDriver:
                 control = next((e for e in self.tree() if matches(e)), None)
                 if control:
                     center = control["absolutePosition"]["y"] + control["size"]["height"] / 2
-                    if 145 <= center <= self.viewport[1] - 20:
+                    if field_top <= center <= self.viewport[1] - 20:
                         self.click(control)
                         return
                     delta = cursor["y"] - center
@@ -889,14 +895,8 @@ class NativeDriver:
             self.click(self.find("Yes", "Button"))
             return
         if action_name in {"Duplicate", "Delete", "Print", "Reload", "Email", "Copy to Clipboard"}:
-            if action_name == "Print":
-                self.click(self.find("Print document", "Button"))
-                return
-            if action_name == "Duplicate" and self.control_shown("Duplicate"):
-                self.click(self.find("Duplicate", "Button"))
-                return
-            self.click(self.find("Document actions", "Button"))
-            self.click(self.find(re.escape(action_name)))
+            self.click_current(lambda: self.find("Document actions", "Button"), activate_roles={"Button"})
+            self.click_current(lambda: self.find(re.escape(action_name), "Button"), activate_roles={"Button"})
             return
         if action_name in {"Submit", "Cancel", "Amend"}:
             order = self.context.get("order", "")
@@ -936,7 +936,7 @@ class NativeDriver:
 
     def route(self):
         tree = self.tree()
-        heading = self.report_header(tree)
+        heading = self.report_header(tree) or self.page_header(tree)
         if heading and heading.get("accessibleValue"):
             return unquote(heading["accessibleValue"])
         labels = {label(element) for element in tree}
@@ -951,6 +951,8 @@ class NativeDriver:
             name = header.get("accessibleValue") if header else None
             if doctype_crumb is not None:
                 doctype, document = label(doctype_crumb), name or code or self.form_title(tree)
+            elif (form_crumb := self.form_breadcrumb(tree)) is not None:
+                doctype, document = form_crumb["accessibleValue"], name or code or self.form_title(tree)
             elif len(crumbs) >= 3:
                 doctype, document = crumbs[-2], name or crumbs[-1]
             elif crumbs:
@@ -1016,7 +1018,7 @@ class NativeDriver:
         tree = self.tree()
         if any(label(element) == "Back to list" for element in tree):
             return self.form_title(tree)
-        heading = self.tree_header(tree) or self.report_header(tree)
+        heading = self.tree_header(tree) or self.report_header(tree) or self.page_header(tree)
         if heading:
             return label(heading)
         return " / ".join(self.shell_breadcrumb(tree))
@@ -1027,6 +1029,12 @@ class NativeDriver:
                      if "FrappeTreeView::tree-heading" in element_types(element)), None)
 
     @staticmethod
+    def page_header(tree):
+        titles = {"FrappeListView::list-heading", "ViewPageHead::view-heading"}
+        return next((element for element in tree
+                     if titles & element_types(element) and element.get("accessibleValue")), None)
+
+    @staticmethod
     def report_header(tree):
         return next((element for element in tree
                      if "FrappeReportPanel::report-heading" in element_types(element)), None)
@@ -1035,6 +1043,12 @@ class NativeDriver:
     def form_header(tree):
         return next((element for element in tree
                      if "FrappeFormView::document-title" in element_types(element)), None)
+
+    @staticmethod
+    def form_breadcrumb(tree):
+        return next((element for element in tree
+                     if "FrappeFormView::doctype-breadcrumb" in element_types(element)
+                     and element.get("accessibleValue")), None)
 
     @classmethod
     def form_title(cls, tree):
@@ -1072,6 +1086,9 @@ class NativeDriver:
             # The list label in the shell is the page title. Desk has no
             # breadcrumb link on the list itself.
             return []
+        crumb = self.form_breadcrumb(tree)
+        if crumb:
+            return [crumb["accessibleValue"]]
         return self.shell_breadcrumb(tree)
 
     def rpc_calls(self):
@@ -1106,7 +1123,8 @@ class NativeDriver:
         self.screenshot(path)
         header = self.find("Form header")
         point, size = header["absolutePosition"], header["size"]
-        return (point["x"], point["y"], point["x"] + size["width"], point["y"] + size["height"])
+        x, y = point.get("x", 0), point.get("y", 0)
+        return x, y, x + size["width"], y + size["height"]
 
     def header_geometry(self):
         labels = {"Not Saved", "Previous document", "Next document"}

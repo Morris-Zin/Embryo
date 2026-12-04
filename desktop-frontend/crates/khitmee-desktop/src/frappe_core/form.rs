@@ -2147,7 +2147,41 @@ fn apply_frappe_form(
         }
         actions.push("Reload".into());
     }
-    app.set_frappe_can_duplicate(!is_unsaved_new && can("can_create"));
+    if !is_unsaved_new && can("can_create") {
+        actions.push("Duplicate".into());
+    }
+    let (view_actions, create_actions, grouped_actions, source_actions): (&[_], &[_], &[_], &[_]) =
+        match (doctype, is_unsaved_new, docstatus) {
+            ("Sales Invoice", true, _) => (&[], &[], &[], &["Sales Order", "Quotation", "Timesheet", "Delivery Note"]),
+            ("Sales Invoice", false, 1) => (
+                if frappe_boolish(document.get("update_stock")) { &["Accounting Ledger", "Stock Ledger"] } else { &["Accounting Ledger"] },
+                &["Payment", "Return / Credit Note", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
+                &[], &[],
+            ),
+            ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[], &[]),
+            ("Customer", false, _) => (
+                &["Accounts Receivable", "Accounting Ledger"],
+                &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
+                &["Get Customer Group Details"], &[],
+            ),
+            _ => (&[], &[], &[], &[]),
+        };
+    let visible_create = create_actions.iter().filter_map(|&label| {
+        let target = match label {
+            "Payment" => "Payment Entry",
+            "Return / Credit Note" => "Sales Invoice",
+            other => other,
+        };
+        frappe_boot_user_can(boot.as_ref(), "can_create", target)
+            .then(|| SharedString::from(label))
+    }).collect();
+    let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
+    app.set_frappe_form_view_actions(strings(view_actions));
+    app.set_frappe_form_create_actions(slint_model(visible_create));
+    app.set_frappe_form_grouped_actions(strings(grouped_actions));
+    app.set_frappe_form_source_actions(strings(source_actions));
+    app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
+    app.set_frappe_form_new(is_unsaved_new);
     actions.push("Copy to Clipboard".into());
     if !is_unsaved_new && docstatus != 1 && !frappe_boolish(meta.get("issingle")) && can("can_delete") {
         actions.push("Delete".into());
@@ -3017,7 +3051,11 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_document_name("".into());
     app.set_frappe_document_doctype("".into());
     app.set_frappe_status_text("".into());
-    app.set_frappe_can_duplicate(false);
+    app.set_frappe_form_view_actions(Default::default());
+    app.set_frappe_form_create_actions(Default::default());
+    app.set_frappe_form_grouped_actions(Default::default());
+    app.set_frappe_form_source_actions(Default::default());
+    app.set_frappe_form_new(false);
     app.set_frappe_form_actions(slint_model(Vec::<SharedString>::new()));
     app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
     app.set_frappe_show_submit_banner(false);

@@ -4,6 +4,7 @@
 mod attachments;
 mod desk_print;
 mod desk_services;
+pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 
@@ -896,6 +897,11 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
         }
         _ => return,
     };
+    if matches!(mode, FrappeViewMode::Kanban | FrappeViewMode::Calendar) {
+        let meta = state.frappe_metadata.get(doctype)
+            .and_then(|payload| frappe_root_meta(payload, doctype)).unwrap_or_default();
+        page_head::project(app, doctype, &meta, state.frappe_boot.as_ref());
+    }
     desk.views.active_doctype = doctype.clone();
     desk.views.active_view = mode;
     desk.views.error_dialog.clear();
@@ -2479,6 +2485,7 @@ pub fn sync_views_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     } else {
         v.error_dialog.as_str()
     }.into());
+    app.set_calendar_sort_ascending(!v.calendar.sort_descending);
     app.set_calendar_sort_label(match v.calendar.sort_field.as_str() {
         "modified" => "Last Updated On",
         "name" => "ID",
@@ -3011,6 +3018,27 @@ pub fn bind_full_desk_callbacks(
         let state = state.clone();
         move || navigate_adjacent_document(&app.unwrap(), &state.borrow(), 1)
     });
+    app.on_frappe_head_action({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action| {
+            let app = app.unwrap();
+            if action == "Add manually" {
+                app.invoke_frappe_add_clicked();
+            } else {
+                page_head::action(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), action.as_str());
+            }
+        }
+    });
+    app.on_frappe_form_source_picked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |doctype, name| page_head::invoice_source(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), doctype.as_str(), name.as_str(),
+        )
+    });
     app.on_frappe_action_selected({
         let app = app.as_weak();
         let state = state.clone();
@@ -3059,7 +3087,7 @@ pub fn bind_full_desk_callbacks(
                         show_alert("Copied to clipboard", "green");
                     }
                 }
-                _ => {}
+                action => page_head::form_action(&app, &mut state_ref, &mut desk_ref, action),
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -4068,12 +4096,27 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let mode = FrappeViewMode::from_str(view_str.as_str());
             let doctype = active_frappe_doctype(&state_ref).to_owned();
+            match view_str.as_str() {
+                "Tree" => {
+                    navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::Tree { doctype });
+                    return;
+                }
+                "Image" | "Gantt" => {
+                    show_alert(format!("{view_str} View is available in web Desk"), "orange");
+                    return;
+                }
+                _ => {}
+            }
             match mode {
                 FrappeViewMode::List => {
                     desk_ref.views.active_view = FrappeViewMode::List;
-                    desk_ref.views.active_doctype = doctype;
+                    desk_ref.views.active_doctype = doctype.clone();
                     sync_views_to_ui(&app, &desk_ref);
-                    navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
+                    if matches!(desk_ref.router.current(), Route::Tree { .. }) {
+                        open_filtered_list(&app, &mut state_ref, &mut desk_ref, &doctype, vec![]);
+                    } else {
+                        navigate_frappe_browser(&app, &mut state_ref, &mut desk_ref);
+                    }
                 }
                 FrappeViewMode::Report => {
                     let route = Route::ListReport { doctype };
@@ -4343,6 +4386,18 @@ pub fn bind_full_desk_callbacks(
             navigate_view_route(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), route);
         }
     });
+    app.on_calendar_sort_direction_changed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let mut desk = desk.borrow_mut();
+            desk.views.calendar.sort_descending = !desk.views.calendar.sort_descending;
+            queue_view_work(&app.unwrap(), &mut state.borrow_mut(), &mut desk, |views, client| {
+                let _ = views.calendar.load_from_erp(client);
+            });
+        }
+    });
     app.on_calendar_sort_changed({
         let app = app.as_weak();
         let state = state.clone();
@@ -4351,7 +4406,6 @@ pub fn bind_full_desk_callbacks(
             let Some(field) = ["modified", "creation", "name"].get(index as usize) else { return };
             let mut desk = desk.borrow_mut();
             let calendar = &mut desk.views.calendar;
-            calendar.sort_descending = calendar.sort_field != *field || !calendar.sort_descending;
             calendar.sort_field = (*field).to_owned();
             queue_view_work(&app.unwrap(), &mut state.borrow_mut(), &mut desk, |views, client| {
                 let _ = views.calendar.load_from_erp(client);
