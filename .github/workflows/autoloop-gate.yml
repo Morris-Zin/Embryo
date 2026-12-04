@@ -351,6 +351,11 @@ jobs:
           "OPENSSL_LIB_DIR=$lib" >> $env:GITHUB_ENV
           "OPENSSL_INCLUDE_DIR=$openssl\include" >> $env:GITHUB_ENV
           "$openssl\bin" >> $env:GITHUB_PATH
+          # Hosted runners expose %TEMP% as an 8.3 short path (C:\Users\RUNNER~1); tests that
+          # compare resolved temp paths need one canonical long form, so use RUNNER_TEMP.
+          $temp = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
 
       - name: Cache Windows Cargo dependencies
         if: matrix.shard.runs_on == 'windows-latest'
