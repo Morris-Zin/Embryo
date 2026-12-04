@@ -2176,6 +2176,14 @@ fn apply_frappe_form(
             .then(|| SharedString::from(label))
     }).collect();
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
+    // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
+    // Duplicate in the "..." menu only.
+    let custom_buttons: &[&str] = if doctype == "Item" && !is_unsaved_new && can("can_create") {
+        &["Duplicate"]
+    } else {
+        &[]
+    };
+    app.set_frappe_form_custom_buttons(strings(custom_buttons));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     app.set_frappe_form_grouped_actions(strings(grouped_actions));
@@ -3051,6 +3059,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_document_name("".into());
     app.set_frappe_document_doctype("".into());
     app.set_frappe_status_text("".into());
+    app.set_frappe_form_custom_buttons(Default::default());
     app.set_frappe_form_view_actions(Default::default());
     app.set_frappe_form_create_actions(Default::default());
     app.set_frappe_form_grouped_actions(Default::default());

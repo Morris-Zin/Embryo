@@ -301,6 +301,8 @@ component SidePanelRow inherits Rectangle {
 }
 
 export component FrappeFormView inherits Rectangle {
+    // Top-level custom buttons that the doctype's Desk script adds (e.g. Item "Duplicate").
+    in property <[string]> custom-buttons;
     in property <[string]> view-actions;
     in property <[string]> create-actions;
     in property <[string]> grouped-actions;
@@ -428,7 +430,8 @@ export component FrappeFormView inherits Rectangle {
         x: 0px; y: 0px;
         width: root.width; height: root.header-height;
         dark: Theme.dark;
-        show-bottom-rule: true;
+        // Frappe 16 draws no rule under the form head; the tab strip carries the divider.
+        show-bottom-rule: false;
     }
     header-chrome := Rectangle {
         x: 0px;
@@ -445,8 +448,10 @@ export component FrappeFormView inherits Rectangle {
             padding-right: 15px;
             spacing: 10px;
 
+            // Geometry measured from the Frappe 16 breadcrumb: 16px/500 grey doctype, a 13px slot
+            // for the separator, 12px before the status pill.
             HorizontalLayout {
-                spacing: Theme.spacing-1;
+                spacing: 0px;
                 horizontal-stretch: 1;
                 doctype-breadcrumb := PageHeadButton {
                     plain: true;
@@ -458,7 +463,8 @@ export component FrappeFormView inherits Rectangle {
                         text: root.doctype-title;
                         font-family: Theme.font-family;
                         font-size: Theme.font-size-16;
-                        color: FrappeTokens.text;
+                        font-weight: Theme.font-weight-medium;
+                        color: #7c7c7c;
                         vertical-alignment: center;
                     }
                 }
@@ -466,12 +472,17 @@ export component FrappeFormView inherits Rectangle {
                     text: root.doctype-title;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-16;
+                    font-weight: Theme.font-weight-medium;
                     visible: false;
                     width: 0px;
                 }
                 Text {
+                    width: 13px;
                     text: "/";
-                    color: Theme.text-subtle;
+                    color: #7c7c7c;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-14;
+                    horizontal-alignment: center;
                     vertical-alignment: center;
                     horizontal-stretch: 0;
                 }
@@ -489,12 +500,12 @@ export component FrappeFormView inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if root.dirty || root.status-text != "": Rectangle { width: Theme.spacing-1; }
+                if root.dirty || root.status-text != "": Rectangle { width: 12px; }
                 if root.dirty || root.status-text != "": Rectangle {
                     width: status-badge.width;
                     status-badge := Rectangle {
                         y: (parent.height - self.height) / 2;
-                        width: badge-caption.preferred-width + 16px;
+                        width: badge-caption.preferred-width + 12px;
                         height: 20px;
                         border-radius: 10px;
                         property <string> indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
@@ -521,6 +532,10 @@ export component FrappeFormView inherits Rectangle {
                     }
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
+            }
+            for label in root.custom-buttons: PageHeadButton {
+                text: label;
+                clicked => { root.action-selected(label); }
             }
             if root.view-actions.length > 0: PageHeadMenu {
                 text: "View";

@@ -40,6 +40,7 @@ export component AppWindow inherits Window {
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
     in property <[string]> frappe-form-actions: [];
+    in property <[string]> frappe-form-custom-buttons;
     in property <[string]> frappe-form-view-actions;
     in property <[string]> frappe-form-create-actions;
     in property <[string]> frappe-form-grouped-actions;
@@ -849,6 +850,7 @@ export component AppWindow inherits Window {
 
     if current-screen == 6: FrappeFormView {
         actions: root.frappe-form-actions;
+        custom-buttons: root.frappe-form-custom-buttons;
         view-actions: root.frappe-form-view-actions;
         create-actions: root.frappe-form-create-actions;
         grouped-actions: root.frappe-form-grouped-actions;
