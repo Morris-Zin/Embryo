@@ -52,6 +52,8 @@ pub(crate) struct DeskLoads {
     pub(super) form_loaded: Option<(String, String, std::time::Instant)>,
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) form: RouteGeneration,
+    pub(super) form_enrichment: RouteGeneration,
+    pub(super) form_enrichment_key: Option<(String, String)>,
     pub(super) tree_search: RouteGeneration,
     pub(super) tree_search_requested: bool,
     pub(super) write_revision: u64,
@@ -71,6 +73,9 @@ impl DeskLoads {
         self.list_pages.clear();
         self.report_columns.clear();
         self.form_loaded = None;
+        self.form_enrichment.bump();
+        self.form_enrichment_key = None;
+        self.form_enriched = false;
     }
 
     fn invalidate(&mut self) {
@@ -164,6 +169,10 @@ enum WorkspaceAsyncMessage {
         result: Result<WorkspacePage, WorkspaceAsyncError>,
     },
     CachedHome {
+        generation: u64,
+        page: WorkspacePage,
+    },
+    HomeContent {
         generation: u64,
         page: WorkspacePage,
     },
@@ -1482,6 +1491,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
     let workspace_name = workspace_name.to_owned();
     desk.workspace_request = Some(workspace_name.clone());
     app.set_workspace_loading(true);
+    app.set_workspace_widgets_loading(false);
     app.set_workspace_error_message("".into());
     let weak = app.as_weak();
     spawn_erp(
@@ -1494,6 +1504,15 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
             }
             khitmee_erp::views::retry_when_busy(|| client.workspace_desktop_page(&workspace_name))
                 .map(|mut page| {
+                    if workspace_name.eq_ignore_ascii_case("Home")
+                        && !(page.shortcuts.is_empty() && page.link_cards.is_empty()
+                            && page.number_cards.is_empty() && page.charts.is_empty())
+                    {
+                        let content = page.clone();
+                        let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
+                            &app, WorkspaceAsyncMessage::HomeContent { generation, page: content },
+                        ));
+                    }
                     WorkspaceController::hydrate_workspace_page(&client, &mut page);
                     super::route_cache::save_home(&client, &page);
                     page
@@ -1674,6 +1693,19 @@ fn handle_workspace_async_message(
                 && matches!(desk.router.current(), Route::Home { .. })
             {
                 let _ = desk.workspace.finish_select_workspace(Ok(page));
+                app.set_workspace_widgets_loading(false);
+                sync_workspace_to_ui(app, &desk);
+                // A disk snapshot is useful while the network refresh runs, but the
+                // startup budget measures fresh data and this must not complete it.
+            }
+        }
+        WorkspaceAsyncMessage::HomeContent { generation, page } => {
+            let mut desk = desk.borrow_mut();
+            if desk.workspace_generation.is_current(generation)
+                && matches!(desk.router.current(), Route::Home { .. })
+            {
+                let _ = desk.workspace.finish_select_workspace(Ok(page));
+                app.set_workspace_widgets_loading(true);
                 sync_workspace_to_ui(app, &desk);
                 crate::runtime::perf_trace::data_applied(app.window());
             }
@@ -1718,13 +1750,17 @@ fn handle_workspace_async_message(
                 if !expired {
                     let loaded = desk_ref.workspace.finish_select_workspace(result).is_ok();
                     if loaded {
+                        app.set_workspace_widgets_loading(false);
                         let workspace = desk_ref.workspace.workspace.active_workspace.clone();
                         desk_services::record_recent_route(&mut desk_ref, Route::Home { workspace });
                     }
                     sync_workspace_to_ui(app, &desk_ref);
                     sync_awesomebar_to_ui(app, &desk_ref);
-                    if loaded && !desk_ref.sidebar_pending && matches!(desk_ref.router.current(), Route::Home { .. }) {
-                        crate::runtime::perf_trace::data_applied(app.window());
+                    if loaded && matches!(desk_ref.router.current(), Route::Home { .. }) {
+                        crate::runtime::perf_trace::home_widgets_applied(app.window());
+                        if !desk_ref.sidebar_pending {
+                            crate::runtime::perf_trace::data_applied(app.window());
+                        }
                     }
                 }
             }
@@ -3341,6 +3377,9 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |name, doctype| {
             let app = app.unwrap();
+            if app.get_workspace_widgets_loading() {
+                return;
+            }
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             let target = desk_ref

@@ -92,6 +92,10 @@ response identifies the number cards to fetch, and hydration uses bounded
 parallel requests. The native app can reuse a disk snapshot after authentication,
 keyed by site and user, while the server refreshes it. The cold law always
 creates a new profile, so its startup comparison includes the fresh Home load.
+Fresh workspace structure is painted before slower widget values hydrate, matching
+Desk's progressive Home presentation; a disk snapshot never completes the
+fresh-data timing marker. Number-card navigation remains disabled until the
+card metadata and filters are hydrated.
 
 
 ## Data and Home coverage
@@ -114,10 +118,12 @@ requests settle, dismisses that same dialog through the stock Desk close control
 and records how many times it did so. It checks the surface at both ends of the
 60-second sample. Other dialogs still fail the probe.
 
-The idle probe launches directly into native Home and waits for its data frame
-before sampling. It counts renderer completions in the app trace over the
-60-second interval. This avoids using the arrival times of Slint's one-second
-console summaries to infer whether the renderer ran.
+The idle probe launches directly into native Home and waits for both the fresh
+data frame and the first frame after widget hydration before sampling. This is
+a setup boundary only: it does not suppress or excuse renderer completions during
+the measured interval. The probe counts renderer completions in the app trace
+over the 60-second interval. This avoids using the arrival times of Slint's
+one-second console summaries to infer whether the renderer ran.
 The network observer recognizes both requests in the permitted notification
 poll, including the unread count with a Notification Log filter for one user.
 Other report count requests still fail the idle law.

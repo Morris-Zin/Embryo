@@ -257,6 +257,7 @@ export component AppWindow inherits Window {
     in property <string> workspace-user-display: "Administrator";
     in property <string> workspace-server-display: "";
     in property <bool> workspace-loading: false;
+    in property <bool> workspace-widgets-loading: false;
     in property <string> workspace-error-message: "";
     in property <[WorkspaceSidebarEntry]> workspace-sidebar-items: [];
     in property <[WorkspaceShortcutTile]> workspace-shortcuts: [];
@@ -1044,6 +1045,7 @@ export component AppWindow inherits Window {
         user-display: root.workspace-user-display;
         server-display: root.workspace-server-display;
         loading: root.workspace-loading;
+        widgets-loading: root.workspace-widgets-loading;
         error-message: root.workspace-error-message;
         sidebar-items: root.workspace-sidebar-items;
         shortcuts: root.workspace-shortcuts;

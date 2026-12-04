@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { assertDeskRendered, authenticate, connectEdge, deskRoute, dismissIdleHomeDialog, openCaptureRoute, openDesk, serializeDeskReads, verifiedStorage } from './desk_session.mjs';
 import { invoiceListLink, invoiceRowLink, isShellSearch, matchingInvoices, nativeAction, nativeObservation, openNativeHome, webAction, webObservation } from './navigation.mjs';
-import { connectSlint, eventually, listRowDocument, requireElement } from './slint_session.mjs';
+import { connectSlint, eventually, listRowDocument } from './slint_session.mjs';
 import { installWebRouteTiming, nativeRouteTiming, readNativeTrace, webRouteTiming } from '../perf/route_timing.mjs';
 import { a11yProbe, settingsProbe } from './settings_a11y_probe.mjs';
 
@@ -164,9 +164,11 @@ async function measureJourneys(probe, document) {
 }
 
 async function nativeInput(config, slint) {
-  const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
-  await slint.click(requireElement(await slint.elements(), 'shell search', isShellSearch));
-  const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
+  const search = await eventually(async () =>
+    await slint.find('Search or jump to', 'Button') || await slint.find('Search', 'Button'),
+  'native shell search button');
+  await slint.click(search);
+  const input = await eventually(() => slint.find('Awesomebar search', 'TextInput'), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
   try {
@@ -276,8 +278,15 @@ async function coldWeb(edge, baseUrl, result) {
     const page = await context.newPage();
     const started = performance.now();
     try {
-      await openCaptureRoute(page, baseUrl, home);
+      await openDesk(page, baseUrl, home);
+      await page.locator('.standard-sidebar-item:visible').first().waitFor({ timeout: 10000 });
+      // Desk paints its workspace blocks before it fetches their live values.
+      await page.locator([
+        '.shortcut-widget-box:visible', '.links-widget-box:visible',
+        '.link-widget-box:visible', '.number-widget-box:visible', '.chart-widget-box:visible',
+      ].join(', ')).first().waitFor({ timeout: 15000 });
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await assertDeskRendered(page);
       return { data_visible_ms: performance.now() - started };
     } finally {
       result.first_paint_ms = await page.evaluate(() =>
@@ -376,8 +385,11 @@ async function main() {
   const slint = await connectSlint(config.port, { minimumWidth: 1024 });
   await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
   if (config.mode === 'idle') {
-    await eventually(async () => (await readNativeTrace(config.nativeTrace))
-      .some((entry) => entry.route === home && entry.event === 'data_frame'), 'native Home data frame', 30000);
+    await eventually(async () => {
+      const frames = (await readNativeTrace(config.nativeTrace)).filter((entry) => entry.route === home);
+      return frames.some((entry) => entry.event === 'data_frame') &&
+        frames.some((entry) => entry.event === 'home_widgets_frame');
+    }, 'native Home data frame and hydrated widgets frame', 30000);
     await openNativeHome(slint);
   }
   else {

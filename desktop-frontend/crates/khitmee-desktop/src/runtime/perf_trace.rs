@@ -22,6 +22,8 @@ struct Trace {
     first_presented: bool,
     shell_ready: bool,
     shell_frame: bool,
+    home_widgets_pending: bool,
+    home_widgets_frame: bool,
     input: Option<Input>,
 }
 
@@ -38,6 +40,7 @@ pub(crate) struct Frame {
     first: bool,
     data: bool,
     shell: bool,
+    home_widgets: bool,
     input: Option<Input>,
 }
 
@@ -108,7 +111,8 @@ pub(crate) fn install(window: &slint::Window, origin: Instant, process_age_at_ma
             file, origin, process_age_at_main, route: String::new(), id: 0,
             first_frame: false, data_applied: false, data_frame: false, software_frame,
             all_frames: std::env::var_os("KHITMEE_PERF_TRACE_FRAMES").is_some(),
-            first_presented: false, shell_ready: false, shell_frame: false, input: None,
+            first_presented: false, shell_ready: false, shell_frame: false,
+            home_widgets_pending: false, home_widgets_frame: false, input: None,
         };
         installed.write_at("process_start", 0.0, None);
         installed.write("main_entered", origin);
@@ -156,6 +160,8 @@ pub(crate) fn start(route: &str) {
         trace.first_frame = false;
         trace.data_applied = false;
         trace.data_frame = false;
+        trace.home_widgets_pending = false;
+        trace.home_widgets_frame = false;
         trace.write("start", Instant::now());
     });
 }
@@ -172,15 +178,28 @@ pub(crate) fn data_applied(window: &slint::Window) {
     });
 }
 
+pub(crate) fn home_widgets_applied(window: &slint::Window) {
+    TRACE.with_borrow_mut(|trace| {
+        let Some(trace) = trace else { return };
+        if trace.id == 0 || trace.home_widgets_frame || trace.home_widgets_pending {
+            return;
+        }
+        trace.home_widgets_pending = true;
+        trace.write("home_widgets_applied", Instant::now());
+        window.request_redraw();
+    });
+}
+
 fn pending_frame() -> Option<Frame> {
     TRACE.with_borrow(|trace| {
         let trace = trace.as_ref()?;
         let first = trace.id != 0 && !trace.first_frame;
         let data = trace.data_applied && !trace.data_frame;
         let shell = trace.shell_ready && !trace.shell_frame;
+        let home_widgets = trace.home_widgets_pending;
         let input = trace.input.filter(|input| input.edited);
-        (trace.all_frames || first || data || shell || input.is_some() || !trace.first_presented)
-            .then_some(Frame { id: trace.id, first, data, shell, input })
+        (trace.all_frames || first || data || shell || home_widgets || input.is_some() || !trace.first_presented)
+            .then_some(Frame { id: trace.id, first, data, shell, home_widgets, input })
     })
 }
 
@@ -225,6 +244,11 @@ fn frame_rendered(frame: Frame) {
         if frame.data && !trace.data_frame {
             trace.data_frame = true;
             trace.write("data_frame", time);
+        }
+        if frame.home_widgets && !trace.home_widgets_frame {
+            trace.home_widgets_pending = false;
+            trace.home_widgets_frame = true;
+            trace.write("home_widgets_frame", time);
         }
     });
 }

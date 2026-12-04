@@ -406,6 +406,9 @@ impl AwesomebarCatalog {
         type_prefix: Option<&str>,
     ) {
         let needle: Vec<char> = query.to_lowercase().chars().collect();
+        let mut letters = Vec::new();
+        let mut prev = Vec::new();
+        let mut curr = Vec::new();
         for (name, row) in &self.entries {
             let group = if row.route_type == "Report Builder" {
                 "Report"
@@ -417,7 +420,9 @@ impl AwesomebarCatalog {
             {
                 continue;
             }
-            let score = desk_match_score(&needle, name);
+            letters.clear();
+            letters.extend(name.chars());
+            let score = desk_match_score(&needle, &letters, &mut prev, &mut curr);
             if score > 0 {
                 let mut matching = row.clone();
                 matching.score += score * 100;
@@ -524,14 +529,17 @@ fn result_from_desk_route(route: &Value) -> Option<AwesomebarResult> {
 
 // Frappe's fuzzy matcher scores ordered character matches. The rolling rows
 // retain the best adjacent and non-adjacent predecessor for each position.
-fn desk_match_score(needle: &[char], title: &str) -> i32 {
-    let letters: Vec<_> = title.chars().collect();
+// The caller reuses the row storage while scanning the catalog so a keypress
+// does not allocate three vectors for every candidate.
+fn desk_match_score(needle: &[char], letters: &[char], prev: &mut Vec<i32>, curr: &mut Vec<i32>) -> i32 {
     if needle.is_empty() || needle.len() > letters.len() {
         return 0;
     }
     let missing = i32::MIN / 2;
-    let mut prev = vec![missing; letters.len()];
-    let mut curr = prev.clone();
+    prev.clear();
+    prev.resize(letters.len(), missing);
+    curr.clear();
+    curr.resize(letters.len(), missing);
     for (offset, &letter) in needle.iter().enumerate() {
         let mut non_adjacent = missing;
         for (i, &candidate) in letters.iter().enumerate() {
@@ -559,9 +567,9 @@ fn desk_match_score(needle: &[char], title: &str) -> i32 {
                 curr[i] = predecessor + bonus;
             }
         }
-        std::mem::swap(&mut curr, &mut prev);
+        std::mem::swap(prev, curr);
     }
-    (100 - (letters.len() - needle.len()) as i32 + prev.into_iter().max().unwrap_or(missing)).max(0)
+    (100 - (letters.len() - needle.len()) as i32 + prev.iter().max().copied().unwrap_or(missing)).max(0)
 }
 
 pub fn normalize_server_url(raw: &str) -> Result<String, String> {

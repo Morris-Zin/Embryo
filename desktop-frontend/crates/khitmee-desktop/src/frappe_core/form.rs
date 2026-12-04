@@ -2025,7 +2025,7 @@ pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doct
 
 fn load_deferred_form_data(
     app: &AppWindow,
-    state: &PilotState,
+    state: &mut PilotState,
     doctype: String,
     document: serde_json::Value,
     extras: FormExtras,
@@ -2035,9 +2035,17 @@ fn load_deferred_form_data(
     let Some(client) = state.erp_client.clone() else { return };
     let Some(metadata) = state.frappe_metadata.get(&doctype).cloned() else { return };
     let Some(meta) = frappe_root_meta(&metadata, &doctype) else { return };
+    let key = (
+        doctype.clone(),
+        document.get("name").and_then(|value| value.as_str()).unwrap_or_default().to_owned(),
+    );
+    if state.desk_loads.form_enrichment_key.as_ref() == Some(&key) {
+        return;
+    }
+    state.desk_loads.form_enrichment_key = Some(key.clone());
     let boot = state.frappe_boot.clone();
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
-    super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
+    super::integration::spawn_desk_background(app, &state.desk_loads.form_enrichment, move || {
         let mut extras = extras;
         let hide_empty = hide_empty.or_else(|| {
             let settings = client.get_document("System Settings", "System Settings").ok()?;
@@ -2048,7 +2056,10 @@ fn load_deferred_form_data(
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
         let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
-    }, |app, state, _, (extras, sprites, currencies)| {
+    }, move |app, state, _, (extras, sprites, currencies)| {
+        if state.desk_loads.form_enrichment_key.as_ref() == Some(&key) {
+            state.desk_loads.form_enrichment_key = None;
+        }
         state.desk_loads.form_enriched = true;
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
@@ -2056,7 +2067,12 @@ fn load_deferred_form_data(
             state.frappe_icon_sprites.extend(sprites);
             state.frappe_currency_symbols.extend(currencies);
             state.desk_loads.form_extras = Some(extras);
-            render_frappe_form(app, state, true);
+            let visible = app.get_current_screen() == 6
+                && state.frappe_current_document_payload.as_ref()
+                    .is_some_and(|document| form_document_matches(document, &key.0, &key.1));
+            if visible {
+                render_frappe_form(app, state, true);
+            }
         }
     });
 }

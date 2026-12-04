@@ -429,6 +429,7 @@ export component FrappeWorkspaceView inherits Rectangle {
     in property <string> user-display: "Administrator";
     in property <string> server-display: "";
     in property <bool> loading: false;
+    in property <bool> widgets-loading: false;
     in property <string> error-message: "";
     in property <[WorkspaceSidebarEntry]> sidebar-items;
     in property <[WorkspaceShortcutTile]> shortcuts;
@@ -823,6 +824,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                         background: number-hit.has-hover ? Theme.surface-hover : Theme.surface;
                         number-hit := ActionHitTarget {
                             width: parent.width; height: parent.height; label: parent.card.label;
+                            enabled: !root.widgets-loading;
                             activated => { root.number-card-clicked(parent.card.name, parent.card.document-type); }
                         }
                         Text {

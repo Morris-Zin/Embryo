@@ -709,6 +709,11 @@ pub struct Router {
     cursor: usize,
 }
 
+// Browsers bound session-history memory rather than retaining every visited
+// document state forever. Keep enough entries for ordinary Desk workflows while
+// preventing repeated journeys from becoming an unbounded memory source.
+const HISTORY_LIMIT: usize = 50;
+
 impl Router {
     pub fn new(initial: Route) -> Self {
         Self {
@@ -749,7 +754,11 @@ impl Router {
         }
         self.history.truncate(self.cursor + 1);
         self.history.push(HistoryEntry { shell, ..HistoryEntry::new(route) });
-        self.cursor += 1;
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+        } else {
+            self.cursor += 1;
+        }
         self.current()
     }
 
@@ -1272,5 +1281,17 @@ mod tests {
         }
         assert_eq!(Route::parse("/khitmee_sales"), Ok(Route::Counter(0)));
         assert_eq!(Route::parse("/khitmee_transfer"), Ok(Route::Counter(1)));
+    }
+
+    #[test]
+    fn session_history_is_bounded_without_losing_latest_entries() {
+        let mut router = Router::new(list("DocType 0"));
+        for index in 1..80 {
+            router.navigate(list(&format!("DocType {index}")));
+        }
+        assert_eq!(router.history().len(), super::HISTORY_LIMIT);
+        assert_eq!(router.current(), &list("DocType 79"));
+        assert_eq!(router.back(), Some(&list("DocType 78")));
+        assert!(router.can_go_back());
     }
 }
