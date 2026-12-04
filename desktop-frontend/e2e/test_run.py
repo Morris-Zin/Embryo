@@ -347,6 +347,12 @@ class MatrixTests(unittest.TestCase):
         workspace = {"steps": [{"action": "open_route", "route": "/app/selling"}]}
         self.assertEqual(scenario_archetype("oracle_workspace", workspace), "workspace")
 
+    def test_matrix_relative_keeps_cross_drive_artifacts_absolute(self):
+        from run import matrix_relative
+        with patch("run.os.path.relpath", side_effect=ValueError("path is on mount 'C:', start on mount 'D:'")):
+            self.assertEqual(matrix_relative("C:/artifacts/native.png", Path("D:/matrix")), "C:/artifacts/native.png")
+        self.assertEqual(matrix_relative("", Path("D:/matrix")), "")
+
     def test_write_matrix_records_status_reason_screenshot_and_archetype_counts(self):
         scenario = {"steps": [{"action": "open_route", "route": "/app/item"}]}
         reports = {

@@ -510,7 +510,11 @@ def failure_details(outcome):
 def matrix_relative(path, matrix_directory):
     if not path:
         return ""
-    return Path(os.path.relpath(path, matrix_directory)).as_posix()
+    try:
+        return Path(os.path.relpath(path, matrix_directory)).as_posix()
+    except ValueError:
+        # Windows cannot express a relative path across drives; keep the artifact reachable.
+        return Path(path).as_posix()
 
 
 def table_cell(value):
