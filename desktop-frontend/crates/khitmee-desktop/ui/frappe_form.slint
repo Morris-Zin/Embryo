@@ -652,7 +652,9 @@ export component FrappeFormView inherits Rectangle {
         Rectangle {
             x: root.layout-x; y: root.compact-head ? Theme.spacing-1 : Theme.spacing-4;
             width: root.layout-width; height: root.form-content-height; background: transparent;
-            if root.fields.length == 0 && root.child-tables.length == 0: EmptyState {
+            // A tab whose sections are all collapsed has no fields but is not empty.
+            if root.fields.length == 0 && root.child-tables.length == 0 && root.sections.length == 0
+                && root.dashboard-links.length == 0: EmptyState {
                 x: parent.width / 2 - 160px; y: 120px; width: 320px;
                 title: root.document-title == "" ? "Pick a document" : root.document-title;
                 description: root.banner-text != "" ? root.banner-text : "Open a document from the list, or create a new one.";
@@ -763,7 +765,7 @@ export component FrappeFormView inherits Rectangle {
                     color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold;
                 }
                 Rectangle { width: parent.width; height: parent.height; background: Theme.surface; border-color: Theme.border; border-width: 1px; border-radius: Theme.radius-md; }
-                Rectangle { width: parent.width; height: 32px; background: Theme.surface-muted; border-top-left-radius: Theme.radius-md; border-top-right-radius: Theme.radius-md; }
+                Rectangle { x: 0px; y: 0px; width: parent.width; height: 32px; background: Theme.surface-muted; border-top-left-radius: Theme.radius-md; border-top-right-radius: Theme.radius-md; }
                 if table.empty: Text {
                     x: 0px; y: 32px; width: parent.width; height: 44px; text: "No rows"; color: Theme.text-subtle;
                     font-family: Theme.font-family; font-size: Theme.font-size-13; horizontal-alignment: center; vertical-alignment: center;
@@ -820,6 +822,8 @@ export component FrappeFormView inherits Rectangle {
                 property <bool> changed-value: false;
                 property <string> display-text: cell.text;
                 Text {
+                    // Explicit geometry: an unsized Text is centred, which ignores the alignment below.
+                    x: 0px; y: 0px; width: parent.width; height: parent.height;
                     visible: !parent.editing;
                     text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13;
                     accessible-role: text;

@@ -374,8 +374,8 @@ class NativeDriver:
             return True
         if {value.casefold() for value in labels} & AUTHENTICATED_SIDEBAR_LABELS:
             return True
-        if "Back" not in buttons:
-            return False
+        # Frappe 16 sidebars are per module (Build, Website, ...) and print views hide the
+        # sidebar, so fall back to the app's own signed-in Desk flag instead of a label list.
         try:
             root = self.mcp.data("get_window_properties", windowHandle=window)["rootElementHandle"]
             properties = self.mcp.data("get_element_properties", elementHandle=root)
