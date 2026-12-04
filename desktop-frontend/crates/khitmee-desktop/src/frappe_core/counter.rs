@@ -322,7 +322,7 @@ pub(crate) fn search_model(index: &CatalogIndex, term: &str) -> ModelRc<CatalogC
     Rc::new(VecModel::from(rows)).into()
 }
 
-pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<VoucherLine> {
+pub(crate) fn voucher_model(lines: &[LineState], transfer: bool) -> ModelRc<VoucherLine> {
     let rows = lines
         .iter()
         .map(|line| VoucherLine {
@@ -340,19 +340,9 @@ pub(crate) fn voucher_model(lines: &[LineState], show_rates: bool) -> ModelRc<Vo
                 .clone()
                 .unwrap_or_else(|| "Nos".into())
                 .into(),
-            rate_text: if show_rates {
-                counter_money(line.item.rate)
-            } else {
-                "—".into()
-            }
-            .into(),
-            rate_value: money(line.item.rate).into(),
-            amount_text: if show_rates {
-                counter_money(line.item.rate * line.qty)
-            } else {
-                "—".into()
-            }
-            .into(),
+            rate_text: counter_amount_text(line.counter_rate(transfer)).into(),
+            rate_value: line.counter_rate(transfer).map(money).unwrap_or_default().into(),
+            amount_text: counter_amount_text(line.counter_rate(transfer).map(|rate| rate * line.qty)).into(),
         })
         .collect::<Vec<_>>();
     Rc::new(VecModel::from(rows)).into()
@@ -446,25 +436,44 @@ pub(crate) fn add_item_to_draft(state: &mut PilotState, item: CatalogItem) {
     {
         existing.qty += 1.0;
     } else {
-        lines.push(LineState { item, qty: 1.0 });
+        lines.push(LineState { item, qty: 1.0, valuation_rate: None });
     }
 }
 
 pub(crate) fn refresh_voucher(app: &AppWindow, state: &PilotState) {
-    app.set_voucher_lines(voucher_model(&state.lines, app.get_current_screen() != 1));
+    let transfer = app.get_current_screen() == 1;
+    app.set_voucher_lines(voucher_model(&state.lines, transfer));
     sync_counter_submit_ready(app, state);
-    let (total_qty, subtotal) = state.counter_totals();
+    let (total_qty, subtotal) = state.counter_totals(transfer);
     let defaults = crate::format::site_sysdefaults();
     let total_qty_text = grouped_qty(total_qty, &defaults);
-    let subtotal_text = if app.get_current_screen() == 1 {
-        grouped_qty(total_qty, &defaults)
-    } else {
-        counter_money(subtotal)
-    };
+    let subtotal_text = counter_amount_text(subtotal);
     app.set_total_qty_width(tabular_bold_width_px(&total_qty_text));
     app.set_subtotal_width(tabular_bold_width_px(&subtotal_text));
     app.set_total_qty_text(total_qty_text.into());
     app.set_subtotal_text(subtotal_text.into());
+}
+
+fn counter_amount_text(amount: Option<f64>) -> String {
+    amount.map_or_else(|| "—".into(), counter_money)
+}
+
+pub(crate) fn fetch_transfer_valuation_rate(
+    client: &ErpClient,
+    warehouse: &str,
+    item_code: &str,
+) -> Result<f64, String> {
+    let context = || format!("valuation for {item_code} at {warehouse}");
+    let balance = khitmee_erp::views::retry_when_busy(|| {
+        client.post_method("erpnext.stock.utils.get_stock_balance", &serde_json::json!({
+            "item_code": item_code,
+            "warehouse": warehouse,
+            "with_valuation_rate": true,
+        }))
+    }).map_err(|error| format!("{}: {}", context(), khitmee_erp::friendly_message(error.as_ref())))?;
+    balance.get(1).and_then(serde_json::Value::as_f64)
+        .filter(|rate| rate.is_finite())
+        .ok_or_else(|| format!("{}: ERPNext returned no rate", context()))
 }
 
 pub(crate) fn sync_counter_submit_ready(app: &AppWindow, state: &PilotState) {
@@ -1924,7 +1933,7 @@ pub(crate) fn fetch_counter_boot_data(
             "khitmee_ops.api.search.get_counter_context",
             &serde_json::json!({"mode":mode}),
         )
-    }).map_err(|error| error_summary(&error.to_string()))?;
+    }).map_err(|error| format!("warehouses and counter settings: {}", error_summary(&error.to_string())))?;
     let pos_profile_payload = khitmee_erp::views::retry_when_busy(|| {
         client.post_method(
             "frappe.client.get_list",
@@ -1945,7 +1954,7 @@ pub(crate) fn fetch_counter_boot_data(
         &parts.warehouses,
     );
     let sysdefaults = client.try_system_defaults()
-        .map_err(|error| error_summary(&error.to_string()))?;
+        .map_err(|error| format!("system defaults: {}", error_summary(&error.to_string())))?;
 
     #[cfg(feature = "encrypted-catalog")]
     let catalog = if warehouse.is_empty() {
@@ -2068,12 +2077,13 @@ mod tests {
         add_item_to_draft, apply_context_catalog, counter_warehouse_for_boot, filter_customer_rows,
         fixture_invoice_detail_doc, fixture_invoices, grouped_qty, invoice_error_text,
         invoice_item_lookup_request, money_text,
-        parse_counter_context, pos_profile_warehouse, warehouse_choice_index,
+        parse_counter_context, pos_profile_warehouse, voucher_model, warehouse_choice_index,
     };
     use crate::PilotState;
     use khitmee_catalog::CatalogItem;
     use khitmee_erp::sysdefaults::SysDefaults;
     use serde_json::json;
+    use slint::Model;
 
     fn priced_item(rate: f64) -> CatalogItem {
         serde_json::from_value(json!({"item_code": "ITEM-1", "rate": rate})).unwrap()
@@ -2102,7 +2112,7 @@ mod tests {
         assert!(!state.switch_counter_mode("transfer"));
         add_item_to_draft(&mut state, priced_item(12.50));
         apply_context_catalog(&mut state, vec![priced_item(25.00)]);
-        assert_eq!(state.counter_totals(), (1.0, 12.50));
+        assert_eq!(state.counter_totals(false), (1.0, Some(12.50)));
         assert!(state.start_counter_submission("sales").is_none());
         assert!(!state.finish_counter_submission("stale-reply", true));
         assert!(state.finish_counter_submission(&id, false));
@@ -2114,13 +2124,13 @@ mod tests {
         let mut state = sale_with_priced_line();
         let posted = state.start_counter_submission("sales").unwrap();
         assert!(state.finish_counter_submission(&posted, true));
-        assert_eq!(state.counter_totals(), (0.0, 0.0));
+        assert_eq!(state.counter_totals(false), (0.0, Some(0.0)));
         assert!(state.start_counter_submission("sales").is_none());
         add_item_to_draft(&mut state, priced_item(12.50));
         let next = state.start_counter_submission("sales").unwrap();
         assert_ne!(next, posted);
         assert!(!state.finish_counter_submission(&posted, true));
-        assert_eq!(state.counter_totals(), (1.0, 12.50));
+        assert_eq!(state.counter_totals(false), (1.0, Some(12.50)));
     }
 
     #[test]
@@ -2148,10 +2158,49 @@ mod tests {
         assert!(!state.counter_can_submit("sales"));
         apply_context_catalog(&mut state, vec![priced_item(17.25)]);
         state.counter_boot_pending = None;
-        assert_eq!(state.counter_totals(), (1.0, 17.25));
+        assert_eq!(state.counter_totals(false), (1.0, Some(17.25)));
         assert!(state.counter_can_submit("sales"));
         apply_context_catalog(&mut state, Vec::new());
         assert!(!state.counter_can_submit("sales"));
+    }
+
+    #[test]
+    fn transfer_uses_warehouse_valuation_and_can_submit_after_loading() {
+        let mut state = PilotState {
+            warehouse: "Dist Hub 2".into(),
+            target_warehouse: "Dist Hub 1".into(),
+            counter_draft_mode: Some("transfer"),
+            counter_boot_mode: Some("transfer"),
+            ..PilotState::default()
+        };
+        let first = priced_item(100.0);
+        let second: CatalogItem = serde_json::from_value(json!({"item_code": "ITEM-2", "rate": 200.0})).unwrap();
+        apply_context_catalog(&mut state, vec![first.clone(), second.clone()]);
+        add_item_to_draft(&mut state, first);
+        add_item_to_draft(&mut state, second);
+        state.lines[0].qty = 8.0;
+        state.lines[1].qty = 3.0;
+        assert_eq!(state.counter_totals(true), (11.0, None));
+        assert_eq!(voucher_model(&state.lines, true).row_data(0).unwrap().rate_text, "—");
+        assert!(!state.counter_can_submit("transfer"));
+
+        state.counter_boot_pending = Some("transfer");
+        state.lines[0].valuation_rate = Some(26.25);
+        state.lines[1].valuation_rate = Some(2.5);
+        assert!(!state.counter_can_submit("transfer"));
+        state.counter_boot_pending = None;
+        let first_row = voucher_model(&state.lines, true).row_data(0).unwrap();
+        assert_eq!(first_row.rate_value, "26.25");
+        assert_eq!(first_row.rate_text.as_str(), super::counter_money(26.25));
+        assert_eq!(first_row.amount_text.as_str(), super::counter_money(210.0));
+        assert_eq!(state.counter_totals(true), (11.0, Some(217.5)));
+        assert!(state.counter_can_submit("transfer"));
+
+        state.lines[1].valuation_rate = Some(0.0);
+        assert_eq!(state.counter_totals(true), (11.0, Some(210.0)));
+        assert!(state.counter_can_submit("transfer"));
+        state.target_warehouse.clone_from(&state.warehouse);
+        assert!(!state.counter_can_submit("transfer"));
     }
 
     #[test]

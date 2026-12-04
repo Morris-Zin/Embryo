@@ -116,6 +116,8 @@ export component AppWindow inherits Window {
     in property <bool> counter-pricing-ready: false;
     in property <bool> counter-print-retry: false;
     in property <bool> counter-print-busy: false;
+    in property <bool> counter-loading: false;
+    in property <string> counter-load-error;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
     in property <string> frappe-doctype-title: "";
@@ -345,12 +347,12 @@ export component AppWindow inherits Window {
     in property <bool> print-status-is-error: false;
     in property <bool> print-loading: false;
 
-    callback warehouse-selected(string);
+    callback warehouse-selected(int);
     callback customer-selected(string);
     callback customer-filter-edited(string);
     callback payment-selected(string);
     callback print-format-selected(string);
-    callback target-warehouse-selected(string);
+    callback target-warehouse-selected(int);
     callback transfer-mode-selected(string);
     callback outgoing-stock-entry-edited(string);
     callback search-edited(string);
@@ -363,6 +365,7 @@ export component AppWindow inherits Window {
     callback clear-lines();
     callback submit-print();
     callback retry-counter-print();
+    callback retry-counter-load();
     callback screen-navigated(int);
     callback invoice-filter-edited(string);
     callback invoice-load-more();
@@ -636,8 +639,8 @@ export component AppWindow inherits Window {
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
-        submit-busy: root.counter-submit-busy || root.shell-busy;
-        check-sale: root.counter-sale-review && !root.shell-busy;
+        submit-busy: root.counter-submit-busy || root.counter-loading || root.shell-busy;
+        check-sale: root.counter-sale-review && !root.counter-loading && !root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-busy: root.counter-print-busy;
@@ -646,7 +649,8 @@ export component AppWindow inherits Window {
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
         active-search-index <=> root.active-search-index;
-        status-text: root.status-text;
+        status-text: root.counter-loading ? "Loading counter data…" : root.counter-load-error != "" ? root.counter-load-error : root.status-text;
+        load-retry: !root.counter-loading && root.counter-load-error != "";
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
         navigate(screen) => { root.screen-navigated(screen); }
@@ -661,6 +665,7 @@ export component AppWindow inherits Window {
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
         retry-print-clicked => { root.retry-counter-print(); }
+        retry-load-clicked => { root.retry-counter-load(); }
     }
 
     if current-screen == 1: CounterScreen {
@@ -675,7 +680,7 @@ export component AppWindow inherits Window {
         transfer-mode-index <=> root.counter-mode-index;
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
-        submit-busy: root.counter-submit-busy || root.shell-busy;
+        submit-busy: root.counter-submit-busy || root.counter-loading || root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-busy: root.counter-print-busy;
@@ -689,7 +694,8 @@ export component AppWindow inherits Window {
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
         active-search-index <=> root.active-search-index;
-        status-text: root.status-text;
+        status-text: root.counter-loading ? "Loading counter data…" : root.counter-load-error != "" ? root.counter-load-error : root.status-text;
+        load-retry: !root.counter-loading && root.counter-load-error != "";
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
         navigate(screen) => { root.screen-navigated(screen); }
@@ -704,6 +710,7 @@ export component AppWindow inherits Window {
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
         retry-print-clicked => { root.retry-counter-print(); }
+        retry-load-clicked => { root.retry-counter-load(); }
     }
 
     if current-screen == 2: InvoiceScreen {

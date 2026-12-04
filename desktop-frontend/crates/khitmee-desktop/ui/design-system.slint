@@ -640,8 +640,9 @@ export component Select inherits FocusScope {
                         accessible-item-selected: index == root.selected-index;
                         activated => {
                             root.selected-index = index;
-                            popup.close();
+                            // Notify the owner before closing disposes this popup row.
                             root.selected(item);
+                            popup.close();
                         }
                     }
                     Text {

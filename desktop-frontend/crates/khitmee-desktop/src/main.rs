@@ -228,7 +228,6 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                             "sent to printer"
                         };
                         state.pending_counter_prints.retain(|receipt| receipt.voucher_no != voucher_no);
-                        app.set_counter_print_retry(!state.pending_counter_prints.is_empty());
                         format!("Submitted {voucher_no} — {note}.")
                     }
                     Err(error) => format!(
@@ -237,6 +236,7 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
                         khitmee_erp::friendly_message(error.as_ref())
                     ),
                 };
+                app.set_counter_print_retry(state.pending_counter_prints.iter().any(|receipt| receipt.attempted));
                 app.set_status_text(message.into());
                 if let Some(next) = state.pending_counter_prints.iter().find(|receipt| !receipt.attempted) {
                     let voucher_no = next.voucher_no.clone();
@@ -248,7 +248,7 @@ fn print_counter_receipt(app: &AppWindow, receipt: PendingCounterPrint, generati
 }
 
 fn counter_draft_locked(app: &AppWindow) -> bool {
-    app.get_counter_submit_busy() || app.get_shell_busy()
+    app.get_counter_submit_busy() || app.get_counter_loading() || app.get_shell_busy()
 }
 
 fn reset_counter_draft(app: &AppWindow, state: &mut PilotState) {
@@ -279,6 +279,8 @@ fn clear_counter_session(app: &AppWindow, state: &mut PilotState) {
     app.set_counter_submit_busy(false);
     app.set_counter_sale_review(false);
     app.set_counter_print_busy(false);
+    app.set_counter_loading(false);
+    app.set_counter_load_error("".into());
     app.set_counter_pricing_ready(false);
     app.set_counter_print_retry(false);
     state.counter_boot_pending = None;
@@ -319,7 +321,7 @@ fn refresh_context_catalog_async(app: &AppWindow, state: &mut PilotState, desk: 
     config.price_list.clone_from(&state.price_list);
     let warehouse = state.warehouse.clone();
     let customer = state.customer.clone();
-    let generation = start_counter_load(app, state, mode);
+    let generation = start_counter_boot(app, state, mode);
     crate::runtime::spawn_erp(
         app.as_weak(),
         move || khitmee_erp::views::retry_when_busy(|| load_live_catalog_scoped(
@@ -330,7 +332,7 @@ fn refresh_context_catalog_async(app: &AppWindow, state: &mut PilotState, desk: 
                 let slot = slot.borrow();
                 let Some(state) = slot.as_ref() else { return };
                 let mut state = state.borrow_mut();
-                if !finish_counter_load(&app, &mut state, generation, mode) {
+                if !finish_counter_load(&app, &mut state, generation) {
                     return;
                 }
                 match result {
@@ -340,11 +342,10 @@ fn refresh_context_catalog_async(app: &AppWindow, state: &mut PilotState, desk: 
                         app.set_search_open(false);
                         refresh_voucher(&app, &state);
                         show_counter_ready_status(&app, &state, mode);
+                        load_transfer_rates(&app, &mut state);
                     }
                     Err(error) => {
-                        if counter_mode(app.get_current_screen()) == Some(mode) {
-                            app.set_status_text(format!("Catalog refresh failed: {}", khitmee_erp::friendly_message(error.as_ref())).into());
-                        }
+                        show_counter_load_error(&app, format!("item catalog: {}", khitmee_erp::friendly_message(error.as_ref())));
                     }
                 }
             });
@@ -352,24 +353,87 @@ fn refresh_context_catalog_async(app: &AppWindow, state: &mut PilotState, desk: 
     );
 }
 
+fn start_counter_boot(app: &AppWindow, state: &mut PilotState, mode: &'static str) -> u64 {
+    state.counter_boot_mode = None;
+    for line in &mut state.lines {
+        line.valuation_rate = None;
+    }
+    let generation = start_counter_load(app, state, mode);
+    refresh_voucher(app, state);
+    generation
+}
+
 fn start_counter_load(app: &AppWindow, state: &mut PilotState, mode: &'static str) -> u64 {
     state.counter_boot_pending = Some(mode);
-    state.counter_boot_mode = None;
     app.set_counter_pricing_ready(false);
-    app.set_shell_busy(true);
-    app.set_status_text("Loading counter data…".into());
+    app.set_counter_load_error("".into());
+    app.set_counter_loading(true);
     state.counter_boot_generation.bump()
 }
 
-fn finish_counter_load(app: &AppWindow, state: &mut PilotState, generation: u64, mode: &str) -> bool {
+fn finish_counter_load(app: &AppWindow, state: &mut PilotState, generation: u64) -> bool {
     if !state.counter_boot_generation.is_current(generation) {
         return false;
     }
     state.counter_boot_pending = None;
-    if counter_mode(app.get_current_screen()) == Some(mode) {
-        app.set_shell_busy(false);
-    }
+    app.set_counter_loading(false);
     true
+}
+
+fn show_counter_load_error(app: &AppWindow, error: String) {
+    eprintln!("Counter load failed: {error}");
+    app.set_counter_load_error(format!("Could not load {error}").into());
+}
+
+fn load_transfer_rates(app: &AppWindow, state: &mut PilotState) {
+    if counter_mode(app.get_current_screen()) != Some("transfer")
+        || state.counter_boot_mode != Some("transfer") || state.counter_draft_locked()
+    {
+        return;
+    }
+    let Some(client) = state.erp_client.clone() else { return };
+    let items = state.lines.iter()
+        .filter(|line| line.valuation_rate.is_none() && state.by_code.contains_key(&line.item.item_code))
+        .map(|line| line.item.item_code.clone())
+        .collect::<Vec<_>>();
+    if items.is_empty() {
+        app.set_counter_load_error("".into());
+        return;
+    }
+    let warehouse = state.warehouse.clone();
+    let generation = start_counter_load(app, state, "transfer");
+    crate::runtime::spawn_erp(
+        app.as_weak(),
+        move || {
+            let mut rates = HashMap::new();
+            for item in items {
+                match fetch_transfer_valuation_rate(&client, &warehouse, &item) {
+                    Ok(rate) => { rates.insert(item, rate); }
+                    Err(error) => return (rates, Some(error)),
+                }
+            }
+            (rates, None)
+        },
+        move |app, (rates, error)| {
+            PILOT_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let Some(state) = slot.as_ref() else { return };
+                let mut state = state.borrow_mut();
+                if !finish_counter_load(&app, &mut state, generation) {
+                    return;
+                }
+                for line in &mut state.lines {
+                    if let Some(&rate) = rates.get(&line.item.item_code) {
+                        line.valuation_rate = Some(rate);
+                    }
+                }
+                if let Some(error) = error {
+                    show_counter_load_error(&app, error);
+                }
+                refresh_voucher(&app, &state);
+            });
+        },
+    );
 }
 
 fn show_counter_ready_status(app: &AppWindow, state: &PilotState, mode: &str) {
@@ -394,7 +458,11 @@ fn load_counter_route(
         if screen == 3 {
             clear_invoice_detail(app, state);
         }
-        app.set_shell_busy(true);
+        if counter_mode(screen).is_some() {
+            app.set_counter_loading(true);
+        } else {
+            app.set_shell_busy(true);
+        }
         return;
     }
     let Some(client) = desk.workspace.client().cloned() else {
@@ -415,18 +483,21 @@ fn load_counter_route(
                 reset_counter_draft(app, state);
             }
             if state.counter_boot_pending == Some(mode) {
-                app.set_shell_busy(true);
                 return;
             }
             if !refresh && state.counter_boot_mode == Some(mode) {
+                app.set_counter_loading(false);
                 refresh_voucher(app, state);
                 show_counter_ready_status(app, state, mode);
+                if app.get_counter_load_error().is_empty() {
+                    load_transfer_rates(app, state);
+                }
                 return;
             }
             let config = ErpRuntimeConfig::for_session(&client, &desk.workspace.login.username);
             let selected_warehouse = state.warehouse.clone();
             let customer = state.customer.clone();
-            let generation = start_counter_load(app, state, mode);
+            let generation = start_counter_boot(app, state, mode);
             crate::runtime::spawn_erp(
                 app.as_weak(),
                 move || fetch_counter_boot_data(&config, client, mode, &selected_warehouse, &customer),
@@ -435,7 +506,7 @@ fn load_counter_route(
                         let slot = slot.borrow();
                         let Some(state) = slot.as_ref() else { return };
                         let mut state = state.borrow_mut();
-                        if !finish_counter_load(&app, &mut state, generation, mode) {
+                        if !finish_counter_load(&app, &mut state, generation) {
                             return;
                         }
                         match result {
@@ -450,17 +521,17 @@ fn load_counter_route(
                                 if counter_mode(app.get_current_screen()) == Some(mode) {
                                     if warehouse_changed {
                                         app.set_status_text("The selected warehouse is unavailable. The draft was cleared.".into());
-                                    } else if let Some(error) = catalog_error {
-                                        app.set_status_text(format!("Item catalog unavailable: {error}").into());
                                     } else {
                                         show_counter_ready_status(&app, &state, mode);
                                     }
                                 }
+                                if let Some(error) = catalog_error {
+                                    show_counter_load_error(&app, format!("item catalog: {error}"));
+                                } else {
+                                    load_transfer_rates(&app, &mut state);
+                                }
                             }
-                            Err(error) if counter_mode(app.get_current_screen()) == Some(mode) => {
-                                app.set_status_text(format!("Counter boot data failed: {error}").into());
-                            }
-                            Err(_) => {}
+                            Err(error) => show_counter_load_error(&app, error),
                         }
                     });
                 },
@@ -516,7 +587,6 @@ fn finish_counter_post(
         state.pending_counter_prints.push_back(PendingCounterPrint {
             voucher_no: voucher_no.clone(), endpoint, token, payload: payload.clone(), attempted: false,
         });
-        app.set_counter_print_retry(true);
         if app.get_counter_print_busy() {
             app.set_status_text(format!("Submitted {voucher_no} — receipt queued.").into());
         } else {
@@ -1093,7 +1163,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |_| {
+        move |index| {
             let app = app.unwrap();
             if counter_draft_locked(&app) {
                 return;
@@ -1101,7 +1171,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             if let Some((_, value)) = state
                 .warehouses
-                .get(app.get_counter_warehouse_index() as usize)
+                .get(index as usize)
                 .cloned()
             {
                 state.warehouse = value;
@@ -1194,13 +1264,12 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_target_warehouse_selected({
         let app = app.as_weak();
         let state = state.clone();
-        move |_| {
+        move |index| {
             let app = app.unwrap();
             if counter_draft_locked(&app) {
                 return;
             }
             let mut state = state.borrow_mut();
-            let index = app.get_counter_target_index();
             state.target_warehouse = state
                 .warehouses
                 .get(index.saturating_sub(1) as usize)
@@ -1278,6 +1347,7 @@ fn main() -> Result<(), slint::PlatformError> {
             {
                 add_item_to_draft(&mut state, item);
                 refresh_voucher(&app, &state);
+                load_transfer_rates(&app, &mut state);
             }
         }
     });
@@ -1298,6 +1368,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 app.set_status_text("Item no longer exists in the local catalog snapshot".into());
             }
             refresh_voucher(&app, &state);
+            load_transfer_rates(&app, &mut state);
         }
     });
 
@@ -1450,6 +1521,24 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    app.on_retry_counter_load({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || {
+            let app = app.unwrap();
+            if app.get_counter_load_error().is_empty() || counter_draft_locked(&app) {
+                return;
+            }
+            let mut state = state.borrow_mut();
+            if state.counter_boot_mode == Some("transfer") && app.get_current_screen() == 1 {
+                load_transfer_rates(&app, &mut state);
+            } else {
+                load_counter_route(&app, &mut state, &desk.borrow(), app.get_current_screen(), true);
+            }
+        }
+    });
+
     app.on_retry_counter_print({
         let app = app.as_weak();
         let state = state.clone();
@@ -1459,7 +1548,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             let mut state = state.borrow_mut();
-            if let Some(receipt) = state.pending_counter_prints.front() {
+            if let Some(receipt) = state.pending_counter_prints.iter().find(|receipt| receipt.attempted) {
                 let voucher_no = receipt.voucher_no.clone();
                 start_counter_print(&app, &mut state, &voucher_no);
             }
