@@ -13,6 +13,19 @@ use std::collections::HashMap;
 use std::env;
 use std::rc::Rc;
 
+/// Version rows store old/new values as raw JSON: numbers and booleans must render too.
+fn frappe_version_value_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Number(number) => match number.as_f64() {
+            Some(float) if float.fract() == 0.0 && float.abs() < 1e15 => format!("{}", float as i64),
+            _ => number.to_string(),
+        },
+        other => other.to_string(),
+    }
+}
+
 fn load_timeline(client: Option<&ErpClient>, doctype: &str, document: &serde_json::Value, tz_offset: i64, boot: Option<&serde_json::Value>) -> Vec<(String, String)> {
     let mut raw = Vec::<(String, String, String)>::new(); // Text, creation timestamp, removable Comment ID.
     let user = boot.and_then(|boot| boot.get("user"));
@@ -57,8 +70,8 @@ fn load_timeline(client: Option<&ErpClient>, doctype: &str, document: &serde_jso
                             Some(first) => first.to_uppercase().collect::<String>() + label_chars.as_str(),
                             None => label,
                         };
-                        let old_v = row[1].as_str().unwrap_or_default();
-                        let new_v = row[2].as_str().unwrap_or_default();
+                        let old_v = frappe_version_value_text(&row[1]);
+                        let new_v = frappe_version_value_text(&row[2]);
                         let mut text = format!("You changed the value of {} from {} to {}", label, old_v, new_v);
                         if text.chars().count() > 110 {
                             text = text.chars().take(108).collect::<String>() + "...";
@@ -3133,6 +3146,22 @@ mod form_write_tests {
         let tags = frappe_form_tags(Some(&doc));
         assert_eq!(tags, [SharedString::from("Retail"), SharedString::from("Sample")]);
         assert!(frappe_form_tags(None).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod version_value_tests {
+    use super::frappe_version_value_text;
+    use serde_json::json;
+
+    #[test]
+    fn version_changes_render_numbers_booleans_and_nulls() {
+        assert_eq!(frappe_version_value_text(&json!(0)), "0");
+        assert_eq!(frappe_version_value_text(&json!(5.0)), "5");
+        assert_eq!(frappe_version_value_text(&json!(12.5)), "12.5");
+        assert_eq!(frappe_version_value_text(&json!(true)), "true");
+        assert_eq!(frappe_version_value_text(&json!("Draft")), "Draft");
+        assert_eq!(frappe_version_value_text(&json!(null)), "");
     }
 }
 

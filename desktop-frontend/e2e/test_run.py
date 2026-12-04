@@ -639,6 +639,21 @@ class DriverTests(unittest.TestCase):
         with patch.object(native, "window_tree", return_value=tree):
             self.assertTrue(native.window_authenticated("window"))
 
+    def test_native_authenticated_window_uses_desk_flag_without_back_or_known_sidebar(self):
+        # Frappe 16 module sidebars (e.g. Build) and the print view expose neither a known
+        # workspace label nor a Back button; the signed-in Desk flag must still count.
+        native = NativeDriver(Credentials("http://bench.invalid", "erp-user", "password"), None, CONTEXT)
+        native.mcp = Mock()
+        tree = [{"accessibleRole": "Text", "accessibleLabel": "ToDo Calendar"},
+                {"accessibleRole": "Button", "accessibleLabel": "Build"}]
+        for flag in (True, False):
+            with self.subTest(flag=flag), patch.object(native, "window_tree", return_value=tree):
+                native.mcp.data.side_effect = [
+                    {"rootElementHandle": "root"},
+                    {"testableProperties": [{"name": "test-desk-sidebar-loaded", "value": flag}]},
+                ]
+                self.assertIs(native.window_authenticated("window"), flag)
+
     def test_native_reads_shell_when_list_exhausts_tree_budget(self):
         native = NativeDriver(Credentials("http://bench.invalid", "erp-user", "password"), None, CONTEXT)
         native.mcp = Mock()
