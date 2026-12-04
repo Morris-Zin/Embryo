@@ -1223,7 +1223,7 @@ class WslToolsRuntime:
 	git_dir: str | None = None
 
 
-def wsl_tools_runtime(root, os_name=os.name, which=shutil.which, runner=subprocess.run):
+def wsl_tools_runtime(root, os_name=os.name, which=shutil.which, runner=subprocess.run, *, provision=False):
 	if os_name != "nt" or not (which("wsl.exe") or which("wsl")):
 		return None
 	prefix = ["wsl.exe", "-d", WSL_DOCKER_DISTRO, "--cd"]
@@ -1237,9 +1237,17 @@ def wsl_tools_runtime(root, os_name=os.name, which=shutil.which, runner=subproce
 		helper = Path(__file__).resolve().with_name("fast_check_wsl.py")
 		output = run([
 			*prefix, windows_path_to_wsl(root), "--", "python3", "-B", windows_path_to_wsl(helper),
-			DEV_DEPENDENCY_MANIFEST,
+			DEV_DEPENDENCY_MANIFEST, *(() if provision else ("--check-only",)),
 		], root)
-		python, cpus = json.loads(output.strip().rsplit("\n", 1)[-1])
+		prepared = json.loads(output.strip().rsplit("\n", 1)[-1])
+		if prepared is None:
+			print(
+				f"fast-check: {WSL_DOCKER_DISTRO} WSL tools environment is not provisioned; running the tools suite "
+				"natively. Run `python tools/khitmee_dev.py fast-check-wsl-setup` once (needs network) to enable it.",
+				file=sys.stderr,
+			)
+			return None
+		python, cpus = prepared
 		git_dir = None
 		git_file = Path(root) / ".git"
 		if git_file.is_file():

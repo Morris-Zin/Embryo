@@ -1,4 +1,6 @@
+import contextlib
 import fnmatch
+import io
 import os
 import re
 import sys
@@ -531,6 +533,31 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		setup.assert_not_called()
 		self.assertIsNone(runtime)
 		self.assertEqual(fc.unittest_parallel_command(root, wsl=runtime)[0], sys.executable)
+
+	def test_unprovisioned_wsl_environment_keeps_the_native_offline_tools_suite(self):
+		root = Path("E:/work/Khitmee-ERPNext")
+		probe = mock.Mock(return_value=mock.Mock(returncode=0))
+		with (
+			mock.patch.object(fc, "windows_path_to_wsl", return_value="/mnt/e/work"),
+			mock.patch.object(fc, "run", return_value="null\n") as setup,
+			contextlib.redirect_stderr(io.StringIO()) as stderr,
+		):
+			runtime = fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe)
+		self.assertIsNone(runtime)
+		self.assertIn("--check-only", setup.call_args.args[0])
+		self.assertIn("fast-check-wsl-setup", stderr.getvalue())
+		self.assertEqual(fc.unittest_parallel_command(root, wsl=runtime)[0], sys.executable)
+
+	def test_explicit_wsl_setup_is_the_only_provisioning_path(self):
+		root = Path("E:/work/Khitmee-ERPNext")
+		probe = mock.Mock(return_value=mock.Mock(returncode=0))
+		with (
+			mock.patch.object(fc, "windows_path_to_wsl", return_value="/mnt/e/work"),
+			mock.patch.object(fc, "run", return_value='["/home/dev/.cache/venv/bin/python", 8]\n') as setup,
+		):
+			runtime = fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe, provision=True)
+		self.assertNotIn("--check-only", setup.call_args.args[0])
+		self.assertEqual(runtime.cpus, 8)
 
 	def test_tools_suite_surfaces_wsl_dependency_setup_errors(self):
 		root = Path("E:/work/Khitmee-ERPNext")
