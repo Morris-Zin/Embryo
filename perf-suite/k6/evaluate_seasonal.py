@@ -1494,13 +1494,14 @@ def overload_recovery_gates(events):
     return [overload_failure_gate(events), recovery_gate(events)]
 
 
-def steady_arrival_gates(events):
+def steady_arrival_gates(events, *, shared_hour=False):
     if not events["config"].get("steady_target_rate"):
         return []
     name = "Steady arrival lattice"
     threshold = "every voucher follows the native 60-minute schedule and completes within its observed run"
     try:
-        count = check_steady_arrivals(events["config"], events["events"], REGULAR_TEMPLATE_SHAPES)
+        count = check_steady_arrivals(events["config"], events["events"], REGULAR_TEMPLATE_SHAPES,
+                                      shared_hour=shared_hour)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
         return [Gate(name, "FAIL", str(exc), threshold)]
     return [Gate(name, "PASS", f"{count} voucher starts matched", threshold)]
@@ -1890,7 +1891,7 @@ def render_markdown(run_label, gates, count_rows, feature_statuses, verification
     return "\n".join(lines)
 
 
-def evaluate(args):
+def evaluate(args, *, shared_hour=False):
     events = verify_run.parse_events(args.k6_log)
     summary = load_json(args.k6_summary, required=True)
     verification = load_json(args.verification) if args.verification else None
@@ -1919,7 +1920,7 @@ def evaluate(args):
     gates.append(correctness_gate(verification, events))
     gates.append(retry_identity_gate(events))
     gates.append(workflow_completion_gate(events))
-    gates.extend(steady_arrival_gates(events))
+    gates.extend(steady_arrival_gates(events, shared_hour=shared_hour))
     gates.extend(steady_schedule_gates(events, adr0006_large_sale_amendment=amendment))
     gates.extend(overload_recovery_gates(events))
     gates.extend(memory_gates(memory))

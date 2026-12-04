@@ -4,12 +4,14 @@ import argparse
 import hashlib
 import json
 import os
+import secrets
 from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
 import tarfile
+import time
 
 PROJECT = "khitmee-perf"
 def acceptance_fixture_pin():
@@ -281,9 +283,21 @@ def main(argv=None):
     parser.add_argument("--fixture-manifest")
     parser.add_argument("--docker-dir", default=str(Path(__file__).resolve().parents[1] / "docker"))
     parser.add_argument("--output")
+    parser.add_argument("--run-id", help="Bind an independent protected-run restore epoch")
     args = parser.parse_args(argv)
     try:
+        if args.run_id:
+            started_ns = time.monotonic_ns()
+            boot_sha256 = hashlib.sha256(Path("/proc/sys/kernel/random/boot_id").read_bytes()).hexdigest()
         result = restore(args)
+        if args.run_id:
+            result["run_epoch"] = {
+                "run_id": args.run_id,
+                "nonce": secrets.token_hex(16),
+                "boot_sha256": boot_sha256,
+                "started_ns": started_ns,
+                "finished_ns": time.monotonic_ns(),
+            }
     except Exception as exc:
         result = {"passed": False, "error": str(exc), "restored_from_immutable_fixture": False}
     if args.output:
