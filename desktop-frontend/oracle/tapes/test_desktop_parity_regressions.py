@@ -44,9 +44,7 @@ class ReplayGateTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def run_step(self, name, cwd=None, setup="", **env):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        steps = re.split(r"^      - name: ", workflow, flags=re.MULTILINE)
-        step = next(step for step in steps if step.startswith(name + "\n"))
+        step = self.workflow_step(name)
         run = re.search(r"^        run: \|\n((?:^ {10}[^\n]*\n|^\n(?= {10}))+)",
                         step, flags=re.MULTILINE)
         self.assertIsNotNone(run, name)
@@ -56,6 +54,65 @@ class ReplayGateTests(unittest.TestCase):
                           encoding="utf-8")
         return subprocess.run([PWSH, "-NoProfile", "-File", str(script)], cwd=cwd or self.root,
                               env={**os.environ, **env}, capture_output=True, text=True, timeout=30)
+
+    def workflow_step(self, name):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        steps = re.split(r"^      - name: ", workflow, flags=re.MULTILINE)
+        return next(step for step in steps if step.startswith(name + "\n"))
+
+    @unittest.skipUnless(PWSH, "PowerShell is required for the replay job step")
+    def test_base_checkout_rejects_candidate_only_wrapper_and_isolates_fallback_build(self):
+        self.git("init")
+        tools = self.root / "desktop-frontend/oracle/tapes"
+        tools.mkdir(parents=True)
+        for tool in ("impact.py", "ratchet.py"):
+            (tools / tool).touch()
+        (tools / "build_ci.ps1").write_text(dedent("""\
+            @{ cwd = (Get-Location).Path; cargo_home = $env:CARGO_HOME } | ConvertTo-Json
+            $exe = Join-Path $env:CARGO_TARGET_DIR 'debug/khitmee-desktop.exe'
+            New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null
+            New-Item -ItemType File $exe | Out-Null
+            """), encoding="utf-8")
+        without_wrapper = self.commit("Base with tape tools only")
+        wrapper = self.root / SUPPORT
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text("# trusted base wrapper\n", encoding="utf-8")
+        with_wrapper = self.commit("Base with trusted wrapper")
+        wrapper.write_text("# candidate wrapper\n", encoding="utf-8")
+        self.commit("Candidate supplies its own wrapper")
+
+        runner = Path(self.enterContext(TemporaryDirectory()))
+        trusted = runner / "tape-base-source"
+        self.addCleanup(lambda: trusted.exists() and self.git("worktree", "remove", "--force", str(trusted)))
+        env_file = runner / "step-env"
+        env = {"GITHUB_WORKSPACE": str(self.root), "RUNNER_TEMP": str(runner), "GITHUB_ENV": str(env_file)}
+        checkout = "Check out the exact PR base tooling"
+        result = self.run_step(checkout, cwd=runner, PR_BASE=without_wrapper, **env)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("The PR base lacks the trusted isolation wrapper.", result.stderr)
+        self.assertFalse(env_file.exists())
+        self.git("worktree", "remove", "--force", str(trusted))
+
+        result = self.run_step(checkout, cwd=runner, PR_BASE=with_wrapper, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        exported = dict(line.split("=", 1) for line in env_file.read_text(encoding="utf-8").splitlines())
+        source = Path(exported["TAPE_SOURCE"]).resolve()
+        self.assertEqual(source, trusted.resolve())
+        self.assertEqual(Path(exported["TAPE_TOOLS"]).resolve(), source / "desktop-frontend/oracle/tapes")
+        self.assertEqual((source / SUPPORT).read_text(encoding="utf-8"), "# trusted base wrapper\n")
+
+        fallback = "Build the integration dev fallback"
+        workdir = re.search(r"^        working-directory: \$\{\{ env\.TAPE_SOURCE \}\}(/[^\n]+)$",
+                            self.workflow_step(fallback), flags=re.MULTILINE)
+        self.assertIsNotNone(workdir, "fallback build must work from the trusted source")
+        result = self.run_step(fallback, cwd=source / workdir[1].lstrip("/"),
+                               CARGO_HOME=str(self.root / ".cargo"), **env, **exported)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        build = json.loads(result.stdout)
+        self.assertEqual(Path(build["cwd"]).resolve(), source / "desktop-frontend")
+        self.assertEqual(Path(build["cargo_home"]).resolve(), runner.resolve() / "oracle-integration-cargo")
+        for path in build.values():
+            self.assertFalse(Path(path).resolve().is_relative_to(self.root.resolve()), path)
 
     @unittest.skipUnless(PWSH, "PowerShell is required for the replay job step")
     def test_replay_corpus_step_exports_base_when_candidate_removes_an_object(self):

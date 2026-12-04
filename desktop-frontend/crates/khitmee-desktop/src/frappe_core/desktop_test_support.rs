@@ -1,8 +1,9 @@
 use super::*;
 use crate::app_state::SessionCredentialStore;
+use i_slint_backend_testing::ElementHandle;
 use serde_json::{json, Value};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
+use slint::platform::{EventLoopProxy, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
@@ -52,7 +53,7 @@ impl UiEvents {
     }
 }
 
-pub(super) fn run_ui(test: impl FnOnce(&UiEvents)) {
+pub(super) fn run_ui(test: impl FnOnce(UiEvents)) {
     // Slint's event-loop proxy and the authenticated site's formatting defaults
     // are process-wide. Give each headless UI test its own copies.
     const CHILD: &str = "KHITMEE_DESK_TEST_CHILD";
@@ -61,10 +62,17 @@ pub(super) fn run_ui(test: impl FnOnce(&UiEvents)) {
     if std::env::var(CHILD).as_deref() == Ok(name) {
         let (send, receive) = mpsc::channel();
         slint::platform::set_platform(Box::new(HeadlessPlatform(send))).unwrap();
-        test(&UiEvents(receive));
+        test(UiEvents(receive));
         return;
     }
-    let child = Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy().to_ascii_uppercase();
+        if name.starts_with("KHITMEE_") || name.starts_with("SLINT_") {
+            child.env_remove(key);
+        }
+    }
+    let child = child
         .args(["--exact", name, "--nocapture"])
         .env(CHILD, name)
         .output()
@@ -82,6 +90,35 @@ pub(super) const USER: &str = "desk-regression@example.invalid";
 pub(super) const SID: &str = "fixture-sid";
 pub(super) const DOCTYPE: &str = "ToDo";
 pub(super) const NAME: &str = "Task / 42";
+
+pub(super) fn visible_element(app: &AppWindow, label: &str) -> Option<ElementHandle> {
+    ElementHandle::find_by_accessible_label(app, label).find(|element| {
+        element.computed_opacity() > 0.0
+            && element.size().width > 0.0
+            && element.size().height > 0.0
+    })
+}
+
+pub(super) fn click_element(app: &AppWindow, label: &str) {
+    let element =
+        visible_element(app, label).unwrap_or_else(|| panic!("missing visible control {label:?}"));
+    assert_ne!(
+        element.accessible_enabled(),
+        Some(false),
+        "{label:?} is disabled"
+    );
+    let origin = element.absolute_position();
+    let size = element.size();
+    let position =
+        slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+    let button = PointerEventButton::Left;
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    app.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
 
 pub(super) fn document() -> Value {
     json!({"doctype": DOCTYPE, "name": NAME, "description": "Check the stock count", "docstatus": 0})
@@ -122,23 +159,7 @@ impl DeskFixture {
         let store =
             crate::app_state::session_store(std::path::Path::new("fixture-state.json"), true);
         let fixture = Self::new(url, store, route);
-        let client = ErpClient::from_session_sid(url, SID).unwrap();
-        fixture.state.borrow_mut().erp_client = Some(client.clone());
-        fixture.state.borrow_mut().frappe_boot =
-            Some(json!({"user": {"can_read": [DOCTYPE, "GL Entry"]}}));
-        fixture
-            .desk
-            .borrow_mut()
-            .workspace
-            .attach_authenticated_client(
-                client,
-                khitmee_erp::workspace::SessionInfo {
-                    user: USER.into(),
-                    base_url: url.into(),
-                    full_name: None,
-                    authenticated: true,
-                },
-            );
+        sign_in_fixture(url, &fixture.state, &fixture.desk);
         fixture
     }
 
@@ -151,6 +172,25 @@ impl DeskFixture {
             },
         )
     }
+}
+
+pub(super) fn sign_in_fixture(
+    url: &str,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    let client = ErpClient::from_session_sid(url, SID).unwrap();
+    state.borrow_mut().erp_client = Some(client.clone());
+    state.borrow_mut().frappe_boot = Some(json!({"user": {"can_read": [DOCTYPE, "GL Entry"]}}));
+    desk.borrow_mut().workspace.attach_authenticated_client(
+        client,
+        khitmee_erp::workspace::SessionInfo {
+            user: USER.into(),
+            base_url: url.into(),
+            full_name: None,
+            authenticated: true,
+        },
+    );
 }
 
 impl Drop for DeskFixture {

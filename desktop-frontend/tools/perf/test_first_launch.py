@@ -4,8 +4,11 @@ from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType
@@ -26,6 +29,53 @@ DESKTOP = Path(__file__).resolve().parents[2]
 
 
 class FirstLaunchTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "the Start Menu installer requires Windows")
+    def test_installed_shortcut_first_shell_paint_is_within_400_ms(self):
+        override = os.getenv("KHITMEE_DESKTOP_EXE")
+        target = Path(os.environ.get("CARGO_TARGET_DIR", DESKTOP / "target"))
+        candidates = [Path(override)] if override else [
+            root / profile / first_launch.PORTABLE_EXE
+            for root in (target, target / "x86_64-pc-windows-msvc")
+            for profile in ("release", "verify", "debug")
+        ]
+        exe = next((path.resolve() for path in candidates if path.is_file()), None)
+        if exe is None:
+            self.skipTest("built khitmee-desktop.exe not found; set KHITMEE_DESKTOP_EXE or CARGO_TARGET_DIR")
+
+        # Import the real Win32 clock and trace probe for this test.
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
+            import first_launch as runtime
+
+        with TemporaryDirectory(prefix="khitmee-shortcut-test-") as directory:
+            root = Path(directory)
+            package = root / "portable"
+            package.mkdir()
+            staged = package / runtime.PORTABLE_EXE
+            shutil.copy2(exe, staged)
+            for dll in exe.parent.glob("*.dll"):
+                shutil.copy2(dll, package / dll.name)
+            shutil.copy2(DESKTOP / "packaging" / runtime.SHORTCUT_INSTALLER, package)
+            runtime.install_shortcut(package, root / "setup-profile", "software")
+
+            # Resolve the .lnk just as Explorer would, then use the measurement
+            # helper to launch its target and own the lifetime of that process.
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                 "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:TEST_SHORTCUT); "
+                 "@{ target = $s.TargetPath; cwd = $s.WorkingDirectory; args = $s.Arguments } "
+                 "| ConvertTo-Json -Compress"],
+                env={**os.environ, "TEST_SHORTCUT": str(root / "Programs/Khitmee Desktop.lnk")},
+                capture_output=True, text=True, check=True, timeout=15,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            link = json.loads(result.stdout)
+            self.assertEqual(Path(link["target"]).resolve(), staged)
+            self.assertEqual(Path(link["cwd"]).resolve(), package)
+            self.assertEqual(link["args"], "")
+            paint = runtime.launch(Path(link["target"]), Path(link["cwd"]), root / "launch-profile",
+                                   "software", launch_args=())
+            self.assertLessEqual(paint["shell_ms"], 400, f"first shell paint from {exe}: {paint}")
+
     def test_installer_waits_for_hidden_warmup_before_publishing_shortcut(self):
         installer = (DESKTOP / "packaging" / first_launch.SHORTCUT_INSTALLER).read_text(encoding="utf-8")
         warmup = re.search(r'^\s*Start-Process\s+([^\n]+)', installer, re.MULTILINE)
