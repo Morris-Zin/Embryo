@@ -862,7 +862,7 @@ pub(crate) fn frappe_form_js_hidden_fields(
     company_currency: Option<&str>,
 ) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
-    let locals = std::collections::HashMap::new();
+    let mut locals = std::collections::HashMap::new();
     let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
         docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
     });
@@ -902,6 +902,17 @@ pub(crate) fn frappe_form_js_hidden_fields(
             .iter().any(|&controller| js.contains(controller))
         {
             hidden.insert("company".to_owned());
+        }
+        if js.contains("erpnext.PartyItems") {
+            let orders = match document["doctype"].as_str() {
+                Some("Customer") => "Sales Order",
+                Some("Supplier") => "Purchase Order",
+                _ => "",
+            };
+            // The PartyItems controller evaluates visibility in its local permission scope.
+            let can_read = |target| frappe_boot_user_can(boot, "can_read", target);
+            locals.insert("can.read_orders".to_owned(), serde_json::json!(can_read("Item") && can_read(orders)));
+            locals.insert("can.read_rules".to_owned(), serde_json::json!(can_read("Party Specific Item")));
         }
         for args in super::list::frappe_form_visibility_calls(js, document) {
             let parts = frappe_js_split_top_level_commas(&args);
@@ -1248,7 +1259,7 @@ pub(crate) fn frappe_build_tab_layouts(
     // renderer-wide constant.
     let mut layout_sections: Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Vec<serde_json::Value>)> = Vec::new();
     let mut tab_layouts: Vec<Vec<(Option<serde_json::Value>, Vec<Vec<serde_json::Value>>, Vec<serde_json::Value>)>> = vec![Vec::new(); tab_labels.len().max(1)];
-    let mut current_tab_index = 0usize;
+    let mut current_tab_index = Some(0usize);
     let mut current_section: Option<serde_json::Value> = None;
     let mut current_columns: Vec<Vec<serde_json::Value>> = vec![Vec::new()];
     let mut current_table: Vec<serde_json::Value> = Vec::new();
@@ -1281,15 +1292,14 @@ pub(crate) fn frappe_build_tab_layouts(
                 &mut current_columns,
                 &mut current_table,
             );
-            if !layout_sections.is_empty() {
-                tab_layouts[current_tab_index].append(&mut layout_sections);
+            if let Some(index) = current_tab_index {
+                tab_layouts[index].append(&mut layout_sections);
             }
             let label = field.get("label").and_then(|value| value.as_str()).unwrap_or("Details");
-            if let Some(index) = tab_labels.iter().position(|tab_label| tab_label == label) {
-                current_tab_index = index;
-            }
+            current_tab_index = tab_labels.iter().position(|tab_label| tab_label == label);
             continue;
         }
+        if current_tab_index.is_none() { continue; }
         if fieldtype == "Section Break" {
             finish_frappe_layout_section(
                 &mut layout_sections,
@@ -1388,7 +1398,9 @@ pub(crate) fn frappe_build_tab_layouts(
         &mut current_table,
     );
     if !layout_sections.is_empty() {
-        tab_layouts[current_tab_index].append(&mut layout_sections);
+        if let Some(index) = current_tab_index {
+        tab_layouts[index].append(&mut layout_sections);
+    }
     }
     tab_layouts
 }
@@ -1704,6 +1716,10 @@ pub(super) struct FormExtras {
     connection_activity: Option<serde_json::Value>,
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
+    avatar_bytes: Vec<u8>,
+    customer_companies: Option<serde_json::Value>,
+    frequently_ordered_items: Option<serde_json::Value>,
+    party_specific_items: Option<serde_json::Value>,
 }
 
 struct LoadedForm {
@@ -1933,6 +1949,103 @@ fn load_deferred_form_data(
     });
 }
 
+fn form_image_field(meta: &serde_json::Value) -> Option<&str> {
+    meta["image_field"].as_str().filter(|value| !value.trim().is_empty())
+        .or_else(|| frappe_fields(meta).iter()
+            .find(|field| field["fieldtype"] == "Attach Image")
+            .and_then(|field| field["fieldname"].as_str()))
+}
+
+fn build_form_panels(
+    fields: &[&str],
+    doctype: &str,
+    doc: &serde_json::Value,
+    extras: &FormExtras,
+    mut y: f32,
+) -> (Vec<FrappeFormPanel>, f32) {
+    if frappe_truthy(doc.get("__islocal")) {
+        return (Vec::new(), y);
+    }
+    let action = |label: &str, target: &str, field: &str, name: &str| FrappeFormPanelAction {
+        label: label.into(), target: target.into(), field: field.into(), document: name.into(),
+    };
+    let mut panels = Vec::new();
+    let mut push = |kind: &str, title: &str, description: &str, actions, panel_y: f32, height: f32| {
+        panels.push(FrappeFormPanel {
+            kind: kind.into(), title: title.into(), description: description.into(),
+            actions: slint_model(actions), y: panel_y, height,
+        });
+    };
+    if fields.contains(&"overview_html") && doctype == "Customer" {
+        let companies = extras.customer_companies.as_ref().and_then(|value| value.as_array());
+        let has_activity = companies.is_some_and(|companies| !companies.is_empty());
+        let heading = if has_activity { "Customer activity" } else { "No activity yet" };
+        let company_text = companies.into_iter().flatten().filter_map(|row| {
+            row.as_str().or_else(|| row["company"].as_str())
+        }).collect::<Vec<_>>().join(", ");
+        let description = if has_activity { company_text.as_str() } else {
+            "Quotations, orders, invoices and payments for this customer will show up here."
+        };
+        push("overview", heading, description, vec![
+            action("New Quotation", "Quotation", "party_name", ""),
+            action("New Sales Order", "Sales Order", "customer", ""),
+        ], y, 194.0);
+        y += 194.0;
+    }
+    let mut address_height = 0.0f32;
+    for (field, list, kind, target, empty) in [
+        ("address_html", "addr_list", "address", "Address", "No addresses added yet"),
+        ("contact_html", "contact_list", "contact", "Contact", "No contacts added yet"),
+    ] {
+        if fields.contains(&field) {
+            let rows = doc["__onload"][list].as_array().map(Vec::as_slice).unwrap_or_default();
+            let mut actions = rows.iter().filter_map(|row| row["name"].as_str())
+                .map(|name| action(name, target, "", name)).collect::<Vec<_>>();
+            actions.push(action(&format!("New {target}"), target, "links", ""));
+            let height = (65.0 + actions.len() as f32 * 33.0).max(162.0);
+            push(kind, "", if rows.is_empty() { empty } else { target }, actions, y, height);
+            address_height = address_height.max(height);
+        }
+    }
+    y += address_height;
+    if fields.contains(&"frequently_bought_html") {
+        let rows = extras.frequently_ordered_items.as_ref().and_then(|value| value.as_array()).map(Vec::as_slice).unwrap_or_default();
+        let names = rows.iter().filter_map(|row| row["item_code"].as_str().or_else(|| row["item_name"].as_str())).collect::<Vec<_>>();
+        let description = if names.is_empty() {
+            format!("The items this {} orders most often.
+
+No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase())
+        } else {
+            format!("The items this {} orders most often.
+
+{}", doctype.to_lowercase(), names.join(", "))
+        };
+        push("items", "Frequently Bought", &description, Vec::new(), y, 218.0);
+        y += 218.0;
+    }
+    if fields.contains(&"party_specific_items_html") {
+        let rows = extras.party_specific_items.as_ref().and_then(|value| value.as_array()).map(Vec::as_slice).unwrap_or_default();
+        let names = rows.iter().filter_map(|row| {
+            let value = row["based_on_value"].as_str()?;
+            let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
+            let label = row["item_name"].as_str().filter(|name| !name.is_empty()).unwrap_or(value);
+            Some(format!("{kind}: {label}"))
+        }).collect::<Vec<_>>();
+        let description = if names.is_empty() {
+            "When selling to this customer, only these items can be selected.
+
+No limits set. Every item can be sold to this customer.".to_owned()
+        } else {
+            format!("When selling to this customer, only these items can be selected.
+
+{}", names.join(", "))
+        };
+        push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
+        y += 250.0;
+    }
+    (panels, y)
+}
+
 fn load_form_extras(
     client: &ErpClient,
     doctype: &str,
@@ -1945,6 +2058,29 @@ fn load_form_extras(
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
+            .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
+        {
+            extras.avatar_bytes = client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default();
+        }
+        let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
+        if doctype == "Customer" && has_field("overview_html") {
+            extras.customer_companies = client.post_method(
+                "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
+                &serde_json::json!({"customer": name}),
+            ).ok();
+        }
+        let party = serde_json::json!({"party_type": doctype, "party": name});
+        if has_field("frequently_bought_html") {
+            extras.frequently_ordered_items = client.post_method(
+                "erpnext.selling.doctype.party_specific_item.party_specific_item.get_frequently_ordered_items", &party,
+            ).ok();
+        }
+        if has_field("party_specific_items_html") {
+            extras.party_specific_items = client.post_method(
+                "erpnext.selling.doctype.party_specific_item.party_specific_item.get_party_specific_items", &party,
+            ).ok();
+        }
         if let Some(dashboard) = meta.get("__dashboard") {
             let mut heatmap_targets = Vec::new();
             for group in dashboard.get("transactions").and_then(|value| value.as_array()).into_iter().flatten() {
@@ -2175,15 +2311,15 @@ fn apply_frappe_form(
     });
     app.set_frappe_show_form_sidebar(!single_column_form && !is_unsaved_new);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
-    let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
-        field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
-            && !frappe_boolish(field.get("hidden"))
+    let all_form_fields = frappe_fields(&meta);
+    let is_visible = |field: &serde_json::Value| {
+        !frappe_boolish(field.get("hidden"))
+            && !frappe_field_js_hidden(field, Some(&form_js_hidden_fields))
             && frappe_depends_visible(field, &document)
-    });
-    let first_visible_is_tab = frappe_fields(&meta)
-        .iter()
-        .find(|field| !frappe_boolish(field.get("hidden")) && frappe_depends_visible(field, &document))
-        .is_some_and(|field| field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break"));
+    };
+    let is_tab = |field: &serde_json::Value| field["fieldtype"] == "Tab Break";
+    let has_tabbed_layout = all_form_fields.iter().any(|field| is_tab(field) && is_visible(field));
+    let first_visible_is_tab = all_form_fields.iter().find(|field| is_visible(field)).is_some_and(is_tab);
     let push_tab = |tabs: &mut Vec<FrappeFormTab>, label: &str| {
         if !tabs.iter().any(|tab| tab.label.as_str() == label) {
             let previous = tabs.last().map(|tab| tab.x + tab.width + 28.0).unwrap_or(296.0);
@@ -2198,19 +2334,31 @@ fn apply_frappe_form(
     if has_tabbed_layout && !first_visible_is_tab {
         push_tab(&mut tabs, "Details");
     }
-    let all_form_fields = frappe_fields(&meta);
+    let mut html_by_tab = HashMap::<String, Vec<&str>>::new();
+    let mut dashboard_tabs = std::collections::HashSet::new();
+    let mut label = "Details";
+    let mut section_visible = true;
     for (field_index, field) in all_form_fields.iter().enumerate() {
-        if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
-            && !frappe_boolish(field.get("hidden"))
-            && frappe_depends_visible(field, &document)
-            && (frappe_tab_has_visible_content(all_form_fields, field_index, &document, Some(&form_js_hidden_fields))
-                || frappe_boolish(field.get("show_dashboard")))
-        {
-            let label = field
-                .get("label")
-                .and_then(|value| value.as_str())
-                .unwrap_or("Details");
-            push_tab(&mut tabs, label);
+        let visible = is_visible(field);
+        if is_tab(field) {
+            label = field["label"].as_str().unwrap_or("Details");
+            section_visible = visible;
+            if visible {
+                if frappe_boolish(field.get("show_dashboard")) {
+                    dashboard_tabs.insert(label);
+                }
+                if dashboard_tabs.contains(label)
+                    || frappe_tab_has_visible_content(all_form_fields, field_index, &document, Some(&form_js_hidden_fields))
+                {
+                    push_tab(&mut tabs, label);
+                }
+            }
+        } else if field["fieldtype"] == "Section Break" {
+            section_visible = visible;
+        } else if section_visible && visible && matches!(field["fieldtype"].as_str(), Some("HTML" | "Vue Component")) {
+            if let Some(name) = field["fieldname"].as_str() {
+                html_by_tab.entry(label.to_owned()).or_default().push(name);
+            }
         }
     }
 
@@ -2236,12 +2384,8 @@ fn apply_frappe_form(
         let mut visible_tabs = Vec::new();
         let mut visible_layouts = Vec::new();
         for (tab, layout) in tabs.into_iter().zip(tab_layouts.into_iter()) {
-            let tab_has_dashboard = all_form_fields.iter().any(|field| {
-                field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
-                    && field.get("label").and_then(|value| value.as_str()) == Some(tab.label.as_str())
-                    && frappe_boolish(field.get("show_dashboard"))
-            });
-            if !layout.is_empty() || tab_has_dashboard {
+            if !layout.is_empty() || dashboard_tabs.contains(tab.label.as_str())
+                || html_by_tab.contains_key(tab.label.as_str()) {
                 visible_tabs.push(tab);
                 visible_layouts.push(layout);
             }
@@ -2272,17 +2416,18 @@ fn apply_frappe_form(
     let mut heatmap_message_y = 0.0f32;
     let mut dashboard_border_y = 0.0f32;
     let active_tab_label = tabs.get(active_tab).map(|tab| tab.label.to_string());
-    let active_tab_has_dashboard = if tabs.is_empty() {
-        true
-    } else {
-        active_tab_label.as_deref().is_some_and(|label| {
-            all_form_fields.iter().any(|field| {
-                field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")
-                    && field.get("label").and_then(|value| value.as_str()) == Some(label)
-                    && frappe_boolish(field.get("show_dashboard"))
-            })
-        })
-    };
+    let active_tab_has_dashboard = tabs.is_empty()
+        || active_tab_label.as_deref().is_some_and(|label| dashboard_tabs.contains(label));
+    let (panels, panel_end) = build_form_panels(
+        html_by_tab.get(active_tab_label.as_deref().unwrap_or("Details")).map(Vec::as_slice).unwrap_or_default(),
+        &doctype,
+        &document,
+        &extras,
+        cursor_y,
+    );
+    cursor_y = panel_end;
+    let has_panels = !panels.is_empty();
+    app.set_frappe_form_panels(slint_model(panels));
     let dashboard_enabled = boot
         .as_ref()
         .and_then(|boot| boot.get("desk_settings"))
@@ -2875,7 +3020,7 @@ fn apply_frappe_form(
         .iter()
         .map(|table| table.y + table.height)
         .fold(cursor_y, f32::max);
-    let has_layout_content = !fields.is_empty() || !sections.is_empty() || !child_columns.is_empty() || !dashboard_links.is_empty();
+    let has_layout_content = has_panels || !fields.is_empty() || !sections.is_empty() || !child_columns.is_empty() || !dashboard_links.is_empty();
     let activity_y = if has_layout_content {
         let content_end_y = if child_columns.is_empty() { cursor_y } else { cursor_y.max(child_end_y) };
         content_end_y + 24.0
@@ -2899,33 +3044,37 @@ fn apply_frappe_form(
     app.set_frappe_like_icon(frappe_icon_image(state, "frappe", Some("heart")));
     app.set_frappe_modified_text(frappe_relative_time(document.get("modified"), frappe_boot_tz_offset(boot.as_ref())).into());
     app.set_frappe_created_text(frappe_relative_time(document.get("creation"), frappe_boot_tz_offset(boot.as_ref())).into());
-    let image_field = meta
-        .get("image_field")
-        .and_then(|value| value.as_str())
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            frappe_fields(&meta)
-                .iter()
-                .find(|field| field.get("fieldtype").and_then(|value| value.as_str()) == Some("Attach Image"))
-                .and_then(|field| field.get("fieldname"))
-                .and_then(|value| value.as_str())
-                .map(str::to_owned)
-        });
-    app.set_frappe_show_avatar(image_field.is_some());
-    let avatar_text = title
-        .split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .collect::<String>()
-        .to_uppercase();
-    app.set_frappe_avatar_text(avatar_text.into());
-    let user_initial = std::env::var("KHITMEE_ERP_USERNAME")
-        .ok()
-        .and_then(|name| name.chars().next())
-        .map(|character| character.to_ascii_uppercase().to_string())
-        .unwrap_or_default();
-    app.set_frappe_user_initial(user_initial.into());
+    let username = boot.as_ref().and_then(|boot| boot["user"]["name"].as_str()).unwrap_or("");
+    let author = |key: &str| -> SharedString {
+        let name = document[key].as_str().unwrap_or_default();
+        if !name.is_empty() && name == username { "You".into() } else { name.into() }
+    };
+    app.set_frappe_form_modified_by(author("modified_by"));
+    app.set_frappe_form_created_by(author("owner"));
+    let show_avatar = form_image_field(&meta).is_some();
+    app.set_frappe_show_avatar(show_avatar);
+    let avatar = (|| {
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(&extras.avatar_bytes))
+            .with_guessed_format().ok()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        reader.limits(limits);
+        reader.decode().ok()
+    })().map(|image| {
+        let pixels = image.thumbnail(160, 160).into_rgba8();
+        let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            pixels.as_raw(), pixels.width(), pixels.height(),
+        );
+        slint::Image::from_rgba8(buffer)
+    });
+    app.set_frappe_form_has_avatar_image(avatar.is_some());
+    app.set_frappe_form_avatar_image(avatar.unwrap_or_default());
+    let words = title.split_whitespace().filter_map(|word| word.chars().next()).take(2).collect::<Vec<_>>();
+    let initials = if words.len() > 1 { words.into_iter().collect::<String>().to_uppercase() }
+        else { words.into_iter().collect::<String>() };
+    app.set_frappe_avatar_text(initials.into());
+    app.set_frappe_user_initial(username.chars().next().unwrap_or('A').to_uppercase().collect::<String>().into());
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot.as_ref(), &module);
         frappe_sidebar_nav_items(boot.as_ref(), &module, &doctype, |icon_name| {
@@ -3031,6 +3180,9 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_activity_y(140.0);
     app.set_status_text(format!("Choose a {doctype} document").into());
     app.set_frappe_form_tabs(slint_model(Vec::<FrappeFormTab>::new()));
+    app.set_frappe_form_panels(slint_model(Vec::<FrappeFormPanel>::new()));
+    app.set_frappe_form_has_avatar_image(false);
+    app.set_frappe_form_avatar_image(slint::Image::default());
     app.set_frappe_dashboard_groups(slint_model(Vec::<FrappeDashboardGroup>::new()));
     app.set_frappe_dashboard_links(slint_model(Vec::<FrappeDashboardLink>::new()));
     app.set_frappe_heatmap_cells(slint_model(Vec::<FrappeHeatmapCell>::new()));
@@ -3170,6 +3322,47 @@ mod form_layout_tests {
     use super::frappe_build_tab_layouts;
     use serde_json::json;
     use std::collections::HashSet;
+
+    #[test]
+    fn customer_specific_items_describe_configured_rules() {
+        let extras = super::FormExtras {
+            party_specific_items: Some(json!([
+                {"restrict_based_on": "Item", "based_on_value": "ITEM-1", "item_name": "Item One"},
+                {"restrict_based_on": "Item Group", "based_on_value": "Retail"},
+            ])),
+            ..Default::default()
+        };
+        let (panels, _) = super::build_form_panels(
+            &["party_specific_items_html"], "Customer", &json!({}), &extras, 0.0,
+        );
+
+        assert_eq!(panels.len(), 1);
+        assert!(panels[0].description.contains("Item: Item One"));
+        assert!(panels[0].description.contains("Item Group: Retail"));
+    }
+
+    #[test]
+    fn party_items_visibility_uses_desk_read_permissions() {
+        let meta = json!({
+            "__js": r#"erpnext.PartyItems = class PartyItems {
+                refresh() {
+                    frm.toggle_display("items_tab", can.read_orders || can.read_rules);
+                    frm.toggle_display("frequently_bought_html", can.read_orders);
+                }
+            };"#
+        });
+        let doc = json!({"doctype": "Customer"});
+        let hidden = |can_read: &[&str]| {
+            let boot = json!({"user": {"can_read": can_read}});
+            super::frappe_form_js_hidden_fields(&meta, Some(&boot), &doc, None)
+        };
+
+        assert!(hidden(&["Item"]).contains("items_tab"));
+        assert!(!hidden(&["Item", "Sales Order"]).contains("items_tab"));
+        let rules_only = hidden(&["Party Specific Item"]);
+        assert!(!rules_only.contains("items_tab"));
+        assert!(rules_only.contains("frequently_bought_html"));
+    }
 
     fn fixture_meta() -> serde_json::Value {
         json!({

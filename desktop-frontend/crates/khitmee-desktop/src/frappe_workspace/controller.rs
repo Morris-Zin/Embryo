@@ -1,3 +1,8 @@
+use crate::frappe_core::boot::{frappe_extract_boot, frappe_html_description_text};
+use crate::frappe_views::dashboard::{is_currency_field, merged_filters, DynamicContext};
+use khitmee_erp::sysdefaults::SysDefaults;
+use khitmee_erp::views::parse_dashboard_chart_response;
+use serde_json::{json, Value};
 use crate::frappe_workspace::state::{
     default_config_path, load_remembered_server, save_remembered_server, AwesomebarState,
     LoginFormState, RememberedServerConfig, WorkspaceNavigationTarget, WorkspaceState,
@@ -50,11 +55,12 @@ pub struct WorkspaceLinkCardGroupViewModel {
     pub item_count: i32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceLinkEntryViewModel {
     pub report_filters: String,
     pub group_index: i32,
-    pub row_index: i32,
+    pub row_y: f32,
+    pub row_height: f32,
     pub label: String,
     pub link_to: String,
     pub link_type: String,
@@ -76,8 +82,7 @@ pub struct WorkspaceChartCardViewModel {
     pub chart_type: String,
     pub summary_text: String,
     pub legend_text: String,
-    pub max_text: String,
-    pub mid_text: String,
+    pub ticks: Vec<String>,
     pub points: Vec<WorkspaceChartPointViewModel>,
 }
 
@@ -105,6 +110,7 @@ pub struct WorkspaceViewSnapshot {
     pub link_groups: Vec<WorkspaceLinkCardGroupViewModel>,
     pub links: Vec<WorkspaceLinkEntryViewModel>,
     pub charts: Vec<WorkspaceChartCardViewModel>,
+    pub blocks: Vec<crate::WorkspaceBlock>,
 }
 
 pub struct WorkspaceController {
@@ -329,14 +335,25 @@ impl WorkspaceController {
     }
 
     pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
+        let boot = retry_when_busy(|| client.app_html()).ok()
+            .and_then(|html| frappe_extract_boot(&html)).unwrap_or(Value::Null);
+        let today = boot["server_date"].as_str().map(str::to_owned).unwrap_or_else(|| {
+            chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).date_naive().to_string()
+        });
+        let context = DynamicContext::from_boot(&boot, today);
+        let defaults = workspace_currency(client, &boot, &context.default_company);
+        let context = &context;
+        let defaults = &defaults;
+        let boot = &boot;
+
         // Keep fan-out bounded even on workspaces with many widgets.
         let middle = page.number_cards.len().div_ceil(2);
         let (first, second) = page.number_cards.split_at_mut(middle);
         std::thread::scope(|scope| {
             if !second.is_empty() {
-                scope.spawn(|| Self::hydrate_number_cards(client, second));
+                scope.spawn(|| Self::hydrate_number_cards(client, second, context, defaults));
             }
-            Self::hydrate_number_cards(client, first);
+            Self::hydrate_number_cards(client, first, context, defaults);
             for shortcut in &mut page.shortcuts {
                 if shortcut.count_text.is_empty()
                     && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
@@ -350,60 +367,109 @@ impl WorkspaceController {
                 }
             }
             for chart in &mut page.charts {
-                if let Ok(data) = retry_when_busy(|| {
-                    client.dashboard_chart_get(&chart.chart_name, &chart.chart_type, None, false)
-                }) {
-                    if let Some(series) = data.datasets.first() {
+                let Ok(bundle) = retry_when_busy(|| client.load_doc_with_info("Dashboard Chart", &chart.chart_name)) else { continue };
+                let doc = &bundle.doc;
+                if let Some(chart_type) = doc["type"].as_str() {
+                    chart.chart_type = chart_type.to_owned();
+                }
+                if let Some(text) = doc["empty_state_message"].as_str().filter(|text| !text.is_empty()) {
+                    chart.summary_text = text.to_owned();
+                }
+                let parse = |key: &str| -> serde_json::Map<String, Value> {
+                    doc[key].as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default()
+                };
+                let mut filters = parse("filters_json");
+                for (key, expression) in parse("dynamic_filters_json") {
+                    let Some(expression) = expression.as_str() else { continue };
+                    let value = if expression == "erpnext.utils.get_fiscal_year()" {
+                        boot.pointer("/current_fiscal_year/0").cloned()
+                    } else {
+                        context.evaluate(expression)
+                    };
+                    if let Some(value) = value { filters.insert(key, value); }
+                }
+                let filters = Value::Object(filters);
+                let data = match doc["chart_type"].as_str() {
+                    Some("Custom") => {
+                        let Some(source) = doc["source"].as_str() else { continue };
+                        workspace_chart_source(client, source).and_then(|method| {
+                            retry_when_busy(|| client.post_method(&method, &json!({
+                                "chart_name": chart.chart_name,
+                                "filters": filters.to_string(),
+                                "refresh": 1,
+                            }))).ok()
+                        })
+                    }
+                    Some("Report") if filters["company"].as_str() == Some("") => None,
+                    _ => retry_when_busy(|| {
+                        client.dashboard_chart_get_raw(&chart.chart_name, Some(&filters), false, None, None, None, None)
+                    }).ok(),
+                };
+                if let Some(payload) = data {
+                    let chart_type = doc["type"].as_str().unwrap_or(&chart.chart_type);
+                    let data = parse_dashboard_chart_response(&chart.chart_name, chart_type, &payload);
+                    if let Some(series) = data.datasets.first().filter(|series| series.values.iter().any(|value| *value != 0.0)) {
                         chart.series_values = series.values.clone();
-                        chart.series_labels = data.labels.clone();
+                        chart.series_labels = data.labels;
                         chart.series_name = series.name.clone();
-                        chart.chart_type = data.chart_type.clone();
+                        chart.chart_type = data.chart_type;
+                        chart.summary_text = "Last synced just now".to_owned();
                     }
                 }
             }
         });
     }
 
-    fn hydrate_number_cards(client: &ErpClient, cards: &mut [WorkspaceNumberCard]) {
+    fn hydrate_number_cards(
+        client: &ErpClient,
+        cards: &mut [WorkspaceNumberCard],
+        context: &DynamicContext,
+        defaults: &SysDefaults,
+    ) {
+        let mut metadata = std::collections::HashMap::new();
         for card in cards {
             let document = retry_when_busy(|| client.load_doc_with_info("Number Card", &card.name))
                 .map(|bundle| bundle.doc)
                 .or_else(|_| retry_when_busy(|| client.get_document("Number Card", &card.name)));
-            if let Ok(doc) = document {
-                if card.function.is_empty() {
-                    card.function = doc
-                        .get("function")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.document_type.is_empty() {
-                    card.document_type = doc
-                        .get("document_type")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.filters_json.is_empty() {
-                    card.filters_json = doc
-                        .get("filters_json")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.color.is_empty() {
-                    card.color = doc
-                        .get("color")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                }
-                if card.value_text == "â€”" || card.value_text.is_empty() || card.value_text == "—" {
-                    if let Ok(live) = retry_when_busy(|| client.workspace_number_card_value(
-                        &doc, Some(&card.document_type), Some(&card.filters_json),
-                    )) {
-                        card.value_text = live;
-                    }
+            let Ok(doc) = document else { continue };
+            card.function = doc["function"].as_str().unwrap_or(&card.function).to_owned();
+            card.document_type = doc["document_type"].as_str().unwrap_or(&card.document_type).to_owned();
+            card.color = doc["color"].as_str().unwrap_or(&card.color).to_owned();
+            let filters = merged_filters(&doc, context);
+            card.filters_json = filters.to_string();
+            let result = retry_when_busy(|| client.number_card_get_result(&doc, Some(&filters)));
+            let Ok(result) = result else { continue };
+            let raw = result.value;
+            card.value_text = raw.to_string();
+            let is_count = card.function.eq_ignore_ascii_case("Count");
+            let field = doc["aggregate_function_based_on"].as_str().unwrap_or("");
+            let is_currency = !field.is_empty() && is_currency_field(
+                metadata.entry(card.document_type.clone()).or_insert_with(|| {
+                    retry_when_busy(|| client.doctype_metadata(&card.document_type)).unwrap_or_default()
+                }),
+                &card.document_type,
+                field,
+            );
+            let full = doc["show_full_number"].as_i64() == Some(1);
+            let (value, suffix) = if full || is_count { (raw, "") } else { workspace_short_number(raw) };
+            let format = |value: f64| {
+                if is_count { format!("{value:.0}") }
+                else if is_currency { crate::format::format_currency(value, None, defaults) }
+                else { crate::format::format_number(value, defaults.float_precision, defaults) }
+            };
+            card.display_value = if suffix.is_empty() { format(value) } else { format!("{} {suffix}", format(value)) };
+            card.display_tooltip = format(raw);
+            if doc["show_percentage_stats"].as_i64() == Some(1) {
+                let change = retry_when_busy(|| client.number_card_percentage_difference(&doc, &filters, raw)).ok().flatten();
+                if let Some(change) = change {
+                    let period = match doc["stats_time_interval"].as_str() {
+                        Some("Daily") => "since yesterday",
+                        Some("Weekly") => "since last week",
+                        Some("Monthly") => "since last month",
+                        Some("Yearly") => "since last year",
+                        _ => "",
+                    };
+                    card.comparison = format!("{change:.0}% {period}").trim_end().to_owned();
                 }
             }
         }
@@ -652,13 +718,9 @@ impl WorkspaceController {
                         WorkspaceNumberCardViewModel {
                             name: c.name.clone(),
                             label: c.label.clone(),
-                            value_text: display.compact,
-                            full_value_text: display.full,
-                            subtitle: if c.document_type.is_empty() {
-                                c.function.clone()
-                            } else {
-                                c.document_type.clone()
-                            },
+                            value_text: if c.display_value.is_empty() { display.compact } else { c.display_value.clone() },
+                            full_value_text: if c.display_tooltip.is_empty() { display.full } else { c.display_tooltip.clone() },
+                            subtitle: c.comparison.clone(),
                             accent_theme: normalize_theme_color(&c.color),
                             document_type: c.document_type.clone(),
                             icon: display.icon,
@@ -673,16 +735,21 @@ impl WorkspaceController {
                     title: card.label.clone(),
                     item_count: card.links.len() as i32,
                 });
-                for (row_idx, link) in card.links.iter().enumerate() {
+                let span = link_card_span(page, &card.label);
+                let mut row_y = 0.0;
+                for link in &card.links {
+                    let row_height = workspace_link_row_height(&link.label, span);
                     links.push(WorkspaceLinkEntryViewModel {
                         report_filters: link.report_filters.clone(),
                         group_index: group_idx as i32,
-                        row_index: row_idx as i32,
+                        row_y,
+                        row_height,
                         label: link.label.clone(),
                         link_to: link.link_to.clone(),
                         link_type: link.link_type.clone(),
                         description: link.description.clone(),
                     });
+                    row_y += row_height;
                 }
             }
 
@@ -693,10 +760,9 @@ impl WorkspaceController {
                         chart_name: c.chart_name.clone(),
                         label: c.label.clone(),
                         chart_type: c.chart_type.clone(),
-                        summary_text: chart_summary_text(c),
+                        summary_text: c.summary_text.clone(),
                         legend_text: if c.series_name.is_empty() { c.label.clone() } else { c.series_name.clone() },
-                        max_text: chart_axis_texts(&c.series_values).0,
-                        mid_text: chart_axis_texts(&c.series_values).1,
+                        ticks: chart_axis_ticks(&c.series_values),
                         points: build_chart_points(&c.series_values, &c.series_labels),
                     })
                     .collect();
@@ -718,11 +784,115 @@ impl WorkspaceController {
             link_groups,
             links,
             charts,
+            blocks: self.workspace.current_page.as_ref().map(workspace_blocks).unwrap_or_default(),
         }
     }
 }
 
 
+
+fn link_card_span(page: &WorkspacePage, label: &str) -> i32 {
+    page.content.iter()
+        .find(|block| block.kind == "card" && block.data["card_name"] == label)
+        .and_then(|block| block.data["col"].as_i64())
+        .unwrap_or(4).clamp(1, 12) as i32
+}
+
+fn workspace_link_row_height(label: &str, span: i32) -> f32 {
+    let width = span as f32 * (864.0 + 14.0) / 12.0 - 30.0;
+    let measure = |word: &str| word.chars().map(|character| match character {
+        'i' | 'l' | 'I' | '.' | ':' => 3.2,
+        'M' | 'W' | 'm' | 'w' => 10.0,
+        character if character.is_ascii_uppercase() => 8.5,
+        character if character.is_ascii() => 6.7,
+        _ => 12.0,
+    }).sum::<f32>();
+    let mut lines = 1;
+    let mut line_width = 0.0;
+    for word in label.split_whitespace() {
+        let word_width = measure(word);
+        if line_width > 0.0 && line_width + 3.5 + word_width > width {
+            lines += 1;
+            line_width = word_width;
+        } else {
+            line_width += if line_width > 0.0 { 3.5 + word_width } else { word_width };
+        }
+    }
+    25.5 + 19.5 * (lines - 1) as f32
+}
+
+fn workspace_blocks(page: &WorkspacePage) -> Vec<crate::WorkspaceBlock> {
+    let mut blocks = Vec::new();
+    let mut column = 0;
+    let mut row_y = 0.0;
+    let mut row_height = 0.0f32;
+    let mut push = |kind: &str, index: usize, span: i32, height: f32, text: &str| {
+        if column + span > 12 {
+            row_y += row_height + 14.0;
+            row_height = 0.0;
+            column = 0;
+        }
+        blocks.push(crate::WorkspaceBlock {
+            kind: kind.into(), index: index as i32, column, span, y: row_y, height,
+            text: text.into(),
+            ..Default::default()
+        });
+        row_height = row_height.max(height);
+        column += span;
+    };
+    let chart_height = |chart: &khitmee_erp::workspace::WorkspaceChart| {
+        if chart.series_values.is_empty() { 299.0 } else { 312.0 }
+    };
+    let link_height = |group: &khitmee_erp::workspace::WorkspaceLinkCard, span| {
+        37.0 + group.links.iter().map(|link| workspace_link_row_height(&link.label, span)).sum::<f32>()
+    };
+    let number_height = if page.number_cards.iter().any(|card| !card.comparison.is_empty()) { 105.0 } else { 82.0 };
+    for block in &page.content {
+        let span = block.data["col"].as_i64().unwrap_or(12).clamp(1, 12) as i32;
+        let name = |key: &str| block.data[key].as_str().unwrap_or_default();
+        match block.kind.as_str() {
+            "shortcut" => {
+                if let Some(index) = page.shortcuts.iter().position(|item| item.label == name("shortcut_name")) {
+                    push("shortcut", index, span, 32.0, "");
+                }
+            }
+            "chart" => {
+                if let Some(index) = page.charts.iter().position(|item| item.chart_name == name("chart_name") || item.label == name("chart_name")) {
+                    push("chart", index, span, chart_height(&page.charts[index]), "");
+                }
+            }
+            "number_card" => {
+                if let Some(index) = page.number_cards.iter().position(|item| item.name == name("number_card_name") || item.label == name("number_card_name")) {
+                    push("number_card", index, span, number_height, "");
+                }
+            }
+            "card" => {
+                if let Some(index) = page.link_cards.iter().position(|item| item.label == name("card_name")) {
+                    push("card", index, span, link_height(&page.link_cards[index], span), "");
+                }
+            }
+            "header" | "paragraph" => {
+                let text = frappe_html_description_text(name("text"));
+                if !text.trim().is_empty() {
+                    push(&block.kind, 0, span, 26.0, &text);
+                }
+            }
+            "spacer" => push("spacer", 0, span, 0.0, ""),
+            _ => {}
+        }
+    }
+    if page.content.is_empty() {
+        for (index, _) in page.shortcuts.iter().enumerate() { push("shortcut", index, 4, 32.0, ""); }
+        for (index, chart) in page.charts.iter().enumerate() { push("chart", index, 12, chart_height(chart), ""); }
+        for (index, _) in page.number_cards.iter().enumerate() { push("number_card", index, 4, number_height, ""); }
+        for (index, group) in page.link_cards.iter().enumerate() { push("card", index, 4, link_height(group, 4), ""); }
+    }
+    blocks.push(crate::WorkspaceBlock {
+        y: row_y + row_height,
+        ..Default::default()
+    });
+    blocks
+}
 
 pub fn workspace_icon_key(icon: &str, label: &str, module: &str) -> String {
     let haystack = format!("{} {} {}", icon, label, module).to_ascii_lowercase();
@@ -880,12 +1050,7 @@ fn build_chart_points(values: &[f64], labels: &[String]) -> Vec<WorkspaceChartPo
         return Vec::new();
     }
     let start = values.len() - count;
-    let max_value = values[start..]
-        .iter()
-        .copied()
-        .map(f64::abs)
-        .fold(0.0_f64, f64::max);
-    let mid_index = count / 2;
+    let max_value = 5.0 * chart_axis_step(values);
     (0..count)
         .map(|index| {
             let value = values[start + index];
@@ -901,32 +1066,73 @@ fn build_chart_points(values: &[f64], labels: &[String]) -> Vec<WorkspaceChartPo
                 } else {
                     0.0
                 },
-                show_label: index == 0 || index == mid_index || index + 1 == count,
+                show_label: true,
             }
         })
         .collect()
 }
 
-fn chart_axis_texts(values: &[f64]) -> (String, String) {
-    let max_value = values
-        .iter()
-        .copied()
-        .map(f64::abs)
-        .fold(0.0_f64, f64::max);
-    (
-        crate::format::format_compact(max_value),
-        crate::format::format_compact(max_value / 2.0),
-    )
+fn chart_axis_step(values: &[f64]) -> f64 {
+    let raw = values.iter().copied().map(f64::abs).fold(0.0_f64, f64::max) / 5.0;
+    if raw <= 0.0 || !raw.is_finite() {
+        return 1.0;
+    }
+    let magnitude = 10.0_f64.powf(raw.log10().floor());
+    (raw / magnitude).ceil() * magnitude
 }
 
-fn chart_summary_text(chart: &khitmee_erp::workspace::WorkspaceChart) -> String {
-    if chart.series_values.is_empty() {
-        return "No chart data".to_owned();
+fn chart_axis_ticks(values: &[f64]) -> Vec<String> {
+    let step = chart_axis_step(values);
+    (0..=5).rev().map(|index| {
+        let (value, suffix) = workspace_short_number(f64::from(index) * step);
+        format!("{value} {suffix}").trim_end().to_owned()
+    }).collect()
+}
+
+fn workspace_chart_source(client: &ErpClient, source: &str) -> Option<String> {
+    let config = retry_when_busy(|| client.post_method(
+        "frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config",
+        &json!({"name": source}),
+    )).ok()?;
+    let method = regex::Regex::new(r#"\bmethod\s*:\s*["']([a-zA-Z_][a-zA-Z0-9_.]+)["']"#).ok()?;
+    method.captures(config.as_str()?).and_then(|parts| parts.get(1)).map(|value| value.as_str().to_owned())
+}
+
+fn workspace_currency(client: &ErpClient, boot: &Value, company: &str) -> SysDefaults {
+    let mut defaults = client.system_defaults();
+    let mut currency = boot["sysdefaults"]["currency"].as_str().unwrap_or("").to_owned();
+    if !company.is_empty() {
+        if let Ok(doc) = retry_when_busy(|| client.get_document("Company", company)) {
+            if let Some(code) = doc["default_currency"].as_str() {
+                currency = code.to_owned();
+            }
+        }
     }
-    let total: f64 = chart.series_values.iter().sum();
-    format!(
-        "Total {} across {} points",
-        crate::format::format_compact(total),
-        chart.series_values.len()
-    )
+    if !currency.is_empty() && currency != defaults.default_currency {
+        defaults.currency_symbol = currency.clone();
+        defaults.default_currency = currency.clone();
+        defaults.currency_number_format = defaults.number_format.clone();
+        defaults.currency_symbol_on_right = false;
+        if let Ok(doc) = retry_when_busy(|| client.get_document("Currency", &currency)) {
+            if let Some(symbol) = doc["symbol"].as_str().filter(|symbol| !symbol.is_empty()) {
+                defaults.currency_symbol = symbol.to_owned();
+            }
+            if let Some(format) = doc["number_format"].as_str().filter(|format| !format.is_empty()) {
+                defaults.currency_number_format = format.to_owned();
+            }
+            defaults.currency_symbol_on_right = doc["symbol_on_right"].as_i64() == Some(1);
+        }
+    }
+    defaults
+}
+
+fn workspace_short_number(value: f64) -> (f64, &'static str) {
+    let abs = value.abs();
+    let (divisor, suffix) = if abs >= 1e12 { (1e12, "T") }
+        else if abs >= 1e9 { (1e9, "B") }
+        else if abs >= 1e6 { (1e6, "M") }
+        else if abs >= 1e4 { (1e3, "K") }
+        else { (1.0, "") };
+    // Desk rounds the shortened mantissa before applying the field's precision.
+    if suffix.is_empty() { (value, suffix) } else { ((value / divisor * 100.0).round() / 100.0, suffix) }
 }

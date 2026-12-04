@@ -3122,6 +3122,7 @@ dependencies = [
  "chrono-tz",
  "hayro",
  "i-slint-backend-testing",
+ "image",
  "keyring",
  "khitmee-catalog",
  "khitmee-erp",

@@ -117,7 +117,7 @@ impl DynamicContext {
 
     /// Evaluates the handful of expression shapes ERPNext ships; `None` for
     /// anything that would need a JavaScript engine.
-    fn evaluate(&self, expression: &str) -> Option<Value> {
+    pub(crate) fn evaluate(&self, expression: &str) -> Option<Value> {
         let expression = expression.trim();
         let lowered = expression.to_ascii_lowercase();
         if lowered.contains("current_fiscal_year") {
@@ -297,7 +297,7 @@ fn text<'a>(doc: &'a Value, key: &str) -> &'a str {
     doc.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn is_currency_field(meta: &Value, doctype: &str, fieldname: &str) -> bool {
+pub(crate) fn is_currency_field(meta: &Value, doctype: &str, fieldname: &str) -> bool {
     meta.get("docs")
         .and_then(Value::as_array)
         .and_then(|docs| docs.iter().find(|doc| text(doc, "name") == doctype))

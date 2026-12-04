@@ -274,27 +274,87 @@ component FormFieldControl inherits Rectangle {
     }
 }
 
+export struct FrappeFormPanelAction {
+    label: string,
+    target: string,
+    field: string,
+    document: string,
+}
+
+export struct FrappeFormPanel {
+    kind: string,
+    title: string,
+    description: string,
+    actions: [FrappeFormPanelAction],
+    y: length,
+    height: length,
+}
+
+component FormPanelAction inherits Rectangle {
+    in property <string> label;
+    in property <image> icon: @image-url("icons/plus.svg");
+    callback clicked();
+    height: 27px;
+    min-width: action-label.preferred-width + 29px;
+    border-radius: Theme.radius-md;
+    background: hit.has-hover ? Theme.surface-hover : Theme.surface-muted;
+    hit := ActionHitTarget {
+        width: parent.width; height: parent.height; label: root.label;
+        activated => { root.clicked(); }
+    }
+    Image { x: 6px; y: 7px; width: 13px; height: 13px; source: root.icon; colorize: Theme.text; }
+    action-label := Text {
+        x: 22px; width: parent.width - 29px; height: parent.height;
+        text: root.label; color: Theme.text; font-family: Theme.font-family;
+        font-size: Theme.font-size-13; vertical-alignment: center;
+    }
+}
+
+component FormCommentInput inherits DeskInputAccessibility {
+    in-out property <string> text <=> input.text;
+    in property <bool> read-only;
+    callback accepted(string);
+    forward-focus: input;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
+    Rectangle {
+        width: parent.width; height: parent.height;
+        border-radius: Theme.radius-md;
+        background: Theme.surface-muted;
+        border-width: input.has-focus ? Theme.focus-width : 0px;
+        border-color: Theme.focus-ring;
+    }
+    input := TextInput {
+        x: 8px; width: parent.width - 16px; height: parent.height;
+        read-only: root.read-only; color: Theme.text; font-family: Theme.font-family;
+        font-size: Theme.font-size-13; vertical-alignment: center; accessible-role: none;
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "": Text {
+        x: 8px; width: parent.width - 16px; height: parent.height;
+        text: "Type a reply / comment"; color: Theme.text-muted; font-family: Theme.font-family;
+        font-size: Theme.font-size-13; vertical-alignment: center; accessible-role: none;
+    }
+}
+
 component SidePanelRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <string> action-label: "";
     callback activated();
-    height: 36px;
-    Image { x: 0px; y: 10px; width: 16px; height: 16px; source: root.icon; colorize: Theme.text-subtle; }
+    height: 43px;
+    Image { x: 0px; y: 19px; width: 16px; height: 16px; source: root.icon; colorize: Theme.text-subtle; }
     Text {
-        x: 26px; width: parent.width - 58px; height: parent.height; text: root.label; color: Theme.text;
+        x: 23px; y: 13px; width: parent.width - 55px; height: 28px; text: root.label; color: Theme.text-muted;
         font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
     }
-    if root.action-label == "": Text {
-        x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
-        font-family: Theme.font-family; font-size: Theme.font-size-16; horizontal-alignment: center; vertical-alignment: center;
-    }
-    if root.action-label != "": IconButton {
-        x: parent.width - self.width;
-        y: (parent.height - self.height) / 2;
-        size: "sm";
+    IconButton {
+        x: parent.width - self.width; y: 13px;
+        width: 28px; height: 28px; size: "sm";
         icon: @image-url("icons/plus.svg");
-        accessible-name: root.action-label;
+        accessible-name: root.action-label == "" ? root.label : root.action-label;
+        enabled: root.action-label != "";
         clicked => { root.activated(); }
     }
 }
@@ -396,6 +456,7 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeFormTab]> tabs;
     in property <[FrappeDashboardGroup]> dashboard-groups;
     in property <[FrappeDashboardLink]> dashboard-links;
+    in property <[FrappeFormPanel]> panels;
     in property <[FrappeHeatmapCell]> heatmap-cells;
     in property <[FrappeHeatmapMonth]> heatmap-months;
     in property <string> heatmap-message: "";
@@ -417,13 +478,17 @@ export component FrappeFormView inherits Rectangle {
     in property <length> child-width;
     in property <length> activity-y;
     in property <string> modified-text;
+    in property <string> modified-by;
     in property <string> created-text;
+    in property <string> created-by;
     in property <[FrappeTimelineEntry]> timeline-entries: [];
     in property <[string]> tags: [];
     in property <bool> collaboration-actions-enabled: false;
     in property <bool> busy: false;
     in-out property <string> comment-draft: "";
     in property <string> avatar-text;
+    in property <image> avatar-image;
+    in property <bool> has-avatar-image;
     in property <string> user-initial;
     in property <bool> show-avatar;
     in property <bool> show-submit-banner;
@@ -476,6 +541,13 @@ export component FrappeFormView inherits Rectangle {
     callback link-search(string, string, string, string, length, length);
     callback dashboard-link(string, string, bool);
     callback dashboard-create(string, string);
+
+    function post-comment(value: string) {
+        if value != "" && root.document-name != "" {
+            root.comment-submitted(value);
+            if !root.collaboration-actions-enabled { root.comment-draft = ""; }
+        }
+    }
 
     changed document-name => {
         root.actions-open = false;
@@ -617,11 +689,11 @@ export component FrappeFormView inherits Rectangle {
         HorizontalLayout {
             x: Theme.desk-form-column-inset; width: parent.width - 2 * self.x;
             height: parent.height;
-            spacing: Theme.spacing-2;
+            spacing: root.main-width < 850px ? 2px : Theme.spacing-2;
             alignment: start;
             for tab[index] in root.tabs: Rectangle {
                 min-width: Theme.minimum-target;
-                preferred-width: caption.preferred-width + Theme.spacing-4;
+                preferred-width: caption.preferred-width + (root.main-width < 850px ? 10px : Theme.spacing-4);
                 background: tab-touch.has-hover ? Theme.surface-hover : transparent;
                 tab-touch := ActionHitTarget {
                     width: parent.width; height: parent.height;
@@ -654,7 +726,7 @@ export component FrappeFormView inherits Rectangle {
             width: root.layout-width; height: root.form-content-height; background: transparent;
             // A tab whose sections are all collapsed has no fields but is not empty.
             if root.fields.length == 0 && root.child-tables.length == 0 && root.sections.length == 0
-                && root.dashboard-links.length == 0: EmptyState {
+                && root.dashboard-links.length == 0 && root.panels.length == 0 && root.tabs.length == 0: EmptyState {
                 x: parent.width / 2 - 160px; y: 120px; width: 320px;
                 title: root.document-title == "" ? "Pick a document" : root.document-title;
                 description: root.banner-text != "" ? root.banner-text : "Open a document from the list, or create a new one.";
@@ -662,6 +734,65 @@ export component FrappeFormView inherits Rectangle {
             }
             if root.dashboard-links.length > 0: Rectangle {
                 x: 0px; y: root.dashboard-border-y - root.content-top; width: root.layout-width; height: 1px; background: Theme.border;
+            }
+            for panel[index] in root.panels: Rectangle {
+                property <bool> overview: panel.kind == "overview";
+                property <bool> address: panel.kind == "address" || panel.kind == "contact";
+                x: panel.kind == "contact" ? parent.width / 2 + 15px : 0px;
+                y: panel.y - root.content-top;
+                width: address ? parent.width / 2 - 15px : parent.width;
+                height: panel.height;
+                if overview && panel.title != "": Rectangle {
+                    x: (parent.width - self.width) / 2; y: 32px;
+                    width: 44px; height: 44px; border-radius: 22px;
+                    background: Theme.surface-muted;
+                    Image {
+                        x: 12px; y: 12px; width: 20px; height: 20px;
+                        source: @image-url("icons/package.svg"); colorize: Theme.text-muted;
+                    }
+                }
+                if panel.title != "": Text {
+                    x: 0px; y: overview ? 86px : 10px; width: parent.width; height: 22px;
+                    text: panel.title; color: Theme.text; font-family: Theme.font-family;
+                    font-size: Theme.font-size-14; font-weight: 600;
+                    horizontal-alignment: overview ? center : left;
+                }
+                if panel.description != "": Text {
+                    x: overview ? (parent.width - self.width) / 2 : 0px;
+                    y: overview ? 112px : address ? 12px : 38px;
+                    width: overview ? min(parent.width, 365px) : parent.width;
+                    height: overview ? 44px : 64px;
+                    text: panel.description; color: Theme.text-muted; font-family: Theme.font-family;
+                    font-size: Theme.font-size-13; wrap: word-wrap;
+                    horizontal-alignment: overview ? center : left;
+                    overflow: elide;
+                }
+                if !address && panel.actions.length > 0: HorizontalLayout {
+                    x: overview ? (parent.width - self.width) / 2 : 0px;
+                    y: overview ? 164px : parent.height - 36px;
+                    width: min(parent.width, self.preferred-width); height: 27px;
+                    spacing: 10px; alignment: start;
+                    for action in panel.actions: FormPanelAction {
+                        label: action.label;
+                        icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
+                        clicked => {
+                            if action.document == "" { root.dashboard-create(action.target, action.field); }
+                            else { root.link-opened(action.target, action.document); }
+                        }
+                    }
+                }
+                if address: VerticalLayout {
+                    x: 0px; y: 52px; width: parent.width; height: self.preferred-height;
+                    spacing: 6px; alignment: start;
+                    for action in panel.actions: FormPanelAction {
+                        label: action.label;
+                        icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
+                        clicked => {
+                            if action.document == "" { root.dashboard-create(action.target, action.field); }
+                            else { root.link-opened(action.target, action.document); }
+                        }
+                    }
+                }
             }
             for group in root.dashboard-groups: Text {
                 x: group.x; y: group.y - root.content-top; width: group.width; height: 24px; text: group.label;
@@ -875,53 +1006,58 @@ export component FrappeFormView inherits Rectangle {
                 enabled: !root.busy;
                 clicked => { root.grid-open(row.table-key, row.row-index); }
             }
+            Rectangle {
+                x: -root.layout-x; y: root.activity-y - root.content-top - 12px;
+                width: root.main-width; height: 1px; background: Theme.border;
+            }
             Text {
                 x: 0px; y: root.activity-y - root.content-top; width: 160px; height: 26px; text: "Comments";
                 color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center;
             }
             Rectangle {
-                x: 0px; y: root.activity-y + 32px - root.content-top; width: 30px; height: 30px; border-radius: 15px; background: Theme.primary-soft;
+                x: 0px; y: root.activity-y + 31px - root.content-top; width: 32px; height: 32px;
+                border-radius: 16px; background: Theme.success-soft;
                 Text {
-                    width: parent.width; height: parent.height; text: root.user-initial; color: Theme.primary-text; font-family: Theme.font-family;
-                    font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
+                    width: parent.width; height: parent.height; text: root.user-initial;
+                    color: Theme.success; font-family: Theme.font-family;
+                    font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold;
+                    horizontal-alignment: center; vertical-alignment: center;
                 }
             }
-            comment-input := FormLineInput {
-                x: 42px; y: root.activity-y + 30px - root.content-top;
-                width: parent.width - 42px - comment-button.width - Theme.spacing-2; height: 36px;
-                placeholder-text: "Type a reply / comment";
+            comment-input := FormCommentInput {
+                x: 47px; y: root.activity-y + 30px - root.content-top;
+                width: parent.width - 47px; height: 35px;
                 accessible-name: "Add comment";
                 text <=> root.comment-draft;
-                read-only: root.busy;
-                edited(_) => { }
-                accepted(value) => {
-                    if value != "" && root.document-name != "" {
-                        root.comment-submitted(value);
-                        if !root.collaboration-actions-enabled { root.comment-draft = ""; }
-                    }
-                }
+                read-only: root.busy || root.document-name == "";
+                accepted(value) => { root.post-comment(value); }
             }
-            comment-button := Button {
-                x: parent.width - self.width; y: comment-input.y;
-                height: comment-input.height;
-                text: "Comment";
-                enabled: !root.busy && root.document-name != "" && comment-input.text != "";
-                clicked => {
-                    root.comment-submitted(comment-input.text);
-                    if !root.collaboration-actions-enabled { root.comment-draft = ""; }
-                }
+            if root.comment-draft != "": Button {
+                x: parent.width - self.width; y: comment-input.y + 40px;
+                height: 27px; size: "sm"; text: "Comment";
+                enabled: !root.busy && root.document-name != "";
+                clicked => { root.post-comment(root.comment-draft); }
             }
             Text {
-                x: 0px; y: root.activity-y + 100px - root.content-top; width: 160px; height: 25px; text: "Activity";
+                x: 0px; y: root.activity-y + 100px - root.content-top; width: 160px; height: 27px; text: "Activity";
                 color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center;
+            }
+            if root.document-name != "": HorizontalLayout {
+                x: parent.width - self.width - 7px; y: root.activity-y + 100px - root.content-top;
+                width: self.preferred-width; height: 27px; spacing: 14px;
+                FormPanelAction { label: "New Email"; clicked => { root.email-open = true; } }
+                if root.doctype-title == "Customer": FormPanelAction {
+                    label: "New Event"; icon: @image-url("icons/calendar.svg");
+                    clicked => { root.dashboard-create("Event", "event_participants"); }
+                }
             }
             for entry in root.timeline-entries: Rectangle {
                 x: 0px; y: entry.y - root.content-top; width: parent.width; height: entry.height;
-                Rectangle { x: 6px; y: 8px; width: 6px; height: 6px; border-radius: 3px; background: Theme.text-subtle; }
-                Rectangle { x: 8px; y: 17px; width: 1px; height: parent.height - 17px; background: Theme.border; }
+                Rectangle { x: 14px; y: 8px; width: 4px; height: 4px; border-radius: 2px; background: Theme.text; }
+                Rectangle { x: 15px; y: 16px; width: 1px; height: parent.height - 16px; background: Theme.border; }
                 Text {
-                    x: 24px; y: 0px;
-                    width: parent.width - 24px - (
+                    x: 42px; y: 0px;
+                    width: parent.width - 42px - (
                         !root.collaboration-actions-enabled || entry.removable-comment == "" ? 0px
                         : root.comment-menu == entry.removable-comment ? 112px : 40px
                     );
@@ -955,31 +1091,46 @@ export component FrappeFormView inherits Rectangle {
         Rectangle {
             width: root.panel-width; height: parent.height; background: Theme.surface;
             Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
-            Rectangle {
-                x: Theme.spacing-4; y: Theme.spacing-4; width: parent.width - Theme.spacing-6; height: 72px; border-radius: Theme.radius-lg; background: Theme.surface-muted;
-                if root.show-avatar: Rectangle {
-                    x: Theme.spacing-3; y: Theme.spacing-3; width: 40px; height: 40px; border-radius: 20px; background: Theme.primary-soft;
-                    Text {
-                        width: parent.width; height: parent.height; text: root.avatar-text; color: Theme.primary-text; font-family: Theme.font-family;
-                        font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
-                    }
+            property <length> identity-y: root.show-avatar ? 95px : 0px;
+            property <bool> distinct-name: root.document-title != root.document-name;
+            property <length> identity-height: distinct-name ? 84px : 59px;
+            if root.show-avatar: Rectangle {
+                x: 16px; y: 15px; width: 80px; height: 80px;
+                border-radius: 12px; background: Theme.surface-muted; clip: true;
+                if root.has-avatar-image: Image {
+                    width: parent.width; height: parent.height; source: root.avatar-image; image-fit: cover;
                 }
-                Text {
-                    x: root.show-avatar ? 64px : Theme.spacing-3; y: 12px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 22px;
-                    text: root.document-title; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center; overflow: elide;
-                }
-                Text {
-                    x: root.show-avatar ? 64px : Theme.spacing-3; y: 36px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 18px;
-                    text: root.document-name; color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide;
+                if !root.has-avatar-image: Text {
+                    width: parent.width; height: parent.height; text: root.avatar-text;
+                    color: Theme.text-muted; font-family: Theme.font-family; font-size: 40px;
+                    horizontal-alignment: center; vertical-alignment: center;
                 }
             }
-            IconButton { x: Theme.spacing-4; y: 96px; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
-            IconButton { x: 52px; y: 96px; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
-            IconButton { x: 88px; y: 96px; icon: root.like-icon; accessible-name: "Like document"; enabled: false; }
-            Rectangle { x: Theme.spacing-4; y: 140px; width: parent.width - Theme.spacing-6; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                x: parent.width - 102px; y: 15px; width: 88px; height: 28px; spacing: 2px;
+                IconButton { size: "sm"; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
+                IconButton { size: "sm"; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
+                IconButton { size: "sm"; icon: root.like-icon; accessible-name: "Like document"; enabled: false; }
+            }
+            Text {
+                x: 16px; y: parent.identity-y + 16px;
+                width: parent.width - (root.show-avatar ? 32px : 112px); height: 22px;
+                text: root.document-title; color: Theme.text; font-family: Theme.font-family;
+                font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold;
+                vertical-alignment: center; overflow: elide;
+            }
+            if root.document-title != root.document-name: Text {
+                x: 16px; y: parent.identity-y + 42px; width: parent.width - 32px; height: 20px;
+                text: root.document-name; color: Theme.text-muted; font-family: Theme.font-family;
+                font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
+            }
+            Rectangle {
+                x: 1px; y: parent.identity-y + parent.identity-height - 1px;
+                width: parent.width - 1px; height: 1px; background: Theme.border;
+            }
             sidebar-rows := VerticalLayout {
-                x: Theme.spacing-4; y: 154px; width: parent.width - Theme.spacing-6;
-                height: self.preferred-height;
+                x: 16px; y: parent.identity-y + parent.identity-height;
+                width: parent.width - 31px; height: self.preferred-height;
                 SidePanelRow {
                     icon: root.assign-icon; label: "Assign";
                     action-label: root.collaboration-actions-enabled && root.document-name != "" ? "Assign To" : "";
@@ -1020,14 +1171,16 @@ export component FrappeFormView inherits Rectangle {
                     }
                 }
                 SidePanelRow { icon: root.share-icon; label: "Share"; }
+                Rectangle { height: 16px; }
                 VerticalLayout {
-                    padding-top: Theme.spacing-3;
-                    spacing: Theme.spacing-2;
-                    Rectangle { height: 1px; background: Theme.border; }
-                    Text { text: "Last edited by you"; color: Theme.text-muted; font-size: Theme.font-size-12; }
-                    Text { text: root.modified-text; color: Theme.text-subtle; font-size: Theme.font-size-12; }
-                    Text { text: "Created by you"; color: Theme.text-muted; font-size: Theme.font-size-12; }
-                    Text { text: root.created-text; color: Theme.text-subtle; font-size: Theme.font-size-12; }
+                    spacing: 6px;
+                    Rectangle { x: -15px; width: parent.width + 30px; height: 1px; background: Theme.border; }
+                    Rectangle { height: 3px; }
+                    Text { text: root.modified-text == "" ? "" : "Last Edited By " + root.modified-by; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; }
+                    Text { text: root.modified-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; }
+                    Rectangle { height: 8px; }
+                    Text { text: root.created-text == "" ? "" : "Created By " + root.created-by; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; }
+                    Text { text: root.created-text; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13; }
                 }
             }
         }
