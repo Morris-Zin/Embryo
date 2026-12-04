@@ -238,16 +238,17 @@ def _build_template_repo(repo: Path) -> tuple[RepoTemplate, str]:
             b"[core]\n\tautocrlf = false\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n"
         )
 
-    # Copy real trusted config, rules, .gitignore, and synced SKILL.md into the fixture repo.
-    shutil.copy2(REPO_ROOT / ".gitignore", repo / ".gitignore")
+    # Copy the source bytes. DrvFS can report every source file as executable,
+    # but RepoTemplate restores these data files without execute bits.
+    shutil.copyfile(REPO_ROOT / ".gitignore", repo / ".gitignore")
     config = json.loads((REPO_ROOT / ".autoloop/config.json").read_text(encoding="utf-8"))
     config.pop("verification", None)  # Replay checks from historical v1 base snapshots.
     _write_lf(_ensure_parent(repo / ".autoloop/config.json"), json.dumps(config) + "\n")
-    shutil.copy2(REPO_ROOT / ".autoloop/rules/embryo_core.py", _ensure_parent(repo / ".autoloop/rules/embryo_core.py"))
-    shutil.copy2(REPO_ROOT / "tools/autoloop/skill/SKILL.md", _ensure_parent(repo / "tools/autoloop/skill/SKILL.md"))
+    shutil.copyfile(REPO_ROOT / ".autoloop/rules/embryo_core.py", _ensure_parent(repo / ".autoloop/rules/embryo_core.py"))
+    shutil.copyfile(REPO_ROOT / "tools/autoloop/skill/SKILL.md", _ensure_parent(repo / "tools/autoloop/skill/SKILL.md"))
     for name in ("__init__.py", "guard.py", "static_rules.py"):
-        shutil.copy2(REPO_ROOT / "tools/autoloop" / name, repo / "tools/autoloop" / name)
-    shutil.copy2(REPO_ROOT / ".devin/skills/autoloop/SKILL.md", _ensure_parent(repo / ".devin/skills/autoloop/SKILL.md"))
+        shutil.copyfile(REPO_ROOT / "tools/autoloop" / name, repo / "tools/autoloop" / name)
+    shutil.copyfile(REPO_ROOT / ".devin/skills/autoloop/SKILL.md", _ensure_parent(repo / ".devin/skills/autoloop/SKILL.md"))
     _write_lf(repo / "README.md", "# Demo Repo\n")
     _write_lf(repo / "docs/guide.md", "initial guide\n")
     _write_lf(repo / "src/a.py", "def a():\n    return 1\n")

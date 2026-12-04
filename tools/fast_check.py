@@ -12,7 +12,7 @@ import sysconfig
 import time
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 DEV_BOOTSTRAP_COMMAND = "python -m pip install --group apps/khitmee_ops/pyproject.toml:dev"
 CORE_ROOTS = frozenset(("erpnext", "frappe"))
@@ -72,6 +72,18 @@ PYTHON_TEST_SERIAL_SUITES = (
 )
 TOOLS_TEST_PARALLEL_WORKERS = 12
 TOOLS_VERIFY_TEST_TIMEOUT = 60
+DEV_DEPENDENCY_MANIFEST = "apps/khitmee_ops/pyproject.toml"
+
+# Re-run the host-specific paths when the full suite runs under WSL. The opt-in
+# shard smoke still runs in CI's autoloop-windows-smoke job without its local flag.
+WINDOWS_TOOLS_TESTS = (
+	"TestScenario5WindowsSafetyLeasesAndRollback",
+	"test_attempt_log_and_route_statistics",
+	"test_windows_shard_workflow_runs_cmd_and_writes_attestation",
+	"test_windows_cache_preparation_creates_entries",
+	"test_parity_help_is_offline_and_live_project_env_is_refused",
+	"test_all_run_steps_parse",
+)
 
 # Function-level entries document caller-enforced batching or transitional pre-existing queries.
 SQL_IN_BATCH_ALLOWLIST = {
@@ -182,7 +194,7 @@ def windows_path_to_wsl(path):
 	text = str(path).replace("\\", "/")
 	match = re.fullmatch(r"([A-Za-z]):(?:/(.*))?", text)
 	if match is None:
-		raise RuntimeError(f"cannot translate non-Windows path for WSL docker compose: {path}")
+		raise RuntimeError(f"cannot translate non-Windows path for WSL: {path}")
 	suffix = match.group(2) or ""
 	return f"/mnt/{match.group(1).lower()}" + (f"/{suffix}" if suffix else "")
 
@@ -1204,19 +1216,79 @@ def unittest_parallel_include_patterns(root, suite="tools"):
 	return patterns
 
 
-def unittest_parallel_command(root, suite="tools"):
+@dataclass(frozen=True)
+class WslToolsRuntime:
+	python: str
+	cpus: int
+	git_dir: str | None = None
+
+
+def wsl_tools_runtime(root, os_name=os.name, which=shutil.which, runner=subprocess.run, *, provision=False):
+	if os_name != "nt" or not (which("wsl.exe") or which("wsl")):
+		return None
+	prefix = ["wsl.exe", "-d", WSL_DOCKER_DISTRO, "--cd"]
+	try:
+		available = runner([*prefix, "/", "--", "true"], capture_output=True, timeout=5)
+	except (FileNotFoundError, subprocess.TimeoutExpired):
+		return None
+	if available.returncode:
+		return None
+	try:
+		helper = Path(__file__).resolve().with_name("fast_check_wsl.py")
+		output = run([
+			*prefix, windows_path_to_wsl(root), "--", "python3", "-B", windows_path_to_wsl(helper),
+			DEV_DEPENDENCY_MANIFEST, *(() if provision else ("--check-only",)),
+		], root)
+		prepared = json.loads(output.strip().rsplit("\n", 1)[-1])
+		if prepared is None:
+			print(
+				f"fast-check: {WSL_DOCKER_DISTRO} WSL tools environment is not provisioned; running the tools suite "
+				"natively. Run `python tools/khitmee_dev.py fast-check-wsl-setup` once (needs network) to enable it.",
+				file=sys.stderr,
+			)
+			return None
+		python, cpus = prepared
+		git_dir = None
+		git_file = Path(root) / ".git"
+		if git_file.is_file():
+			pointer = git_file.read_text(encoding="utf-8").strip().removeprefix("gitdir: ")
+			if re.match(r"^[A-Za-z]:[/\\]", pointer):
+				git_dir = windows_path_to_wsl(pointer)
+		return WslToolsRuntime(python, cpus, git_dir)
+	except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+		raise RuntimeError(
+			f"{WSL_DOCKER_DISTRO} WSL dev environment setup failed; check Python 3.11+, venv, "
+			f"and access to the pinned dev group: {error}"
+		) from error
+
+
+def unittest_parallel_command(root, suite="tools", *, wsl=None):
 	workers = TOOLS_TEST_PARALLEL_WORKERS
-	if os.name == "nt" and suite == "tools":
+	command_root = Path(root)
+	prefix = [sys.executable]
+	if wsl is not None:
+		workers = min(workers, wsl.cpus)
+		linux_root = windows_path_to_wsl(root)
+		command_root = PurePosixPath(linux_root)
+		prefix = [
+			"wsl.exe", "-d", WSL_DOCKER_DISTRO, "--cd", linux_root, "--", "env",
+			"PYTHONDONTWRITEBYTECODE=1", "GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=safe.directory", f"GIT_CONFIG_VALUE_0={linux_root}",
+		]
+		if wsl.git_dir is not None:
+			prefix.extend((f"KHITMEE_FAST_CHECK_WORK_TREE={linux_root}", f"KHITMEE_FAST_CHECK_GIT_DIR={wsl.git_dir}"))
+		prefix.append(wsl.python)
+	elif os.name == "nt" and suite == "tools":
 		# This suite spends much of its time waiting for native Git and Python children.
 		# Cap worker count to avoid oversubscription on larger Windows hosts.
 		workers = min(16, os.cpu_count() or workers)
 	command = [
-		sys.executable,
+		*prefix,
 		"-B",
 		"-m",
 		"unittest_parallel",
 		"-s",
-		(Path(root) / suite).as_posix(),
+		(command_root / suite).as_posix(),
 		"-p",
 		"test_*.py",
 		"--level",
@@ -1228,8 +1300,15 @@ def unittest_parallel_command(root, suite="tools"):
 	if suite != "tools":
 		# Nested suites (tools/verify) import their packages as `verify.*`; without the
 		# tools top level, discovery imports `packs.*` before `tools` is on sys.path.
-		command.extend(("-t", (Path(root) / "tools").as_posix()))
+		command.extend(("-t", (command_root / "tools").as_posix()))
 	for pattern in unittest_parallel_include_patterns(root, suite):
+		command.extend(("-k", pattern))
+	return command
+
+
+def windows_tools_test_command(root):
+	command = [sys.executable, "-B", "-m", "unittest", "discover", "-s", (Path(root) / "tools").as_posix()]
+	for pattern in WINDOWS_TOOLS_TESTS:
 		command.extend(("-k", pattern))
 	return command
 
@@ -1265,6 +1344,8 @@ def check(root):
 	def python_tests():
 		import re
 
+		wsl = wsl_tools_runtime(root)
+
 		def assert_tests_ran(suite, output):
 			match = re.search(r"Ran (\d+) tests?", output)
 			if not match or int(match.group(1)) < 1:
@@ -1275,9 +1356,11 @@ def check(root):
 				argv, cwd = unittest_discovery_invocation(root, suite)
 				output = run(argv, cwd)
 				assert_tests_ran(suite, output)
+			if wsl is not None:
+				assert_tests_ran("Windows tools", run(windows_tools_test_command(root), root))
 
 		def tools_suite():
-			assert_tests_ran("tools", run(unittest_parallel_command(root), root))
+			assert_tests_ran("tools", run(unittest_parallel_command(root, wsl=wsl), root))
 			# Separate invocation (own -t tools import root, own timeout). It runs after
 			# the shared tools suite rather than alongside it: a third concurrent
 			# suite starved the tools run past its timeout on 4-vCPU CI runners.
