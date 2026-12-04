@@ -2188,17 +2188,8 @@ fn load_form_extras(
             extras.onload = client.load_doc_with_info(doctype, name).ok()
                 .and_then(|bundle| bundle.doc.get("__onload").cloned());
         }
-        let party = serde_json::json!({"party_type": doctype, "party": name});
-        if has_field("frequently_bought_html") {
-            extras.frequently_ordered_items = client.post_method(
-                "erpnext.selling.doctype.party_specific_item.party_specific_item.get_frequently_ordered_items", &party,
-            ).ok();
-        }
-        if has_field("party_specific_items_html") {
-            extras.party_specific_items = client.post_method(
-                "erpnext.selling.doctype.party_specific_item.party_specific_item.get_party_specific_items", &party,
-            ).ok();
-        }
+        // The Items tab's party panels load when that tab opens (load_party_item_panels).
+
         if let Some(dashboard) = meta.get("__dashboard") {
             let mut heatmap_targets = Vec::new();
             for group in dashboard.get("transactions").and_then(|value| value.as_array()).into_iter().flatten() {
@@ -2268,6 +2259,60 @@ fn load_form_extras(
     (extras, currencies)
 }
 
+const FREQUENTLY_ORDERED_METHOD: &str =
+    "erpnext.selling.doctype.party_specific_item.party_specific_item.get_frequently_ordered_items";
+const PARTY_SPECIFIC_METHOD: &str =
+    "erpnext.selling.doctype.party_specific_item.party_specific_item.get_party_specific_items";
+
+/// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
+/// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, tab_label: &str) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(meta) = state.frappe_metadata.get(&doctype)
+        .and_then(|metadata| super::boot::frappe_root_meta(metadata, &doctype)) else { return };
+    let mut current_tab = String::new();
+    let (mut frequent, mut specific) = (false, false);
+    for field in frappe_fields(&meta) {
+        if field["fieldtype"] == "Tab Break" {
+            current_tab = field["label"].as_str().unwrap_or_default().to_owned();
+        } else if current_tab == tab_label {
+            match field["fieldname"].as_str() {
+                Some("frequently_bought_html") => frequent = true,
+                Some("party_specific_items_html") => specific = true,
+                _ => {}
+            }
+        }
+    }
+    let name = state.frappe_current_document.clone();
+    let Some(client) = state.erp_client.clone() else { return };
+    let Some(extras) = state.desk_loads.form_extras.as_mut() else { return };
+    // Null marks a request in flight so switching tabs doesn't repeat it.
+    frequent &= extras.frequently_ordered_items.is_none();
+    specific &= extras.party_specific_items.is_none();
+    if name.is_empty() || (!frequent && !specific) {
+        return;
+    }
+    if frequent { extras.frequently_ordered_items = Some(serde_json::Value::Null); }
+    if specific { extras.party_specific_items = Some(serde_json::Value::Null); }
+    let party = serde_json::json!({"party_type": doctype, "party": name});
+    crate::runtime::spawn_erp_background(app.as_weak(), move || {
+        let fetch = |method: &str| client.post_method(method, &party).unwrap_or(serde_json::Value::Null);
+        (frequent.then(|| fetch(FREQUENTLY_ORDERED_METHOD)), specific.then(|| fetch(PARTY_SPECIFIC_METHOD)))
+    }, move |app, (frequent_rows, specific_rows)| {
+        crate::PILOT_STATE.with(|slot| {
+            let slot = slot.borrow();
+            let Some(state) = slot.as_ref() else { return };
+            let mut state = state.borrow_mut();
+            if state.frappe_current_document != name {
+                return;
+            }
+            let Some(extras) = state.desk_loads.form_extras.as_mut() else { return };
+            if frequent_rows.is_some() { extras.frequently_ordered_items = frequent_rows; }
+            if specific_rows.is_some() { extras.party_specific_items = specific_rows; }
+            repaint_frappe_form(&app, &mut state);
+        });
+    });
+}
 pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     render_frappe_form(app, state, false);
 }

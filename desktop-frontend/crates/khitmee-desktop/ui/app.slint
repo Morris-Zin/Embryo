@@ -602,8 +602,9 @@ export component AppWindow inherits Window {
     out property <length> content-top: root.shell-visible ? shell-chrome.content-y : 0px;
     // Pages own the top row only beside the Frappe 16 sidebar, which carries search and the
     // bell; without it the shell bar stays so those utilities remain reachable.
-    property <bool> page-owns-head: root.desk-sidebar-loaded && !root.desk-sidebar-hidden
-        && (root.current-screen == 5 || root.current-screen == 6
+    // Lists, forms, trees, kanban and calendar always own the top row. Keeping this independent
+    // of the sidebar load avoids a startup state where neither head names the page.
+    property <bool> page-owns-head: (root.current-screen == 5 || root.current-screen == 6
         || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13);
     // Report and print views draw their own head row under the shell's empty bar.
     property <bool> report-or-print: root.current-screen == 10 || root.current-screen == 14;

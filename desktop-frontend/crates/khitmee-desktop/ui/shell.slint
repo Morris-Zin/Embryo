@@ -355,9 +355,11 @@ export component AppShell inherits FocusScope {
     }
 
     if root.page-owns-head || root.dedicated-head: HorizontalLayout {
-        x: root.content-x >= 281px ? root.content-x - 94px : root.content-x + 16px;
+        // Without the Frappe 16 sidebar (which carries search and the bell) the cluster adds them.
+        property <bool> needs-utilities: !root.desk-sidebar-loaded || root.desk-sidebar-hidden;
+        x: root.content-x >= 281px ? root.content-x - self.width - 4px : root.content-x + 16px;
         y: root.height - 36px;
-        width: 90px;
+        width: self.needs-utilities ? 130px : 90px;
         height: 28px;
         spacing: 2px;
         PageHeadButton {
@@ -374,6 +376,13 @@ export component AppShell inherits FocusScope {
             enabled: root.can-go-forward;
             clicked => { root.navigate-forward(); }
         }
+        if self.needs-utilities: PageHeadButton {
+            icon: @image-url("icons/search.svg");
+            plain: true;
+            accessible-name: "Search";
+            clicked => { root.open-awesomebar(); }
+        }
+        if self.needs-utilities: DeskNotificationBell { }
         if root.desk-sidebar-loaded && !root.desk-sidebar-hidden: PageHeadButton {
             icon: @image-url("icons/panel-left.svg");
             plain: true;
