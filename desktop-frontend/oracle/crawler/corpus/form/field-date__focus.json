@@ -1,0 +1,73 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Date",
+  "example_doctypes": [
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice"
+  ],
+  "example_routes": [
+    "/app/journal-entry/new",
+    "/app/payment-entry/new",
+    "/app/purchase-invoice/new",
+    "/app/sales-invoice/new"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "routes": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "cheque_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/new",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/new"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Date",
+        "data_label": null,
+        "fieldname": "bill_date",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/purchase-invoice/new",
+      "route_changed": false,
+      "source_route": "/app/purchase-invoice/new"
+    }
+  ],
+  "observed_count": 5,
+  "schema": 1
+}

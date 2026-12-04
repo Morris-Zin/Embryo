@@ -1,0 +1,24 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T17:27:17Z",
+  "draft": false,
+  "evidence": "bisect f73f05b3=77/5 vs 80218d71=51/31; revert ca43f13b",
+  "guards": [],
+  "id": "L-d2be51ee1223",
+  "invariant": "No desktop PR merges into feat/desktop-polish unless an oracle-tape replay of the PR build shows zero scenarios that pass on the base build and fail on the PR.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T17:27:17Z",
+      "evidence": "bisect f73f05b3=77/5 vs 80218d71=51/31; revert ca43f13b",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "PR #113 (generated chrome) was merged while the CI replay gate was broken by setup (no baseline/digest vars) and its own live checks were partial; it regressed oracle-tape replay from 77 to 51 PASS (doubled query-report routes, form titles) and had to be reverted. A 60-second local replay against the integration baseline before merge would have caught it.",
+  "theme": "replay-before-merge"
+}

@@ -1,0 +1,39 @@
+{
+  "action": "menu",
+  "archetype": "list",
+  "control_type": "button",
+  "example_doctypes": [
+    "Journal Entry"
+  ],
+  "example_routes": [
+    "/app/journal-entry"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Menu",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 3,
+          "menu_items": 3
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry",
+      "route_changed": false,
+      "source_route": "/app/journal-entry"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

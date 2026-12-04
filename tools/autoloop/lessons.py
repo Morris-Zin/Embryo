@@ -16,6 +16,7 @@ from .leases import atomic_write_json
 LESSON_KINDS = ("dead_end", "review_finding", "safeguard", "perf_insight", "process")
 LESSONS_DIR = ".autoloop/lessons"
 DRAFTS_DIR = ".autoloop/tmp/lessons"
+DEFAULT_BRIEF_LIMIT = 12
 
 
 def _tokens(pattern: str) -> list[str]:
@@ -131,9 +132,15 @@ def iter_lessons(repo: Path, *, drafts: bool = True) -> list[tuple[Path, dict[st
     return found
 
 
-def guard_summary(lesson: dict[str, Any]) -> str:
+def guard_summary(lesson: dict[str, Any], *, names_only: bool = False) -> str:
     proven = [g for g in lesson.get("guards") or [] if g.get("status") == "proven" and g.get("type") != "none"]
-    return ", ".join(f"{g['type']} {g.get('ref', '')}".strip() for g in proven)
+    names = []
+    for guard in proven:
+        ref = guard.get("ref", "")
+        if names_only and "::" in ref:
+            ref = ref.split("::", 1)[1]
+        names.append(f"{guard['type']} {ref}".strip())
+    return ", ".join(names)
 
 
 def record_lesson(
@@ -182,6 +189,7 @@ def _desc(text: str) -> tuple[int, ...]:
 
 def matching_lessons(
     repo: Path, paths: list[str], *, include_all: bool = False, unguarded_only: bool = False,
+    drafts: bool = True,
 ) -> list[dict[str, Any]]:
     """Lessons whose globs overlap *paths* (ADR 0012 §5).
 
@@ -192,7 +200,7 @@ def matching_lessons(
     from .consolidation_writes import read_consolidation
 
     with read_consolidation(repo):
-        recorded = iter_lessons(repo)
+        recorded = iter_lessons(repo, drafts=drafts)
     lessons = []
     for path, lesson in recorded:
         if not include_all and lesson["status"] in ("superseded", "retired"):
@@ -205,3 +213,26 @@ def matching_lessons(
                 entry["guarded_by"] = guard_summary(lesson)
             lessons.append(entry)
     return sorted(lessons, key=_brief_rank)
+
+
+def format_brief(repo: Path, paths: list[str], *, limit: int = DEFAULT_BRIEF_LIMIT) -> str:
+    """Render published lessons for the worker's brief in applicability rank order."""
+    if limit < 1:
+        raise GuardError("--max must be a positive integer")
+    if not paths or any(not path.strip() for path in paths):
+        raise GuardError("brief requires at least one non-empty --paths glob")
+    lessons = matching_lessons(repo, paths, drafts=False)
+    lines = ["MUST FOLLOW (Autoloop lessons)"]
+    if not lessons:
+        lines.append("- No published lessons match these paths.")
+    for lesson in lessons[:limit]:
+        guards = guard_summary(lesson, names_only=True)
+        if lesson["status"] == "guarded" and guards:
+            lines.append(f"- {lesson['id']} guarded by {guards}")
+        else:
+            instruction = " ".join((lesson["invariant"] or lesson["summary"]).split())
+            guard_note = f" [proven guard: {guards}]" if guards else ""
+            lines.append(f"- {lesson['id']} {instruction}{guard_note}")
+    if len(lessons) > limit:
+        lines.append(f"- {len(lessons) - limit} more matching lessons. Increase --max to include them.")
+    return "\n".join(lines)

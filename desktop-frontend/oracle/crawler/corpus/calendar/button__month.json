@@ -1,0 +1,38 @@
+{
+  "action": "month",
+  "archetype": "calendar",
+  "control_type": "button",
+  "example_doctypes": [
+    "Sales Invoice"
+  ],
+  "example_routes": [
+    "/app/sales-invoice/view/calendar"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Month",
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/sales-invoice/view/calendar",
+      "route_changed": false,
+      "source_route": "/app/sales-invoice/view/calendar"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

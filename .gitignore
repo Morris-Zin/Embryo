@@ -32,3 +32,6 @@ perf-suite/results/
 .autoloop/locks/
 .autoloop/trusted-contracts/
 
+
+# Portable build output (contains khitmee.env credentials)
+desktop-frontend/dist/

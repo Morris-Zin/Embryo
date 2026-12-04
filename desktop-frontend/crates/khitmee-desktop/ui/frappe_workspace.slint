@@ -1,0 +1,1450 @@
+import "fonts/Inter-VariableFont.ttf";
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { EmptyState, Skeleton, TextInput as DSTextInput, Button as DSButton } from "design-system.slint";
+import { DeskIndicatorPill, DeskNumberCard, DeskShortcutCard, DeskSidebarItem } from "generated/desk_chrome.slint";
+
+// Native Frappe Login, Desk Workspace Home, and Ctrl+K Awesomebar Overlay.
+// Strictly uses centralized Design / FrappeTokens tokens (zero raw hex literals
+// inside component bodies).
+
+
+export struct WorkspaceSidebarEntry {
+    name: string,
+    label: string,
+    module: string,
+    icon: string,
+    active: bool,
+    indent: int,
+}
+
+export struct WorkspaceShortcutTile {
+    label: string,
+    link-to: string,
+    shortcut-type: string,
+    count-text: string,
+    badge-theme: string,
+    doc-view: string,
+    icon: string,
+}
+
+export struct WorkspaceNumberCardItem {
+    name: string,
+    label: string,
+    value-text: string,
+    full-value-text: string,
+    subtitle: string,
+    accent-theme: string,
+    document-type: string,
+    icon: string,
+}
+
+export struct WorkspaceLinkCardGroup {
+    title: string,
+    item-count: int,
+}
+
+export struct WorkspaceLinkEntry {
+    report-filters: string,
+    group-index: int,
+    row-index: int,
+    label: string,
+    link-to: string,
+    link-type: string,
+    description: string,
+}
+
+export struct WorkspaceChartPoint {
+    label: string,
+    value-text: string,
+    ratio: float,
+    show-label: bool,
+}
+
+export struct WorkspaceChartCard {
+    chart-name: string,
+    label: string,
+    chart-type: string,
+    summary-text: string,
+    legend-text: string,
+    max-text: string,
+    mid-text: string,
+    points: [WorkspaceChartPoint],
+}
+
+export struct AwesomebarItem {
+    title: string,
+    subtitle: string,
+    kind-label: string,
+    route-type: string,
+    doctype: string,
+    target: string,
+    selected: bool,
+}
+
+export component WorkspaceIcon inherits Rectangle {
+    in property <string> icon: "file-text";
+    in property <color> foreground: Theme.text-muted;
+
+    width: 16px;
+    height: 16px;
+    accessible-role: none;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon == "home" ? @image-url("icons/home.svg")
+            : root.icon == "chart" || root.icon == "chart-column" ? @image-url("icons/chart-column.svg")
+            : root.icon == "bar-chart" ? @image-url("icons/bar-chart-3.svg")
+            : root.icon == "clipboard-list" ? @image-url("icons/clipboard-list.svg")
+            : root.icon == "file-clock" ? @image-url("icons/file-clock.svg")
+            : root.icon == "package" ? @image-url("icons/package.svg")
+            : root.icon == "boxes" ? @image-url("icons/boxes.svg")
+            : root.icon == "receipt" ? @image-url("icons/receipt.svg")
+            : root.icon == "cart" || root.icon == "shopping-cart" ? @image-url("icons/shopping-cart.svg")
+            : root.icon == "users" ? @image-url("icons/users.svg")
+            : root.icon == "user" ? @image-url("icons/user.svg")
+            : root.icon == "warehouse" ? @image-url("icons/warehouse.svg")
+            : root.icon == "calendar" ? @image-url("icons/calendar.svg")
+            : root.icon == "settings" ? @image-url("icons/settings.svg")
+            : root.icon == "info" ? @image-url("icons/info.svg")
+            : root.icon == "check" ? @image-url("icons/check.svg")
+            : @image-url("icons/file-text.svg");
+        colorize: root.foreground;
+    }
+}
+
+export component FrappeLoginView inherits Rectangle {
+    in-out property <string> server-url: "http://127.0.0.1:18087";
+    in-out property <string> username: "";
+    in-out property <string> password: "";
+    in-out property <bool> remember-server: true;
+    in property <string> error-message: "";
+    in property <bool> busy: false;
+    in property <string> app-title: "Khitmee ERPNext";
+    in property <string> subtitle: "Sign in to your Frappe Desk workspace";
+
+    callback login-submitted();
+    callback server-url-edited(string);
+    callback username-edited(string);
+    callback password-edited(string);
+    callback remember-toggled(bool);
+
+    background: Theme.bg;
+
+    card := Rectangle {
+        width: min(440px, root.width - 48px);
+        height: root.error-message != "" ? 496px : 440px;
+        x: (root.width - self.width) / 2;
+        y: max(24px, (root.height - self.height) / 2);
+        border-radius: Theme.radius-xl;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        VerticalLayout {
+            padding: 32px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Theme.primary;
+                    Text {
+                        text: "E";
+                        color: Theme.surface;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-20;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: center;
+                    Text {
+                        text: root.app-title;
+                        color: Theme.text;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-20;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.subtitle;
+                        color: Theme.text-muted;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-12;
+                    }
+                }
+            }
+
+            if root.error-message != "": Rectangle {
+                height: 44px;
+                border-radius: Theme.radius-md;
+                background: Theme.danger-soft;
+                border-width: 1px;
+                border-color: Theme.danger-border;
+                Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text: root.error-message;
+                    color: Theme.danger;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Server URL";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    font-weight: 600;
+                }
+                DSTextInput {
+                    width: parent.width;
+                    text <=> root.server-url;
+                    placeholder-text: "http://127.0.0.1:18087";
+                    accessible-name: "Server URL";
+                    enabled: !root.busy;
+                    edited(value) => { root.server-url-edited(value); }
+                    accepted(_) => { root.login-submitted(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Email or Username";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    font-weight: 600;
+                }
+                DSTextInput {
+                    width: parent.width;
+                    text <=> root.username;
+                    placeholder-text: "Administrator";
+                    accessible-name: "Email or Username";
+                    enabled: !root.busy;
+                    edited(value) => { root.username-edited(value); }
+                    accepted(_) => { root.login-submitted(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Password";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    font-weight: 600;
+                }
+                DSTextInput {
+                    width: parent.width;
+                    text <=> root.password;
+                    placeholder-text: "••••••••";
+                    accessible-name: "Password";
+                    password: true;
+                    enabled: !root.busy;
+                    edited(value) => { root.password-edited(value); }
+                    accepted(_) => { root.login-submitted(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                height: 24px;
+
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    y: 3px;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: root.remember-server ? Theme.primary : Theme.checkbox-border;
+                    background: root.remember-server ? Theme.primary : Theme.surface;
+                    accessible-role: checkbox;
+                    accessible-label: "Remember server URL";
+                    accessible-enabled: !root.busy;
+
+                    Text {
+                        text: root.remember-server ? "✓" : "";
+                        color: Theme.surface;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-12;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        enabled: !root.busy;
+                        clicked => {
+                            root.remember-server = !root.remember-server;
+                            root.remember-toggled(root.remember-server);
+                        }
+                    }
+                }
+
+                Text {
+                    text: "Remember server URL";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    vertical-alignment: center;
+                    TouchArea {
+                        enabled: !root.busy;
+                        clicked => {
+                            root.remember-server = !root.remember-server;
+                            root.remember-toggled(root.remember-server);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: Theme.touch-target;
+                DSButton {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.busy ? "Signing in" : "Login";
+                    accessible-name: root.busy ? "Signing in" : "Login";
+                    variant: "primary";
+                    loading: root.busy;
+                    enabled: !root.busy;
+                    clicked => { root.login-submitted(); }
+                }
+            }
+        }
+    }
+}
+
+component WorkspaceChartBlock inherits VerticalLayout {
+    in property <[WorkspaceChartCard]> charts;
+    in property <bool> home-layout;
+    callback chart-clicked(string);
+
+    spacing: 10px;
+    if !root.home-layout: Text {
+        text: "Charts";
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-16;
+        font-weight: 600;
+    }
+    Rectangle {
+        property <int> cols: root.width >= (root.home-layout ? 520px : 980px) ? 2 : 1;
+        property <length> gap: 14px;
+        property <length> card-width: max(220px, (parent.width - (cols - 1) * gap) / cols);
+        property <length> card-height: root.home-layout ? 299px : 218px;
+        height: floor((root.charts.length + cols - 1) / cols) * (card-height + gap) - (root.home-layout ? gap : 0px);
+
+        for chart[idx] in root.charts: Rectangle {
+            x: mod(idx, parent.cols) * (parent.card-width + parent.gap);
+            y: floor(idx / parent.cols) * (parent.card-height + parent.gap);
+            width: parent.card-width;
+            height: parent.card-height;
+            border-radius: 10px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            accessible-role: button;
+            accessible-label: chart.label;
+            accessible-enabled: true;
+
+            TouchArea { clicked => { root.chart-clicked(chart.chart-name); } }
+
+            Text {
+                x: 16px;
+                y: 12px;
+                width: parent.width - 96px;
+                height: 20px;
+                text: chart.label;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: parent.width - 72px;
+                y: 12px;
+                width: 56px;
+                height: 20px;
+                border-radius: 6px;
+                background: Theme.surface-muted;
+                Text {
+                    text: chart.chart-type;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Real series visualization with axis ticks, selective x labels, legend, and tooltips.
+            Text {
+                x: 14px; y: 39px; width: 34px; height: 14px;
+                text: chart.max-text;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            Text {
+                x: 14px; y: 38px + chart-plot.height / 2; width: 34px; height: 14px;
+                text: chart.mid-text;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+            Rectangle { x: 54px; y: 46px; width: parent.width - 70px; height: 1px; background: Theme.border; }
+            Rectangle { x: 54px; y: 46px + chart-plot.height / 2; width: parent.width - 70px; height: 1px; background: Theme.border; }
+            Rectangle { x: 54px; y: 46px + chart-plot.height; width: parent.width - 70px; height: 1px; background: Theme.border; }
+
+            chart-plot := Rectangle {
+                x: 54px;
+                y: 46px;
+                width: parent.width - 70px;
+                height: parent.height - 118px;
+                accessible-role: none;
+                property <length> bar-slot: self.width / max(1, chart.points.length);
+
+                if chart.points.length == 0: Text {
+                    x: 0px; y: (parent.height - self.height) / 2; width: parent.width; height: 22px;
+                    text: "No chart data";
+                    color: Theme.text-subtle;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    horizontal-alignment: center;
+                }
+
+                for point[pidx] in chart.points: Rectangle {
+                    x: pidx * parent.bar-slot + 4px;
+                    y: parent.height - max(2px, point.ratio * parent.height);
+                    width: max(7px, parent.bar-slot - 8px);
+                    height: max(2px, point.ratio * parent.height);
+                    border-radius: 4px;
+                    background: chart.chart-type == "Line" ? Theme.info : Theme.primary;
+                    Tooltip { text: @markdown("\{point.label}: \{point.value-text}"); }
+                }
+                for point[pidx] in chart.points: Text {
+                    visible: point.show-label;
+                    x: pidx * parent.bar-slot;
+                    y: parent.height + 4px;
+                    width: parent.bar-slot;
+                    height: 16px;
+                    text: point.label;
+                    color: Theme.text-subtle;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle { x: 16px; y: parent.height - 40px; width: 8px; height: 8px; border-radius: 4px; background: Theme.primary; }
+            Text {
+                x: 30px; y: parent.height - 46px; width: parent.width - 46px; height: 18px;
+                text: chart.legend-text;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Text {
+                x: 16px;
+                y: parent.height - 22px;
+                width: parent.width - 32px;
+                height: 16px;
+                text: chart.summary-text;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component FrappeWorkspaceView inherits Rectangle {
+    property <bool> home-layout: root.workspace-title == "Home";
+    in property <string> workspace-title: "Home";
+    in property <string> user-display: "Administrator";
+    in property <string> server-display: "";
+    in property <bool> loading: false;
+    in property <string> error-message: "";
+    in property <[WorkspaceSidebarEntry]> sidebar-items;
+    in property <[WorkspaceShortcutTile]> shortcuts;
+    in property <[WorkspaceNumberCardItem]> number-cards;
+    in property <[WorkspaceLinkCardGroup]> link-groups;
+    in property <[WorkspaceLinkEntry]> links;
+    in property <[WorkspaceChartCard]> charts;
+
+    callback workspace-selected(string);
+    callback shortcut-clicked(int, string, string, string);
+    callback number-card-clicked(string, string);
+    callback link-clicked(string, string, string);
+    callback chart-clicked(string);
+    callback open-awesomebar();
+    callback refresh-clicked();
+    callback logout-clicked();
+
+    property <length> sidebar-width: 0px;
+    property <length> header-height: 0px;
+    property <length> canvas-width: max(480px, root.width - 48px);
+
+    background: Theme.surface;
+
+    // Legacy embedded sidebar suppressed in the persistent shell.
+    Rectangle {
+        visible: false;
+        x: 0px;
+        y: 0px;
+        width: root.sidebar-width;
+        height: root.height;
+        background: Theme.surface-muted;
+
+        Rectangle {
+            x: parent.width - 1px;
+            y: 0px;
+            width: 1px;
+            height: parent.height;
+            background: Theme.border;
+        }
+
+        // Brand bar
+        Rectangle {
+            x: 16px;
+            y: 12px;
+            width: 28px;
+            height: 28px;
+            border-radius: 7px;
+            background: Theme.primary;
+            Text {
+                text: "E";
+                color: Theme.surface;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-16;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 52px;
+            y: 12px;
+            width: parent.width - 68px;
+            height: 28px;
+            text: "Workspaces";
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-14;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        sidebar-scroll := Flickable {
+            x: 8px;
+            y: 52px;
+            width: parent.width - 17px;
+            height: parent.height - 116px;
+            content-width: self.width;
+            content-height: max(self.height, root.sidebar-items.length * 34px + 12px);
+
+            for item[idx] in root.sidebar-items: DeskSidebarItem {
+                x: item.indent * 12px;
+                y: idx * 34px;
+                width: parent.width - item.indent * 12px;
+                height: 30px;
+                dark: Theme.dark;
+                visual-state: item.active ? "checked" : item-touch.has-hover ? "hover" : "default";
+                accessible-role: button;
+                accessible-label: item.label;
+                accessible-enabled: true;
+
+                item-touch := TouchArea { clicked => { root.workspace-selected(item.name); } }
+
+                WorkspaceIcon {
+                    x: 10px;
+                    y: 7px;
+                    width: 16px;
+                    height: 16px;
+                    icon: item.icon;
+                    foreground: item.active ? Theme.primary : Theme.text-muted;
+                }
+
+                Text {
+                    x: 34px;
+                    width: parent.width - 42px;
+                    height: parent.height;
+                    text: item.label;
+                    color: item.active ? Theme.text : Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    font-weight: item.active ? 600 : 450;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Bottom user/server footer
+        Rectangle {
+            x: 0px;
+            y: parent.height - 58px;
+            width: parent.width - 1px;
+            height: 58px;
+            background: Theme.surface-muted;
+
+            Rectangle {
+                x: 12px;
+                y: 0px;
+                width: parent.width - 24px;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            Rectangle {
+                x: 14px;
+                y: 14px;
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.success-soft;
+                Text {
+                    text: "U";
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                x: 52px;
+                y: 12px;
+                width: parent.width - 120px;
+                height: 18px;
+                text: root.user-display;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                x: 52px;
+                y: 30px;
+                width: parent.width - 120px;
+                height: 16px;
+                text: root.server-display;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: parent.width - 64px;
+                y: 15px;
+                width: 54px;
+                height: 26px;
+                border-radius: 6px;
+                background: Theme.surface-muted;
+                accessible-role: button;
+                accessible-label: "Logout";
+                accessible-enabled: true;
+                TouchArea { clicked => { root.logout-clicked(); } }
+                Text {
+                    text: "Logout";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Legacy embedded header suppressed in the persistent shell.
+    Rectangle {
+        visible: false;
+        x: root.sidebar-width;
+        y: 0px;
+        width: root.width - root.sidebar-width;
+        height: root.header-height;
+        background: Theme.surface;
+
+        Rectangle {
+            x: 0px;
+            y: parent.height - 1px;
+            width: parent.width;
+            height: 1px;
+            background: Theme.border;
+        }
+
+        Text {
+            x: 24px;
+            y: 0px;
+            width: 240px;
+            height: parent.height;
+            text: root.workspace-title;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-16;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // Awesomebar trigger button
+        awesomebar-trigger := Rectangle {
+            x: max(272px, parent.width - 420px);
+            y: 10px;
+            width: 310px;
+            height: 32px;
+            border-radius: 8px;
+            background: Theme.surface-muted;
+            border-width: 1px;
+            border-color: Theme.border;
+            accessible-role: button;
+            accessible-label: "Open Awesomebar search";
+            accessible-enabled: true;
+
+            TouchArea { clicked => { root.open-awesomebar(); } }
+
+            Text {
+                x: 12px;
+                width: parent.width - 76px;
+                height: parent.height;
+                text: "Search or type a command...";
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Rectangle {
+                x: parent.width - 58px;
+                y: 6px;
+                width: 48px;
+                height: 20px;
+                border-radius: 5px;
+                background: Theme.surface-muted;
+                border-width: 1px;
+                border-color: Theme.border;
+                Text {
+                    text: "Ctrl K";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle {
+            x: parent.width - 96px;
+            y: 10px;
+            width: 72px;
+            height: 32px;
+            border-radius: 8px;
+            background: Theme.surface-muted;
+            accessible-role: button;
+            accessible-label: "Refresh workspace";
+            accessible-enabled: true;
+            TouchArea { clicked => { root.refresh-clicked(); } }
+            Text {
+                text: root.loading ? "..." : "↻ Reload";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                font-weight: 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Main Scrollable Workspace Content
+    workspace-scroll := Flickable {
+        x: root.sidebar-width;
+        y: root.header-height;
+        width: root.width - root.sidebar-width;
+        height: root.height - root.header-height;
+        content-width: self.width;
+        content-height: max(self.height, workspace-body.preferred-height + 48px);
+
+        workspace-body := VerticalLayout {
+            x: root.home-layout ? (root.width - root.sidebar-width - self.width) / 2 : 24px;
+            y: root.home-layout ? 25px : 20px;
+            width: root.home-layout ? min(864px, root.canvas-width) : root.canvas-width;
+            spacing: root.home-layout ? 14px : 24px;
+
+            if root.error-message != "": Rectangle {
+                height: 40px;
+                border-radius: 8px;
+                background: Theme.danger-soft;
+                border-width: 1px;
+                border-color: Theme.danger-border;
+                Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text: root.error-message;
+                    color: Theme.danger;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-12;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if root.loading: VerticalLayout {
+                spacing: 14px;
+                Skeleton { width: 180px; height: 22px; radius: 4px; }
+                Rectangle {
+                    height: 96px;
+                    Skeleton { x: 0px; y: 0px; width: parent.width * 0.31; height: 88px; radius: 10px; }
+                    Skeleton { x: parent.width * 0.345; y: 0px; width: parent.width * 0.31; height: 88px; radius: 10px; }
+                    Skeleton { x: parent.width * 0.69; y: 0px; width: parent.width * 0.31; height: 88px; radius: 10px; }
+                }
+                Skeleton { width: parent.width * 0.58; height: 150px; radius: 10px; }
+                Skeleton { width: parent.width * 0.92; height: 110px; radius: 10px; }
+            }
+
+            if !root.loading && root.shortcuts.length == 0 && root.number-cards.length == 0 && root.charts.length == 0 && root.link-groups.length == 0: EmptyState {
+                icon: @image-url("icons/home.svg");
+                title: root.workspace-title == "" ? "No workspace selected" : root.workspace-title + " is empty";
+                description: "This workspace does not have shortcuts, number cards, charts, or links yet.";
+            }
+
+            // Section 1: Your Shortcuts
+            if !root.loading && root.shortcuts.length > 0: VerticalLayout {
+                spacing: 10px;
+                if !root.home-layout: Text {
+                    text: "Your Shortcuts";
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-16;
+                    font-weight: 600;
+                }
+                Rectangle {
+                    property <int> cols: root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
+                    property <length> gap: 12px;
+                    property <length> tile-width: max(140px, (parent.width - (cols - 1) * gap) / cols);
+                    property <length> tile-height: root.home-layout ? 32px : 46px;
+                    height: floor((root.shortcuts.length + cols - 1) / cols) * (tile-height + gap) - (root.home-layout ? gap : 0px);
+
+                    for tile[idx] in root.shortcuts: DeskShortcutCard {
+                        x: mod(idx, parent.cols) * (parent.tile-width + parent.gap);
+                        y: floor(idx / parent.cols) * (parent.tile-height + parent.gap);
+                        width: parent.tile-width;
+                        height: parent.tile-height;
+                        dark: Theme.dark;
+                        visual-state: tile-touch.has-hover ? "hover" : "default";
+                        accessible-role: button;
+                        accessible-label: tile.label;
+                        accessible-enabled: true;
+
+                        tile-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.shortcut-clicked(idx, tile.shortcut-type, tile.link-to, tile.doc-view); }
+                        }
+
+                        if !root.home-layout: WorkspaceIcon {
+                            x: 14px;
+                            y: 15px;
+                            width: 16px;
+                            height: 16px;
+                            icon: tile.icon;
+                            foreground: Theme.primary;
+                        }
+
+                        Text {
+                            x: root.home-layout ? 10px : 38px;
+                            width: parent.width - (tile.count-text != "" ? 108px : 58px);
+                            height: parent.height;
+                            text: tile.label;
+                            color: Theme.text;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-13;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if tile.count-text != "": DeskIndicatorPill {
+                            x: parent.width - 66px;
+                            y: 12px;
+                            width: 44px;
+                            height: 22px;
+                            dark: Theme.dark;
+                            fill: tile.badge-theme == "green" ? Theme.success-soft
+                                : tile.badge-theme == "red" ? Theme.danger-soft
+                                : tile.badge-theme == "amber" ? Theme.warning-soft
+                                : Theme.info-soft;
+                            Text {
+                                text: tile.count-text;
+                                color: tile.badge-theme == "green" ? Theme.success
+                                    : tile.badge-theme == "red" ? Theme.danger
+                                    : tile.badge-theme == "amber" ? Theme.warning
+                                    : Theme.info;
+                                font-family: Theme.font-family;
+                                font-size: Theme.font-size-11;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            x: parent.width - 20px;
+                            width: 14px;
+                            height: parent.height;
+                            text: "↗";
+                            color: Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-12;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            if !root.loading && root.home-layout && root.charts.length > 0: WorkspaceChartBlock {
+                charts: root.charts;
+                home-layout: root.home-layout;
+                chart-clicked(name) => { root.chart-clicked(name); }
+            }
+
+            // Section 2: Number Cards
+            if !root.loading && root.number-cards.length > 0: VerticalLayout {
+                spacing: 10px;
+                if !root.home-layout: Text {
+                    text: "Key Metrics";
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-16;
+                    font-weight: 600;
+                }
+                Rectangle {
+                    property <int> cols: root.home-layout && self.width >= 740px ? 4 : root.width >= 1080px ? 3 : root.width >= 680px ? 2 : 1;
+                    property <length> gap: 12px;
+                    property <length> card-width: max(160px, (parent.width - (cols - 1) * gap) / cols);
+                    property <length> card-height: root.home-layout ? 108px : 92px;
+                    height: floor((root.number-cards.length + cols - 1) / cols) * (card-height + gap);
+
+                    for card[idx] in root.number-cards: DeskNumberCard {
+                        x: mod(idx, parent.cols) * (parent.card-width + parent.gap);
+                        y: floor(idx / parent.cols) * (parent.card-height + parent.gap);
+                        width: parent.card-width;
+                        height: parent.card-height;
+                        dark: Theme.dark;
+                        accessible-role: button;
+                        accessible-label: card.label;
+                        accessible-enabled: true;
+                        accessible-action-default => { root.number-card-clicked(card.name, card.document-type); }
+
+                        card-focus := FocusScope {
+                            key-pressed(event) => {
+                                if event.text == Key.Return || event.text == " " {
+                                    root.number-card-clicked(card.name, card.document-type);
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                card-focus.focus();
+                                root.number-card-clicked(card.name, card.document-type);
+                            }
+                        }
+
+                        Tooltip {
+                            text: @markdown("\{card.full-value-text}");
+                        }
+
+                        Rectangle {
+                            x: 16px;
+                            y: 13px;
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 6px;
+                            background: card.accent-theme == "green" ? Theme.success-soft
+                                : card.accent-theme == "red" ? Theme.danger-soft
+                                : card.accent-theme == "blue" ? Theme.info-soft
+                                : Theme.surface-muted;
+                            Image {
+                                x: 4px;
+                                y: 4px;
+                                width: 12px;
+                                height: 12px;
+                                source: card.icon == "clipboard-list" ? @image-url("icons/clipboard-list.svg") : @image-url("icons/chart-column.svg");
+                                colorize: card.accent-theme == "green" ? Theme.success
+                                    : card.accent-theme == "red" ? Theme.danger
+                                    : card.accent-theme == "blue" ? Theme.info
+                                    : Theme.text-muted;
+                            }
+                        }
+
+                        Text {
+                            x: 44px;
+                            y: 12px;
+                            width: parent.width - 60px;
+                            height: 18px;
+                            text: card.label;
+                            color: Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-12;
+                            font-weight: 500;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            x: 16px;
+                            y: 36px;
+                            width: parent.width - 32px;
+                            height: 28px;
+                            text: card.value-text;
+                            color: card.accent-theme == "green" ? Theme.success
+                                : card.accent-theme == "red" ? Theme.danger
+                                : card.accent-theme == "blue" ? Theme.info
+                                : Theme.text;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-24;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            x: 16px;
+                            y: 66px;
+                            width: parent.width - 32px;
+                            height: 16px;
+                            text: card.subtitle;
+                            color: Theme.text-subtle;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-11;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            if !root.loading && !root.home-layout && root.charts.length > 0: WorkspaceChartBlock {
+                charts: root.charts;
+                home-layout: root.home-layout;
+                chart-clicked(name) => { root.chart-clicked(name); }
+            }
+
+            // Section 4: Reports & Masters (Link Cards grouped by section)
+            if !root.loading && root.link-groups.length > 0: VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: "Reports & Masters";
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-16;
+                    font-weight: 600;
+                }
+
+                for group[g-idx] in root.link-groups: Rectangle {
+                    border-radius: 10px;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    height: 44px + max(1, group.item-count) * 32px + 10px;
+
+                    Text {
+                        x: 16px;
+                        y: 12px;
+                        width: parent.width - 32px;
+                        height: 22px;
+                        text: group.title;
+                        color: Theme.text;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-14;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        x: 16px;
+                        y: 40px;
+                        width: parent.width - 32px;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    Rectangle {
+                        x: 12px;
+                        y: 46px;
+                        width: parent.width - 24px;
+                        height: parent.height - 52px;
+
+                        for link in root.links: Rectangle {
+                            visible: link.group-index == g-idx;
+                            y: link.row-index * 32px;
+                            width: parent.width;
+                            height: link.group-index == g-idx ? 30px : 0px;
+                            border-radius: 6px;
+                            background: touch.has-hover ? Theme.surface-hover : transparent;
+                            accessible-role: button;
+                            accessible-label: link.label;
+                            accessible-enabled: link.group-index == g-idx;
+
+                            touch := TouchArea {
+                                enabled: link.group-index == g-idx;
+                                clicked => { root.link-clicked(link.link-type, link.link-to, link.report-filters); }
+                            }
+
+                            Text {
+                                x: 8px;
+                                width: parent.width - 92px;
+                                height: parent.height;
+                                text: link.label;
+                                color: Theme.text;
+                                font-family: Theme.font-family;
+                                font-size: Theme.font-size-13;
+                                font-weight: 450;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                x: parent.width - 80px;
+                                width: 72px;
+                                height: parent.height;
+                                text: link.link-type;
+                                color: Theme.text-muted;
+                                font-family: Theme.font-family;
+                                font-size: Theme.font-size-11;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FrappeAwesomebarOverlay inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <string> query: "";
+    in property <bool> searching: false;
+    in property <bool> global-mode: false;
+    in property <int> selected-index: 0;
+    in property <[AwesomebarItem]> items;
+
+    callback query-edited(string);
+    callback move-selection(int);
+    callback activate-selected();
+    callback item-activated(int);
+    callback close-requested();
+    callback global-search-requested(string);
+
+    public function focus-search() {
+        search-input.focus();
+    }
+
+    changed selected-index => {
+        let top = root.selected-index * 48px;
+        if (top < -results-scroll.content-y) {
+            results-scroll.content-y = -top;
+        } else if (top + 48px > -results-scroll.content-y + results-scroll.height) {
+            results-scroll.content-y = results-scroll.height - top - 48px;
+        }
+    }
+
+    changed query => { results-scroll.content-y = 0px; }
+
+    visible: root.open;
+    background: Theme.overlay;
+
+    // Backdrop click closes overlay
+    TouchArea {
+        clicked => { root.close-requested(); }
+    }
+
+    modal := Rectangle {
+        width: min(575px, root.width - 48px);
+        height: max(106px, min(106px + root.items.length * 48px, root.height - 56px));
+        x: (root.width - self.width) / 2;
+        y: 28px;
+        border-radius: Theme.radius-xl;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+
+        // Absorb clicks inside modal so they don't close the backdrop
+        TouchArea {}
+
+        key-scope := FocusScope {
+            width: parent.width;
+            height: parent.height;
+
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow) {
+                    root.move-selection(-1);
+                    return accept;
+                }
+                if (event.text == Key.DownArrow) {
+                    root.move-selection(1);
+                    return accept;
+                }
+                if (event.text == Key.Return) {
+                    if (root.global-mode && root.items.length == 0) {
+                        root.global-search-requested(root.query);
+                    } else {
+                        root.activate-selected();
+                    }
+                    return accept;
+                }
+                if (event.text == Key.Escape) {
+                    root.close-requested();
+                    return accept;
+                }
+                return reject;
+            }
+
+            // Search Input Header
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: 54px;
+                background: transparent;
+
+                Text {
+                    x: 16px;
+                    y: 0px;
+                    width: 24px;
+                    height: 54px;
+                    text: "⌕";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-20;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                search-input := TextInput {
+                    x: 44px;
+                    y: 0px;
+                    width: parent.width - 116px;
+                    height: 54px;
+                    text <=> root.query;
+                    color: Theme.text;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-16;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: root.global-mode ? "Global Search" : "Awesomebar search";
+                    edited => { root.query-edited(self.text); }
+                    accepted => {
+                        if (root.global-mode && root.items.length == 0) {
+                            root.global-search-requested(root.query);
+                        } else {
+                            root.activate-selected();
+                        }
+                    }
+                }
+
+                if root.query == "": Text {
+                    x: 44px;
+                    y: 0px;
+                    width: parent.width - 116px;
+                    height: 54px;
+                    text: root.global-mode ? "Global Search" : "Search or type a command";
+                    color: Theme.text-subtle;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-14;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                Rectangle {
+                    x: parent.width - 56px;
+                    y: 16px;
+                    width: 40px;
+                    height: 22px;
+                    border-radius: 5px;
+                    background: Theme.surface-muted;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    TouchArea { clicked => { root.close-requested(); } }
+                    Text {
+                        text: "ESC";
+                        color: Theme.text-muted;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-11;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    x: 0px;
+                    y: 53px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            // Results list
+            if root.items.length == 0: Text {
+                x: 24px;
+                y: 62px;
+                width: parent.width - 48px;
+                height: 24px;
+                text: root.searching ? "Searching…" : root.global-mode && root.query != "" ? "No results" : "";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            results-scroll := ListView {
+                x: 8px;
+                y: 62px;
+                width: parent.width - 16px;
+                height: parent.height - 102px;
+
+                for item[idx] in root.items: Rectangle {
+                    height: 48px;
+                    border-radius: 8px;
+                    background: (idx == root.selected-index || item.selected)
+                        ? Theme.info-soft
+                        : (row-touch.has-hover ? Theme.surface-hover : transparent);
+                    border-width: (idx == root.selected-index || item.selected) ? 1px : 0px;
+                    border-color: Theme.info-border;
+                    accessible-role: list-item;
+                    accessible-label: root.global-mode ? item.doctype + " " + item.title : item.title;
+                    accessible-enabled: true;
+
+                    row-touch := TouchArea {
+                        clicked => { root.item-activated(idx); }
+                    }
+
+                    Text {
+                        x: 12px;
+                        y: item.subtitle == "" ? 0px : 6px;
+                        width: parent.width - (root.global-mode ? 108px : 24px);
+                        height: item.subtitle == "" ? parent.height : 18px;
+                        text: item.title;
+                        color: Theme.text;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-13;
+                        font-weight: Theme.font-weight-regular;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        x: 12px;
+                        y: 24px;
+                        width: parent.width - (root.global-mode ? 108px : 24px);
+                        height: 15px;
+                        text: item.subtitle;
+                        color: Theme.text-muted;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-11;
+                        overflow: elide;
+                    }
+
+                    if root.global-mode && (idx == 0 || root.items[idx - 1].doctype != item.doctype): Rectangle {
+                        x: parent.width - 88px;
+                        y: 11px;
+                        width: 76px;
+                        height: 22px;
+                        border-radius: 6px;
+                        background: Theme.surface-muted;
+                        Text {
+                            text: item.doctype;
+                            color: Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-11;
+                            font-weight: 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            // Footer keyboard hints
+            Rectangle {
+                x: 0px;
+                y: parent.height - 34px;
+                width: parent.width;
+                height: 34px;
+                background: Theme.surface-muted;
+                border-bottom-left-radius: Theme.radius-xl;
+                border-bottom-right-radius: Theme.radius-xl;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                Text {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    text: "↑↓ to navigate   ·   ↵ to select   ·   Ctrl+K to close   ·   Ctrl+G to open Global Search";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-11;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

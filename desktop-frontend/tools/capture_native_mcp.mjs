@@ -3,6 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { listRowDocument } from './oracle/slint_session.mjs';
 
 function arg(name, fallback = '') {
   const index = process.argv.indexOf(`--${name}`);
@@ -17,6 +18,7 @@ if (!/^[a-z0-9][a-z0-9-]*$/.test(stateName)) throw new Error('state must be a lo
 const defaultOut = stateName === 'initial' ? path.join('desktop-frontend/evidence/native', screenId) : path.join('desktop-frontend/evidence/native', screenId, stateName);
 const outDir = path.resolve(arg('out', defaultOut));
 const actions = JSON.parse(arg('actions', '[]'));
+const elementIds = JSON.parse(arg('element-ids', '[]'));
 const endpoint = `http://127.0.0.1:${port}/mcp`;
 let nextId = 1;
 
@@ -60,7 +62,8 @@ function matchesElement(element, action) {
     if (typeof entry === 'string') return entry === action.elementId || entry.endsWith(`::${action.elementId}`);
     return entry.id === action.elementId || (entry.id && entry.id.endsWith(`::${action.elementId}`));
   });
-  if (action.label) return element.accessibleLabel === action.label || element.accessibleValue === action.label;
+  if (action.label) return element.accessibleLabel === action.label ||
+    element.accessibleValue === action.label || listRowDocument(element) === action.label;
   return false;
 }
 async function findTarget(rootHandle, action) {
@@ -74,7 +77,7 @@ async function findTarget(rootHandle, action) {
   // ListItem duplicate.
   const interactiveRank = action.type === 'fill'
     ? ((element) => element.accessibleRole === 'TextInput' ? 0 : element.accessibleRole === 'Button' || element.accessibleRole === 'ListItem' ? 1 : 2)
-    : ((element) => element.accessibleRole === 'ListItem' ? 0 : element.accessibleRole === 'Button' ? 1 : element.accessibleRole === 'TextInput' ? 2 : 2);
+    : ((element) => listRowDocument(element) ? 0 : element.accessibleRole === 'Button' ? 1 : 2);
   const found = matches.sort((left, right) => interactiveRank(left) - interactiveRank(right))[0];
   if (!found?.handle) throw new Error(`native target not found for action ${JSON.stringify(action)}`);
   return found;
@@ -169,11 +172,12 @@ async function main() {
       // single-fire (double-clicking Save or Filter would be harmful).
       const first = await findTarget(rootHandle, action);
       await callTool('click_element', { elementHandle: first.handle });
-      if (first.accessibleRole === 'ListItem') {
+      const document = listRowDocument(first);
+      if (document) {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, 700));
           const tree = await getTree(rootHandle);
-          const stillThere = (tree.elements || []).some((element) => element.accessibleRole === 'ListItem' && element.accessibleLabel === action.label);
+          const stillThere = (tree.elements || []).some((element) => listRowDocument(element) === document);
           const formVisible = (tree.elements || []).some((element) => element.accessibleLabel === '‹' || element.accessibleLabel === 'Comments');
           if (!stillThere || formVisible) break;
           try {
@@ -189,12 +193,34 @@ async function main() {
   }
   const eventRecording = actions.length ? structured(await callTool('stop_event_recording', { windowHandle })) : null;
   const tree = await getTree(rootHandle);
+  if (tree.truncated && elementIds.length) {
+    // The MCP tree is capped at 1000 elements. Retrieve the requested controls
+    // directly so additional accessibility nodes cannot hide rendered cells.
+    const seen = new Set(tree.elements.map((element) => JSON.stringify(element.handle)));
+    for (const elementsId of elementIds) {
+      const { elementHandles } = structured(await callTool('find_elements_by_id', { windowHandle, elementsId }));
+      const missing = elementHandles.filter((handle) => !seen.has(JSON.stringify(handle)));
+      for (let index = 0; index < missing.length; index += 16) {
+        const controls = await Promise.all(missing.slice(index, index + 16).map(async (elementHandle) => ({
+          ...structured(await callTool('get_element_properties', { elementHandle })), handle: elementHandle,
+        })));
+        for (const control of controls) seen.add(JSON.stringify(control.handle));
+        tree.elements.push(...controls);
+      }
+    }
+  }
   const expectedTitles = { 'sales-voucher': 'Sales Counter', 'item-search': 'Sales Counter', 'invoice-list': 'Sales Invoice', 'stock-transfer': 'Stock Transfer' };
   const expectedTitle = expectedTitles[screenId];
+  const content = (tree.elements || []).find((element) =>
+    (element.typeNamesAndIds || []).some((entry) =>
+      /(?:^|::)(CounterScreen|InvoiceScreen)$/.test(typeof entry === 'string' ? entry : entry.typeName || '')));
+  const left = content?.absolutePosition?.x ?? 0;
+  const top = content?.absolutePosition?.y ?? 0;
   const titleVisibleInHeader = expectedTitle && (tree.elements || []).some((element) => {
     const position = element.absolutePosition || {};
-    const maxX = screenId === 'invoice-list' ? 330 : 160;
-    return element.accessibleLabel === expectedTitle && (position.x || 0) < maxX && (position.y || 0) < 120;
+    return element.accessibleLabel === expectedTitle
+      && position.x >= left && position.x < left + 160
+      && position.y >= top && position.y < top + 92;
   });
   if (expectedTitle && !titleVisibleInHeader) {
     throw new Error(`native window does not show ${expectedTitle} in the left header; refusing to file evidence as ${screenId}`);

@@ -1,0 +1,65 @@
+{
+  "action": "actions",
+  "archetype": "form",
+  "control_type": "button",
+  "example_doctypes": [
+    "Account",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/account/{latest}",
+    "/app/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Actions",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 1,
+          "menu_items": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/supplier/{latest}",
+      "route_changed": false,
+      "source_route": "/app/supplier/{latest}"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "Actions",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 3,
+          "menu_items": 3
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/{latest}",
+      "route_changed": false,
+      "source_route": "/app/account/{latest}"
+    }
+  ],
+  "observed_count": 2,
+  "schema": 1
+}

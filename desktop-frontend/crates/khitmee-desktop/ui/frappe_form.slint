@@ -1,0 +1,1002 @@
+// Metadata-driven Frappe form view. DocType layout is produced by
+// frappe_core::form; this component owns responsive chrome and field widgets.
+import { Theme, FrappeTokens } from "theme.slint";
+import { ActionHitTarget, Button, IconButton, Checkbox, Badge, EmptyState } from "design-system.slint";
+import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
+import { ComboBox } from "std-widgets.slint";
+import { DeskPageHead } from "generated/desk_chrome.slint";
+import { DeskInputAccessibility } from "generated/desk_controls.slint";
+import { DeskLineInputPaint, DeskReadOnlyPaint, DeskSectionRule, DeskTextAreaPaint } from "generated/desk_live.slint";
+import { DeskTokens } from "generated/desk_tokens.slint";
+import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
+
+component FormLineInput inherits DeskInputAccessibility {
+    in-out property <string> text <=> input.text;
+    in property <bool> numeric: false;
+    in property <bool> dropdown: false;
+    in property <bool> read-only: false;
+    in property <string> placeholder-text: "";
+    callback edited(string);
+    callback accepted(string);
+    callback choice-opened(string);
+    out property <bool> has-focus: input.has-focus;
+    height: Theme.control-height-sm;
+    forward-focus: input;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
+    DeskLineInputPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : input.has-focus ? "focus" : "default";
+    }
+    input := TextInput {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-4 - (root.dropdown ? 18px : 0px);
+        height: parent.height;
+        read-only: root.read-only;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        horizontal-alignment: root.numeric ? right : left;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "" && root.placeholder-text != "": Text {
+        x: Theme.spacing-3;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.dropdown: Image {
+        x: parent.width - 22px;
+        y: parent.height / 2 - 7px;
+        width: 14px;
+        height: 14px;
+        source: @image-url("icons/chevron-down.svg");
+        colorize: Theme.text-subtle;
+    }
+    if root.dropdown && !root.read-only: ActionHitTarget {
+        x: parent.width - 26px; width: 26px; height: parent.height;
+        label: "Choose " + root.accessible-name;
+        activated => { root.choice-opened(root.text); }
+    }
+}
+
+component FormTextArea inherits DeskInputAccessibility {
+    in-out property <string> text <=> input.text;
+    in property <bool> read-only: false;
+    in property <bool> monospace: false;
+    in property <length> left-padding: Theme.spacing-3;
+    callback edited(string);
+    forward-focus: input;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only;
+    test-keyboard-focused: input.has-focus;
+    DeskTextAreaPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : input.has-focus ? "focus" : "default";
+    }
+    input := TextInput {
+        x: root.left-padding;
+        y: Theme.spacing-2;
+        width: parent.width - root.left-padding - Theme.spacing-3;
+        height: parent.height - Theme.spacing-4;
+        single-line: false;
+        wrap: word-wrap;
+        read-only: root.read-only;
+        color: Theme.text;
+        font-family: root.monospace ? "monospace" : Theme.font-family;
+        font-size: Theme.font-size-13;
+        vertical-alignment: top;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+    }
+}
+
+component FormFieldControl inherits Rectangle {
+    in property <FrappeField> field;
+    in property <bool> busy: false;
+    callback field-edited(string, string);
+    callback link-opened(string, string);
+    callback link-search(string, string, string, string);
+    property <bool> multiline: field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON";
+    property <bool> numeric: field.fieldtype == "Int" || field.fieldtype == "Long Int" || field.fieldtype == "Float" || field.fieldtype == "Currency" || field.fieldtype == "Percent" || field.fieldtype == "Duration";
+    property <bool> choice: field.fieldtype == "Select" || field.fieldtype == "Link" || field.fieldtype == "Dynamic Link" || field.fieldtype == "Date" || field.fieldtype == "Datetime" || field.fieldtype == "Time" || field.fieldtype == "Autocomplete";
+    property <bool> has-link: field.link-doctype != "" && field.value != "";
+    property <length> control-width: field.input-max-width && !root.multiline ? root.width * 0.5 - Theme.spacing-3 : root.width;
+
+    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Button" && field.fieldtype != "Heading": Text {
+        x: 0px; y: 0px; width: parent.width; height: 20px;
+        text: field.label + (field.required ? " *" : "");
+        color: Theme.text-muted;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-12;
+        font-weight: Theme.font-weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if field.fieldtype == "Check": field-check := Checkbox {
+        x: 0px; y: 2px; width: parent.width;
+        text: field.label + (field.required ? " *" : "");
+        accessible-name: field.label;
+        accessible-description: field.key;
+        checked: field.checked;
+        enabled: !field.read-only && !root.busy;
+        toggled(value) => { root.field-edited(field.key, value ? "1" : "0"); }
+    }
+    if field.fieldtype != "Check" && root.multiline: field-multiline := FormTextArea {
+        x: 0px; y: 24px; width: parent.width; height: field.height;
+        text: field.value;
+        accessible-name: field.label;
+        accessible-description: field.key;
+        read-only: field.read-only || root.busy;
+        monospace: field.fieldtype == "Code" || field.fieldtype == "JSON";
+        left-padding: field.code-gutter != "" ? 40px : Theme.spacing-3;
+        edited(value) => { root.field-edited(field.key, value); }
+    }
+    if field.code-gutter != "": Rectangle {
+        x: 0px; y: 24px; width: 32px; height: field.height;
+        background: Theme.surface-muted;
+        border-top-left-radius: Theme.radius-md;
+        border-bottom-left-radius: Theme.radius-md;
+        Rectangle { x: 31px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
+        Text {
+            x: 2px; y: Theme.spacing-2; width: 26px; height: parent.height - Theme.spacing-4;
+            text: field.code-gutter; color: Theme.text-subtle; font-family: "monospace"; font-size: Theme.font-size-11;
+            horizontal-alignment: right; vertical-alignment: top; wrap: no-wrap;
+        }
+    }
+    if field.fieldtype == "Select" && !field.read-only: field-select := ComboBox {
+        x: 0px; y: 24px; width: root.control-width; height: Theme.control-height-sm;
+        model: field.select-options;
+        current-index: field.select-index;
+        current-value: field.value;
+        accessible-label: field.label;
+        accessible-description: field.key;
+        enabled: !root.busy;
+        selected(value) => { root.field-edited(field.key, value); }
+    }
+    if field.fieldtype != "Select" && field.fieldtype != "Check" && !root.multiline && field.fieldtype != "HTML" && field.fieldtype != "Heading" && field.fieldtype != "Button" && !field.read-only: field-input := FormLineInput {
+        x: 0px; y: 24px; width: root.control-width - (root.has-link ? 28px : 0px); height: Theme.control-height-sm;
+        text: field.value;
+        accessible-name: field.label;
+        accessible-description: field.key;
+        numeric: root.numeric;
+        dropdown: root.choice;
+        read-only: root.busy;
+        edited(value) => {
+            if field.link-doctype != "" && value != "" {
+                root.link-search(field.key, field.label, field.link-doctype, value);
+            } else {
+                root.field-edited(field.key, value);
+            }
+        }
+        accepted(value) => {
+            if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
+        }
+        choice-opened(value) => {
+            if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
+        }
+    }
+    if field.fieldtype != "Check" && field.fieldtype != "HTML" && field.fieldtype != "Heading" && !root.multiline && field.read-only: DeskReadOnlyPaint {
+        x: 0px; y: 24px; width: root.control-width; height: field.height;
+        dark: Theme.dark;
+        field-readonly := Text {
+            x: Theme.spacing-2; y: Theme.spacing-1; width: parent.width - Theme.spacing-4; height: parent.height - Theme.spacing-2;
+            text: field.value;
+            accessible-role: text;
+            accessible-label: field.label;
+            accessible-value: field.value;
+            color: Theme.text;
+            font-family: field.fieldtype == "Code" || field.fieldtype == "JSON" ? "monospace" : Theme.font-family;
+            font-size: Theme.font-size-13;
+            horizontal-alignment: root.numeric ? right : left;
+            vertical-alignment: parent.height <= 32px ? center : top;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+    if root.has-link: Rectangle {
+        x: root.control-width - 28px; y: 24px; width: 28px; height: Theme.control-height-sm;
+        background: open-link-touch.has-hover ? Theme.surface-hover : transparent;
+        border-radius: Theme.radius-md;
+        Text {
+            text: "↗";
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        open-link-touch := ActionHitTarget {
+            width: parent.width; height: parent.height;
+            label: "Open " + field.value;
+            activated => { root.link-opened(field.link-doctype, field.value); }
+        }
+    }
+    if field.fieldtype == "Heading": Text {
+        x: 0px; y: 24px; width: parent.width; height: field.height;
+        text: field.value; accessible-role: text; accessible-label: field.value;
+        color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold;
+        vertical-alignment: top; wrap: word-wrap; overflow: elide;
+    }
+    if field.fieldtype == "HTML": Text {
+        x: 0px; y: 24px; width: parent.width; height: field.height;
+        text: field.value; accessible-role: text; accessible-label: field.label;
+        color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13;
+        vertical-alignment: top; wrap: word-wrap; overflow: elide;
+    }
+    if field.fieldtype == "Button": Button {
+        x: 0px; y: 24px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
+        text: field.label; variant: "secondary"; enabled: false;
+    }
+}
+
+component SidePanelRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> action-label: "";
+    callback activated();
+    height: 36px;
+    Image { x: 0px; y: 10px; width: 16px; height: 16px; source: root.icon; colorize: Theme.text-subtle; }
+    Text {
+        x: 26px; width: parent.width - 58px; height: parent.height; text: root.label; color: Theme.text;
+        font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
+    }
+    if root.action-label == "": Text {
+        x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
+        font-family: Theme.font-family; font-size: Theme.font-size-16; horizontal-alignment: center; vertical-alignment: center;
+    }
+    if root.action-label != "": IconButton {
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        size: "sm";
+        icon: @image-url("icons/plus.svg");
+        accessible-name: root.action-label;
+        clicked => { root.activated(); }
+    }
+}
+
+component ActionRow inherits Rectangle {
+    in property <string> label;
+    callback activated(string);
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.surface-hover : transparent;
+    touch := ActionHitTarget { width: parent.width; height: parent.height; label: root.label; activated => { root.activated(root.label); } }
+    Text {
+        x: Theme.spacing-2; width: parent.width - Theme.spacing-4; height: parent.height; text: root.label;
+        color: root.label == "Delete" ? Theme.danger : Theme.text;
+        font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center;
+    }
+}
+
+component FormHeaderAction inherits FocusScope {
+    in property <string> label;
+    in property <string> accessible-name: root.label;
+    in property <image> icon;
+    in property <bool> icon-only: false;
+    in property <bool> primary: false;
+    in property <bool> breadcrumb: false;
+    callback clicked();
+
+    width: root.icon-only ? Theme.control-height-sm : min(140px, caption.preferred-width)
+        + (root.breadcrumb ? 0px : 17px);
+    height: Theme.control-height-sm;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => {
+        if root.enabled && (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            accept
+        } else {
+            reject
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.radius-lg;
+        border-width: root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Theme.focus-ring : transparent;
+        background: root.primary ? FrappeTokens.text-strong
+            : (touch.has-hover || !root.breadcrumb ? FrappeTokens.control-bg : transparent);
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        caption := Text {
+            visible: !root.icon-only;
+            text: root.label;
+            color: root.primary ? FrappeTokens.surface
+                : (root.breadcrumb ? FrappeTokens.text : FrappeTokens.text-strong);
+            font-family: Theme.font-family;
+            font-size: root.breadcrumb ? Theme.font-size-16 : Theme.font-size-14;
+            font-weight: root.breadcrumb ? Theme.font-weight-medium : Theme.font-weight-regular;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.icon-only: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            source: root.icon;
+            colorize: FrappeTokens.text-strong;
+        }
+    }
+}
+
+export component FrappeFormView inherits Rectangle {
+    in property <[string]> actions;
+    in property <bool> can-duplicate;
+    property <bool> email-open: false;
+    in property <bool> embedded: false;
+    in property <string> module-title;
+    in property <string> doctype-title;
+    in property <string> document-title;
+    in property <string> page-title: root.document-title;
+    in property <string> document-name;
+    in property <string> status-text;
+    in property <bool> dirty: false;
+    in property <image> assign-icon;
+    in property <image> attachment-icon;
+    in property <image> tag-icon;
+    in property <image> share-icon;
+    in property <image> edit-icon;
+    in property <image> print-icon;
+    in property <image> like-icon;
+    in property <[FrappeNavItem]> nav-items;
+    in property <[FrappeDockItem]> dock-items;
+    in property <[FrappeFormTab]> tabs;
+    in property <[FrappeDashboardGroup]> dashboard-groups;
+    in property <[FrappeDashboardLink]> dashboard-links;
+    in property <[FrappeHeatmapCell]> heatmap-cells;
+    in property <[FrappeHeatmapMonth]> heatmap-months;
+    in property <string> heatmap-message: "";
+    in property <length> heatmap-message-y: 0px;
+    in property <[FrappeCustomAction]> custom-actions;
+    in property <length> dashboard-border-y: 0px;
+    in property <length> form-content-height: 1400px;
+    in property <[FrappeSectionBreak]> section-breaks;
+    in property <[FrappeSection]> sections;
+    in property <[FrappeField]> fields;
+    in property <[FrappeDescriptionBlock]> description-blocks;
+    in property <[FrappeChildTable]> child-tables;
+    in property <[FrappeChildColumn]> child-columns;
+    in property <[FrappeChildCell]> child-cells;
+    in property <[FrappeChildRow]> child-rows;
+    in property <string> child-title;
+    in property <length> child-x;
+    in property <length> child-y;
+    in property <length> child-width;
+    in property <length> activity-y;
+    in property <string> modified-text;
+    in property <string> created-text;
+    in property <[FrappeTimelineEntry]> timeline-entries: [];
+    in property <[string]> tags: [];
+    in property <bool> collaboration-actions-enabled: false;
+    in property <bool> busy: false;
+    in-out property <string> comment-draft: "";
+    in property <string> avatar-text;
+    in property <string> user-initial;
+    in property <bool> show-avatar;
+    in property <bool> show-submit-banner;
+    in property <string> banner-text: "";
+    in property <string> primary-action-text: "Save";
+    in property <bool> show-primary-action: true;
+    in property <bool> show-sidebar: true;
+    in property <bool> compact-head: false;
+    in property <length> shell-sidebar-width: 0px;
+    property <bool> actions-open: false;
+    property <bool> tag-editor-open: false;
+    property <string> comment-menu: "";
+    property <string> pending-comment-deletion: "";
+    property <length> effective-window-width: root.width + root.shell-sidebar-width;
+    property <bool> panel-visible: root.show-sidebar && root.effective-window-width >= 1280px;
+    property <length> panel-width: root.panel-visible ? 280px : 0px;
+    property <length> main-width: root.width - root.panel-width;
+    property <length> header-height: 48px;
+    property <length> banner-height: root.show-submit-banner || root.banner-text != "" ? 40px : 0px;
+    property <length> tabs-height: root.tabs.length > 0 ? 40px : 0px;
+    property <length> content-top: root.tabs.length > 0 ? 90px : 48px;
+    property <length> layout-width: 720px;
+    property <length> layout-x: max(Theme.spacing-5, (root.main-width - root.layout-width) / 2);
+    callback nav-selected(int);
+    callback tab-selected(int);
+    callback section-toggled(string);
+    callback back-to-list();
+    callback field-edited(string, string);
+    callback link-opened(string, string);
+    callback primary-action();
+    callback previous-document();
+    callback next-document();
+    callback action-selected(string);
+    callback comment-submitted(string);
+    callback assignment-requested();
+    callback tag-added(string) -> bool;
+    callback tag-removed(string);
+    callback comment-deleted(string);
+    callback grid-add(string);
+    callback grid-open(string, int);
+    callback grid-edit(string, int, string, string);
+    callback grid-move(string, int, int);
+    callback grid-select(string, int, bool);
+    callback grid-delete-selected(string);
+    callback link-search(string, string, string, string, length, length);
+    callback dashboard-link(string, string, bool);
+    callback dashboard-create(string, string);
+
+    changed document-name => {
+        root.actions-open = false;
+        root.email-open = false;
+        root.tag-editor-open = false;
+        root.comment-draft = "";
+        root.comment-menu = "";
+        root.pending-comment-deletion = "";
+    }
+
+    background: DeskTokens.background(Theme.dark);
+    clip: true;
+
+    DeskPageHead {
+        x: 0px; y: 0px;
+        width: root.width; height: root.header-height;
+        dark: Theme.dark;
+        structural-paint: true;
+        show-bottom-rule: false;
+    }
+    header-chrome := Rectangle {
+        y: 0px;
+        width: root.width - 10px;
+        height: root.header-height;
+        accessible-role: groupbox;
+        accessible-label: "Form header";
+        header-row := HorizontalLayout {
+            y: (parent.height - Theme.control-height-sm) / 2;
+            height: Theme.control-height-sm;
+            width: parent.width;
+            padding-left: Theme.spacing-4 + 1px;
+            padding-right: 15px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: Theme.spacing-1;
+                horizontal-stretch: 1;
+                doctype-breadcrumb := FormHeaderAction {
+                    label: root.doctype-title;
+                    breadcrumb: true;
+                    accessible-name: "Back to list";
+                    accessible-value: root.doctype-title;
+                    clicked => { root.back-to-list(); }
+                }
+                Text {
+                    text: "/";
+                    color: Theme.text-subtle;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                document-title := Text {
+                    min-width: 0px;
+                    horizontal-stretch: 0;
+                    text: root.document-title;
+                    accessible-role: text;
+                    accessible-label: root.page-title;
+                    accessible-value: root.document-name;
+                    color: FrappeTokens.text-strong;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-16;
+                    font-weight: Theme.font-weight-medium;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.dirty || root.status-text != "": Rectangle { width: Theme.spacing-1; }
+                if root.dirty || root.status-text != "": Rectangle {
+                    width: status-badge.width;
+                    status-badge := Badge {
+                        y: (parent.height - self.height) / 2;
+                        text: root.dirty ? "Not Saved" : root.status-text;
+                        show-dot: false;
+                        border-width: 0px;
+                        indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
+                            : root.status-text == "Cancelled" || root.status-text == "Overdue" || root.status-text == "Return" ? "red"
+                            : root.status-text == "Paid" || root.status-text == "Completed" || root.status-text == "Active" ? "green"
+                            : "blue";
+                    }
+                }
+                Rectangle { min-width: 0px; horizontal-stretch: 1; }
+            }
+            if root.can-duplicate: FormHeaderAction {
+                label: "Duplicate";
+                width: 81px;
+                clicked => { root.action-selected("Duplicate"); }
+            }
+            FormHeaderAction {
+                icon-only: true;
+                icon: @image-url("icons/chevron-left.svg");
+                accessible-name: "Previous document";
+                clicked => { root.previous-document(); }
+            }
+            FormHeaderAction {
+                icon-only: true;
+                icon: @image-url("icons/chevron-right.svg");
+                accessible-name: "Next document";
+                clicked => { root.next-document(); }
+            }
+            menu-button := FormHeaderAction {
+                icon-only: true;
+                icon: @image-url("icons/more-horizontal.svg");
+                accessible-name: "Document actions";
+                clicked => { root.actions-open = !root.actions-open; }
+            }
+            if root.show-primary-action: FormHeaderAction {
+                primary: true;
+                label: root.primary-action-text;
+                accessible-name: root.primary-action-text + " document";
+                enabled: !root.busy;
+                clicked => { root.primary-action(); }
+            }
+        }
+    }
+
+    if root.banner-height > 0px: Rectangle {
+        x: 0px; y: root.header-height; width: root.main-width; height: root.banner-height; background: Theme.info-soft;
+        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
+        Text {
+            x: root.layout-x; width: root.layout-width; height: parent.height;
+            text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
+            accessible-role: text; accessible-label: self.text;
+            color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
+        }
+    }
+
+    if root.tabs.length > 0: Rectangle {
+        x: 0px; y: root.header-height + root.banner-height; width: root.main-width; height: root.tabs-height; background: Theme.surface;
+        property <length> tab-width: min(116px, (root.main-width - root.layout-x - 12px) / max(1, root.tabs.length));
+        Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.border; }
+        for tab[index] in root.tabs: Rectangle {
+            x: root.layout-x + index * parent.tab-width; y: 4px; width: max(0px, parent.tab-width - 4px); height: 32px;
+            border-radius: Theme.radius-sm;
+            background: tab.active ? Theme.primary-soft : (tab-touch.has-hover ? Theme.surface-hover : transparent);
+            tab-touch := ActionHitTarget {
+                width: parent.width; height: parent.height;
+                accessible-role: AccessibleRole.tab;
+                label: tab.label;
+                accessible-item-selected: tab.active;
+                activated => { root.tab-selected(index); }
+            }
+            Text {
+                width: parent.width; height: parent.height; text: tab.label; color: tab.active ? Theme.primary : Theme.text-muted;
+                font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: tab.active ? Theme.font-weight-semibold : Theme.font-weight-medium;
+                horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+            }
+        }
+    }
+
+    body-scroll := Flickable {
+        x: 0px; y: root.header-height + root.banner-height + root.tabs-height; width: root.main-width;
+        height: root.height - root.header-height - root.banner-height - root.tabs-height;
+        content-width: root.main-width; content-height: root.form-content-height + 48px;
+        Rectangle {
+            x: root.layout-x; y: root.compact-head ? Theme.spacing-1 : Theme.spacing-4;
+            width: root.layout-width; height: root.form-content-height; background: transparent;
+            if root.fields.length == 0 && root.child-tables.length == 0: EmptyState {
+                x: parent.width / 2 - 160px; y: 120px; width: 320px;
+                title: root.document-title == "" ? "Pick a document" : root.document-title;
+                description: root.banner-text != "" ? root.banner-text : "Open a document from the list, or create a new one.";
+                icon: @image-url("icons/file-text.svg");
+            }
+            if root.dashboard-links.length > 0: Rectangle {
+                x: 0px; y: root.dashboard-border-y - root.content-top; width: root.layout-width; height: 1px; background: Theme.border;
+            }
+            for group in root.dashboard-groups: Text {
+                x: group.x; y: group.y - root.content-top; width: group.width; height: 24px; text: group.label;
+                color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold;
+                vertical-alignment: center; overflow: elide;
+            }
+            for link in root.dashboard-links: Rectangle {
+                x: link.x; y: link.y - root.content-top; width: link.width; height: link.height;
+                border-radius: Theme.radius-md; background: Theme.surface-muted; border-width: 1px; border-color: Theme.border;
+                ActionHitTarget {
+                    width: parent.width - (link.show-add ? 24px : 0px);
+                    height: parent.height;
+                    label: link.text;
+                    activated => { root.dashboard-link(link.target, link.filter-field, link.report); }
+                }
+                Text {
+                    x: Theme.spacing-2; y: 5px; width: parent.width - Theme.spacing-4 - (link.show-add ? 24px : 0px); height: parent.height - 10px;
+                    text: link.text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-12; wrap: word-wrap; overflow: elide;
+                }
+                if link.show-add: Text {
+                    x: parent.width - 24px; width: 20px; height: parent.height; text: "+"; color: Theme.text-muted;
+                    font-family: Theme.font-family; font-size: Theme.font-size-14; horizontal-alignment: center; vertical-alignment: center;
+                }
+                if link.show-add: ActionHitTarget {
+                    x: parent.width - 24px; width: 24px; height: parent.height;
+                    label: "Create " + link.target;
+                    activated => { root.dashboard-create(link.target, link.filter-field); }
+                }
+            }
+            for month in root.heatmap-months: Text {
+                x: month.x; y: month.y - root.content-top; width: 42px; height: 14px; text: month.label;
+                color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
+            }
+            for cell in root.heatmap-cells: Rectangle {
+                x: cell.x; y: cell.y - root.content-top; width: 9px; height: 9px; border-radius: 2px;
+                background: cell.level == 0 ? Theme.heatmap-level-0 : cell.level == 1 ? Theme.heatmap-level-1 : cell.level == 2 ? Theme.heatmap-level-2 : cell.level == 3 ? Theme.heatmap-level-3 : Theme.heatmap-level-4;
+            }
+            if root.heatmap-message != "": Text {
+                x: 0px; y: root.heatmap-message-y - root.content-top; width: root.layout-width; height: 18px; text: root.heatmap-message;
+                color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
+            }
+            for section-break in root.section-breaks: DeskSectionRule {
+                x: max(0px, section-break.x);
+                y: section-break.y - root.content-top;
+                width: min(root.layout-width, section-break.width);
+                height: 1px;
+                dark: Theme.dark;
+            }
+            for section in root.sections: Rectangle {
+                x: section.x; y: section.y - root.content-top; width: root.layout-width;
+                if section.collapsible: Image {
+                    x: 0px; y: 5px; width: 14px; height: 14px;
+                    source: section.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
+                    colorize: Theme.text-subtle;
+                }
+                if section.collapsible: ActionHitTarget {
+                    x: 0px; y: 0px; width: min(420px, parent.width); height: 28px;
+                    label: section.label;
+                    activated => { root.section-toggled(section.key); }
+                }
+                Text {
+                    x: section.collapsible ? 20px : 0px; y: 0px; width: parent.width; height: 24px; text: section.label;
+                    accessible-role: text; accessible-label: section.label; color: Theme.text; font-family: Theme.font-family;
+                    font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center; overflow: elide;
+                }
+                if section.description != "": Text {
+                    x: 0px; y: 24px; width: parent.width; text: section.description; accessible-role: text; accessible-label: section.description;
+                    color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; wrap: word-wrap;
+                }
+            }
+            for field in root.fields: FormFieldControl {
+                x: field.x; y: field.y - root.content-top; width: field.width; height: field.height + 28px + field.desc-height;
+                field: field;
+                busy: root.busy;
+                field-edited(key, value) => { root.field-edited(key, value); }
+                link-opened(dt, name) => { root.link-opened(dt, name); }
+                link-search(key, label, dt, query) => {
+                    root.link-search(key, label, dt, query, self.absolute-position.x, self.absolute-position.y + 56px);
+                }
+            }
+            for block in root.description-blocks: Text {
+                x: block.x; y: block.y - root.content-top; width: block.width; height: block.height; text: block.text;
+                accessible-role: text; accessible-label: block.text;
+                color: block.kind == "heading" ? Theme.text : Theme.text-subtle;
+                font-family: block.kind == "pre" ? "monospace" : Theme.font-family;
+                font-size: block.kind == "heading" ? Theme.font-size-16 : (block.kind == "pre" ? Theme.font-size-11 : Theme.font-size-12);
+                font-weight: block.kind == "heading" ? Theme.font-weight-semibold : Theme.font-weight-regular;
+                wrap: block.kind == "pre" ? no-wrap : word-wrap; vertical-alignment: top;
+            }
+            for table in root.child-tables: Rectangle {
+                x: table.x; y: table.y - root.content-top; width: table.width; height: table.height;
+                accessible-role: AccessibleRole.table;
+                accessible-label: table.label;
+                accessible-description: table.key;
+                if table.title != "": Text {
+                    x: 0px; y: -26px - table.desc-height; width: parent.width; height: 20px; text: table.title;
+                    color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold;
+                }
+                Rectangle { width: parent.width; height: parent.height; background: Theme.surface; border-color: Theme.border; border-width: 1px; border-radius: Theme.radius-md; }
+                Rectangle { width: parent.width; height: 32px; background: Theme.surface-muted; border-top-left-radius: Theme.radius-md; border-top-right-radius: Theme.radius-md; }
+                if table.empty: Text {
+                    x: 0px; y: 32px; width: parent.width; height: 44px; text: "No rows"; color: Theme.text-subtle;
+                    font-family: Theme.font-family; font-size: Theme.font-size-13; horizontal-alignment: center; vertical-alignment: center;
+                }
+                if table.show-add-row: Button {
+                    x: 0px; y: parent.height + 6px; width: 80px; height: 25px;
+                    text: "Add Row";
+                    accessible-name: table.label + " Add Row";
+                    variant: "secondary";
+                    enabled: !root.busy;
+                    clicked => { root.grid-add(table.key); }
+                }
+                if table.selected-count > 0: Button {
+                    x: table.show-add-row ? 87px : 0px; y: parent.height + 6px; width: 104px; height: 25px;
+                    text: "Delete";
+                    accessible-name: "Delete selected " + table.label + " rows";
+                    variant: "danger";
+                    enabled: !root.busy;
+                    clicked => { root.grid-delete-selected(table.key); }
+                }
+            }
+            for column in root.child-columns: Text {
+                x: column.x + Theme.spacing-2; y: column.y - root.content-top + 8px; width: column.width - Theme.spacing-4; height: 18px;
+                text: column.label + (column.reqd ? " *" : ""); color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12;
+                horizontal-alignment: column.numeric ? right : left; overflow: elide;
+            }
+            for row in root.child-rows: Rectangle {
+                x: row.x; y: row.y - root.content-top; width: row.width; height: 44px;
+                Rectangle { x: 0px; y: 43px; width: parent.width; height: 1px; background: Theme.border; }
+                if row.selectable: Checkbox {
+                    x: 7px; y: 5px; width: 24px; height: 34px;
+                    accessible-name: "Select " + row.table-title + " row " + (row.row-index + 1);
+                    checked: row.selected;
+                    enabled: !root.busy;
+                    toggled(value) => { root.grid-select(row.table-key, row.row-index, value); }
+                }
+                if row.reorderable: TouchArea {
+                    x: 32px; width: 36px; height: parent.height;
+                    enabled: !root.busy;
+                    mouse-cursor: grab;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                            let offset = round((self.mouse-y - self.pressed-y) / 44px);
+                            if offset != 0 { root.grid-move(row.table-key, row.row-index, offset); }
+                        }
+                    }
+                }
+            }
+            for cell in root.child-cells: Rectangle {
+                x: cell.x + Theme.spacing-2; y: cell.y - root.content-top; width: cell.width - Theme.spacing-4; height: 44px;
+                property <bool> editing: false;
+                property <bool> changed-value: false;
+                property <string> display-text: cell.text;
+                Text {
+                    visible: !parent.editing;
+                    text: parent.display-text; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    accessible-role: text;
+                    accessible-label: cell.label + " row " + (cell.row-index + 1);
+                    accessible-value: parent.display-text;
+                    horizontal-alignment: cell.numeric ? right : left; vertical-alignment: center; overflow: elide;
+                }
+                if cell.editable: ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    enabled: !root.busy && !parent.editing;
+                    cursor: text;
+                    label: "Edit " + cell.label + " row " + (cell.row-index + 1);
+                    activated => { parent.editing = true; editor.focus(); }
+                }
+                editor := FormLineInput {
+                    y: 6px; width: parent.width; height: 32px;
+                    visible: parent.editing;
+                    text: cell.value;
+                    accessible-name: cell.label + " row " + (cell.row-index + 1);
+                    numeric: cell.numeric;
+                    read-only: root.busy;
+                    edited(value) => {
+                        parent.display-text = value;
+                        parent.changed-value = true;
+                    }
+                    accepted(value) => {
+                        if parent.changed-value {
+                            parent.changed-value = false;
+                            root.grid-edit(cell.table-key, cell.row-index, cell.field-key, value);
+                        }
+                        parent.editing = false;
+                    }
+                    changed has-focus => {
+                        if !self.has-focus && parent.editing {
+                            parent.editing = false;
+                            if parent.changed-value {
+                                parent.changed-value = false;
+                                root.grid-edit(cell.table-key, cell.row-index, cell.field-key, self.text);
+                            }
+                        }
+                    }
+                }
+            }
+            for row in root.child-rows: IconButton {
+                x: row.x + row.width - 30px; y: row.y - root.content-top + 7px;
+                width: 28px; height: 28px;
+                icon: root.edit-icon;
+                accessible-name: "Edit " + row.table-title + " row " + (row.row-index + 1);
+                enabled: !root.busy;
+                clicked => { root.grid-open(row.table-key, row.row-index); }
+            }
+            Text {
+                x: 0px; y: root.activity-y - root.content-top; width: 160px; height: 26px; text: "Comments";
+                color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center;
+            }
+            Rectangle {
+                x: 0px; y: root.activity-y + 32px - root.content-top; width: 30px; height: 30px; border-radius: 15px; background: Theme.primary-soft;
+                Text {
+                    width: parent.width; height: parent.height; text: root.user-initial; color: Theme.primary; font-family: Theme.font-family;
+                    font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
+                }
+            }
+            comment-input := FormLineInput {
+                x: 42px; y: root.activity-y + 30px - root.content-top;
+                width: parent.width - 42px - comment-button.width - Theme.spacing-2; height: 36px;
+                placeholder-text: "Type a reply / comment";
+                accessible-name: "Add comment";
+                text <=> root.comment-draft;
+                read-only: root.busy;
+                edited(_) => { }
+                accepted(value) => {
+                    if value != "" && root.document-name != "" {
+                        root.comment-submitted(value);
+                        if !root.collaboration-actions-enabled { root.comment-draft = ""; }
+                    }
+                }
+            }
+            comment-button := Button {
+                x: parent.width - self.width; y: comment-input.y;
+                height: comment-input.height;
+                text: "Comment";
+                enabled: !root.busy && root.document-name != "" && comment-input.text != "";
+                clicked => {
+                    root.comment-submitted(comment-input.text);
+                    if !root.collaboration-actions-enabled { root.comment-draft = ""; }
+                }
+            }
+            Text {
+                x: 0px; y: root.activity-y + 100px - root.content-top; width: 160px; height: 25px; text: "Activity";
+                color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center;
+            }
+            for entry in root.timeline-entries: Rectangle {
+                x: 0px; y: entry.y - root.content-top; width: parent.width; height: entry.height;
+                Rectangle { x: 6px; y: 8px; width: 6px; height: 6px; border-radius: 3px; background: Theme.text-subtle; }
+                Rectangle { x: 8px; y: 17px; width: 1px; height: parent.height - 17px; background: Theme.border; }
+                Text {
+                    x: 24px; y: 0px;
+                    width: parent.width - 24px - (
+                        !root.collaboration-actions-enabled || entry.removable-comment == "" ? 0px
+                        : root.comment-menu == entry.removable-comment ? 112px : 40px
+                    );
+                    height: entry.height; text: entry.text; color: Theme.text-muted;
+                    font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: top; wrap: word-wrap; overflow: elide;
+                }
+                if root.collaboration-actions-enabled && entry.removable-comment != "": IconButton {
+                    x: parent.width - self.width; y: 0px; size: "sm";
+                    icon: @image-url("icons/more-horizontal.svg");
+                    accessible-name: "Comment actions";
+                    clicked => { root.comment-menu = root.comment-menu == entry.removable-comment ? "" : entry.removable-comment; }
+                }
+                if entry.removable-comment != "" && root.comment-menu == entry.removable-comment: Button {
+                    x: parent.width - self.width - Theme.control-height-sm; y: 0px; size: "sm";
+                    text: "Delete"; variant: "secondary";
+                    accessible-name: "Delete comment";
+                    clicked => {
+                        root.pending-comment-deletion = entry.removable-comment;
+                        root.comment-menu = "";
+                    }
+                }
+            }
+        }
+    }
+
+    if root.panel-visible: Flickable {
+        x: root.main-width; y: root.header-height; width: root.panel-width;
+        height: root.height - root.header-height;
+        content-width: self.width;
+        content-height: max(self.height, sidebar-rows.y + sidebar-rows.height + Theme.spacing-4);
+        Rectangle {
+            width: root.panel-width; height: parent.height; background: Theme.surface;
+            Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
+            Rectangle {
+                x: Theme.spacing-4; y: Theme.spacing-4; width: parent.width - Theme.spacing-6; height: 72px; border-radius: Theme.radius-lg; background: Theme.surface-muted;
+                if root.show-avatar: Rectangle {
+                    x: Theme.spacing-3; y: Theme.spacing-3; width: 40px; height: 40px; border-radius: 20px; background: Theme.primary-soft;
+                    Text {
+                        width: parent.width; height: parent.height; text: root.avatar-text; color: Theme.primary; font-family: Theme.font-family;
+                        font-size: Theme.font-size-13; font-weight: Theme.font-weight-semibold; horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+                Text {
+                    x: root.show-avatar ? 64px : Theme.spacing-3; y: 12px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 22px;
+                    text: root.document-title; color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-14; font-weight: Theme.font-weight-semibold; vertical-alignment: center; overflow: elide;
+                }
+                Text {
+                    x: root.show-avatar ? 64px : Theme.spacing-3; y: 36px; width: parent.width - (root.show-avatar ? 78px : Theme.spacing-6); height: 18px;
+                    text: root.document-name; color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-12; vertical-alignment: center; overflow: elide;
+                }
+            }
+            IconButton { x: Theme.spacing-4; y: 96px; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
+            IconButton { x: 52px; y: 96px; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
+            IconButton { x: 88px; y: 96px; icon: root.like-icon; accessible-name: "Like document"; enabled: false; }
+            Rectangle { x: Theme.spacing-4; y: 140px; width: parent.width - Theme.spacing-6; height: 1px; background: Theme.border; }
+            sidebar-rows := VerticalLayout {
+                x: Theme.spacing-4; y: 154px; width: parent.width - Theme.spacing-6;
+                height: self.preferred-height;
+                SidePanelRow {
+                    icon: root.assign-icon; label: "Assign";
+                    action-label: root.collaboration-actions-enabled && root.document-name != "" ? "Assign To" : "";
+                    activated => { root.assignment-requested(); }
+                }
+                SidePanelRow { icon: root.attachment-icon; label: "Attachments"; }
+                SidePanelRow {
+                    icon: root.tag-icon; label: "Tags";
+                    action-label: !root.tag-editor-open && root.collaboration-actions-enabled && root.document-name != "" ? "Add Tags" : "";
+                    activated => { root.tag-editor-open = true; }
+                }
+                if root.tag-editor-open: FormLineInput {
+                    accessible-name: "Tag";
+                    read-only: root.busy;
+                    accepted(tag) => {
+                        if tag != "" && root.tag-added(tag) {
+                            root.tag-editor-open = false;
+                        }
+                    }
+                }
+                for tag in root.tags: HorizontalLayout {
+                    spacing: Theme.spacing-1;
+                    Rectangle {
+                        height: Theme.control-height-sm;
+                        border-radius: Theme.radius-md;
+                        background: Theme.info-soft;
+                        Text {
+                            x: Theme.spacing-2; width: parent.width - Theme.spacing-4;
+                            height: parent.height; overflow: elide; vertical-alignment: center;
+                            text: tag; color: Theme.info; font-size: Theme.font-size-12;
+                        }
+                    }
+                    if root.collaboration-actions-enabled: IconButton {
+                        size: "sm";
+                        icon: @image-url("icons/x.svg");
+                        accessible-name: "Remove tag " + tag;
+                        clicked => { root.tag-removed(tag); }
+                    }
+                }
+                SidePanelRow { icon: root.share-icon; label: "Share"; }
+                VerticalLayout {
+                    padding-top: Theme.spacing-3;
+                    spacing: Theme.spacing-2;
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Text { text: "Last edited by you"; color: Theme.text-muted; font-size: Theme.font-size-12; }
+                    Text { text: root.modified-text; color: Theme.text-subtle; font-size: Theme.font-size-12; }
+                    Text { text: "Created by you"; color: Theme.text-muted; font-size: Theme.font-size-12; }
+                    Text { text: root.created-text; color: Theme.text-subtle; font-size: Theme.font-size-12; }
+                }
+            }
+        }
+    }
+
+    if root.actions-open: Rectangle {
+        x: header-chrome.x + header-row.x + menu-button.x + menu-button.width - self.width;
+        y: root.header-height; width: 176px; height: 10px + root.actions.length * 30px;
+        border-radius: Theme.radius-lg; border-width: 1px; border-color: Theme.border; background: Theme.surface;
+        accessible-role: list; accessible-label: "Document actions";
+        for action[index] in root.actions: ActionRow {
+            x: 4px; y: 4px + index * 30px; width: parent.width - 8px;
+            label: action;
+            activated(name) => {
+                root.actions-open = false;
+                if name == "Email" { root.email-open = true; }
+                else { root.action-selected(name); }
+            }
+        }
+    }
+
+    FrappeEmailDialog {
+        width: root.width; height: root.height;
+        open: root.email-open;
+        subject: root.doctype-title + ": " + root.document-name;
+        closed => { root.email-open = false; }
+    }
+
+    FrappeConfirmDialog {
+        width: root.width; height: root.height;
+        open: root.pending-comment-deletion != "";
+        title: "Delete comment?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        confirmed(_) => {
+            root.comment-deleted(root.pending-comment-deletion);
+            root.pending-comment-deletion = "";
+        }
+        cancelled => { root.pending-comment-deletion = ""; }
+    }
+}

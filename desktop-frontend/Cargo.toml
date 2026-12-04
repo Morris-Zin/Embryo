@@ -17,12 +17,26 @@ serde_json = "1.0.140"
 rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher"] }
 getrandom = "0.2.15"
 memchr = "2.7.4"
-slint = { version = "1.19.1", features = ["mcp", "renderer-skia"] }
+slint = { version = "1.19.1", features = ["mcp"] }
 slint-build = "1.19.1"
 proptest = "1.6.0"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
+panic = "abort"
 strip = true
+
+[profile.verify]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+debug = 0
+incremental = true

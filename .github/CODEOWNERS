@@ -14,3 +14,4 @@ tools/.gitattributes @Morris-Zin
 .gitignore @Morris-Zin
 .gitmodules @Morris-Zin
 AGENTS.md @Morris-Zin
+desktop-frontend/oracle/tapes/tape-quarantine.json @Morris-Zin

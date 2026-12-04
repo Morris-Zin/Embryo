@@ -1,0 +1,426 @@
+// Persistent application shell: collapsible workspace sidebar, 48px top bar
+// with history navigation, breadcrumb, awesomebar/reload actions, and a
+// content slot. Chrome is token-driven and intentionally minimal; embedded
+// screens suppress their own dock/sidebar when hosted inside it.
+import { Theme } from "theme.slint";
+import { ActionHitTarget } from "design-system.slint";
+import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
+import { DeskNotificationBell } from "notifications.slint";
+import { DeskBreadcrumb, DeskButton, DeskDropdownMenu, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
+import { DeskTokens } from "generated/desk_tokens.slint";
+
+component ShellBarButton inherits DeskButton {
+    in property <string> label;
+    text: root.label;
+    dark: Theme.dark;
+    flat: true;
+    variant: "ghost";
+    size: "sm";
+    width: 30px;
+    height: 30px;
+}
+
+component WorkspaceBreadcrumb inherits DeskBreadcrumb {
+    in property <bool> navigable;
+    callback activated();
+    dark: Theme.dark;
+    visual-state: crumb-touch.has-hover ? "hover" : "default";
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-enabled: root.navigable;
+    accessible-action-default => { if root.navigable { root.activated(); } }
+    accessible-label: root.text;
+    @testable in-out property <bool> test-keyboard-focused: crumb-touch.test-keyboard-focused;
+    crumb-touch := ActionHitTarget {
+        width: parent.width; height: parent.height;
+        accessible-role: none;
+        enabled: root.navigable;
+        activated => { root.activated(); }
+    }
+}
+
+export component AppShell inherits FocusScope {
+    in property <[WorkspaceSidebarEntry]> sidebar-items;
+    in property <string> user-initial: "A";
+    in property <string> user-name: "Administrator";
+    in property <string> server-url: "";
+    in property <string> breadcrumb: "";
+    in property <string> doctype-crumb;
+    in property <bool> show-workspace-crumb: false;
+    in property <bool> compact-head: false;
+    callback doctype-clicked();
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
+    in property <bool> busy: false;
+    in-out property <bool> sidebar-collapsed: false;
+    callback navigate-back();
+    callback navigate-forward();
+    callback open-awesomebar();
+    callback reload();
+    callback sidebar-selected(int);
+    callback logout();
+    callback toggle-dark-mode();
+
+    property <bool> user-menu-open: false;
+    property <int> sidebar-key-index: 0;
+
+    function activate-workspace(index: int) {
+        root.sidebar-key-index = index;
+        root.sidebar-selected(index);
+    }
+
+    out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 281px;
+    out property <length> content-x: root.sidebar-width;
+    out property <length> content-y: 48px;
+    out property <length> notification-inset: 16px;
+
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    KeyBinding {
+        keys: @keys(Escape);
+        enabled: root.user-menu-open;
+        activated => { root.user-menu-open = false; }
+    }
+
+    if !root.sidebar-collapsed: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.sidebar-width;
+        height: root.height;
+        background: Theme.surface-muted;
+        Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
+
+        Rectangle { x: 16px; y: 12px; width: 24px; height: 24px; border-radius: 6px; background: Theme.primary; }
+        Text {
+            x: 16px; y: 12px; width: 24px; height: 24px;
+            text: "E";
+            color: Theme.surface;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 48px; y: 12px; width: 180px; height: 24px;
+            visible: !root.compact-head;
+            text: "Khitmee ERPNext";
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        sidebar-key-scope := FocusScope {
+            x: 0px;
+            y: 48px;
+            width: root.sidebar-width;
+            height: parent.height - 48px - 76px;
+            focus-on-tab-navigation: false;
+
+            key-pressed(event) => {
+                if (event.text == Key.UpArrow && root.sidebar-items.length > 0) {
+                    root.sidebar-key-index = max(0, root.sidebar-key-index - 1);
+                    accept
+                } else if (event.text == Key.DownArrow && root.sidebar-items.length > 0) {
+                    root.sidebar-key-index = min(root.sidebar-items.length - 1, root.sidebar-key-index + 1);
+                    accept
+                } else if ((event.text == Key.Return || event.text == " ") && root.sidebar-items.length > 0) {
+                    root.activate-workspace(min(root.sidebar-key-index, root.sidebar-items.length - 1));
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            sidebar-scroll := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-height: max(self.height, root.sidebar-items.length * 30px + 8px);
+                interactive: true;
+                for item[index] in root.sidebar-items: DeskSidebarItem {
+                    x: 8px;
+                    y: 4px + index * 30px;
+                    width: root.sidebar-width - 16px;
+                    height: 28px;
+                    dark: Theme.dark;
+                    visual-state: item.active ? "checked" : row-touch.has-hover ? "hover" : "default";
+                    property <bool> keyboard-current: index == root.sidebar-key-index;
+                    changed keyboard-current => {
+                        if self.keyboard-current && sidebar-key-scope.has-focus { row-touch.focus(); }
+                    }
+                    row-touch := ActionHitTarget {
+                        width: parent.width; height: parent.height;
+                        label: item.label;
+                        accessible-item-selected: item.active;
+                        activated => { root.activate-workspace(index); }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.sidebar-key-index = index;
+                                sidebar-scroll.content-y = min(0px, clamp(sidebar-scroll.content-y,
+                                    -parent.y, sidebar-scroll.height - parent.y - parent.height));
+                            }
+                        }
+                    }
+                    WorkspaceIcon {
+                        x: 12px + item.indent * 14px;
+                        y: 6px;
+                        width: 16px;
+                        height: 16px;
+                        icon: item.icon;
+                        foreground: item.active ? Theme.primary : Theme.text-muted;
+                    }
+                    Text {
+                        x: 36px + item.indent * 14px;
+                        width: parent.width - 44px - item.indent * 14px;
+                        height: 28px;
+                        text: item.label;
+                        color: item.active ? Theme.text : Theme.text-muted;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-13;
+                        font-weight: item.active ? 560 : 420;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 0px;
+            y: parent.height - 76px;
+            width: root.sidebar-width;
+            height: 76px;
+            background: Theme.surface-muted;
+            Rectangle { x: 0px; y: 0px; width: root.sidebar-width; height: 1px; background: Theme.border; }
+            Rectangle { x: 12px; y: 14px; width: 30px; height: 30px; border-radius: 15px; background: Theme.success-soft; }
+            Text {
+                x: 12px; y: 14px; width: 30px; height: 30px;
+                text: root.user-initial;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 50px; y: 12px; width: 148px; height: 18px;
+                text: root.user-name;
+                accessible-role: text;
+                accessible-label: root.user-name;
+                color: Theme.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                font-weight: 560;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 50px; y: 30px; width: 148px; height: 16px;
+                text: root.server-url;
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-11;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            user-menu-touch := ActionHitTarget {
+                x: 0px;
+                y: 0px;
+                width: 198px;
+                height: 76px;
+                label: "User Menu";
+                activated => {
+                    root.user-menu-open = !root.user-menu-open;
+                }
+            }
+            Text {
+                x: parent.width - 50px; y: 16px; width: 30px; height: 30px;
+                text: root.user-menu-open ? "▴" : "▾";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-13;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.user-menu-open: DeskDropdownMenu {
+            x: 8px;
+            y: parent.height - 178px;
+            width: parent.width - 16px;
+            height: 94px;
+            dark: Theme.dark;
+
+            Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: 46px;
+                border-radius: 8px;
+                background: dark-mode-touch.has-hover ? Theme.surface-hover : transparent;
+                dark-mode-touch := ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: "Toggle dark mode";
+                    activated => {
+                        root.toggle-dark-mode();
+                        root.user-menu-open = false;
+                    }
+                }
+                Text {
+                    x: 14px; y: 0px; width: 168px; height: 46px;
+                    text: "Dark mode";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: 200px; y: 0px; width: 30px; height: 46px;
+                    text: Theme.dark ? "✓" : "";
+                    color: Theme.primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { x: 8px; y: 46px; width: parent.width - 16px; height: 1px; background: Theme.border; }
+            Rectangle {
+                x: 0px; y: 47px; width: parent.width; height: 46px;
+                border-radius: 8px;
+                background: menu-logout-touch.has-hover ? Theme.surface-hover : transparent;
+                menu-logout-touch := ActionHitTarget {
+                    width: parent.width; height: parent.height;
+                    label: "Log out";
+                    activated => {
+                        root.user-menu-open = false;
+                        root.logout();
+                    }
+                }
+                Text {
+                    x: 14px; y: 0px; width: 200px; height: 46px;
+                    text: "Log out";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-13;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    DeskPageHead {
+        x: root.sidebar-width;
+        y: 0px;
+        width: root.width - root.sidebar-width;
+        height: 48px;
+        dark: Theme.dark;
+        fill: root.compact-head ? transparent : DeskTokens.style("page-head", "default", Theme.dark).fill;
+        show-bottom-rule: !root.compact-head;
+
+        ShellBarButton {
+            x: root.compact-head ? -62px : 8px; y: 9px;
+            label: "‹";
+            accessible-name: "Back";
+            enabled: root.can-go-back;
+            clicked => { root.navigate-back(); }
+        }
+        ShellBarButton {
+            x: root.compact-head ? -30px : 40px; y: 9px;
+            label: "›";
+            accessible-name: "Forward";
+            enabled: root.can-go-forward;
+            clicked => { root.navigate-forward(); }
+        }
+        HorizontalLayout {
+            x: root.compact-head ? 16px : 80px;
+            y: 0px;
+            width: root.compact-head ? 220px : max(120px, parent.width - 80px - 302px);
+            height: 48px;
+            spacing: 0px;
+            for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
+                visible: root.show-workspace-crumb && item.active && item.label != root.breadcrumb;
+                text: item.label + (root.breadcrumb != "" ? " /" : "");
+                navigable: root.breadcrumb != "";
+                activated => { root.sidebar-selected(index); }
+            }
+            if root.doctype-crumb != "": doctype-breadcrumb := WorkspaceBreadcrumb {
+                text: root.doctype-crumb;
+                navigable: true;
+                activated => { root.doctype-clicked(); }
+            }
+            if root.doctype-crumb != "" && root.breadcrumb != "": Text {
+                text: "/";
+                width: 16px;
+                horizontal-alignment: center;
+                accessible-role: none;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            if root.breadcrumb != "": route-breadcrumb := DeskBreadcrumb {
+                text: root.breadcrumb;
+                dark: Theme.dark;
+                accessible-role: text;
+                accessible-label: root.breadcrumb;
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.compact-head: Rectangle {
+            x: parent.width - 286px;
+            y: 9px;
+            width: 192px;
+            height: 30px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: awesome-touch.has-hover ? Theme.surface-hover : Theme.surface;
+            awesome-touch := ActionHitTarget { width: parent.width; height: parent.height; label: "Search"; activated => { root.open-awesomebar(); } }
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: "Search or jump to…  Ctrl+K";
+                color: Theme.text-subtle;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size-12;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.compact-head: ShellBarButton {
+            x: -154px;
+            y: 9px;
+            label: "";
+            variant: "secondary";
+            leading-icon: @image-url("icons/search.svg");
+            show-leading-icon: true;
+            accessible-name: "Search";
+            clicked => { root.open-awesomebar(); }
+        }
+        ShellBarButton {
+            x: root.compact-head ? -122px : parent.width - 86px;
+            y: 9px;
+            label: "⟳";
+            accessible-name: "Reload";
+            clicked => { root.reload(); }
+        }
+        DeskNotificationBell {
+            x: root.compact-head ? -88px - self.width : parent.width - self.width - root.notification-inset;
+            y: 8px;
+        }
+    }
+
+    Rectangle {
+        x: root.sidebar-width;
+        y: 48px;
+        width: root.width - root.sidebar-width;
+        height: root.height - 48px;
+        background: transparent;
+        @children
+    }
+}

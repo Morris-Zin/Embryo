@@ -1,0 +1,6 @@
+{
+  "case_id": "desktop-user-settings-page-length-not-written",
+  "law_ids": ["desktop.user_settings_shared"],
+  "world": "desktop.fake.settings_page_length_not_written",
+  "description": "The Desk page length edit is effective in both clients, but shared storage retains the pre-edit page length."
+}

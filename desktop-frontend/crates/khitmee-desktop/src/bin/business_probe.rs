@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         arg_value(&args, "--client-voucher-id").ok_or("--client-voucher-id is required")?;
     let outcome = PathBuf::from(arg_value(&args, "--outcome").ok_or("--outcome is required")?);
     let base_url =
-        arg_value(&args, "--base-url").unwrap_or_else(|| "http://127.0.0.1:18086".into());
+        arg_value(&args, "--base-url").unwrap_or_else(|| "http://127.0.0.1:18087".into());
     let username = arg_value(&args, "--username").unwrap_or_else(|| "Administrator".into());
     let password = arg_value(&args, "--password").unwrap_or_default();
 

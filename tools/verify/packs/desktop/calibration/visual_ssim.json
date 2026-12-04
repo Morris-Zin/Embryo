@@ -1,0 +1,655 @@
+{
+  "blurSigma": 1,
+  "margin": 0.005,
+  "method": {
+    "deskTokensSha256": "99a5cbd3703bd7fb6f91c3b61113f6c2845d1f2ff37aa755611091276c8ca052",
+    "edge": "158.0.4370.45",
+    "fontSha256": "f09f02327e41d3def526c3aa2d7d218f471d7d085c6d548a241456aaf3d5bb6f",
+    "latestSalesInvoice": "ACC-SINV-RET-2026-06459",
+    "reference": "Slint software vs Microsoft Edge with shared DeskPaint geometry, generated theme tokens and the same static Inter font",
+    "reportQuery": "company=Khit+Me+Distribution&from_date=2026-11-26&to_date=2026-11-26&ignore_prepared_report=1",
+    "sigmaSweep": {
+      "0": {
+        "minimumEquivalent": 0.981819
+      },
+      "1": {
+        "minimumEquivalent": 0.983385,
+        "minimumMutationGap": 0.233379
+      }
+    },
+    "slint": "1.19.1"
+  },
+  "routes": {
+    "/app/account/view/tree": {
+      "1366x768": {
+        "dark": {
+          "captureSha256": [
+            [
+              "6ab12a341399959cd199ecfd98f75c69895c81bf5e9f70042d436c5dc5825ef1",
+              "af3c681cbc160559d0a120f983ccf8d114a487def09fc6fdc3dae1721071d1b0"
+            ],
+            [
+              "c36d045c8ee1ddd19e649ea6ab625b441d28ec28bb1876b16794d4067fcd557d",
+              "bb5f41e4cf86304297fd0d7538fc9b84a9808e475fb3838652e706cef8f7f72d"
+            ],
+            [
+              "c18a9ce521e3a3d31131c019da22b2930e49509d303ed9f601e7abec17ff30e7",
+              "4b5ed83064e5d0f851513638c07782a7c0c004e9c9be11deda1aed3550aa35b8"
+            ]
+          ],
+          "equivalentScores": [
+            0.9855,
+            0.9855,
+            0.9855
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.639391,
+            "truncated-text": 0.585201,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.9855,
+          "threshold": 0.9805
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "3811d7dc17af705e16f85c0dae4db827033a67984fdd3fa2b9de6a41c731cdb2",
+              "db4a166a6ffe3867893fffc2207c8e48bb9d6c9a631ec712ac6a0c30f6955d81"
+            ],
+            [
+              "9c5ea09537c216555bbd360eb134083e0f600f3f65958432ad31c0abe979e994",
+              "e65a395d7e466806b5f93b3b020ff5b0584c86bc9642dde7fabd4df22e67edaa"
+            ],
+            [
+              "21c428785098ec233ecdfbd9c5019aba631510bf95bc61fd050f877483c7a0cb",
+              "67b0e1d352afcfabde5f08b1a08157189a80acc99b0c77dfff1f4003cc822d4c"
+            ]
+          ],
+          "equivalentScores": [
+            0.994576,
+            0.994492,
+            0.994576
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.604686,
+            "truncated-text": 0.514714,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.994492,
+          "threshold": 0.989492
+        }
+      },
+      "1920x1080": {
+        "dark": {
+          "captureSha256": [
+            [
+              "a49e30c895f9f24e5f48f76fa6ac20ddcbe2735ed2b11ac1c15bfb8b68943e7e",
+              "fc631cacb837a1e388ebc44b33bdb1e77e0061ddf60602556981ed0e44f2901b"
+            ],
+            [
+              "4ba9896186b4eee7737b2a13e10d9192eb51fc5eff98138e6b3ea277f4c3ced2",
+              "40ff24597dff5c2a8c92e2a4e1d5e1ece6053581f948c6b89cfb1bc59278c316"
+            ],
+            [
+              "30ea156839243559bc17992df8bb6beedbff442776d8bb303dd9613b0c44f5b9",
+              "0329c3e6881050c46d04c87bba97b8cbca131716fe8f605700f8fc8566018d9d"
+            ]
+          ],
+          "equivalentScores": [
+            0.985617,
+            0.985617,
+            0.985617
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.647311,
+            "truncated-text": 0.585201,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.985617,
+          "threshold": 0.980617
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "60cce5ed54db34e6f2a2f450d41d2ae49965bc703c2514ba3d273ae894b3f75f",
+              "79645846840c8190488f9a192cd16c0b65629fed5efa952d17c1df0f0a490e36"
+            ],
+            [
+              "120584f13f10dca155c326e8a43ac10b847ff1a02d4318df536407ed8d786a86",
+              "1eaf724d2e413d882f42bb2301c80ebc4006b180ef799ba62402588bcc3ea956"
+            ],
+            [
+              "6a21258526c885b918dae9007cc68628cb021adfb11a49dd0fe1ff6a9eeb4193",
+              "6c275196879269c41860df2e8ee18383b9e64ac90345ca85f08d1bb7c30d8ed3"
+            ]
+          ],
+          "equivalentScores": [
+            0.99462,
+            0.994492,
+            0.995041
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.606984,
+            "truncated-text": 0.514714,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.994492,
+          "threshold": 0.989492
+        }
+      }
+    },
+    "/app/home": {
+      "1366x768": {
+        "dark": {
+          "captureSha256": [
+            [
+              "36ecadcee8078b13b04266e19730b72cf7b14c2f3fb4c2d0548e3fd63f5e6d29",
+              "acaf81757df872cfe65b96250349cde446e7ee8f222a1f84c1e6632886524826"
+            ],
+            [
+              "c480448c48eaa7d57f1deeda994352d41c692a45a51f2ceae74fa611a7ec0ad0",
+              "922f68f7ddad4be03956907426a5886e6a130ba36e125ecc9c8a31ae4a42cbbf"
+            ],
+            [
+              "2fa36045777fcd576e196efd34b13df60cffc4a8ee4e24d7db403e69eeb80636",
+              "6d03f2da28033943529042c02ab6f8cd1a7baf54da58d1314c67abfbc8552350"
+            ]
+          ],
+          "equivalentScores": [
+            0.98839,
+            0.98839,
+            0.98839
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.673747,
+            "truncated-text": 0.57802,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.98839,
+          "threshold": 0.98339
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "922f218daaea94996d18ce9518384c5fb6847fb95ed09208580a6110dace5f62",
+              "5ccce2c7d4f4027fa37931a3be41937feb8d0c47c48391e42026e91f1032b87b"
+            ],
+            [
+              "803adf25f496cf09ee8b3c57c154c6da257bc85f6bb5ec851164ae7a125729c2",
+              "c58d2eb43f0b1d5d7891a7a90d6f5273b035eaad779331d5f18cda21c65a6669"
+            ],
+            [
+              "acddd62625248785c39103c8ecfedd5bb60b6853d6cb05603c7c74b2754a7b12",
+              "e3e4f495189a1e3c5b72c9f5263030e1dafb8783345509f0cb086bd72c0ca26f"
+            ]
+          ],
+          "equivalentScores": [
+            0.994054,
+            0.994054,
+            0.994054
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.646448,
+            "truncated-text": 0.5093,
+            "wrong-colour": 0.71289
+          },
+          "noiseFloor": 0.994054,
+          "threshold": 0.989054
+        }
+      },
+      "1920x1080": {
+        "dark": {
+          "captureSha256": [
+            [
+              "946d810fdb52645124096b8af4c9c36cb8a30bd503a142755a8fc387f085ec87",
+              "066c0622d47d4ffa6fb97760afda338fc4097a7cfdef52b1b954b36ccc32f0e1"
+            ],
+            [
+              "61ffe05a7b6692b0a9fe21c31c37d71e145717a868d4ac4668c661a70df5cd17",
+              "c84df2a99097c41fb41434880a8feb9cf732717e1096f1ace4605e001cab2be1"
+            ],
+            [
+              "1ea0347165c0c4ddc5b0154f8ae3c19436d8451143950f4d4b233b793f6ff4ca",
+              "4810175457836068b58874115f3715aeeb2f6084af377595cb2fa7d09f9b40b3"
+            ]
+          ],
+          "equivalentScores": [
+            0.988486,
+            0.988486,
+            0.988421
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.679279,
+            "truncated-text": 0.57802,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.988421,
+          "threshold": 0.983421
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "f05cd72c783afca68ecdee220217a7f2b429f07f30363f9d854bf44641ad16ba",
+              "d745243aa6db10a03b14b407e4fba7982f7d0d77a3799d93b12c736b1f87632d"
+            ],
+            [
+              "96697885bc1ed04524788cea874f08b259f99358ea4aafe998f5f4befb011ac0",
+              "e9ed3e9fd73e1aa343e2584ac7fddb90bb109cace379af3e97ee763101651545"
+            ],
+            [
+              "6d4693b9259d87735439f95f997471c90f0d28b7e7525e1cf8ab1feac9fb6bf5",
+              "860dd5383e41c5a2816436018fa0774348cf02a61219c856fa07a3c99cd034ee"
+            ]
+          ],
+          "equivalentScores": [
+            0.994054,
+            0.994054,
+            0.994054
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.648841,
+            "truncated-text": 0.5093,
+            "wrong-colour": 0.71289
+          },
+          "noiseFloor": 0.994054,
+          "threshold": 0.989054
+        }
+      }
+    },
+    "/app/query-report/General%20Ledger": {
+      "1366x768": {
+        "dark": {
+          "captureSha256": [
+            [
+              "d3b3f2a12cb9ba2ed52791ddec449aba55b1a4110793d7a44f141e922eddd225",
+              "a97f4a34d43596e92d0a6fa890ce6da569328b39c0e5766098567559cd2aa2a9"
+            ],
+            [
+              "2470ca64e956c1c20e9650f04a51f3261c9f4e44f11002e05a62297079a3e2c8",
+              "a9615dce18d82520ae6d8016f3598fe9afb78396da5748e05d36d042407e7984"
+            ],
+            [
+              "9915f7da49743ceeb686b1693b1efc4c9fcfaa4bb0bea4edcd4857a1bc1ca98e",
+              "828ddac7cc77646017db1de712945d9d240e0c52f99a98fa31522e107ea51a0b"
+            ]
+          ],
+          "equivalentScores": [
+            0.983419,
+            0.983419,
+            0.983419
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.530965,
+            "truncated-text": 0.598289,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.983419,
+          "threshold": 0.978419
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "f5c2a5015eb4e148cd1e168ac8e81053569be5a1ee26d4f33e2819b5b0cf5885",
+              "c608011c236b38fac81968414257e3a93a6750af0c5bc2d6aa1f8fd1c68d5e4b"
+            ],
+            [
+              "61507d8af8e99777fcd1ec0c95791a77a81d9d33b50324cba528626df83b613d",
+              "5cb528c0129e3224ad6aec058d5d8b8225d6ea7a100b1df1d50f4a02c52ddccb"
+            ],
+            [
+              "5d84d66559cc9c495ea5796b8aa24260542469abba57427e79e6ef41612e392e",
+              "ea24219cd37e74e943e663343a0c5a8bebcef5ab9c2be6596e02693acbb598ca"
+            ]
+          ],
+          "equivalentScores": [
+            0.992879,
+            0.992567,
+            0.993036
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.485402,
+            "truncated-text": 0.529358,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.992567,
+          "threshold": 0.987567
+        }
+      },
+      "1920x1080": {
+        "dark": {
+          "captureSha256": [
+            [
+              "4bd8ae74b2a77947f49c77c05062d45cc9f9f6abab649946f9b9439f2626d25f",
+              "698bb5de4c5d0eff7657e39f9649c681b9c3c6b62bf3f8d2938cd2f77eebf8c5"
+            ],
+            [
+              "c0ac4c4f3ce2e6aa6307965dbb7c45db787ad6f338d162c13899b18a441dc8d3",
+              "fbf929b3c5e17da72fa8662ef6df804f0515bf3cdb98401a29f255bebfff5a63"
+            ],
+            [
+              "7a892be3891aaa12273d1588913571fbd1049fc888d3d0353c91ad8ea2943ade",
+              "d34d3b482340086486edecb7acf40188e6d2ab6d0b48961752712510811b5370"
+            ]
+          ],
+          "equivalentScores": [
+            0.983385,
+            0.983385,
+            0.983385
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.516723,
+            "truncated-text": 0.598289,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.983385,
+          "threshold": 0.978385
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "cdbb6d69ad74be301c135c0ffe0712802d08c264e330a3a4fc5e120d071d4a3f",
+              "b3dc685549a617791b3d39a8b9a753a7e4b4c2bc4b501369b9c6726532edb5ec"
+            ],
+            [
+              "ff341cbb62232730f7dffcd02bd096e8eb0f60c8e7dae09ecbd4af1180c34fba",
+              "1068a19a8d6ff5de8882c66f7f6d195ed9fb1d17bd6b6c328229156c02453621"
+            ],
+            [
+              "e3f172babd0d94c7e1e4cf2b8d6c4066f89d4c682924ed51bcee23a832554c1c",
+              "bf5048d107589f4a11f1fcbc74e9513cf9277856d09cb2a54db4debb312978d2"
+            ]
+          ],
+          "equivalentScores": [
+            0.992879,
+            0.992567,
+            0.993461
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.469106,
+            "truncated-text": 0.529358,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.992567,
+          "threshold": 0.987567
+        }
+      }
+    },
+    "/app/sales-invoice": {
+      "1366x768": {
+        "dark": {
+          "captureSha256": [
+            [
+              "ecfd06f71990397afd4f4bd84e944f4c391430e296cb5d8f26f348e69a55b29e",
+              "5626e6e369762bc12d6089f1e06c02f4ee52922d7914322bc049995172beb5bc"
+            ],
+            [
+              "2f8bd21a6631d079b4e557719e4a54bea8cf50499630997637927713c1f3f42b",
+              "77316cec75f2999c178b4bfb4f9cd4c90de4250299a5b8a4791ef7e98a6c34aa"
+            ],
+            [
+              "ead232e9bd1dddf0d5e8d4b0cd21471e68f7f22b20b213be697be746f12e6470",
+              "4d1101231d346269ee7b5f550d55adcb7425bde9570caee1344efae54150c1a4"
+            ]
+          ],
+          "equivalentScores": [
+            0.988264,
+            0.988264,
+            0.988264
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.652707,
+            "truncated-text": 0.580639,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.988264,
+          "threshold": 0.983264
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "142d8069947594b9563ea6e9f840d3aa6149b33e55f227955db1ff126dd711dc",
+              "add54cdd3e1d2cf4f088c77c4eafbfeb5b3fc602b5547826ff34c6d28a434da9"
+            ],
+            [
+              "6990b1b6c7807de5ba515f6eb0839d2ad13ac37962887ac279b160acd309fb06",
+              "f9058bcdb6a3e211368ca8ec513ac48b18af1814f68a41d629b70475dc106aac"
+            ],
+            [
+              "7bc7b0ae0a30020eecb76ba39e8762540ff91d6b05b66dab80e7d5009ea80f3a",
+              "aca4a411a2df012b3a8d0592dbea34d346daba028692e35aaa22a67b66adc0b3"
+            ]
+          ],
+          "equivalentScores": [
+            0.993195,
+            0.993195,
+            0.993195
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.619702,
+            "truncated-text": 0.510497,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.993195,
+          "threshold": 0.988195
+        }
+      },
+      "1920x1080": {
+        "dark": {
+          "captureSha256": [
+            [
+              "c6745a95a33467c29985958206a96474eedd62232ee078b2673660f6f8253050",
+              "150ebf3a52153ac6081d760d43406105092201b3720bee8b9879cd8dbebe9531"
+            ],
+            [
+              "830a087cdfc0e0ce1577835999b09177a1efc3d1f6912a712a0e231ca04edd2f",
+              "1571c320207d4beeb2a6789b4e789260841654488d3716c5611acedb3755e5d3"
+            ],
+            [
+              "ce58fcde15262988964d2cd0825681394dc3230a684bc41d9edd780621a94137",
+              "be7b7b1e038a896e7b737400c4afb32e3f992749d2a1b5af5ce5f5e966554476"
+            ]
+          ],
+          "equivalentScores": [
+            0.98839,
+            0.98839,
+            0.98839
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.633809,
+            "truncated-text": 0.580639,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.98839,
+          "threshold": 0.98339
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "e82d792d1ded84571bd1f5c16c9cb73757c66f192f53cc7848676b8606a79c47",
+              "031378240d56e181ff6105a7a8f4c96864f7d55f3134e8c8f153f265ee24c144"
+            ],
+            [
+              "81c0fec1637a1a8a89900476e91a9c32d965203ecb5f77419c3af0d8f0875ff0",
+              "7e997799d000ce8d90f8772e6fc29bcd339db4a9f969a926001cb9089260f19c"
+            ],
+            [
+              "e803cf30b66fc00d72d77a1377d95b6f989bdf4341d9441be93dffa0d1829b34",
+              "d98be649dd04f33d6f8099cc8cc5522a7a5ee1b58f6cdf7f34fb0af05b9a4c9d"
+            ]
+          ],
+          "equivalentScores": [
+            0.993651,
+            0.993651,
+            0.993651
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.599559,
+            "truncated-text": 0.510497,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.993651,
+          "threshold": 0.988651
+        }
+      }
+    },
+    "/app/sales-invoice/ACC-SINV-RET-2026-06459": {
+      "1366x768": {
+        "dark": {
+          "captureSha256": [
+            [
+              "e4dbaf2b83d12b50237b90f671edf995bc3d19463e3d214c84b0bfe3b5fed26b",
+              "a37745ee92a67bf1e5110c4f061394fbe5cdb7791e1a5237152c9956b8da3ac5"
+            ],
+            [
+              "f814499738dbb46394c2751fe838b6fb7c0c675eb9117b1d9067207a38c4383b",
+              "5d7f7587bf36ca46a26e1ff0dea7a674860a0437bbb5ef796eb1d28bde3de8b9"
+            ],
+            [
+              "866c3a7db0b6989ceb25c5e50d9cb03fb7fafa8c6eaf6cfea7b99a70ab8f1953",
+              "aceccab6369106bc579bfddfa9fe399a0ce86aecbba7a08f2f27a8497cbe26c5"
+            ]
+          ],
+          "equivalentScores": [
+            0.986239,
+            0.986239,
+            0.986239
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.609968,
+            "truncated-text": 0.587907,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.986239,
+          "threshold": 0.981239
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "df56d27f048d897d2a1241a379e5ef09bbab5a6bbe5c79ebeba65b03b075eec4",
+              "e9e11d88e91acb315c0945589c7e22c9eef4daad9c35fcc4c75ddfb5f65a176d"
+            ],
+            [
+              "5b8a17d1f62164dae0e782f9d16d22fd5cb1137c87a6abadcd2eaf15f56d7c55",
+              "5554b0ce446da209345d80947ece3f807b95f412c43b50524a5fac9a85869c49"
+            ],
+            [
+              "72bfb13355763abdab19cf5ae773ae057e7f7291d097cce9507964ce7d34a383",
+              "af0a62d50c5d4c44dc1684ce6add7625fe67c4dea305089ce4bdf7dd9a301d41"
+            ]
+          ],
+          "equivalentScores": [
+            0.994465,
+            0.994465,
+            0.994465
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.568684,
+            "truncated-text": 0.523433,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.994465,
+          "threshold": 0.989465
+        }
+      },
+      "1920x1080": {
+        "dark": {
+          "captureSha256": [
+            [
+              "8cae096df5e1f2ee564d9667d9e1ebb421416aa7e8e5e61999ab3e3d8f40bc55",
+              "7bd8d42bd7869f23686c14213a47aad5c30893f0b1159adde6daf417b44ee3d5"
+            ],
+            [
+              "c9421f9f982e29a5f81c0b7b478f2e98c60c65560a9ce99d5ad405c5f05f50bb",
+              "503018526c8d29592ab257f4fda1611529b0dd8db4f24d49f1cb436577816ce6"
+            ],
+            [
+              "6380a81ed2c9a7e790ca840eecada751c4867e2971d8e626ae0b331dc965d49e",
+              "636a17487a0c679a18f988d44dca5df6a3ba65ccf368c9ccd811197e990be291"
+            ]
+          ],
+          "equivalentScores": [
+            0.986989,
+            0.986989,
+            0.986989
+          ],
+          "mutatedScores": {
+            "missing-element": 0.238281,
+            "shift-4px": 0.745006,
+            "swapped-columns": 0.609968,
+            "truncated-text": 0.587907,
+            "wrong-colour": 0.666016
+          },
+          "noiseFloor": 0.986989,
+          "threshold": 0.981989
+        },
+        "light": {
+          "captureSha256": [
+            [
+              "dc7f1a3695027fe5b8a2c18f1f4d9b01426c4b7975e608c6c429a29807300377",
+              "6ebecc8e4e2134627884ed32eb7da34cf57a3caf6a28911fab371a5f456cd90a"
+            ],
+            [
+              "0dc66d0380d23ebf218f138c125c630fecc809d00527da97cc149fce369978d3",
+              "8f72e93a85a915fe6d5471420d6ffb336927e7a97430c1008696e9db31da2aa1"
+            ],
+            [
+              "7fd8dda6de3dbf6cb77ab2f5ab105ccb3eb14f62d1b748b812b4f5e38e91f91e",
+              "26741cbb26779770845679f90a43bf5e577f1f67a5c92b09df4f5c8ea9ad303c"
+            ]
+          ],
+          "equivalentScores": [
+            0.994465,
+            0.994465,
+            0.994465
+          ],
+          "mutatedScores": {
+            "missing-element": 0.0,
+            "shift-4px": 0.741416,
+            "swapped-columns": 0.564764,
+            "truncated-text": 0.523433,
+            "wrong-colour": 0.712891
+          },
+          "noiseFloor": 0.994465,
+          "threshold": 0.989465
+        }
+      }
+    }
+  },
+  "schemaVersion": 2
+}

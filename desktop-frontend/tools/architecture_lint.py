@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -92,12 +93,40 @@ def lint_design_token_centralization() -> list[str]:
     return errors
 
 
+def lint_design_system_literal_warnings() -> list[str]:
+    warnings = []
+    ui_dir = ROOT / "crates" / "khitmee-desktop" / "ui"
+    exempt = {"theme.slint", "design-system.slint"}
+    hex_literal = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+    font_px_literal = re.compile(r"\bfont-size\s*:\s*[0-9]+(?:\.[0-9]+)?px\b")
+    for path in sorted(ui_dir.glob("*.slint")):
+        if path.name in exempt:
+            continue
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("//", 1)[0]
+            colors = hex_literal.findall(code)
+            if colors:
+                warnings.append(
+                    f"{path}:{line_number}: R3.4 hard-coded color literal {', '.join(colors)} in screen file; use Theme tokens"
+                )
+            if font_px_literal.search(code):
+                warnings.append(
+                    f"{path}:{line_number}: R3.4 hard-coded font-size px literal in screen file; use Theme type-scale tokens"
+                )
+    return warnings
+
+
 def lint_frappe_generic_architecture() -> list[str]:
     errors = []
     frappe_ui = ROOT / "crates" / "khitmee-desktop" / "ui" / "frappe.slint"
     if not frappe_ui.exists():
         return ["missing generic original-Frappe primitive file frappe.slint"]
     text = frappe_ui.read_text(encoding="utf-8")
+    form_ui = frappe_ui.with_name("frappe_form.slint")
+    if form_ui.exists():
+        # The form renderer is allowed to live in frappe_form.slint; keep these
+        # generic-architecture checks independent of which file owns a primitive.
+        text += "\n" + form_ui.read_text(encoding="utf-8")
     for forbidden in ("Sales Invoice", "Stock Entry", "Khit Customer", "ACC-SINV", "MAT-STE"):
         if forbidden in text:
             errors.append(f"frappe.slint contains doctype/data-specific literal {forbidden!r}")
@@ -137,7 +166,7 @@ def lint_frappe_generic_architecture() -> list[str]:
         errors.append("frappe.slint missing font-measured pill width; character-count pill width estimation truncates oracle-fitting labels")
     if "character-count * 6.8px" in text:
         errors.append("frappe.slint contains character-count pill width estimation; pills must hug font-measured content")
-    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "row-index * 41px", "cell.row-index * 41px", "width-at", "natural-row-width", "right-rail-x"):
+    for required in ("function column-x", "level-left-width", "right-rail-width", "row-inset", "root.row-count * 41px", "y: row.y;", "for cell in row.cells", "width-at", "natural-row-width", "right-rail-x"):
         if required not in text:
             errors.append(f"frappe.slint missing shared Frappe list flex geometry primitive {required}")
     main_rs = ROOT / "crates" / "khitmee-desktop" / "src" / "main.rs"
@@ -224,8 +253,27 @@ def lint_registry() -> list[str]:
     return errors
 
 
+def lint_counter_invoice_totals() -> list[str]:
+    counter = ROOT / "crates/khitmee-desktop/src/frappe_core/counter.rs"
+    assignment = re.compile(r'\[\s*"(grand_total|rounded_total|outstanding_amount)"\s*\]\s*=(?!=)')
+    # Counter edits apply the complete ERPNext preview. Keep the fixture and
+    # regression-test documents free to declare the values they simulate.
+    text = counter.read_text(encoding="utf-8")
+    production = re.sub(r"#\[cfg\(test\)\]\nmod \w+ \{.*?^\}", "", text, flags=re.S | re.M)
+    return [
+        f"{counter}: apply {field} from the ERPNext invoice preview document"
+        for field in assignment.findall(production)
+    ]
+
+
 def main() -> int:
-    errors = lint_dependencies() + lint_design_token_centralization() + lint_frappe_generic_architecture() + lint_registry()
+    warnings = lint_design_system_literal_warnings()
+    for warning in warnings:
+        print(f"architecture-lint warning: {warning}", file=sys.stderr)
+    errors = (
+        lint_dependencies() + lint_design_token_centralization()
+        + lint_frappe_generic_architecture() + lint_registry() + lint_counter_invoice_totals()
+    )
     if errors:
         for error in errors:
             print(f"architecture-lint: {error}", file=sys.stderr)

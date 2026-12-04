@@ -1,0 +1,48 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Table",
+  "example_doctypes": [
+    "Customer",
+    "Journal Entry",
+    "Payment Entry",
+    "Purchase Invoice",
+    "Sales Invoice",
+    "Stock Entry",
+    "Supplier"
+  ],
+  "example_routes": [
+    "/app/customer/{latest}",
+    "/app/journal-entry/new",
+    "/app/payment-entry/new",
+    "/app/purchase-invoice/new",
+    "/app/sales-invoice/new",
+    "/app/stock-entry/new",
+    "/app/supplier/{latest}"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Table",
+        "data_label": null,
+        "fieldname": "accounts",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/customer/{latest}",
+      "route_changed": false,
+      "source_route": "/app/customer/{latest}"
+    }
+  ],
+  "observed_count": 9,
+  "schema": 1
+}

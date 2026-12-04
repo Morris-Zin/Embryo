@@ -1,0 +1,253 @@
+import { DeskStyle, DeskAdjustment, DeskTokens } from "desk_tokens.slint";
+import { DeskPaint } from "desk_controls.slint";
+import { DeskListHeaderPaint, DeskListRowPaint, DeskPageHeadPaint } from "desk_live.slint";
+
+// For compound chrome, the screen supplies its native children and actions.
+export component DeskSurface inherits Rectangle {
+    in property <string> kind;
+    in property <bool> dark: false;
+    in property <string> visual-state: "default";
+    in property <string> text;
+    in property <bool> fit-content: false;
+    in property <bool> structural-paint: false;
+    in property <bool> show-bottom-rule: true;
+    in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, visual-state, dark);
+    property <DeskStyle> appearance: DeskTokens.style(kind, visual-state, dark);
+    in property <color> fill: appearance.fill;
+    in property <color> outline: appearance.stroke;
+    in property <length> outline-width: max(0px, appearance.stroke-width + adjustment.stroke-width);
+    in property <color> shadow-color: appearance.shadow;
+    in property <length> shadow-y: appearance.shadow-y;
+    in property <length> shadow-blur: appearance.shadow-blur;
+    property <bool> leading-icon: (kind == "alert-toast" || kind == "form-sidebar-block") && appearance.icon-count > 0;
+    property <length> leading-text-x: leading-icon ? appearance.icon-x + appearance.icon-size + 8px : appearance.left;
+    property <length> trailing-icon-reserve: kind == "alert-toast" && appearance.icon-count > 1 ? appearance.icon-size + 10px : 0px;
+    preferred-width: fit-content ?
+        (root.visible ? caption.preferred-width + appearance.left + appearance.right : 0px) : appearance.outer-width;
+    preferred-height: appearance.outer-height;
+    if !root.structural-paint: DeskPaint {
+        width: parent.width;
+        height: parent.height;
+        appearance: root.appearance;
+        adjustment: root.adjustment;
+        background: root.fill;
+        border-color: root.outline;
+        border-width: root.outline-width;
+        drop-shadow-color: root.shadow-color;
+        drop-shadow-offset-y: root.shadow-y;
+        drop-shadow-blur: root.shadow-blur;
+        opacity: appearance.opacity;
+    }
+    if !root.structural-paint && root.show-bottom-rule && appearance.bottom-rule-width > 0px: Rectangle {
+        height: max(0px, appearance.bottom-rule-width + adjustment.stroke-width);
+        y: parent.height - self.height;
+        width: parent.width;
+        background: root.outline;
+        border-bottom-left-radius: min(self.height, appearance.radius-bl);
+        border-bottom-right-radius: min(self.height, appearance.radius-br);
+    }
+    if root.structural-paint && root.kind == "list-header": DeskListHeaderPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: root.dark;
+        state: root.visual-state;
+        adjustment: root.adjustment;
+    }
+    if root.structural-paint && root.kind == "list-row": DeskListRowPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: root.dark;
+        state: root.visual-state;
+        adjustment: root.adjustment;
+    }
+    if root.structural-paint && root.kind == "page-head": DeskPageHeadPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: root.dark;
+        state: root.visual-state;
+        adjustment: root.adjustment;
+        show-bottom-rule: root.show-bottom-rule;
+    }
+    caption := Text {
+        visible: root.text != "";
+        accessible-label: root.kind == "breadcrumb" ? "" : self.text;
+        x: max(0px, root.leading-text-x + adjustment.left);
+        y: max(0px, appearance.top + adjustment.top);
+        width: max(0px, parent.width - self.x - max(0px, appearance.right + adjustment.right) - root.trailing-icon-reserve);
+        height: max(0px, parent.height - max(0px, appearance.top + adjustment.top) -
+            max(0px, appearance.bottom + adjustment.bottom));
+        text: root.text;
+        font-family: appearance.font;
+        font-weight: appearance.font-weight;
+        font-size: max(1px, appearance.font-size + adjustment.font-size);
+        letter-spacing: appearance.letter-spacing + adjustment.letter-spacing;
+        line-height-factor: max(0.5, appearance.line-height + adjustment.line-height);
+        color: appearance.ink;
+        horizontal-alignment: appearance.align == "center" ? center : appearance.align == "right" ? right : left;
+        vertical-alignment: center;
+        wrap: root.fit-content ? no-wrap : word-wrap;
+        overflow: elide;
+    }
+    if root.kind == "alert-toast" && appearance.icon-count > 0: Image {
+        x: appearance.icon-x + adjustment.icon-x;
+        y: appearance.icon-y + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/circle-check.svg");
+        colorize: root.dark ? #57ab5a : #2da44e;
+    }
+    if root.kind == "alert-toast" && appearance.icon-count > 1: Image {
+        x: parent.width - appearance.right - max(0px, appearance.icon-size + adjustment.icon-size) + adjustment.icon-x;
+        y: appearance.top + 4px + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/x.svg");
+        colorize: appearance.ink;
+    }
+    if root.kind == "form-sidebar-block" && appearance.icon-count > 0: Image {
+        x: appearance.icon-x + adjustment.icon-x;
+        y: appearance.icon-y + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/user.svg");
+        colorize: appearance.ink;
+    }
+    if root.kind == "dropdown-menu" && appearance.icon-count > 0: Image {
+        x: appearance.icon-x + adjustment.icon-x;
+        y: appearance.icon-y + adjustment.icon-y;
+        width: max(0px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        source: @image-url("../icons/external-link.svg");
+        colorize: appearance.ink;
+    }
+    @children
+}
+
+export component DeskButton inherits FocusScope {
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
+    in property <string> text;
+    in property <string> accessible-name;
+    in property <string> variant: "primary";
+    in property <string> size: "md";
+    in property <bool> loading: false;
+    in property <bool> dark: false;
+    in property <string> visual-state;
+    in property <image> leading-icon;
+    in property <bool> show-leading-icon: false;
+    in property <bool> split: false;
+    in property <bool> flat: false;
+    in property <string> kind: variant == "ghost" ? "ghost-button" :
+        variant == "secondary" ? "secondary-button" : "primary-button";
+    in property <DeskAdjustment> adjustment: DeskTokens.adjust(kind, state, dark);
+    callback clicked;
+    property <string> state: visual-state != "" ? visual-state : !root.enabled || loading ? "disabled" :
+        root.has-focus ? "focus" : hit.has-hover ? "hover" : "default";
+    property <DeskStyle> appearance: DeskTokens.style(kind, state, dark);
+    property <bool> round-right: kind == "primary-button" && !split;
+    property <length> button-icon-size: max(0px, (appearance.icon-size > 0px ? appearance.icon-size : 16px) + adjustment.icon-size);
+    property <length> icon-inset: appearance.icon-count > 0 ? appearance.icon-x : appearance.left;
+    property <length> label-inset: kind == "field-button" ? 0px :
+        root.show-leading-icon ? icon-inset + button-icon-size + 4px : appearance.left;
+    property <length> label-end-inset: kind == "field-button" ? 0px : appearance.right + adjustment.right;
+    preferred-width: text == "" ? appearance.outer-width : caption.preferred-width + label-inset + appearance.right;
+    preferred-height: size == "sm" ? min(28px, appearance.inner-height) : appearance.inner-height;
+    accessible-role: button;
+    accessible-label: accessible-name != "" ? accessible-name : text;
+    accessible-enabled: root.enabled && !loading;
+    accessible-action-default => { if (root.enabled && !loading) { clicked(); } }
+    key-pressed(event) => {
+        if ((event.text == Key.Return || event.text == " ") && root.enabled && !loading) {
+            clicked();
+            accept
+        } else { reject }
+    }
+    DeskPaint {
+        width: parent.width;
+        height: parent.height;
+        appearance: root.appearance;
+        adjustment: root.adjustment;
+        border-top-right-radius: max(0px, (round-right ? appearance.radius-tl : appearance.radius-tr) + adjustment.radius);
+        border-bottom-right-radius: max(0px, (round-right ? appearance.radius-bl : appearance.radius-br) + adjustment.radius);
+        background: root.flat && (state == "default" || state == "disabled") ? transparent : appearance.fill;
+        opacity: appearance.opacity;
+    }
+    if root.show-leading-icon: Image {
+        x: (root.text == "" ? (parent.width - root.button-icon-size) / 2 : icon-inset) + adjustment.icon-x;
+        y: (appearance.icon-count > 0 ? appearance.icon-y + (parent.height - appearance.inner-height) / 2 :
+            (parent.height - root.button-icon-size) / 2) + adjustment.icon-y;
+        width: root.button-icon-size;
+        height: root.button-icon-size;
+        source: root.leading-icon;
+        colorize: appearance.ink;
+    }
+    caption := Text {
+        x: root.label-inset + adjustment.left;
+        y: adjustment.top;
+        width: max(0px, parent.width - self.x - root.label-end-inset);
+        height: parent.height;
+        text: root.loading ? "…" : root.text;
+        font-family: appearance.font;
+        font-size: max(1px, appearance.font-size + adjustment.font-size);
+        font-weight: appearance.font-weight;
+        letter-spacing: appearance.letter-spacing + adjustment.letter-spacing;
+        line-height-factor: max(0.5, appearance.line-height + adjustment.line-height);
+        color: appearance.ink;
+        horizontal-alignment: root.show-leading-icon ? left : center;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.kind == "ghost-button" && root.text == "": Rectangle {
+        width: max(12px, appearance.icon-size + adjustment.icon-size);
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        for dot[index] in 3: Rectangle {
+            width: 2px; height: 2px;
+            x: (parent.width - 12px) / 2 + 1px + index * 4px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 1px;
+            background: appearance.ink;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled && !root.loading;
+        mouse-cursor: pointer;
+        clicked => { root.focus(); root.clicked(); }
+    }
+}
+
+export component DeskFieldButton inherits FocusScope {
+    in property <string> text;
+    in property <string> accessible-name;
+    in property <string> variant: "secondary";
+    in property <string> size: "md";
+    in property <bool> loading: false;
+    in property <bool> dark: false;
+    in property <string> visual-state;
+    in property <DeskAdjustment> adjustment: DeskTokens.adjust("field-button",
+        visual-state == "" ? "default" : visual-state, dark);
+    callback clicked;
+    property <DeskStyle> appearance: DeskTokens.style("field-button",
+        visual-state == "" ? "default" : visual-state, dark);
+    preferred-width: appearance.outer-width;
+    preferred-height: appearance.outer-height;
+    forward-focus: action;
+    action := DeskButton {
+        kind: "field-button";
+        x: appearance.input-x;
+        y: appearance.input-y;
+        width: min(appearance.inner-width, parent.width - self.x);
+        height: min(appearance.inner-height, parent.height - self.y);
+        text: root.text;
+        accessible-name: root.accessible-name;
+        dark: root.dark;
+        variant: root.variant;
+        size: root.size;
+        loading: root.loading;
+        enabled: root.enabled;
+        visual-state: root.visual-state;
+        adjustment: root.adjustment;
+        clicked => { root.clicked(); }
+    }
+}

@@ -34,6 +34,10 @@ Whenever `record-lesson`, `doctor` or run closeout reports `consolidation_due: t
 3. `consolidate-lessons --apply .autoloop/tmp/consolidation.json`, then commit the changed `.autoloop/lessons/` files. Sources become `superseded`; nothing is deleted.
 Run `guard-verify` (add `--run` to execute canaries) at closeout. A guard that stopped working returns its lesson to briefs and is a regression.
 
+Before each worker delegation or retry, run `python tools/autoloop/cli.py brief --paths '<worker-glob>'` from the coordinator checkout. Repeat `--paths` for every path glob in the worker's scope. Include the generated **MUST FOLLOW** block verbatim in every worker brief. If the output reports omitted matches, increase `--max` until all applicable lessons are included. The block ranks active lessons by recurrence and names the guards for proven lessons. Reviewers and verifiers get the same block for the paths they inspect.
+
+For live desktop work, include the host's absolute `khitmee.env` path in the brief. For a desktop feature, name the differential scenario that covers the change and require the worker to observe the web Desk behavior first and return a passing result from `desktop-frontend/e2e/run.py --target both --scenario <name>`. The coordinator checks that the scenario covers the feature before approving it.
+
 ## Phase 2: Freeze & Publish Contract (`FrozenContractV1`)
 
 1. Initialize the run (`draft`):
@@ -55,12 +59,15 @@ Run `guard-verify` (add `--run` to execute canaries) at closeout. A guard that s
    `python tools/autoloop/cli.py lease release --resource <key> --owner <worker> --token <lease_token>`
    Inspect ownership and `authority_path` with `lease status --resource <key>`. Resource leases use `%ProgramData%/autoloop/locks` on Windows and `/var/lock/autoloop` on native Linux. Run WSL lease commands through Windows interop or PowerShell with `python.exe`, including for WSL-native checkouts. For WSL holders, use a token and TTL without a Linux PID.
    The default `khitmee-perf` lease targets the local Docker endpoint and the `khitmee-perf` Compose project. For other stacks, pass the same `--compose-project <project>` and canonical `--docker-host <endpoint>` on acquire, status, renew, and release. Local Docker socket and pipe aliases share the same key. `host-timing` covers the entire host.
+   Acquiring `khitmee-perf` requires `--purpose perf` or `--purpose timing`. Desktop functional E2E, crawler, and capture work shares the bench using disposable prefixed data and bounded HTTP 429 backoff. Use a separate oracle stack if the work needs different container limits.
+   Autoloop desktop release checks hold the host-wide `cargo-release` lease and set `CARGO_BUILD_JOBS=2`. For release builds outside `check` (including packaging), acquire that same lease before building and use at most two Cargo build jobs. Keep each desktop check's Cargo target directory local to its worktree.
    Checkpoint writes use the repository's Git common directory unless `AUTOLOOP_LOCK_DIR` or its legacy alias `AUTOLOOP_SHARED_LOCK_DIR` is set. These overrides apply only to checkpoint mutexes. Drain existing workers before updating all lease callers to the host authority.
 2. Start each shard (`start-shard` supports concurrent multi-shard execution while `run.status` is `locked` or `in_progress`):
    `python tools/autoloop/cli.py start-shard --run-id <id> --shard <shard_id> --worktree <path>`
 3. Commit changes cleanly inside the shard worktree, then verify shard-local boundaries, static rules, and tests (`check` inspects the clean registered shard worktree automatically and refuses dirty/mismatched checkouts):
    `python tools/autoloop/cli.py check --run-id <id> --shard <shard_id>`
    Invoke `check` through the trusted coordinator checkout. The tooling snapshot uses the recorded run base and owner-scoped tooling changes from individually passed policy shards. A shard's own changes cannot supply its gate. An attempt using `--skip-fast-check` cannot promote tooling. The checkpoint records the tooling digest and source commits. Frozen shard commands still run inside their shard worktrees.
+   Use `--skip-fast-check` for an individual desktop shard only if the Windows sandbox blocks the full gate and the shard changes no policy paths. Run the full gate from a shell with WSL and npm access for integration.
    Run `doctor` to diagnose Python, the pinned dev group, uv, Docker, and KhitmeeERPNext on Windows. It prints repair commands without installing anything. Investigate steps taking over 60 seconds using the slow-step output and the last five timing records per scope, including the `fast_check.py` job timings.
 4. For multi-shard runs (and after adding post-review safeguard tests/code), the coordinator first merges every active shard's `last_green_sha` into the integration branch. Run this command from the integration checkout to verify ancestry, gate the integrated tree, and record its shared `code_tree_sha256`:
    `python tools/autoloop/cli.py check --run-id <id> --all-shards`

@@ -1,0 +1,6 @@
+{
+  "case_id": "desktop-user-settings-lost",
+  "law_ids": ["desktop.user_settings_shared"],
+  "world": "desktop.fake.settings_lost",
+  "description": "A native-saved column preference is lost before the web Desk observes the shared settings."
+}

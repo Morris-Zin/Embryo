@@ -1,0 +1,90 @@
+{
+  "action": "add_filter",
+  "archetype": "list",
+  "control_type": "filter",
+  "example_doctypes": [
+    "Customer",
+    "Journal Entry",
+    "Payment Entry",
+    "Stock Entry"
+  ],
+  "example_routes": [
+    "/app/customer",
+    "/app/journal-entry",
+    "/app/payment-entry",
+    "/app/stock-entry"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Add filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 101
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry",
+      "route_changed": false,
+      "source_route": "/app/journal-entry"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Add filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 133
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-entry",
+      "route_changed": false,
+      "source_route": "/app/stock-entry"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "filter",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "filter",
+        "label": "Add filter",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 139
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry",
+      "route_changed": false,
+      "source_route": "/app/payment-entry"
+    }
+  ],
+  "observed_count": 4,
+  "schema": 1
+}

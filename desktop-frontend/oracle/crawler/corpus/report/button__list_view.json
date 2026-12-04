@@ -1,0 +1,55 @@
+{
+  "action": "list_view",
+  "archetype": "report",
+  "control_type": "button",
+  "example_doctypes": [
+    "Journal Entry"
+  ],
+  "example_routes": [
+    "/app/journal-entry/view/report"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer",
+            "or_filters": "array",
+            "order_by": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "List View",
+        "role": "menuitem"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 5,
+          "menu_items": 5
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/journal-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/journal-entry/view/report"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

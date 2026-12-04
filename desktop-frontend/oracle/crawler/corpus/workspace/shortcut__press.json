@@ -1,0 +1,243 @@
+{
+  "action": "press",
+  "archetype": "workspace",
+  "control_type": "shortcut",
+  "example_doctypes": [],
+  "example_routes": [
+    "/app/accounting",
+    "/app/accounts",
+    "/app/buying",
+    "/app/selling",
+    "/app/stock"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+g",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/buying",
+      "route_changed": false,
+      "source_route": "/app/buying"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "filters": "object",
+            "ignore_prepared_report": "integer",
+            "report_name": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.query_report.run",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "buttons": 1,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/accounting",
+      "route_changed": false,
+      "source_route": "/app/accounting"
+    },
+    {
+      "calls": [
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.reportview.get_list",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fields": "array",
+            "filters": "object",
+            "limit": "integer"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "doc": "object",
+            "filters": "array"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.desk.form.load.getdoc",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "name": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "name": "string"
+          },
+          "method": "POST",
+          "path": "/api/method/frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config",
+          "query": {},
+          "status": 200
+        },
+        {
+          "form": {
+            "chart_name": "string",
+            "from_date": "string",
+            "heatmap_year": "string",
+            "refresh": "integer",
+            "time_interval": "string",
+            "timespan": "string",
+            "to_date": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        }
+      ],
+      "element": {
+        "keys": "Control+k",
+        "kind": "shortcut"
+      },
+      "feedback": {
+        "alerts": [
+          "{message}"
+        ],
+        "dialogs_opened": [
+          {
+            "fields": [],
+            "title": "Search"
+          }
+        ],
+        "dom": {
+          "buttons": 1,
+          "dialogs": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock",
+      "route_changed": false,
+      "source_route": "/app/stock"
+    }
+  ],
+  "observed_count": 15,
+  "schema": 1
+}

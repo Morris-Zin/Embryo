@@ -1,0 +1,39 @@
+{
+  "action": "view",
+  "archetype": "tree",
+  "control_type": "button",
+  "example_doctypes": [
+    "Account"
+  ],
+  "example_routes": [
+    "/app/account/view/tree"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "button",
+        "data_label": null,
+        "fieldname": null,
+        "kind": "button",
+        "label": "View",
+        "role": "button"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 8,
+          "menu_items": 9
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/account/view/tree",
+      "route_changed": false,
+      "source_route": "/app/account/view/tree"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

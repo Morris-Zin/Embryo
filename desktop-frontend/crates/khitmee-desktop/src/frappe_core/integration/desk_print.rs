@@ -1,0 +1,266 @@
+use super::*;
+use crate::frappe_views::PrintPreviewState;
+
+pub(super) fn prepare(
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+    doctype: &str,
+    name: &str,
+    format: &str,
+) {
+    let mut preview = PrintPreviewState::new(doctype, name);
+    preview.active_print_format = format.to_owned();
+    if let Some(language) = state
+        .frappe_boot
+        .as_ref()
+        .and_then(|boot| boot["lang"].as_str())
+    {
+        preview.user_language = language.to_owned();
+    }
+    desk.views.print_preview = preview;
+}
+
+pub(super) fn sync(app: &AppWindow, desk: &FullDeskControllers) {
+    if !matches!(desk.router.current(), Route::Print { .. }) {
+        return;
+    }
+    let preview = &desk.views.print_preview;
+    if let Some((_, breadcrumb)) = preview.breadcrumb.split_once(" / ") {
+        app.set_shell_breadcrumb(breadcrumb.into());
+    }
+    app.set_print_title(preview.breadcrumb.as_str().into());
+    app.set_print_formats(slint_model(
+        preview
+            .print_formats
+            .iter()
+            .map(|f| f.name.as_str().into())
+            .collect(),
+    ));
+    app.set_print_active_format(preview.active_print_format.as_str().into());
+    app.set_print_paper_size(preview.paper_size.as_str().into());
+    app.set_print_font(preview.print_font.as_str().into());
+    app.set_print_letterheads(slint_model(
+        preview
+            .letterheads
+            .iter()
+            .map(|lh| lh.name.as_str().into())
+            .collect(),
+    ));
+    app.set_print_active_letterhead(preview.active_letterhead.as_str().into());
+    let languages: Vec<SharedString> = preview
+        .languages
+        .iter()
+        .map(|language| {
+            if language.description.is_empty() {
+                language.value.as_str().into()
+            } else {
+                format!("{} ({})", language.description, language.value).into()
+            }
+        })
+        .collect();
+    let selected = preview
+        .languages
+        .iter()
+        .position(|language| language.value == preview.language);
+    app.set_print_active_language(selected.map(|i| languages[i].clone()).unwrap_or_default());
+    app.set_print_languages(slint_model(languages));
+    app.set_print_status_message(preview.status_message.as_str().into());
+    app.set_print_status_is_error(preview.status_is_error);
+    app.set_print_loading(preview.loading);
+    app.set_print_has_pdf(preview.has_pdf());
+    app.set_print_page_index(preview.page_index as i32);
+    app.set_print_page_count(preview.page_count as i32);
+    app.set_print_zoom(i32::from(preview.zoom));
+    let page = preview
+        .page
+        .clone()
+        .map(slint::Image::from_rgba8)
+        .unwrap_or_default();
+    app.set_print_page_image(page);
+}
+
+fn update_preview(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    job: impl FnOnce(&mut PrintPreviewState, &ErpClient) + Send + 'static,
+) {
+    if desk.views.print_preview.loading || !matches!(desk.router.current(), Route::Print { .. }) {
+        return;
+    }
+    queue_view_work(app, state, desk, move |views, client| {
+        job(&mut views.print_preview, client)
+    });
+}
+
+pub(super) fn bind(
+    app: &AppWindow,
+    state: &Rc<RefCell<PilotState>>,
+    desk: &Rc<RefCell<FullDeskControllers>>,
+) {
+    let context = {
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || (app.unwrap(), state.clone(), desk.clone())
+    };
+    app.on_print_preview_close_clicked({
+        let context = context.clone();
+        move || {
+            let (app, state, desk) = context();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            if !navigate_router_history(&app, &mut state, &mut desk, false) {
+                let doctype = active_frappe_doctype(&state).to_owned();
+                let name = state.frappe_current_document.clone();
+                navigate_route(&app, &mut state, &mut desk, Route::Form { doctype, name });
+            }
+        }
+    });
+    app.on_print_settings_clicked({
+        let context = context.clone();
+        move || {
+            let (app, state, desk) = context();
+            dispatch_navigation_target(
+                &app,
+                &mut state.borrow_mut(),
+                &mut desk.borrow_mut(),
+                WorkspaceNavigationTarget::DocumentForm {
+                    doctype: "Print Settings".to_owned(),
+                    name: "Print Settings".to_owned(),
+                },
+            );
+        }
+    });
+
+    let update = {
+        let context = context.clone();
+        move |job: fn(&mut PrintPreviewState, &ErpClient)| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), job);
+        }
+    };
+    app.on_print_refresh_clicked({
+        let update = update.clone();
+        move || {
+            update(|preview, client| {
+                let _ = preview.refresh_preview(client);
+            })
+        }
+    });
+    app.on_print_save_pdf_clicked({
+        let update = update.clone();
+        move || {
+            update(|preview, client| {
+                let _ = preview.save_pdf_to(client, None);
+            })
+        }
+    });
+    app.on_print_to_printer_clicked({
+        let update = update.clone();
+        move || {
+            update(|preview, client| {
+                let _ = preview.print_to_windows_printer(client, None);
+            })
+        }
+    });
+
+    app.on_print_paper_size_selected({
+        let context = context.clone();
+        move |size| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
+                preview.paper_size = size.to_string();
+                let _ = preview.refresh_preview(client);
+            });
+        }
+    });
+    app.on_print_font_selected({
+        let context = context.clone();
+        move |font| {
+            let (app, state, desk) = context();
+            update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
+                preview.print_font = font.to_string();
+                let _ = preview.refresh_preview(client);
+            });
+        }
+    });
+    app.on_print_format_changed({
+        let context = context.clone();
+        move |format| {
+            let (app, state, desk) = context();
+            update_preview(
+                &app,
+                &mut state.borrow_mut(),
+                &mut desk.borrow_mut(),
+                move |preview, client| {
+                    let _ = preview.select_format(format.to_string(), client);
+                },
+            );
+        }
+    });
+    app.on_print_letterhead_selected({
+        let context = context.clone();
+        move |letterhead| {
+            let (app, state, desk) = context();
+            update_preview(
+                &app,
+                &mut state.borrow_mut(),
+                &mut desk.borrow_mut(),
+                move |preview, client| {
+                    preview.active_letterhead = letterhead.to_string();
+                    let _ = preview.refresh_preview(client);
+                },
+            );
+        }
+    });
+    app.on_print_language_selected({
+        let context = context.clone();
+        move |index| {
+            let (app, state, desk) = context();
+            update_preview(
+                &app,
+                &mut state.borrow_mut(),
+                &mut desk.borrow_mut(),
+                move |preview, client| {
+                    if let Some(language) = preview.languages.get(index as usize) {
+                        preview.language = language.value.clone();
+                        let _ = preview.refresh_preview(client);
+                    }
+                },
+            );
+        }
+    });
+    app.on_print_page_changed({
+        let context = context.clone();
+        move |delta| {
+            let (app, state, desk) = context();
+            update_preview(
+                &app,
+                &mut state.borrow_mut(),
+                &mut desk.borrow_mut(),
+                move |preview, _| {
+                    if let Some(index) = preview.page_index.checked_add_signed(delta as isize) {
+                        if index < preview.page_count {
+                            let _ = preview.show_page(index, preview.zoom);
+                        }
+                    }
+                },
+            );
+        }
+    });
+    app.on_print_zoom_changed(move |zoom| {
+        let (app, state, desk) = context();
+        update_preview(
+            &app,
+            &mut state.borrow_mut(),
+            &mut desk.borrow_mut(),
+            move |preview, _| {
+                let zoom = u16::try_from(zoom).unwrap_or(preview.zoom);
+                if zoom != preview.zoom {
+                    let _ = preview.show_page(preview.page_index, zoom);
+                }
+            },
+        );
+    });
+}

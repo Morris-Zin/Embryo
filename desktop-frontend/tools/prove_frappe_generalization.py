@@ -1018,7 +1018,7 @@ def main() -> int:
     if not password:
         print("ADMIN_PASSWORD/ERPNEXT_PASSWORD required", file=sys.stderr)
         return 2
-    base = os.environ.get("KHITMEE_ERP_URL", "http://127.0.0.1:18086").rstrip("/")
+    base = os.environ.get("KHITMEE_ERP_URL", "http://127.0.0.1:18087").rstrip("/")
     username = os.environ.get("KHITMEE_ERP_USERNAME", "Administrator")
     frozen_hash = source_fingerprint()
     shutil.rmtree(out, ignore_errors=True)

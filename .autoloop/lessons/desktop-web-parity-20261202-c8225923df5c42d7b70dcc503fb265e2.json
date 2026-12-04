@@ -1,0 +1,24 @@
+{
+  "applies_to": [
+    "desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs"
+  ],
+  "created_at": "2026-12-03T07:05:46Z",
+  "draft": false,
+  "evidence": "Astra review 2026-12-03 invoice_item_changes_overwrite_financial_totals",
+  "guards": [],
+  "id": "L-36c164d145f7",
+  "invariant": "Native screens never compute ERPNext document totals locally; totals come from ERPNext recalculation (transaction_preview.recalculate) on every edit path.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-03T07:05:46Z",
+      "evidence": "Astra review 2026-12-03 invoice_item_changes_overwrite_financial_totals",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "Fixing one invoice edit path (qty/rate) left item change and row deletion computing totals locally, dropping tax and advances. Audit every edit path when moving totals to server recalculation.",
+  "theme": "desktop-local-financial-totals"
+}

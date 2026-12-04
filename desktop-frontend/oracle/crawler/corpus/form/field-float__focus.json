@@ -1,0 +1,120 @@
+{
+  "action": "focus",
+  "archetype": "form",
+  "control_type": "Float",
+  "example_doctypes": [
+    "Purchase Invoice"
+  ],
+  "example_routes": [
+    "/app/purchase-invoice/new"
+  ],
+  "observations": [
+    {
+      "calls": [
+        {
+          "form": {
+            "company": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "name": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "company": "string",
+            "party_type": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "string"
+          },
+          "status": 200
+        },
+        {
+          "form": {
+            "company": "string",
+            "master_doctype": "string",
+            "tax_template": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "company": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {
+            "name": "string"
+          },
+          "method": "POST",
+          "path": "/api/{unclassified}",
+          "query": {},
+          "status": "blocked"
+        },
+        {
+          "form": {},
+          "method": "GET",
+          "path": "/api/method/frappe.client.get_value",
+          "query": {
+            "_": "integer",
+            "doctype": "string",
+            "fieldname": "string",
+            "filters": "string"
+          },
+          "status": 200
+        }
+      ],
+      "element": {
+        "control_type": "Float",
+        "data_label": null,
+        "fieldname": "conversion_rate",
+        "kind": "field",
+        "label": null,
+        "role": "input"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": 1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/purchase-invoice/new",
+      "route_changed": false,
+      "source_route": "/app/purchase-invoice/new"
+    }
+  ],
+  "observed_count": 1,
+  "schema": 1
+}

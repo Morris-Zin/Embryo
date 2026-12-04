@@ -1,0 +1,24 @@
+{
+  "applies_to": [
+    "desktop-frontend/crates/khitmee-desktop/src/**"
+  ],
+  "created_at": "2026-12-03T07:05:45Z",
+  "draft": false,
+  "evidence": "Astra reviews: astra_invoice_ui_blocking (PR #151), attachment_http_blocks_ui (2026-12-03)",
+  "guards": [],
+  "id": "L-38d0a19a4371",
+  "invariant": "Slint on_* callbacks never perform ERP HTTP; they enqueue work via runtime::spawn_erp and apply completions only after session/route/generation checks.",
+  "kind": "review_finding",
+  "occurrences": [
+    {
+      "created_at": "2026-12-03T07:05:45Z",
+      "evidence": "Astra reviews: astra_invoice_ui_blocking (PR #151), attachment_http_blocks_ui (2026-12-03)",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "active",
+  "summary": "Blocking ERP HTTP inside Slint callbacks recurred (invoice save/submit/cancel, then attach/refresh attachments). Route every ERP call from a callback through spawn_erp with generation-checked completion.",
+  "theme": "desktop-ui-thread-io"
+}

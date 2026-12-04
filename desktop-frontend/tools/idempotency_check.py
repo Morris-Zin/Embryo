@@ -5,7 +5,7 @@ from pathlib import Path
 from business_check import login_opener,post_method
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('--base-url',default='http://127.0.0.1:18086');p.add_argument('--username',default='Administrator');p.add_argument('--password',required=True);p.add_argument('--output',required=True);p.add_argument('--transfer',action='store_true');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('--base-url',default='http://127.0.0.1:18087');p.add_argument('--username',default='Administrator');p.add_argument('--password',required=True);p.add_argument('--output',required=True);p.add_argument('--transfer',action='store_true');a=p.parse_args()
  client_id='native-proof-'+uuid.uuid4().hex
  payload={'client_voucher_id':client_id,'warehouse':'Dist Hub 1 - KMD','customer':'KM-CUST-0001','price_list':'Standard Selling','items':[{'item_code':'KM-00001','qty':1,'uom':'Nos'}],'printer_type':'voucher'}
  if a.transfer:payload={'client_voucher_id':client_id,'source_warehouse':'Dist Hub 1 - KMD','target_warehouse':'Shop 1 - KMD','transfer_mode':'direct','outgoing_stock_entry':None,'items':[{'item_code':'KM-00001','qty':1,'uom':'Nos'}],'printer_type':'voucher'}

@@ -1,0 +1,1404 @@
+pub mod export;
+pub mod format;
+
+use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
+use self::format::{
+    format_cell_value, format_row_cell_value, format_summary_value, normalize_indicator, strip_html_tags,
+    value_as_f64, value_to_text,
+};
+use chrono::{Datelike, Local, NaiveDate};
+use khitmee_erp::report::{
+    FiscalYearRange, ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
+    ReportResult, ReportRow,
+};
+use khitmee_erp::ErpClient;
+use serde_json::{json, Map, Value};
+use std::cmp::Ordering;
+use std::path::Path;
+
+/// Active execution mode for the Frappe Report screen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReportMode {
+    QueryOrScript,
+    ReportBuilder(ReportBuilderRequest),
+}
+
+/// Interactive state for a single dynamic filter control in the report filter bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterState {
+    pub def: ReportFilterDef,
+    pub value: String,
+    pub checked: bool,
+    pub select_options: Vec<String>,
+}
+
+impl FilterState {
+    pub fn from_def(def: ReportFilterDef) -> Self {
+        let select_options = if def.fieldtype == "Select" {
+            def.options
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let checked = def.fieldtype == "Check"
+            && matches!(
+                def.default_value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            );
+        let value = if def.fieldtype == "Check" {
+            if checked { "1".to_owned() } else { String::new() }
+        } else if !def.default_value.is_empty() {
+            def.default_value.clone()
+        } else {
+            String::new()
+        };
+        Self {
+            def,
+            value,
+            checked,
+            select_options,
+        }
+    }
+}
+
+fn required_filter_needs_value(filter: &FilterState) -> bool {
+    filter.def.mandatory && filter.def.fieldtype != "Check" && filter.value.trim().is_empty()
+}
+
+fn is_company_filter(def: &ReportFilterDef) -> bool {
+    def.fieldname.eq_ignore_ascii_case("company")
+        || (def.fieldtype == "Link" && def.options == "Company")
+}
+
+fn date_filter_role(def: &ReportFilterDef) -> Option<bool> {
+    if def.fieldtype != "Date" {
+        return None;
+    }
+    let fieldname = def.fieldname.to_ascii_lowercase();
+    if matches!(
+        fieldname.as_str(),
+        "from_date" | "start_date" | "period_start_date"
+    ) || fieldname.ends_with("_from_date")
+    {
+        Some(true)
+    } else if matches!(
+        fieldname.as_str(),
+        "to_date" | "end_date" | "period_end_date"
+    ) || fieldname.ends_with("_to_date")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn apply_required_filter_prefill(
+    filters: &mut [FilterState],
+    company: Option<&str>,
+    fiscal_year: Option<(&str, &str)>,
+) {
+    for filter in filters.iter_mut() {
+        if !required_filter_needs_value(filter) {
+            continue;
+        }
+        if is_company_filter(&filter.def) {
+            if let Some(company) = company.filter(|value| !value.trim().is_empty()) {
+                filter.value = company.trim().to_owned();
+            }
+            continue;
+        }
+        if let (Some(is_start), Some((start_date, end_date))) =
+            (date_filter_role(&filter.def), fiscal_year)
+        {
+            filter.value = if is_start { start_date } else { end_date }.to_owned();
+        }
+    }
+}
+
+fn fallback_fiscal_year(today: NaiveDate) -> FiscalYearRange {
+    let year = today.year();
+    FiscalYearRange {
+        name: year.to_string(),
+        start_date: format!("{year:04}-01-01"),
+        end_date: format!("{year:04}-12-31"),
+    }
+}
+
+fn report_filter_env_overrides() -> Option<Map<String, Value>> {
+    let raw = std::env::var("KHITMEE_REPORT_FILTERS").ok()?;
+    serde_json::from_str::<Value>(&raw)
+        .ok()?
+        .as_object()
+        .cloned()
+}
+
+fn apply_report_filter_overrides(filters: &mut [FilterState], overrides: &Map<String, Value>) {
+    for filter in filters.iter_mut() {
+        let Some(raw) = overrides.get(&filter.def.fieldname) else {
+            continue;
+        };
+        if filter.def.fieldtype == "Check" {
+            let text = value_to_text(raw).trim().to_ascii_lowercase();
+            filter.checked = raw.as_bool().unwrap_or(false)
+                || matches!(text.as_str(), "1" | "true" | "yes");
+            filter.value = if filter.checked { "1".to_owned() } else { String::new() };
+        } else {
+            filter.value = value_to_text(raw).trim().to_owned();
+        }
+    }
+}
+
+/// Plain Rust DTO mirroring `ReportFilterItem` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterRowDto {
+    pub fieldname: String,
+    pub label: String,
+    pub fieldtype: String,
+    pub value: String,
+    pub checked: bool,
+    pub mandatory: bool,
+    pub options_text: String,
+    pub options: Vec<String>,
+    pub selected_index: i32,
+    pub link_picker: bool,
+}
+
+/// Plain Rust DTO mirroring `ReportSummaryCard` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryCardDto {
+    pub label: String,
+    pub value_text: String,
+    pub indicator: String,
+}
+
+/// Plain Rust DTO mirroring `ReportGridColumn` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridColumnDto {
+    pub fieldname: String,
+    pub label: String,
+    pub numeric: bool,
+    pub width_px: f32,
+}
+
+/// Plain Rust DTO mirroring `ReportGridRow` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridRowDto {
+    pub row_index: i32,
+    pub indent: i32,
+    pub is_total: bool,
+    pub bold: bool,
+}
+
+/// Plain Rust DTO mirroring `ReportGridCell` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridCellDto {
+    pub row_index: i32,
+    pub column_index: i32,
+    pub text: String,
+    pub numeric: bool,
+    pub bold: bool,
+    pub indent: i32,
+    pub is_link: bool,
+    pub link_doctype: String,
+    pub link_name: String,
+}
+
+/// Plain Rust DTO mirroring `ReportTotalCell` in `ui/frappe_report.slint`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TotalCellDto {
+    pub column_index: i32,
+    pub text: String,
+    pub numeric: bool,
+}
+
+/// Ready-to-bind projection of the active report for `FrappeReportView` / `FrappeReportPanel`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedReportView {
+    pub report_name: String,
+    pub report_type: String,
+    pub meta_subtitle: String,
+    pub is_loading: bool,
+    pub error_message: String,
+    pub status_message: String,
+    pub skip_total_row: bool,
+    pub sort_column_index: i32,
+    pub sort_ascending: bool,
+    pub filters: Vec<FilterRowDto>,
+    pub summary_cards: Vec<SummaryCardDto>,
+    pub columns: Vec<GridColumnDto>,
+    pub row_count: usize,
+    pub rows: Vec<GridRowDto>,
+    pub cells: Vec<GridCellDto>,
+    pub total_cells: Vec<TotalCellDto>,
+}
+
+/// In-memory state for the Frappe Report screen.
+#[derive(Clone, Debug)]
+pub struct ReportViewState {
+    pub report_name: String,
+    pub report_type: String,
+    pub ref_doctype: String,
+    pub mode: ReportMode,
+    pub filters: Vec<FilterState>,
+    pub result: Option<ReportResult>,
+    pub sort_column: Option<usize>,
+    pub sort_ascending: bool,
+    pub default_currency: String,
+    pub builder_has_more: bool,
+    pub is_loading: bool,
+    pub error_message: Option<String>,
+    pub status_message: Option<String>,
+    pub available_reports: Vec<ReportMetadata>,
+}
+
+impl Default for ReportViewState {
+    fn default() -> Self {
+        Self {
+            report_name: "Report".to_owned(),
+            report_type: "Query Report".to_owned(),
+            ref_doctype: String::new(),
+            mode: ReportMode::QueryOrScript,
+            filters: Vec::new(),
+            result: None,
+            sort_column: None,
+            sort_ascending: true,
+            default_currency: "MMK".to_owned(),
+            builder_has_more: false,
+            is_loading: false,
+            error_message: None,
+            status_message: None,
+            available_reports: Vec::new(),
+        }
+    }
+}
+
+/// Stateful controller coordinating Frappe Query Reports, Script Reports, and Report Builder.
+#[derive(Clone, Debug)]
+pub struct ReportController {
+    state: ReportViewState,
+    builder_metadata: Option<Value>,
+}
+
+impl ReportController {
+    /// Site/company default currency once the session's sysdefaults are loaded; the
+    /// constructor value is only a fallback (the perf site's company currency is USD).
+    fn effective_currency(&self) -> String {
+        if crate::format::has_site_sysdefaults() {
+            let site = crate::format::site_sysdefaults().default_currency;
+            if !site.trim().is_empty() {
+                return site;
+            }
+        }
+        self.state.default_currency.clone()
+    }
+
+    pub fn new(default_currency: impl Into<String>) -> Self {
+        Self {
+            state: ReportViewState {
+                default_currency: default_currency.into(),
+                ..ReportViewState::default()
+            },
+            builder_metadata: None,
+        }
+    }
+
+    pub fn state(&self) -> &ReportViewState {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut ReportViewState {
+        &mut self.state
+    }
+
+    /// Loads the catalog of available enabled Frappe reports into `state.available_reports`.
+    pub fn load_available_reports(
+        &mut self,
+        client: &ErpClient,
+        module: Option<&str>,
+        ref_doctype: Option<&str>,
+    ) -> Result<usize, String> {
+        let reports = client
+            .list_reports(module, ref_doctype, 200)
+            .map_err(|err| err.to_string())?;
+        let count = reports.len();
+        self.state.available_reports = reports;
+        Ok(count)
+    }
+
+    /// Applies `ReportMetadata` (name, type, ref_doctype, and dynamic filter definitions) to state.
+    pub fn set_metadata(&mut self, meta: ReportMetadata) {
+        self.builder_metadata = None;
+        self.state.report_name = meta.name;
+        self.state.report_type = if meta.report_type.is_empty() {
+            "Query Report".to_owned()
+        } else {
+            meta.report_type
+        };
+        self.state.ref_doctype = meta.ref_doctype;
+        self.state.mode = ReportMode::QueryOrScript;
+        self.state.filters = meta
+            .filters
+            .into_iter()
+            .map(FilterState::from_def)
+            .collect();
+        self.state.sort_column = None;
+        self.state.sort_ascending = true;
+        self.state.error_message = None;
+        self.state.status_message = None;
+    }
+
+    /// Best-effort prefill of mandatory Company and date-range filters before deciding whether auto-run is possible.
+    fn prefill_required_filters(&mut self, client: &ErpClient) {
+        let needs_company = self
+            .state
+            .filters
+            .iter()
+            .any(|filter| required_filter_needs_value(filter) && is_company_filter(&filter.def));
+        let needs_dates = self
+            .state
+            .filters
+            .iter()
+            .any(|filter| required_filter_needs_value(filter) && date_filter_role(&filter.def).is_some());
+        if !needs_company && !needs_dates {
+            return;
+        }
+
+        let company = client.report_default_company();
+        let fiscal_year = if needs_dates {
+            let today = Local::now().date_naive();
+            let today_iso = today.format("%Y-%m-%d").to_string();
+            client
+                .current_fiscal_year_range(&today_iso, company.as_deref())
+                .unwrap_or_else(|| fallback_fiscal_year(today))
+        } else {
+            fallback_fiscal_year(Local::now().date_naive())
+        };
+        apply_required_filter_prefill(
+            &mut self.state.filters,
+            company.as_deref(),
+            if needs_dates {
+                Some((&fiscal_year.start_date, &fiscal_year.end_date))
+            } else {
+                None
+            },
+        );
+    }
+
+    pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
+        self.builder_metadata = None;
+        self.state = ReportViewState {
+            report_name: name,
+            report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
+            is_loading: true,
+            default_currency: self.state.default_currency.clone(),
+            available_reports: std::mem::take(&mut self.state.available_reports),
+            ..ReportViewState::default()
+        };
+    }
+
+    pub(crate) fn for_run(&self) -> Self {
+        Self {
+            builder_metadata: self.builder_metadata.clone(),
+            state: ReportViewState {
+                report_name: self.state.report_name.clone(),
+                report_type: self.state.report_type.clone(),
+                ref_doctype: self.state.ref_doctype.clone(),
+                mode: self.state.mode.clone(),
+                filters: self.state.filters.clone(),
+                default_currency: self.state.default_currency.clone(),
+                ..ReportViewState::default()
+            },
+        }
+    }
+
+    pub(crate) fn finish_run(&mut self, mut run: Self) {
+        if let Some(mut result) = run.state.result.take() {
+            if matches!(&run.state.mode, ReportMode::ReportBuilder(request) if request.start > 0) {
+                if let Some(previous) = self.state.result.as_mut() {
+                    result.rows.splice(..0, std::mem::take(&mut previous.rows));
+                }
+            }
+            self.state.builder_has_more = run.state.builder_has_more;
+            self.apply_report_result(result);
+        }
+        self.state.is_loading = false;
+        self.state.error_message = run.state.error_message;
+    }
+
+    /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
+    pub fn open_query_report(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+    ) -> Result<(), String> {
+        self.open_query_report_with_filters(client, report_name, &Map::new())
+    }
+
+    pub fn open_query_report_with_filters(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+        route_filters: &Map<String, Value>,
+    ) -> Result<(), String> {
+        self.state.is_loading = true;
+        self.state.error_message = None;
+        self.state.status_message = None;
+
+        match client.get_report_metadata(report_name) {
+            Ok(meta) => {
+                self.set_metadata(meta);
+            }
+            Err(err) => {
+                // Allow running standard reports even when `Report` doc read is restricted.
+                self.state.report_name = report_name.to_owned();
+                self.state.report_type = "Query Report".to_owned();
+                self.state.mode = ReportMode::QueryOrScript;
+                self.state.status_message = Some(format!("Metadata fallback: {err}"));
+            }
+        }
+
+        self.prefill_required_filters(client);
+        if let Some(overrides) = report_filter_env_overrides() {
+            apply_report_filter_overrides(&mut self.state.filters, &overrides);
+        }
+
+        apply_report_filter_overrides(&mut self.state.filters, route_filters);
+        let missing = self.missing_mandatory_filters();
+        if !missing.is_empty() {
+            self.state.is_loading = false;
+            self.state.status_message = Some(format!(
+                "Set required filters before running: {}",
+                missing.join(", ")
+            ));
+            return Ok(());
+        }
+
+        self.run_active_report(client, true)
+    }
+
+    /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
+    pub fn open_report_builder(
+        &mut self,
+        client: &ErpClient,
+        request: ReportBuilderRequest,
+    ) -> Result<(), String> {
+        self.configure_report_builder(request);
+        self.run_active_report(client, false)
+    }
+
+    pub fn configure_report_builder(&mut self, request: ReportBuilderRequest) {
+        self.state.report_name = request.title();
+        self.state.report_type = "Report Builder".to_owned();
+        self.state.ref_doctype = request.doctype.clone();
+        self.state.mode = ReportMode::ReportBuilder(request);
+        self.state.filters.clear();
+        self.state.result = None;
+        self.state.sort_column = None;
+        self.state.sort_ascending = true;
+        self.state.error_message = None;
+        self.state.status_message = None;
+        self.builder_metadata = None;
+    }
+
+    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, settings: Option<&Value>) {
+        if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
+            let settings = settings.unwrap_or(&Value::Null);
+            request.fields = settings["fields"].as_array().map(|saved| saved.iter().filter_map(|row| {
+                if row[1].as_str() == Some(&request.doctype) {
+                    row[0].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            }).collect::<Vec<_>>()).filter(|saved| !saved.is_empty()).unwrap_or(fields);
+            let sort_field = metadata["sort_field"].as_str()
+                .filter(|field| !field.is_empty()).unwrap_or("creation");
+            let sort_order = if metadata["sort_order"].as_str()
+                .is_some_and(|order| order.eq_ignore_ascii_case("asc"))
+            {
+                "asc"
+            } else {
+                "desc"
+            };
+            request.order_by = Some(settings["order_by"].as_str()
+                .filter(|order| !order.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("`tab{}`.`{sort_field}` {sort_order}", request.doctype)));
+            request.filters = settings["filters"].as_array().cloned().map(Value::Array).unwrap_or_else(|| {
+                let list = crate::frappe_core::list::frappe_parse_list_js(&metadata);
+                Value::Array(list.filters.into_iter().map(|(key, operator, value)| {
+                    json!([request.doctype, key, operator, value])
+                }).collect())
+            });
+            if let Some(rows) = request.filters.as_array_mut() {
+                for row in rows.iter_mut().filter_map(Value::as_array_mut) {
+                    let [_, key, operator, value] = row.as_mut_slice() else { continue };
+                    if operator.as_str() == Some("=")
+                        && value.is_number()
+                        && crate::frappe_core::boot::frappe_fields(&metadata).iter().any(|field| {
+                            field["fieldname"].as_str() == key.as_str() && field["fieldtype"] == "Check"
+                        })
+                    {
+                        *value = Value::String(value_to_text(value));
+                    }
+                }
+            }
+            self.state.filters = crate::frappe_core::boot::frappe_filter_definition(&metadata)
+                .into_iter()
+                .map(|(fieldname, label, fieldtype)| {
+                    let options = crate::frappe_core::boot::frappe_fields(&metadata)
+                        .iter().find(|field| field["fieldname"].as_str() == Some(&fieldname))
+                        .and_then(|field| field["options"].as_str()).unwrap_or_default().to_owned();
+                    let default_value = request.filters.as_array().into_iter().flatten()
+                        .find(|row| row[1].as_str() == Some(&fieldname) && row[2].as_str() == Some("="))
+                        .map(|row| value_to_text(&row[3])).unwrap_or_default();
+                    FilterState::from_def(ReportFilterDef {
+                        wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
+                        fieldname, label, fieldtype, options, default_value, mandatory: false,
+                    })
+                }).collect();
+            self.builder_metadata = Some(metadata);
+        }
+    }
+
+    pub(crate) fn builder_page(&self) -> Option<(usize, bool, bool)> {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
+        let ascending = request.order_by.as_deref().is_some_and(|order| order.ends_with(" asc"));
+        Some((request.page_length, ascending, self.state.builder_has_more))
+    }
+
+    pub(crate) fn prepare_builder_page(&mut self, size: usize) -> bool {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return false };
+        if size > 0 {
+            request.page_length = size;
+        } else {
+            let Some(order) = request.order_by.as_mut() else { return false };
+            let (field, direction) = order.rsplit_once(' ').unwrap_or((order, "desc"));
+            *order = format!("{field} {}", if direction.eq_ignore_ascii_case("desc") { "asc" } else { "desc" });
+            self.state.sort_column = None;
+        }
+        true
+    }
+
+    pub(crate) fn for_builder_next_page(&self) -> Option<Self> {
+        if self.state.is_loading || !self.state.builder_has_more {
+            return None;
+        }
+        let mut run = self.for_run();
+        let ReportMode::ReportBuilder(request) = &mut run.state.mode else { return None };
+        request.start = self.state.result.as_ref()?.rows.len();
+        Some(run)
+    }
+
+    fn update_builder_filter(&mut self, fieldname: &str) {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
+        let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
+        let Some(rows) = request.filters.as_array_mut() else { return };
+        rows.retain(|row| row[1].as_str() != Some(fieldname));
+        let value = filter.value.trim();
+        if !value.is_empty() {
+            let (operator, value) = if filter.def.wildcard_filter {
+                ("like", json!(format!("%{value}%")))
+            } else if filter.def.fieldtype == "Check" {
+                ("=", json!(if filter.checked { "1" } else { "0" }))
+            } else {
+                ("=", json!(value))
+            };
+            rows.push(json!([request.doctype, fieldname, operator, value]));
+        }
+    }
+
+    /// Updates a text/date/link/select filter value by `fieldname`.
+    pub fn set_filter_value(&mut self, fieldname: &str, value: impl Into<String>) {
+        let value = value.into();
+        if let Some(filter) = self
+            .state
+            .filters
+            .iter_mut()
+            .find(|f| f.def.fieldname == fieldname)
+        {
+            filter.value = value;
+        }
+        self.update_builder_filter(fieldname);
+    }
+
+    /// Toggles a `Check` filter by `fieldname`.
+    pub fn toggle_filter_check(&mut self, fieldname: &str, checked: bool) {
+        if let Some(filter) = self
+            .state
+            .filters
+            .iter_mut()
+            .find(|f| f.def.fieldname == fieldname)
+        {
+            filter.checked = checked;
+            filter.value = if checked { "1".to_owned() } else { String::new() };
+        }
+        self.update_builder_filter(fieldname);
+    }
+
+    /// Cycles a `Select` filter to its next defined option, returning the newly selected value.
+    pub fn cycle_select_filter(&mut self, fieldname: &str) -> Option<String> {
+        let filter = self
+            .state
+            .filters
+            .iter_mut()
+            .find(|f| f.def.fieldname == fieldname)?;
+        if filter.select_options.is_empty() {
+            return None;
+        }
+        let next_idx = filter
+            .select_options
+            .iter()
+            .position(|opt| opt == &filter.value)
+            .map(|i| (i + 1) % filter.select_options.len())
+            .unwrap_or(0);
+        let next_val = filter.select_options[next_idx].clone();
+        filter.value = next_val.clone();
+        Some(next_val)
+    }
+
+    /// Resets all dynamic filters back to empty / unchecked.
+    pub fn clear_filters(&mut self) {
+        if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
+            request.filters = json!([]);
+        }
+        for filter in &mut self.state.filters {
+            filter.value.clear();
+            filter.checked = false;
+        }
+        self.state.error_message = None;
+        self.state.status_message = Some("Filters cleared.".to_owned());
+    }
+
+    /// Returns labels of mandatory filters that currently have no value.
+    pub fn missing_mandatory_filters(&self) -> Vec<String> {
+        self.state
+            .filters
+            .iter()
+            .filter(|f| f.def.mandatory)
+            .filter(|f| {
+                if f.def.fieldtype == "Check" {
+                    false
+                } else {
+                    f.value.trim().is_empty()
+                }
+            })
+            .map(|f| f.def.label.clone())
+            .collect()
+    }
+
+    /// Serializes active non-empty filter states into the JSON object expected by `frappe.desk.query_report.run`.
+    pub fn filters_json(&self) -> Value {
+        let mut map = Map::new();
+        for filter in &self.state.filters {
+            if filter.def.fieldtype == "Check" {
+                map.insert(filter.def.fieldname.clone(), json!(if filter.checked { 1 } else { 0 }));
+            } else if matches!(filter.def.fieldtype.as_str(), "MultiSelect" | "MultiSelectList") {
+                let values = filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).collect::<Vec<_>>();
+                if !values.is_empty() {
+                    map.insert(filter.def.fieldname.clone(), json!(values));
+                }
+            } else if !filter.value.trim().is_empty() {
+                map.insert(
+                    filter.def.fieldname.clone(),
+                    Value::String(filter.value.trim().to_owned()),
+                );
+            }
+        }
+        Value::Object(map)
+    }
+
+    /// Executes the currently configured report (Query/Script or Report Builder) against ERPNext.
+    pub fn run_active_report(
+        &mut self,
+        client: &ErpClient,
+        ignore_prepared_report: bool,
+    ) -> Result<(), String> {
+        let missing = self.missing_mandatory_filters();
+        if !missing.is_empty() {
+            let msg = format!("Missing required filters: {}", missing.join(", "));
+            self.state.error_message = Some(msg.clone());
+            self.state.is_loading = false;
+            return Err(msg);
+        }
+
+        self.state.is_loading = true;
+        self.state.error_message = None;
+
+        let outcome = match &self.state.mode {
+            ReportMode::QueryOrScript => {
+                let filters = self.filters_json();
+                client.run_query_report(&self.state.report_name, &filters, ignore_prepared_report)
+            }
+            ReportMode::ReportBuilder(req) => client.run_report_builder(req),
+        };
+
+        self.state.is_loading = false;
+        match outcome {
+            Ok(result) => {
+                if let ReportMode::ReportBuilder(request) = &self.state.mode {
+                    self.state.builder_has_more = result.rows.len() >= request.page_length;
+                }
+                self.apply_report_result(result);
+                Ok(())
+            }
+            Err(err) => {
+                let msg = format!("Failed to run report: {err}");
+                self.state.error_message = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Stores a `ReportResult` directly in state (re-applying active sort if any).
+    pub fn apply_report_result(&mut self, mut result: ReportResult) {
+        if matches!(self.state.mode, ReportMode::ReportBuilder(_)) {
+            apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
+        }
+        self.state.report_name = result.report_name.clone();
+        self.state.status_message = result.message.clone();
+        self.state.error_message = None;
+        self.state.result = Some(result);
+        if let Some(col_idx) = self.state.sort_column {
+            self.sort_rows_in_place(col_idx, self.state.sort_ascending);
+        }
+    }
+
+    /// Toggles sorting on `column_index` (ascending -> descending -> ascending) while keeping total rows pinned.
+    pub fn toggle_sort(&mut self, column_index: usize) {
+        if self.state.sort_column == Some(column_index) {
+            self.state.sort_ascending = !self.state.sort_ascending;
+        } else {
+            self.state.sort_column = Some(column_index);
+            self.state.sort_ascending = true;
+        }
+        let asc = self.state.sort_ascending;
+        self.sort_rows_in_place(column_index, asc);
+    }
+
+    fn sort_rows_in_place(&mut self, column_index: usize, ascending: bool) {
+        let Some(result) = self.state.result.as_mut() else {
+            return;
+        };
+        let Some(col) = result.columns.get(column_index) else {
+            return;
+        };
+        let numeric = col.is_numeric();
+
+        let (mut totals, mut data): (Vec<ReportRow>, Vec<ReportRow>) =
+            result.rows.drain(..).partition(|r| r.is_total_row);
+
+        data.sort_by(|a, b| {
+            let va = a.values.get(column_index);
+            let vb = b.values.get(column_index);
+            let ord = if numeric {
+                let na = va.and_then(value_as_f64).unwrap_or(f64::NEG_INFINITY);
+                let nb = vb.and_then(value_as_f64).unwrap_or(f64::NEG_INFINITY);
+                na.partial_cmp(&nb).unwrap_or(Ordering::Equal)
+            } else {
+                let sa = va
+                    .map(|v| strip_html_tags(&value_to_text(v)).to_ascii_lowercase())
+                    .unwrap_or_default();
+                let sb = vb
+                    .map(|v| strip_html_tags(&value_to_text(v)).to_ascii_lowercase())
+                    .unwrap_or_default();
+                sa.cmp(&sb)
+            };
+            if ascending { ord } else { ord.reverse() }
+        });
+
+        data.append(&mut totals);
+        result.rows = data;
+    }
+
+    /// Exports the currently loaded report to disk as CSV or Excel-compatible TSV.
+    pub fn export_current(
+        &mut self,
+        format: ExportFormat,
+        target_dir: Option<&Path>,
+    ) -> Result<ExportOutcome, String> {
+        let Some(result) = self.state.result.as_ref() else {
+            let msg = "No report data loaded to export.".to_owned();
+            self.state.error_message = Some(msg.clone());
+            return Err(msg);
+        };
+        let dir = target_dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(default_export_dir);
+        match export_report_to_dir(result, &dir, format) {
+            Ok(outcome) => {
+                self.state.error_message = None;
+                self.state.status_message = Some(format!(
+                    "Saved to {} ({} rows, {})",
+                    outcome.path.display(),
+                    outcome.rows_written,
+                    outcome.format.display_name()
+                ));
+                Ok(outcome)
+            }
+            Err(err) => {
+                let msg = format!("Export failed: {err}");
+                self.state.error_message = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    pub fn project_filters(&self) -> Vec<FilterRowDto> {
+        self
+            .state
+            .filters
+            .iter()
+            .map(|f| FilterRowDto {
+                fieldname: f.def.fieldname.clone(),
+                label: f.def.label.clone(),
+                fieldtype: f.def.fieldtype.clone(),
+                value: f.value.clone(),
+                checked: f.checked,
+                mandatory: f.def.mandatory,
+                options: f.select_options.clone(),
+                selected_index: f.select_options.iter().position(|value| value == &f.value).map_or(-1, |i| i as i32),
+                link_picker: matches!(f.def.fieldtype.as_str(), "Link" | "Dynamic Link" | "MultiSelectList")
+                    && !f.def.options.is_empty(),
+                options_text: if f.def.fieldtype == "Link" && !f.def.options.is_empty() {
+                    format!("Select {}", f.def.options)
+                } else if !f.select_options.is_empty() {
+                    f.select_options.join(" / ")
+                } else {
+                    String::new()
+                },
+            })
+            .collect()
+    }
+
+    pub(crate) fn filter_link_search(&self, fieldname: &str) -> Option<(String, String)> {
+        let filter = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname)?;
+        let options = filter.def.options.as_str();
+        let controller = self.state.filters.iter().find(|dependency| dependency.def.fieldname == options);
+        let target = match filter.def.fieldtype.as_str() {
+            "Dynamic Link" => controller?.value.trim(),
+            "Link" | "MultiSelectList" => controller.map_or(options, |dependency| dependency.value.trim()),
+            _ => return None,
+        };
+        if target.is_empty() {
+            return None;
+        }
+        let query = if filter.def.fieldtype == "MultiSelectList" {
+            filter.value.rsplit(',').next().unwrap_or_default()
+        } else {
+            &filter.value
+        };
+        Some((target.to_owned(), query.trim().to_owned()))
+    }
+
+    pub(crate) fn choose_filter_link(&mut self, fieldname: &str, selected: &str) {
+        let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
+        let value = if filter.def.fieldtype == "MultiSelectList" {
+            let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
+            values.pop();
+            values.retain(|value| !value.is_empty() && *value != selected);
+            values.push(selected);
+            values.join(", ")
+        } else {
+            selected.to_owned()
+        };
+        self.set_filter_value(fieldname, value);
+    }
+
+    #[cfg(test)]
+    pub fn project_view(&self) -> ProjectedReportView {
+        self.project_view_window(0, usize::MAX)
+    }
+
+    pub fn project_view_window(&self, first: usize, size: usize) -> ProjectedReportView {
+        let filters = self.project_filters();
+
+        let Some(result) = self.state.result.as_ref() else {
+            return ProjectedReportView {
+                report_name: self.state.report_name.clone(),
+                report_type: self.state.report_type.clone(),
+                meta_subtitle: String::new(),
+                is_loading: self.state.is_loading,
+                error_message: self.state.error_message.clone().unwrap_or_default(),
+                status_message: self.state.status_message.clone().unwrap_or_default(),
+                skip_total_row: false,
+                sort_column_index: self.state.sort_column.map(|i| i as i32).unwrap_or(-1),
+                sort_ascending: self.state.sort_ascending,
+                filters,
+                summary_cards: Vec::new(),
+                columns: Vec::new(),
+                row_count: 0,
+                rows: Vec::new(),
+                cells: Vec::new(),
+                total_cells: Vec::new(),
+            };
+        };
+
+        let currency = self.effective_currency();
+        let summary_cards: Vec<SummaryCardDto> = result
+            .report_summary
+            .iter()
+            .map(|item| SummaryCardDto {
+                label: item.label.clone(),
+                value_text: format_summary_value(item, &currency),
+                indicator: normalize_indicator(&item.indicator).to_owned(),
+            })
+            .collect();
+
+        let columns: Vec<GridColumnDto> = result
+            .columns
+            .iter()
+            .map(|col| GridColumnDto {
+                fieldname: col.fieldname.clone(),
+                label: col.label.clone(),
+                numeric: col.is_numeric(),
+                width_px: col.width,
+            })
+            .collect();
+
+        let row_count = self.body_row_count();
+        let (body_rows, cells) = self.project_body_window(first, size);
+        let explicit_total_row = result.rows.iter().rev().find(|row| row.is_total_row);
+
+        let total_cells = if result.skip_total_row {
+            Vec::new()
+        } else if let Some(total_row) = explicit_total_row {
+            project_explicit_total_row(total_row, &result.columns, &currency)
+        } else if result.add_total_row && !result.rows.is_empty() {
+            compute_sticky_totals(&result.rows, &result.columns, &currency)
+        } else {
+            Vec::new()
+        };
+
+        let meta_subtitle = match result.execution_time {
+            Some(secs) => format!("{} rows · {:.2}s", row_count, secs),
+            None => format!("{row_count} rows"),
+        };
+
+        ProjectedReportView {
+            report_name: self.state.report_name.clone(),
+            report_type: self.state.report_type.clone(),
+            meta_subtitle,
+            is_loading: self.state.is_loading,
+            error_message: self.state.error_message.clone().unwrap_or_default(),
+            status_message: self.state.status_message.clone().unwrap_or_default(),
+            skip_total_row: result.skip_total_row,
+            sort_column_index: self.state.sort_column.map(|i| i as i32).unwrap_or(-1),
+            sort_ascending: self.state.sort_ascending,
+            filters,
+            summary_cards,
+            columns,
+            row_count,
+            rows: body_rows,
+            cells,
+            total_cells,
+        }
+    }
+    pub fn body_row_count(&self) -> usize {
+        self.state.result.as_ref().map_or(0, |result| {
+            if result.skip_total_row {
+                result.rows.len()
+            } else {
+                result.rows.iter().filter(|row| !row.is_total_row).count()
+            }
+        })
+    }
+
+    pub fn project_body_window(&self, first: usize, size: usize) -> (Vec<GridRowDto>, Vec<GridCellDto>) {
+        let Some(result) = self.state.result.as_ref() else { return (Vec::new(), Vec::new()) };
+        let first = first.min(self.body_row_count().saturating_sub(size));
+        let currency = self.effective_currency();
+        let mut body_rows = Vec::new();
+        let mut cells = Vec::new();
+        for (index, row) in result.rows.iter().filter(|row| result.skip_total_row || !row.is_total_row)
+            .enumerate().skip(first).take(size)
+        {
+            let row_index = index as i32;
+            body_rows.push(GridRowDto {
+                row_index,
+                indent: row.indent as i32,
+                is_total: row.is_total_row,
+                bold: row.bold,
+            });
+            for (col_idx, col) in result.columns.iter().enumerate() {
+                let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
+                let text = format_row_cell_value(raw_val, col, &row.values, &result.columns, &currency);
+                let is_link = col.fieldtype == "Link" && !col.options.is_empty() && !text.is_empty();
+                let link_name = if is_link { text.clone() } else { String::new() };
+                cells.push(GridCellDto {
+                    row_index,
+                    column_index: col_idx as i32,
+                    text,
+                    numeric: col.is_numeric(),
+                    bold: row.bold,
+                    indent: if col_idx == 0 { row.indent as i32 } else { 0 },
+                    is_link,
+                    link_doctype: if is_link { col.options.clone() } else { String::new() },
+                    link_name,
+                });
+            }
+        }
+        (body_rows, cells)
+    }
+
+}
+
+fn builder_fieldname(column: &ReportColumn) -> &str {
+    column.fieldname.rsplit('.').next().unwrap_or_default().trim_matches('`')
+}
+
+fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
+    // Desk uses docstatus as an input to its indicator, rather than displaying its numeric value.
+    if let Some(index) = result.columns.iter().position(|column| builder_fieldname(column) == "docstatus") {
+        result.columns.remove(index);
+        for row in &mut result.rows {
+            if index < row.values.len() {
+                row.values.remove(index);
+            }
+        }
+    }
+    let fields = metadata.and_then(|meta| meta["fields"].as_array());
+    for column in &mut result.columns {
+        let key = builder_fieldname(column);
+        if key == "name" {
+            column.label = "ID".into();
+        } else if let Some(field) = fields.and_then(|fields| {
+            fields.iter().find(|field| field["fieldname"].as_str() == Some(key))
+        }) {
+            if let Some(label) = field["label"].as_str() {
+                column.label = label.to_owned();
+            }
+            if let Some(fieldtype) = field["fieldtype"].as_str() {
+                column.fieldtype = fieldtype.to_owned();
+            }
+            if let Some(options) = field["options"].as_str() {
+                column.options = options.to_owned();
+            }
+        }
+    }
+}
+
+fn project_explicit_total_row(
+    row: &ReportRow,
+    columns: &[ReportColumn],
+    default_currency: &str,
+) -> Vec<TotalCellDto> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(col_idx, col)| {
+            let raw_val = row.values.get(col_idx).unwrap_or(&Value::Null);
+            let mut text = format_row_cell_value(raw_val, col, &row.values, columns, default_currency);
+            if col_idx == 0 && text.trim().is_empty() {
+                text = "Total".to_owned();
+            }
+            TotalCellDto {
+                column_index: col_idx as i32,
+                text,
+                numeric: col.is_numeric(),
+            }
+        })
+        .collect()
+}
+
+fn compute_sticky_totals(
+    rows: &[ReportRow],
+    columns: &[ReportColumn],
+    default_currency: &str,
+) -> Vec<TotalCellDto> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(col_idx, col)| {
+            if col_idx == 0 && !col.is_numeric() {
+                return TotalCellDto {
+                    column_index: 0,
+                    text: "Total".to_owned(),
+                    numeric: false,
+                };
+            }
+            if !col.is_numeric() {
+                return TotalCellDto {
+                    column_index: col_idx as i32,
+                    text: String::new(),
+                    numeric: false,
+                };
+            }
+            let sum: f64 = rows
+                .iter()
+                .filter(|r| !r.is_total_row)
+                .filter_map(|r| r.values.get(col_idx).and_then(value_as_f64))
+                .sum();
+            let text = format_cell_value(&serde_json::json!(sum), col, default_currency);
+            TotalCellDto {
+                column_index: col_idx as i32,
+                text,
+                numeric: true,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use khitmee_erp::report::parse_query_report_response;
+
+    fn sample_metadata() -> ReportMetadata {
+        ReportMetadata {
+            name: "Trial Balance".to_owned(),
+            ref_doctype: "GL Entry".to_owned(),
+            report_type: "Script Report".to_owned(),
+            module: "Accounts".to_owned(),
+            is_standard: "Yes".to_owned(),
+            disabled: false,
+            add_total_row: true,
+            filters: vec![
+                ReportFilterDef {
+                    fieldname: "company".to_owned(),
+                    label: "Company".to_owned(),
+                    fieldtype: "Link".to_owned(),
+                    options: "Company".to_owned(),
+                    default_value: "Khitmee Co".to_owned(),
+                    mandatory: true,
+                    wildcard_filter: false,
+                },
+                ReportFilterDef {
+                    fieldname: "periodicity".to_owned(),
+                    label: "Periodicity".to_owned(),
+                    fieldtype: "Select".to_owned(),
+                    options: "Monthly\nQuarterly\nYearly".to_owned(),
+                    default_value: "Monthly".to_owned(),
+                    mandatory: false,
+                    wildcard_filter: false,
+                },
+                ReportFilterDef {
+                    fieldname: "show_zero".to_owned(),
+                    label: "Show Zero".to_owned(),
+                    fieldtype: "Check".to_owned(),
+                    options: String::new(),
+                    default_value: String::new(),
+                    mandatory: false,
+                    wildcard_filter: false,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn prefill_required_filters_uses_company_and_fiscal_year_without_overwriting_literals() {
+        let filter = |fieldname: &str, fieldtype: &str, options: &str, default: &str, mandatory: bool| {
+            FilterState::from_def(ReportFilterDef {
+                fieldname: fieldname.to_owned(),
+                label: fieldname.to_owned(),
+                fieldtype: fieldtype.to_owned(),
+                options: options.to_owned(),
+                default_value: default.to_owned(),
+                mandatory,
+                wildcard_filter: false,
+            })
+        };
+        let mut filters = vec![
+            filter("company", "Link", "Company", "", true),
+            filter("from_date", "Date", "", "", true),
+            filter("to_date", "Date", "", "", true),
+            filter("period_start_date", "Date", "", "2026-02-01", true),
+            filter("optional_company", "Link", "Company", "", false),
+        ];
+
+        apply_required_filter_prefill(
+            &mut filters,
+            Some("Khitmee Co"),
+            Some(("2026-01-01", "2026-12-31")),
+        );
+
+        assert_eq!(filters[0].value, "Khitmee Co");
+        assert_eq!(filters[1].value, "2026-01-01");
+        assert_eq!(filters[2].value, "2026-12-31");
+        assert_eq!(filters[3].value, "2026-02-01");
+        assert_eq!(filters[4].value, "");
+    }
+
+    #[test]
+    fn report_filter_overrides_apply_matching_values_and_checks() {
+        let mut filters = vec![
+            FilterState::from_def(ReportFilterDef {
+                fieldname: "from_date".to_owned(),
+                label: "From Date".to_owned(),
+                fieldtype: "Date".to_owned(),
+                options: String::new(),
+                default_value: "2026-01-01".to_owned(),
+                mandatory: true,
+                wildcard_filter: false,
+            }),
+            FilterState::from_def(ReportFilterDef {
+                fieldname: "show_zero".to_owned(),
+                label: "Show Zero".to_owned(),
+                fieldtype: "Check".to_owned(),
+                options: String::new(),
+                default_value: String::new(),
+                mandatory: false,
+                wildcard_filter: false,
+            }),
+        ];
+        let overrides = json!({
+            "from_date": "2026-11-26",
+            "show_zero": true,
+            "unknown_filter": "ignored"
+        });
+        apply_report_filter_overrides(
+            &mut filters,
+            overrides.as_object().expect("test object"),
+        );
+
+        assert_eq!(filters[0].value, "2026-11-26");
+        assert!(filters[1].checked);
+        assert_eq!(filters[1].value, "1");
+    }
+
+    #[test]
+    fn fallback_fiscal_year_is_calendar_year_for_manual_or_failed_lookup() {
+        let fallback = fallback_fiscal_year(NaiveDate::from_ymd_opt(2026, 5, 17).unwrap());
+        assert_eq!(fallback.start_date, "2026-01-01");
+        assert_eq!(fallback.end_date, "2026-12-31");
+    }
+
+    #[test]
+    fn manages_dynamic_filters_select_cycling_and_validation() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.set_metadata(sample_metadata());
+
+        assert!(ctrl.missing_mandatory_filters().is_empty());
+        assert_eq!(ctrl.cycle_select_filter("periodicity").as_deref(), Some("Quarterly"));
+        assert_eq!(ctrl.cycle_select_filter("periodicity").as_deref(), Some("Yearly"));
+        assert_eq!(ctrl.cycle_select_filter("periodicity").as_deref(), Some("Monthly"));
+
+        ctrl.toggle_filter_check("show_zero", true);
+        let payload = ctrl.filters_json();
+        assert_eq!(payload["company"], "Khitmee Co");
+        assert_eq!(payload["periodicity"], "Monthly");
+        assert_eq!(payload["show_zero"], 1);
+
+        ctrl.clear_filters();
+        assert_eq!(ctrl.missing_mandatory_filters(), vec!["Company".to_owned()]);
+    }
+
+    #[test]
+    fn projects_summary_cards_tree_indent_sorting_and_sticky_total_row() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.set_metadata(sample_metadata());
+
+        let payload = json!({
+            "columns": [
+                {"fieldname": "account", "label": "Account", "fieldtype": "Link", "options": "Account", "width": 240},
+                {"fieldname": "debit", "label": "Debit", "fieldtype": "Currency", "width": 140},
+                {"fieldname": "credit", "label": "Credit", "fieldtype": "Currency", "width": 140}
+            ],
+            "result": [
+                {"account": "Assets", "debit": 5000.0, "credit": 0.0, "indent": 0, "bold": 1},
+                {"account": "Bank", "debit": 3000.0, "credit": 0.0, "indent": 1},
+                {"account": "Cash", "debit": 2000.0, "credit": 0.0, "indent": 1},
+                {"account": "Total", "debit": 10000.0, "credit": 0.0, "is_total_row": 1}
+            ],
+            "report_summary": [
+                {"label": "Total Debit", "value": 10000.0, "datatype": "Currency", "currency": "MMK", "indicator": "Green"}
+            ],
+            "skip_total_row": 0,
+            "add_total_row": 1,
+            "execution_time": 0.15
+        });
+
+        let parsed = parse_query_report_response("Trial Balance", &payload);
+        ctrl.apply_report_result(parsed);
+
+        let view = ctrl.project_view();
+        assert_eq!(view.summary_cards.len(), 1);
+        assert_eq!(view.summary_cards[0].value_text, "MMK 10,000.00");
+        assert_eq!(view.summary_cards[0].indicator, "green");
+        assert_eq!(view.columns[0].width_px, 240.0);
+        assert!(!view.columns[0].numeric);
+        assert_eq!(view.columns[1].width_px, 140.0);
+        assert!(view.columns[1].numeric);
+        // Explicit total row is extracted into sticky total_cells, leaving 3 body rows.
+        assert_eq!(view.rows.len(), 3);
+        assert_eq!(view.rows[1].indent, 1);
+        assert_eq!(view.total_cells.len(), 3);
+        assert_eq!(view.total_cells[0].text, "Total");
+        assert_eq!(view.total_cells[1].text, "MMK 10,000.00");
+
+        let window = ctrl.project_view_window(1, 1);
+        assert_eq!(window.row_count, 3);
+        assert_eq!(window.rows.len(), 1);
+        assert_eq!(window.rows[0].row_index, 1);
+        assert_eq!(window.cells[0].text, "Bank");
+        assert_eq!(window.total_cells, view.total_cells);
+
+        // Sort by Debit ascending: Cash (2000), Bank (3000), Assets (5000), Total stays pinned.
+        ctrl.toggle_sort(1);
+        let sorted = ctrl.project_view();
+        assert_eq!(sorted.sort_column_index, 1);
+        assert!(sorted.sort_ascending);
+        assert_eq!(sorted.cells[0].text, "Cash");
+        assert_eq!(sorted.total_cells[1].text, "MMK 10,000.00");
+
+        // Toggle sort descending: Assets (5000) first.
+        ctrl.toggle_sort(1);
+        let desc = ctrl.project_view();
+        assert!(!desc.sort_ascending);
+        assert_eq!(desc.cells[0].text, "Assets");
+    }
+
+    #[test]
+    fn computes_sticky_totals_when_add_total_row_true_without_explicit_row() {
+        let mut ctrl = ReportController::new("USD");
+        let payload = json!({
+            "columns": [
+                {"fieldname": "item", "label": "Item", "fieldtype": "Data", "width": 160},
+                {"fieldname": "amount", "label": "Amount", "fieldtype": "Currency", "width": 120}
+            ],
+            "result": [
+                {"item": "Widget A", "amount": 120.5},
+                {"item": "Widget B", "amount": 79.5}
+            ],
+            "skip_total_row": 0,
+            "add_total_row": 1
+        });
+        ctrl.apply_report_result(parse_query_report_response("Sales Items", &payload));
+        let view = ctrl.project_view();
+        assert_eq!(view.rows.len(), 2);
+        assert_eq!(view.total_cells.len(), 2);
+        assert_eq!(view.total_cells[0].text, "Total");
+        assert_eq!(view.total_cells[1].text, "USD 200.00");
+    }
+
+    #[test]
+    fn exports_loaded_report_and_updates_status_message() {
+        let mut ctrl = ReportController::new("MMK");
+        let payload = json!({
+            "columns": [{"fieldname": "name", "label": "Name", "fieldtype": "Data"}],
+            "result": [{"name": "Row 1"}]
+        });
+        ctrl.apply_report_result(parse_query_report_response("Quick Report", &payload));
+
+        let dir = std::env::temp_dir().join("khitmee_controller_export_test");
+        let outcome = ctrl
+            .export_current(ExportFormat::Csv, Some(&dir))
+            .expect("export succeeds");
+        assert_eq!(outcome.rows_written, 1);
+        assert!(outcome.path.exists());
+        let status = ctrl.state().status_message.as_deref().unwrap_or_default();
+        assert!(status.starts_with("Saved to "));
+        assert!(status.contains("(1 rows, CSV)"));
+
+        ctrl.export_current(ExportFormat::ExcelTsv, Some(&dir))
+            .expect("excel export succeeds");
+        let status = ctrl.state().status_message.as_deref().unwrap_or_default();
+        assert!(status.starts_with("Saved to "));
+        assert!(status.contains("(1 rows, Excel TSV)"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from functools import cache
 import importlib.util
 import io
@@ -109,6 +110,52 @@ class LessonSchemaTests(unittest.TestCase):
         self.assertEqual(guarded["guarded_by"], "static_rule r.py::x")
         self.assertEqual(len(matching_lessons(self.repo.root, [], include_all=True)), 3)
         self.assertEqual([l["summary"] for l in matching_lessons(self.repo.root, [], unguarded_only=True)], ["unguarded one"])
+
+    def test_brief_cli_ranks_published_invariants_then_names_guards(self):
+        self.repo.lesson_file("recurring.json", {
+            **V1, "id": "L-recurring", "invariant": "Repeatable\n  instruction.",
+            "occurrences": [{"run_id": "run-a"}, {"run_id": "run-b"}], "summary": "Long evidence-bearing explanation",
+        })
+        self.repo.lesson_file("recent.json", {
+            **V1, "id": "L-recent", "summary": "Use the v1 summary.", "created_at": "2026-12-02T00:00:00Z",
+        })
+        self.repo.lesson_file("guarded.json", {
+            **V1, "id": "L-guarded", "status": "guarded", "applies_to": ["docs/**"],
+            "guards": [{"type": "static_rule", "status": "proven", "ref": "desktop.py::polling"}],
+        })
+        for status in ("superseded", "retired"):
+            self.repo.lesson_file(f"{status}.json", {**V1, "id": f"L-{status}", "status": status})
+        self.repo.lesson_file("unmatched.json", {**V1, "id": "L-unmatched", "applies_to": ["other/**"]})
+        drafts = self.repo.root / ".autoloop/tmp/lessons"
+        drafts.mkdir(parents=True)
+        (drafts / "draft.json").write_text(json.dumps({**V1, "id": "L-draft", "draft": True}), encoding="utf-8")
+
+        command = ["--repo", str(self.repo.root), "brief", "--paths", "apps/*.py", "--paths", "docs/**"]
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(cli_main(command), 0)
+        self.assertEqual(stdout.getvalue().splitlines(), [
+            "MUST FOLLOW (Autoloop lessons)",
+            "- L-recurring Repeatable instruction.",
+            "- L-recent Use the v1 summary.",
+            "- L-guarded guarded by static_rule polling",
+        ])
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(cli_main([*command, "--max", "1"]), 0)
+        self.assertEqual(stdout.getvalue().splitlines()[1:], [
+            "- L-recurring Repeatable instruction.",
+            "- 2 more matching lessons. Increase --max to include them.",
+        ])
+        with redirect_stderr(StringIO()) as stderr:
+            self.assertNotEqual(cli_main([*command, "--max", "0"]), 0)
+        self.assertIn("positive integer", stderr.getvalue())
+
+    def test_brief_cli_includes_a_block_when_no_lessons_match(self):
+        self.repo.lesson_file("lesson.json", V1)
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(cli_main(["--repo", str(self.repo.root), "brief", "--paths", "docs/**"]), 0)
+        self.assertEqual(stdout.getvalue().splitlines(), [
+            "MUST FOLLOW (Autoloop lessons)", "- No published lessons match these paths.",
+        ])
 
     def test_recurrence_counts_runs_instead_of_repeated_notes(self):
         def occurrence(run_id, evidence):

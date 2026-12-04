@@ -3784,7 +3784,7 @@ class TestWorkflowMetadata(unittest.TestCase):
         ):
             self.assertEqual(resource_lock_dir(), authority.resolve())
             default = ("--compose-project", "khitmee-perf", "--docker-host", "unix:///var/run/docker.sock")
-            first = lease(first_clone, "acquire", "khitmee-perf", "--owner", "first")
+            first = lease(first_clone, "acquire", "khitmee-perf", "--owner", "first", "--purpose", "perf")
             status = lease(second_clone, "status", "khitmee-perf", *default)
             self.assertEqual(status["authority_path"], str(authority.resolve()))
             self.assertEqual(status["resource_key"], resource_lease_key("khitmee-perf"))
@@ -3794,10 +3794,11 @@ class TestWorkflowMetadata(unittest.TestCase):
             self.assertTrue(status["active"])
             self.assertEqual(status["holder"]["owner"], "first")
             self.assertNotIn("token", status["holder"])
-            lease(second_clone, "acquire", "khitmee-perf", *default, "--owner", "second",
+            lease(second_clone, "acquire", "khitmee-perf", *default, "--owner", "second", "--purpose", "perf",
                   expected=EXIT_LEASE_CONFLICT)
             for scope in (("--compose-project", "another-stack"), ("--docker-host", "ssh://remote")):
-                independent = lease(second_clone, "acquire", "khitmee-perf", *scope, "--owner", "second")
+                independent = lease(second_clone, "acquire", "khitmee-perf", *scope, "--owner", "second",
+                                    "--purpose", "perf")
                 self.assertNotEqual(independent["resource_hash"], first["resource_hash"])
                 self.assertTrue(lease(second_clone, "release", "khitmee-perf", *scope, "--owner", "second",
                                       "--token", independent["token"])["released"])
@@ -3819,7 +3820,8 @@ class TestWorkflowMetadata(unittest.TestCase):
                 mock.patch("autoloop.leases._is_wsl", return_value=True),
                 mock.patch("autoloop.leases._LINUX_RESOURCE_LOCK_DIR", override),
             ):
-                _, error = self.cli("lease", "acquire", "--resource", "khitmee-perf", "--owner", "wsl", expected=1)
+                _, error = self.cli("lease", "acquire", "--resource", "khitmee-perf", "--owner", "wsl",
+                                    "--purpose", "perf", expected=1)
                 self.assertIn("python.exe tools/autoloop/cli.py lease", error)
                 self.assertFalse(override.exists())
 

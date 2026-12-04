@@ -1,0 +1,86 @@
+{
+  "action": "focus",
+  "archetype": "report",
+  "control_type": "Dynamic Link",
+  "example_doctypes": [
+    "GL Entry",
+    "Payment Entry",
+    "Stock Ledger Entry"
+  ],
+  "example_routes": [
+    "/app/gl-entry/view/report",
+    "/app/payment-entry/view/report",
+    "/app/stock-ledger-entry/view/report"
+  ],
+  "observations": [
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "party",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [
+          "{message}"
+        ],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/gl-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/gl-entry/view/report"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "voucher_no",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {
+          "buttons": -1
+        },
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/stock-ledger-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/stock-ledger-entry/view/report"
+    },
+    {
+      "calls": [],
+      "element": {
+        "control_type": "Dynamic Link",
+        "data_label": null,
+        "fieldname": "party",
+        "kind": "field",
+        "label": null,
+        "role": "control"
+      },
+      "feedback": {
+        "alerts": [],
+        "dialogs_opened": [],
+        "dom": {},
+        "indicators_after": [],
+        "indicators_before": []
+      },
+      "result_route": "/app/payment-entry/view/report",
+      "route_changed": false,
+      "source_route": "/app/payment-entry/view/report"
+    }
+  ],
+  "observed_count": 3,
+  "schema": 1
+}

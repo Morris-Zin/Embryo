@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 const require = createRequire(new URL('../../perf-suite/browser/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
 function arg(n,f=''){const i=process.argv.indexOf('--'+n);return i>=0?process.argv[i+1]:f}
-const baseUrl=arg('base-url','http://127.0.0.1:18086').replace(/\/$/,'');
+const baseUrl=arg('base-url','http://127.0.0.1:18087').replace(/\/$/,'');
 const username=arg('username','Administrator'),password=arg('password',process.env.ERPNEXT_PASSWORD||'');
 const out=path.resolve(arg('out','desktop-frontend/evidence/journeys/sales-voucher-differential.json'));
 const exe=arg('exe','desktop-frontend/target/debug/khitmee-desktop.exe');

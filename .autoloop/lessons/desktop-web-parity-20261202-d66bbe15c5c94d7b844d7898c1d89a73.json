@@ -1,0 +1,35 @@
+{
+  "applies_to": [
+    "desktop-frontend/**"
+  ],
+  "created_at": "2026-12-02T04:31:33Z",
+  "draft": false,
+  "evidence": "P7 #76, P10 #77, V1 #78 worker reports",
+  "guards": [
+    {
+      "proof": {
+        "detail": "desktop-absolute-env-docs passes HEAD and flags its bad-example fixture",
+        "tree": "7d82d89c41187d659ca887516b34792b05f963f6"
+      },
+      "ref": ".autoloop/rules/desktop.py::desktop-absolute-env-docs",
+      "status": "proven",
+      "type": "static_rule",
+      "why_not": ""
+    }
+  ],
+  "id": "L-a2551cede873",
+  "invariant": "Every desktop worker brief that needs live data names the absolute khitmee.env path.",
+  "kind": "process",
+  "occurrences": [
+    {
+      "created_at": "2026-12-02T04:31:33Z",
+      "evidence": "P7 #76, P10 #77, V1 #78 worker reports",
+      "run_id": "desktop-web-parity-20261202"
+    }
+  ],
+  "run_id": "desktop-web-parity-20261202",
+  "schema": 2,
+  "status": "guarded",
+  "summary": "Delegated worktrees do not contain the untracked desktop-frontend/dist/Khitmee-Desktop-win64/khitmee.env, so workers fell back to fixture data or the login screen; briefs must pass the absolute path E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64/khitmee.env.",
+  "theme": "desktop-live-credentials-path"
+}
