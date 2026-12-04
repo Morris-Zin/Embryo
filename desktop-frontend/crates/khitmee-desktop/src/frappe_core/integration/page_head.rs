@@ -164,7 +164,8 @@ pub(super) fn form_action(
     };
     let company = document["company"].as_str().unwrap_or_default();
     let ledger_filters = if doctype == "Customer" {
-        json!({"party_type": "Customer", "party": [docname]})
+        // The report controller takes the party as filter text and splits it for MultiSelectList.
+        json!({"party_type": "Customer", "party": docname})
     } else {
         json!({"company": company, "voucher_no": docname})
     };
