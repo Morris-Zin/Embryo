@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from io import BytesIO
 import json
 from pathlib import Path
@@ -351,6 +352,9 @@ def record_scenario(web, bench, credentials, scenario, oracle, store, bootstrap,
     fixture = digest(scenario["name"].encode())[:12]
     context = {"run": fixture, "document": f"E2E-{fixture}",
                "original": "Disposable desktop E2E baseline", "comment": f"e2e-tape-{fixture}"}
+    if scenario["name"] == "form_connections":
+        # Native initializes an unsaved Sales Order and sends its timestamps to ERPNext.
+        context["transaction_clock"] = datetime.now(timezone.utc).isoformat()
     feedback = feedback_names(scenario, context)
     with TemporaryDirectory(prefix="oracle-record-") as scratch, ExitStack() as cleanup:
         if scenario_needs_fixture(scenario):

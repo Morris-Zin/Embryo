@@ -1383,7 +1383,7 @@ fn form_document_matches(doc: &serde_json::Value, doctype: &str, name: &str) -> 
         }
 }
 
-fn set_edited_field(
+pub(super) fn set_edited_field(
     doc: &mut serde_json::Value,
     key: &str,
     fieldtype: &str,
@@ -1531,7 +1531,7 @@ pub(crate) fn save_frappe_form(
             Ok((doctype, name, saved)) => {
                 if name.is_empty() {
                     let message = "The server did not return the saved document.";
-                    show_frappe_form_error(app, action, message);
+                    set_form_feedback(app, state, &format!("{action} failed: {message}"));
                     show_alert(message, "red");
                     return;
                 }
@@ -1551,7 +1551,7 @@ pub(crate) fn save_frappe_form(
                 show_alert(confirmation, "green");
             }
             Err(message) => {
-                show_frappe_form_error(app, action, &message);
+                set_form_feedback(app, state, &format!("{action} failed: {message}"));
                 show_alert(message, "red");
             }
         },
@@ -1763,11 +1763,20 @@ pub(crate) fn refresh_frappe_form_with_document(
                 .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("Could not load {target} metadata."))?;
+            let boot = super::boot::route_boot(&client, boot);
             let document = if let Some(document) = loaded {
                 document
             } else if name.is_empty() {
                 match pending {
                     Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
+                    seed if super::transaction_defaults::supported(&target) => {
+                        let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, None);
+                        super::transaction_defaults::initialize(
+                            &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
+                            seed.as_ref(), &mut doc,
+                        )?;
+                        doc
+                    }
                     seed => khitmee_erp::write_path::build_new_doc(&target, &meta, seed.as_ref()),
                 }
             } else if dirty && pending.is_some() {
@@ -1781,7 +1790,6 @@ pub(crate) fn refresh_frappe_form_with_document(
                 }
                 document
             };
-            let boot = super::boot::route_boot(&client, boot);
             let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)

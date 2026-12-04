@@ -410,7 +410,8 @@ export component FrappeFormView inherits Rectangle {
     property <length> panel-width: root.panel-visible ? 280px : 0px;
     property <length> main-width: root.width - root.panel-width;
     property <length> header-height: 48px;
-    property <length> banner-height: root.show-submit-banner || root.banner-text != "" ? 40px : 0px;
+    property <length> banner-height: root.show-submit-banner || root.banner-text != ""
+        ? max(40px, banner-message.preferred-height + 16px) : 0px;
     property <length> tabs-height: root.tabs.length > 0 ? 40px : 0px;
     property <length> content-top: root.tabs.length > 0 ? 90px : 48px;
     property <length> layout-width: 720px;
@@ -552,14 +553,16 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    if root.banner-height > 0px: Rectangle {
+    Rectangle {
         x: 0px; y: root.header-height; width: root.main-width; height: root.banner-height; background: Theme.info-soft;
+        visible: root.banner-height > 0px;
         Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
-        Text {
-            x: root.layout-x; width: root.layout-width; height: parent.height;
+        banner-message := Text {
+            x: root.layout-x; width: min(root.layout-width, root.main-width - 2 * root.layout-x); height: parent.height;
             text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
             accessible-role: text; accessible-label: self.text;
-            color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center; overflow: elide;
+            color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center;
+            wrap: word-wrap;
         }
     }
 
