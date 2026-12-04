@@ -8,6 +8,7 @@ Every rule receives the full target file map `dict[posix_path, bytes]` and retur
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import re
 import tomllib
 from typing import Any
@@ -33,6 +34,7 @@ def _v(rule_id: str, path: str, line: int, message: str) -> Violation:
     return {"rule_id": rule_id, "path": path, "line": int(line), "message": message}
 
 
+@lru_cache(maxsize=128)
 def _parse_python(raw: bytes) -> ast.AST | None:
     try:
         return ast.parse(raw.decode("utf-8"))
@@ -121,6 +123,12 @@ def rule_no_frappe_init_in_preload(file_map: FileMap) -> list[Violation]:
 
 
 def _is_fatal_signal_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        if func.attr not in ("kill", "raise_signal"):
+            return False
+    elif not isinstance(func, ast.Name) or func.id != "raise_signal":
+        return False
     name = _dotted_call_name(node.func)
     if name not in ("os.kill", "signal.raise_signal", "raise_signal"):
         return False
@@ -272,6 +280,8 @@ def rule_no_self_sigterm_single_worker(file_map: FileMap) -> list[Violation]:
             continue
         tree = _parse_python(file_map[path])
         if not isinstance(tree, ast.Module):
+            continue
+        if not any(isinstance(node, ast.Call) and _is_fatal_signal_call(node) for node in ast.walk(tree)):
             continue
 
         funcs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
@@ -428,12 +438,10 @@ def rule_no_background_email_export(file_map: FileMap) -> list[Violation]:
             continue
         if "/tests/" in path:
             continue
+        if "/report/" not in path and "/api/" not in path:
+            continue
         tree = _parse_python(file_map[path])
         if not isinstance(tree, ast.Module):
-            continue
-
-        is_report_handler = "/report/" in path or "/api/" in path
-        if not is_report_handler:
             continue
 
         def _check_expr(expr: ast.AST, sanitized: set[str]) -> None:
@@ -947,6 +955,10 @@ def rule_no_client_override_rate(file_map: FileMap) -> list[Violation]:
         cleaned_text = _BLOCK_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), raw_text)
         is_python = path.lower().endswith(".py")
         for lineno, line in enumerate(cleaned_text.splitlines(), start=1):
+            # Comment stripping can only remove a suffix, so a line without a
+            # match cannot produce a violation after stripping.
+            if "override_rate" not in line:
+                continue
             code_part = _strip_single_line_comment(line, is_python)
             if _OVERRIDE_RATE_RE.search(code_part):
                 violations.append(

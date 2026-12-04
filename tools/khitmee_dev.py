@@ -16,6 +16,7 @@ PROJECT = "khitmee-perf"
 LABEL = 'index .Config.Labels "com.docker.compose.project"'
 HELP = """khitmee-dev commands (WSL Bash or tools/khitmee-dev.ps1)
   fast-check                         local Python, JS, knip, Bash and Compose gate
+  fast-check-wsl-setup               provision the WSL tools-suite environment (needs network)
   gate setup|check|sync-back         Linux WSL gate host for autoloop shard checks
   browser-perf-check                 Playwright cashier frontend performance regression gate
   status                             containers, live fingerprint, report flags
@@ -151,6 +152,12 @@ def main(args):
     elif cmd == "fast-check" and not args:
         from fast_check import check
         check(ROOT)
+    elif cmd == "fast-check-wsl-setup" and not args:
+        from fast_check import WSL_DOCKER_DISTRO, wsl_tools_runtime
+        runtime = wsl_tools_runtime(ROOT, provision=True)
+        if runtime is None:
+            sys.exit(f"{WSL_DOCKER_DISTRO} WSL distro is unavailable; fast-check keeps the native tools suite")
+        print(f"fast-check WSL tools environment ready: {runtime.python} ({runtime.cpus} CPUs)")
     elif cmd == "gate":
         import khitmee_gate
         sys.exit(khitmee_gate.main(args))

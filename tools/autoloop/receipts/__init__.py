@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
+from ..guard import _GIT_BIN
 from ..leases import (
     LeaseError,
     _is_wsl,
@@ -62,7 +63,7 @@ def checkout_repo_id(checkout: Path) -> str | None:
     """Identify a checkout by its configured origin, independent of the clone path."""
     try:
         result = subprocess.run(
-            ["git", "-C", str(checkout), "config", "--get", "remote.origin.url"],
+            [_GIT_BIN, "-C", str(checkout), "config", "--get", "remote.origin.url"],
             capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False,
         )
     except FileNotFoundError:
