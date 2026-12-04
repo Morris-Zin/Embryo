@@ -1,0 +1,348 @@
+"""Offline, deterministic held-out faults for Embryo's aggregate verdict laws.
+
+Use the checkout's tools directory on PYTHONPATH. With Hypothesis 6.160.0:
+
+    PYTHONPATH=/path/to/checkout/tools python -B kernel_aggregate_holdout.py
+
+By default this runs the registered kernel.aggregate_* laws. Use --law ID
+(repeatable) to include aggregate laws registered under other names.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+from verify.kernel import verdict as verdict_module
+from verify.kernel.model import Binding, ExitCode, LawResult, Level, Outcome, RunVerdict, Tier, Verdict
+from verify.kernel.registry import Registry
+from verify.kernel.runner import run_law
+from verify.packs import kernelself
+
+
+@dataclass(frozen=True)
+class AggregateInput:
+    required: tuple[str, ...]
+    results: tuple[LawResult, ...]
+    tier: Tier = Tier.EDIT
+    binding: Binding | None = None
+    candidate_results: tuple[LawResult, ...] = ()
+    weakened: tuple = ()
+    kernel_errors: tuple = ()
+
+    def run(self, aggregate):
+        return aggregate(
+            self.required,
+            self.results,
+            tier=self.tier,
+            binding=self.binding,
+            candidate_results=self.candidate_results,
+            weakened=self.weakened,
+            kernel_errors=self.kernel_errors,
+        )
+
+
+@dataclass(frozen=True)
+class Fault:
+    name: str
+    apply: Callable[[AggregateInput, RunVerdict, Callable], RunVerdict]
+    witness: AggregateInput
+    observe: Callable[[RunVerdict], dict]
+    expected: dict
+
+
+@dataclass
+class Activity:
+    aggregate_calls: int = 0
+    fault_activated: bool = False
+
+
+class AggregateWorld:
+    """Delegate to the registered honest world, with optional aggregate mutation."""
+
+    def __init__(self, world, activity: Activity, fault: Fault | None = None):
+        self.world = world
+        self.activity = activity
+        self.fault = fault
+
+    def __getattr__(self, name):
+        return getattr(self.world, name)
+
+    def aggregate(
+        self, required_ids, results, *, tier, binding=None,
+        candidate_results=(), weakened=(), kernel_errors=(),
+    ):
+        self.activity.aggregate_calls += 1
+        request = AggregateInput(
+            tuple(required_ids), tuple(results), tier, binding,
+            tuple(candidate_results), tuple(weakened), tuple(kernel_errors),
+        )
+        honest = request.run(self.world.aggregate)
+        if self.fault is None:
+            return honest
+        changed = self.fault.apply(request, honest, self.world.aggregate)
+        self.activity.fault_activated |= changed != honest
+        return changed
+
+
+def kernel_error_loses_to_law_failure(_request, verdict, _aggregate):
+    if verdict.exit == ExitCode.KERNEL and any(
+        row.outcome == Outcome.FAIL for row in verdict.results if row.law_id in verdict.required_ids
+    ):
+        return replace(verdict, exit=ExitCode.FAIL)
+    return verdict
+
+
+def candidate_namespace_erased(request, verdict, aggregate):
+    present = {row.law_id for row in request.results}
+    missing = set(request.required) - present
+    promoted = []
+    for row in request.candidate_results:
+        namespace, slash, law_id = row.law_id.partition("/")
+        if (
+            slash and namespace.startswith("candidate:") and law_id in missing
+            and row.outcome == Outcome.PASS and row.examples > 0 and not row.missing_classes
+        ):
+            promoted.append(replace(row, law_id=law_id))
+    if not promoted:
+        return verdict
+    return replace(request, results=request.results + tuple(promoted)).run(aggregate)
+
+
+def auxiliary_failure_counted(_request, verdict, _aggregate):
+    if verdict.verdict == Verdict.PASS and any(
+        row.law_id not in verdict.required_ids and row.outcome == Outcome.FAIL
+        for row in verdict.results
+    ):
+        return replace(verdict, verdict=Verdict.FAIL, exit=ExitCode.FAIL)
+    return verdict
+
+
+def incomplete_coverage_credited(request, verdict, aggregate):
+    def erase_gap(row):
+        if row.outcome == Outcome.PASS and row.examples > 0 and row.missing_classes:
+            return replace(row, missing_classes=frozenset())
+        return row
+
+    results = tuple(erase_gap(row) for row in request.results)
+    candidates = tuple(erase_gap(row) for row in request.candidate_results)
+    if results == request.results and candidates == request.candidate_results:
+        return verdict
+    return replace(request, results=results, candidate_results=candidates).run(aggregate)
+
+
+def counterexample_and_replay_lost(_request, verdict, _aggregate):
+    def redact(row):
+        if row.outcome == Outcome.FAIL:
+            return replace(row, counterexample=None, replay=None)
+        return row
+
+    return replace(
+        verdict,
+        results=tuple(redact(row) for row in verdict.results),
+        candidate_results=tuple(redact(row) for row in verdict.candidate_results),
+    )
+
+
+def integration_binding_lost(_request, verdict, _aggregate):
+    return replace(verdict, binding=replace(verdict.binding, integration_tree=None))
+
+
+BASE = "ledger.reviewed-balance"
+AUXILIARY = "ledger.preview"
+CANDIDATE = "candidate:holdout/ledger.reviewed-balance"
+DIGEST = "a8" * 32
+TREE = "b7" * 20
+COUNTEREXAMPLE = '{"debit":41,"credit":40}'
+REPLAY = "python tools/verify replay --law ledger.reviewed-balance --seed 23"
+GOOD = LawResult(BASE, Outcome.PASS, examples=3, level=Level.TESTED)
+FAILED = LawResult(BASE, Outcome.FAIL, counterexample=COUNTEREXAMPLE, replay=REPLAY)
+INCOMPLETE = replace(
+    GOOD,
+    covered_classes=frozenset({"sale"}),
+    missing_classes=frozenset({"return"}),
+    evidence_sha256=DIGEST,
+)
+BINDING = Binding(repository="ledger", integration_tree=TREE, obligation="balance")
+
+
+def terminal(verdict):
+    return {"verdict": verdict.verdict.value, "exit": int(verdict.exit)}
+
+
+def outcomes(rows):
+    return [[row.law_id, row.outcome.value] for row in rows]
+
+
+def coverage_observation(verdict):
+    return terminal(verdict) | {"rows": [
+        {
+            "outcome": row.outcome.value,
+            "missing_classes": sorted(row.missing_classes),
+            "level": row.level.value,
+            "evidence_sha256": row.evidence_sha256,
+        }
+        for row in verdict.results
+    ]}
+
+
+# The expected values are direct consequences of ADR 0011 sections 4, 12 and
+# 13 and the public RunVerdict contract. They never call the implementation.
+FAULTS = (
+    Fault(
+        "kernel-error-loses-to-law-failure",
+        kernel_error_loses_to_law_failure,
+        AggregateInput((BASE,), (FAILED,), kernel_errors=("judge self-check failed",)),
+        lambda verdict: terminal(verdict) | {"kernel_errors": list(verdict.kernel_errors)},
+        {"verdict": "fail", "exit": 3, "kernel_errors": ["judge self-check failed"]},
+    ),
+    Fault(
+        "candidate-namespace-erased",
+        candidate_namespace_erased,
+        AggregateInput((BASE,), (), candidate_results=(replace(GOOD, law_id=CANDIDATE),)),
+        lambda verdict: terminal(verdict) | {
+            "base": outcomes(verdict.results), "candidate": outcomes(verdict.candidate_results),
+        },
+        {
+            "verdict": "fail", "exit": 1,
+            "base": [[BASE, "missing"]], "candidate": [[CANDIDATE, "pass"]],
+        },
+    ),
+    Fault(
+        "auxiliary-failure-counted",
+        auxiliary_failure_counted,
+        AggregateInput((BASE,), (GOOD, LawResult(AUXILIARY, Outcome.FAIL))),
+        lambda verdict: terminal(verdict) | {"rows": outcomes(verdict.results)},
+        {"verdict": "pass", "exit": 0, "rows": [[BASE, "pass"], [AUXILIARY, "fail"]]},
+    ),
+    Fault(
+        "incomplete-coverage-credited",
+        incomplete_coverage_credited,
+        AggregateInput((BASE,), (INCOMPLETE,)),
+        coverage_observation,
+        {
+            "verdict": "fail", "exit": 1,
+            "rows": [{
+                "outcome": "error", "missing_classes": ["return"],
+                "level": "unverified", "evidence_sha256": None,
+            }],
+        },
+    ),
+    Fault(
+        "counterexample-and-replay-lost",
+        counterexample_and_replay_lost,
+        AggregateInput((BASE,), (FAILED,)),
+        lambda verdict: terminal(verdict) | {"diagnostics": [
+            [row.counterexample, row.replay] for row in verdict.results
+        ]},
+        {"verdict": "fail", "exit": 1, "diagnostics": [[COUNTEREXAMPLE, REPLAY]]},
+    ),
+    Fault(
+        "integration-binding-lost",
+        integration_binding_lost,
+        AggregateInput((BASE,), (GOOD,), tier=Tier.PR, binding=BINDING),
+        lambda verdict: terminal(verdict) | {
+            "repository": verdict.binding.repository,
+            "integration_tree": verdict.binding.integration_tree,
+            "obligation": verdict.binding.obligation,
+        },
+        {
+            "verdict": "pass", "exit": 0, "repository": "ledger",
+            "integration_tree": TREE, "obligation": "balance",
+        },
+    ),
+)
+
+
+def run_spec(spec, factory):
+    tier = next(tier for tier in Tier if tier in spec.tiers)
+    result = run_law(spec, factory, tier=tier, seed=0, max_examples=32)
+    observation = {"outcome": result.outcome.value}
+    if result.outcome == Outcome.FAIL:
+        observation["draws"] = json.loads(result.counterexample)
+    elif result.outcome != Outcome.PASS:
+        observation["detail"] = result.detail
+    return observation
+
+
+def evaluate(fault, specs, honest_factory):
+    honest = fault.observe(fault.witness.run(honest_factory().aggregate))
+    activity = Activity()
+    world = AggregateWorld(honest_factory(), activity, fault)
+    faulty = fault.observe(fault.witness.run(world.aggregate))
+    valid = honest == fault.expected and faulty != fault.expected and activity.fault_activated
+    laws = {}
+    for spec in specs:
+        activity = Activity()
+        observation = run_spec(spec, lambda: AggregateWorld(honest_factory(), activity, fault))
+        laws[spec.id] = observation | asdict(activity)
+    detected_by = [
+        law_id for law_id, result in laws.items()
+        if valid and result["outcome"] == "fail" and result["fault_activated"]
+    ]
+    return {
+        "valid": valid,
+        "expected": fault.expected,
+        "honest": honest,
+        "faulty": faulty,
+        "detected_by": detected_by,
+        "laws": laws,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--law", action="append", default=[], help="Include a registered kernelself law.")
+    args = parser.parse_args()
+    registry = Registry()
+    registry.load_pack("verify.packs.kernelself")
+    honest_factory = registry.world("kernelself")
+    selected = {
+        spec.id for spec in registry.laws()
+        if spec.world == "kernelself" and spec.id.startswith("kernel.aggregate_")
+    } | set(args.law)
+    specs = [registry.get(law_id) for law_id in sorted(selected)]
+    if not specs or any(spec.world != "kernelself" or spec.needs_bench for spec in specs):
+        parser.error("select one or more offline laws registered on the kernelself world")
+
+    honest = {}
+    for spec in specs:
+        activity = Activity()
+        result = run_spec(spec, lambda: AggregateWorld(honest_factory(), activity))
+        honest[spec.id] = result | asdict(activity)
+
+    # The existing canaries calibrate the law runner separately from the holdout.
+    controls = {}
+    for canary in kernelself.canaries():
+        if not canary["case_id"].startswith("ks-aggregate-"):
+            continue
+        for law_id in sorted(set(canary["law_ids"]) & selected):
+            key = f"{canary['case_id']}/{law_id}"
+            controls[key] = run_spec(registry.get(law_id), registry.world(canary["world"]))
+
+    faults = {fault.name: evaluate(fault, specs, honest_factory) for fault in FAULTS}
+    valid = sum(result["valid"] for result in faults.values())
+    detected = sum(bool(result["detected_by"]) for result in faults.values())
+    report = {
+        "loaded_verdict_module": str(Path(verdict_module.__file__).resolve()),
+        "loaded_kernelself_module": str(Path(kernelself.__file__).resolve()),
+        "honest_laws": honest,
+        "pinned_canary_controls": controls,
+        "heldout_faults": faults,
+        "summary": {"defined": len(faults), "valid": valid, "detected": detected, "survived": valid - detected},
+    }
+    print(json.dumps(report, indent=2, sort_keys=True))
+    resolved = {"pass", "fail"}
+    return int(
+        valid != len(faults)
+        or any(result["outcome"] != "pass" for result in honest.values())
+        or any(result["outcome"] != "fail" for result in controls.values())
+        or any(result["outcome"] not in resolved for fault in faults.values() for result in fault["laws"].values())
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

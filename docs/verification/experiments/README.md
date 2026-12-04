@@ -33,3 +33,20 @@ Any revision that changes the check after disclosure may be replayed against thi
 - Fingerprint `6576d16a813855a526e3acdc0740e92255fc46b9`: clean pass, four of four detected and zero observation errors. The three-place rate case is now retained as a regression. The first-candidate holdout score remains three of four.
 - Model reference `fed7720b91812a7fbb5c41b54cf7bad617bcfb66`: clean pass, two of four detected. The zero-margin omission was caught, but the cost-swap case regressed because the only two-warehouse view was replaced by a three-warehouse view. The unchanged score masked the change in fault detection.
 - Model reference `084eeb826c2187a2ebeaba820b286769b3e24445`: clean pass, three of four detected. The two-warehouse date window preserves the cost-swap detection, and the additional window detects the zero-margin omission. The weighted-margin percentage fault remains outside the reference's declared scope. The first-candidate holdout score remains two of four.
+
+## Kernel verdict aggregation
+
+An independent reviewer used only baseline `6c5f9e1c489b8ccc250fba652f6ed6b30a24eca5` and the public verdict contract to fix six aggregate fault families. The [sealed harness](kernel_aggregate_holdout.py.txt) has SHA-256 `c853f8c4ec06c86e59449a49283abd3b19d81bd7f94bccd59b3b537b4a52b6f8`. The reviewer locked it before seeing or running candidate code. Each fault must change a literal expected observation, and detection requires a law failure on an activated fault. An execution error does not count. All four honest aggregation laws and all four existing aggregate canary controls behaved as expected in all three rounds.
+
+| Fault family | Baseline | Frozen candidate `ede0f07` | Disclosed replay |
+| --- | --- | --- | --- |
+| Count a failing diagnostic as a required law | Survives | Detected | Detected |
+| Credit a namespaced candidate for a missing reviewed law | Survives | Survives | Detected |
+| Discard the counterexample and replay command from a failing row | Survives | Survives | Detected |
+| Credit a pass that missed mandatory coverage | Survives | Detected | Detected |
+| Lose the integration tree from the verdict binding | Survives | Detected | Detected |
+| Return an ordinary failure exit when a kernel error is present | Survives | Detected | Detected |
+
+The two initial survivors changed observations the finite checker did not cover. It now probes a candidate whose ID suffix exactly matches a missing required law, and verifies result metadata separately from the exit decision. Both cases have regression tests. The first sealed comparison remains four of six versus zero of six. The six-of-six replay confirms retention after disclosure. It speaks only to these fault families and this interface.
+
+Set `HARNESS` to the absolute path of the archived kernel harness. From the root of each revision, with the project's pinned Python and Hypothesis, run `PYTHONPATH=tools python -B "$HARNESS"`. The JSON records the literal expectation, observed change, activation, and law outcome for each fault. For another research cycle, freeze a fresh candidate before giving a new independent set to the evaluator. Retain results by fault family and review any survivor before adding it to the regression corpus.
