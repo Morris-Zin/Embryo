@@ -177,14 +177,14 @@ pub(crate) fn append_frappe_tree_nodes(
     is_root: bool,
     include_disabled: bool,
     depth: i32,
-    expanded_nodes: &[String],
+    expanded_nodes: Option<&[String]>,
     output: &mut Vec<TreeNode>,
 ) {
     if depth > 8 || output.len() > 300 {
         return;
     }
     for raw in frappe_tree_children(client, method, doctype, company, parent, is_root, include_disabled) {
-        let expanded = expanded_nodes.iter().any(|value| raw["value"].as_str() == Some(value));
+        let expanded = expanded_nodes.is_none_or(|names| names.iter().any(|value| raw["value"].as_str() == Some(value)));
         let Some(node) = tree_node(&raw, depth, expanded) else { continue };
         let branch = node.expanded.then(|| node.value.clone());
         output.push(node);
@@ -209,7 +209,7 @@ pub(super) fn load_frappe_tree(
     client: &ErpClient,
     meta: &serde_json::Value,
     doctype: &str,
-    expanded: &[String],
+    expanded: Option<&[String]>,
     include_disabled: bool,
 ) -> LoadedTree {
     let js = meta.get("__tree_js").and_then(|value| value.as_str()).unwrap_or_default();

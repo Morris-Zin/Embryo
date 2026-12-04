@@ -1,3 +1,4 @@
+import { PageTitle, PageHeadButton, PageHeadMenu, PageViewSwitcher, PageAddButton } from "page_head.slint";
 import { Theme } from "theme.slint";
 import { ActionHitTarget, Button, DateInput, EmptyState, IconButton, TextInput, Skeleton } from "design-system.slint";
 import { DeskCheck } from "generated/desk_controls.slint";
@@ -307,6 +308,30 @@ component PageHead inherits Rectangle {
             font-weight: Theme.font-weight-semibold;
             horizontal-stretch: 1;
             min-width: 80px;
+        }
+        @children
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component ViewPageHead inherits Rectangle {
+    in property <string> title;
+    in property <string> desk-path;
+    height: 49px;
+    background: Theme.surface;
+    HorizontalLayout {
+        x: 16px;
+        y: 10px;
+        width: parent.width - 41px;
+        height: 28px;
+        spacing: 10px;
+        view-heading := PageTitle {
+            text: root.title;
+            accessible-value: root.desk-path;
         }
         @children
     }
@@ -931,6 +956,8 @@ export struct FrappeKanbanFilter {
 export component FrappeKanbanView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
+    in property <string> desk-path;
+    in property <[string]> view-options;
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
@@ -961,31 +988,35 @@ export component FrappeKanbanView inherits Rectangle {
 
     VerticalLayout {
         padding-left: ViewTokens.chrome-inset;
-        PageHead {
+        ViewPageHead {
             title: root.active-board == "" ? root.doctype-title + " Kanban" : root.active-board;
-            if root.boards.length > 0: MenuButton {
+            desk-path: root.desk-path;
+            if root.boards.length > 0: PageHeadMenu {
                 text: root.active-board;
                 selected: root.active-board;
                 items: root.boards;
                 accessible-name: "Kanban board";
-                width: 220px;
                 picked(index, board) => { root.board-selected(board); }
             }
-            ViewSwitcher {
-                view: "kanban";
+            PageViewSwitcher {
+                view: "Kanban";
+                items: root.view-options;
                 view-selected(v) => { root.view-selected(v); }
             }
-            IconButton {
+            PageHeadButton {
                 icon: @image-url("icons/refresh-cw.svg");
                 accessible-name: "Refresh board";
-                variant: "secondary";
-                loading: root.loading;
                 clicked => { root.refresh-clicked(); }
             }
-            Button {
-                text: "+ Add " + root.doctype-title;
-                enabled: !root.loading;
-                clicked => { root.add-clicked(""); }
+            PageHeadMenu {
+                icon: @image-url("icons/more-horizontal.svg");
+                accessible-name: "Menu";
+                items: ["Clear Filters"];
+                picked => { root.filter-changed("", ""); }
+            }
+            PageAddButton {
+                text: "Add " + root.doctype-title;
+                add => { if !root.loading { root.add-clicked(""); } }
             }
         }
         if root.filter-fields.length > 0: HorizontalLayout {
@@ -1499,6 +1530,8 @@ component TimeGrid inherits Rectangle {
 export component FrappeCalendarView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> module-title;
+    in property <string> desk-path;
+    in property <[string]> view-options;
     in property <string> doctype-title;
     in property <[FrappeNavItem]> nav-items;
     in property <[FrappeDockItem]> dock-items;
@@ -1519,6 +1552,11 @@ export component FrappeCalendarView inherits Rectangle {
     callback add-clicked();
     callback refresh-clicked();
 
+    in property <[string]> add-options;
+    in property <[string]> calendar-options;
+    in property <bool> sort-ascending;
+    callback sort-direction-changed();
+    callback head-action(string);
     in property <string> sort-label: "Created On";
     callback sort-changed(int);
     callback filter-changed(string);
@@ -1532,43 +1570,50 @@ export component FrappeCalendarView inherits Rectangle {
 
     VerticalLayout {
         padding-left: ViewTokens.chrome-inset;
-        PageHead {
+        ViewPageHead {
             title: root.doctype-title == "" ? "Calendar" : root.doctype-title + " Calendar";
-            Button {
+            desk-path: root.desk-path;
+            PageHeadButton {
                 text: "Filter";
-                variant: "secondary";
+                icon: @image-url("icons/filter.svg");
                 clicked => { root.filter-open = !root.filter-open; }
             }
-            MenuButton {
+            PageHeadButton {
+                icon: root.sort-ascending ? @image-url("icons/arrow-up.svg") : @image-url("icons/arrow-down.svg");
+                accessible-name: root.sort-ascending ? "Ascending" : "Descending";
+                joined-right: true;
+                clicked => { root.sort-direction-changed(); }
+            }
+            PageHeadMenu {
                 text: root.sort-label;
-                accessible-name: root.sort-label;
-                accessible-role: button;
+                trailing-icon: @image-url("icons/chevron-down.svg");
+                joined-left: true;
                 items: ["Last Updated On", "Created On", "ID"];
                 selected: root.sort-label;
                 picked(index) => { root.sort-changed(index); }
             }
-            ViewSwitcher {
-                view: "calendar";
+            PageViewSwitcher {
+                view: "Calendar";
+                items: root.view-options;
                 view-selected(v) => { root.view-selected(v); }
             }
-            IconButton {
+            PageHeadButton {
                 icon: @image-url("icons/refresh-cw.svg");
                 accessible-name: "Refresh calendar";
-                variant: "secondary";
-                loading: root.loading;
+                enabled: !root.loading;
                 clicked => { root.refresh-clicked(); }
             }
-            MenuButton {
-                text: "…";
+            PageHeadMenu {
+                icon: @image-url("icons/more-horizontal.svg");
                 accessible-name: "Menu";
-                accessible-role: button;
-                items: ["Event", "Holiday List", "Sales Order", "Task", "ToDo", "Work Order"];
+                items: root.calendar-options;
                 picked(index, doctype) => { root.calendar-selected(doctype); }
             }
-            Button {
-                text: "+ Add " + root.doctype-title;
-                enabled: !root.loading;
-                clicked => { root.add-clicked(); }
+            PageAddButton {
+                text: "Add " + root.doctype-title;
+                items: root.add-options;
+                add => { if !root.loading { root.add-clicked(); } }
+                picked(index, item) => { root.head-action(item); }
             }
         }
         if root.status-message != "": ErrorBanner {

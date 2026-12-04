@@ -1,7 +1,8 @@
+import { PageTitle, PageHeadButton, PageHeadMenu } from "page_head.slint";
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
-import { ActionHitTarget, Button, IconButton, Checkbox, Badge, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
+import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
@@ -340,82 +341,20 @@ component SidePanelRow inherits Rectangle {
     }
 }
 
-component ActionRow inherits Rectangle {
-    in property <string> label;
-    callback activated(string);
-    height: 28px;
-    border-radius: Theme.radius-sm;
-    background: touch.has-hover ? Theme.surface-hover : transparent;
-    touch := ActionHitTarget { width: parent.width; height: parent.height; label: root.label; activated => { root.activated(root.label); } }
-    Text {
-        x: Theme.spacing-2; width: parent.width - Theme.spacing-4; height: parent.height; text: root.label;
-        color: root.label == "Delete" ? Theme.danger : Theme.text;
-        font-family: Theme.font-family; font-size: Theme.font-size-13; vertical-alignment: center;
-    }
-}
-
-component FormHeaderAction inherits FocusScope {
-    in property <string> label;
-    in property <string> accessible-name: root.label;
-    in property <image> icon;
-    in property <bool> icon-only: false;
-    in property <bool> primary: false;
-    in property <bool> breadcrumb: false;
-    callback clicked();
-
-    width: root.icon-only ? Theme.control-height-sm : min(140px, caption.preferred-width)
-        + (root.breadcrumb ? 0px : 17px);
-    height: Theme.control-height-sm;
-    accessible-role: button;
-    accessible-label: root.accessible-name;
-    accessible-enabled: root.enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
-    key-pressed(event) => {
-        if root.enabled && (event.text == Key.Return || event.text == " ") {
-            root.clicked();
-            accept
-        } else {
-            reject
-        }
-    }
-
-    Rectangle {
-        border-radius: Theme.radius-lg;
-        border-width: root.has-focus ? Theme.focus-width : 0px;
-        border-color: root.has-focus ? Theme.focus-ring : transparent;
-        background: root.primary ? FrappeTokens.text-strong
-            : (touch.has-hover || !root.breadcrumb ? FrappeTokens.control-bg : transparent);
-        touch := TouchArea {
-            enabled: root.enabled;
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
-        }
-        caption := Text {
-            visible: !root.icon-only;
-            text: root.label;
-            color: root.primary ? FrappeTokens.surface
-                : (root.breadcrumb ? FrappeTokens.text : FrappeTokens.text-strong);
-            font-family: Theme.font-family;
-            font-size: root.breadcrumb ? Theme.font-size-16 : Theme.font-size-14;
-            font-weight: root.breadcrumb ? Theme.font-weight-medium : Theme.font-weight-regular;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if root.icon-only: Image {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: 16px;
-            height: 16px;
-            source: root.icon;
-            colorize: FrappeTokens.text-strong;
-        }
-    }
-}
-
 export component FrappeFormView inherits Rectangle {
+    // Top-level custom buttons that the doctype's Desk script adds (e.g. Item "Duplicate").
+    in property <[string]> custom-buttons;
+    in property <[string]> view-actions;
+    in property <[string]> create-actions;
+    in property <[string]> grouped-actions;
+    in property <[string]> source-actions;
+    in property <bool> create-primary;
+    in property <bool> new-document;
+    in property <bool> compact-head: false;
+    property <string> source-type;
+    property <string> source-name;
+    callback source-picked(string, string);
     in property <[string]> actions;
-    in property <bool> can-duplicate;
     property <bool> email-open: false;
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -472,8 +411,6 @@ export component FrappeFormView inherits Rectangle {
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
-    in property <bool> compact-head: false;
-    property <bool> actions-open: false;
     property <bool> tag-editor-open: false;
     property <string> comment-menu: "";
     property <string> pending-comment-deletion: "";
@@ -521,7 +458,7 @@ export component FrappeFormView inherits Rectangle {
     callback dashboard-create(string, string);
 
     changed document-name => {
-        root.actions-open = false;
+        root.source-type = "";
         root.email-open = false;
         root.tag-editor-open = false;
         root.comment-draft = "";
@@ -536,13 +473,13 @@ export component FrappeFormView inherits Rectangle {
         x: 0px; y: 0px;
         width: root.width; height: root.header-height;
         dark: Theme.dark;
-        structural-paint: true;
+        // Frappe 16 draws no rule under the form head; the tab strip carries the divider.
         show-bottom-rule: false;
     }
     header-chrome := Rectangle {
         x: 0px;
         y: 0px;
-        width: root.width - 10px;
+        width: root.width - Theme.desk-page-inset;
         height: root.header-height;
         accessible-role: groupbox;
         accessible-label: "Form header";
@@ -554,23 +491,45 @@ export component FrappeFormView inherits Rectangle {
             padding-right: 15px;
             spacing: 10px;
 
+            // Geometry measured from the Frappe 16 breadcrumb: 16px/500 grey doctype, a 13px slot
+            // for the separator, 12px before the status pill.
             HorizontalLayout {
-                spacing: Theme.spacing-1;
+                spacing: 0px;
                 horizontal-stretch: 1;
-                doctype-breadcrumb := FormHeaderAction {
-                    label: root.doctype-title;
-                    breadcrumb: true;
+                doctype-breadcrumb := PageHeadButton {
+                    plain: true;
+                    width: crumb-size.preferred-width;
                     accessible-name: "Back to list";
                     accessible-value: root.doctype-title;
                     clicked => { root.back-to-list(); }
+                    Text {
+                        text: root.doctype-title;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-16;
+                        font-weight: Theme.font-weight-medium;
+                        color: #7c7c7c;
+                        vertical-alignment: center;
+                    }
+                }
+                crumb-size := Text {
+                    text: root.doctype-title;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-16;
+                    font-weight: Theme.font-weight-medium;
+                    visible: false;
+                    width: 0px;
                 }
                 Text {
+                    width: 13px;
                     text: "/";
-                    color: Theme.text-subtle;
+                    color: #7c7c7c;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size-14;
+                    horizontal-alignment: center;
                     vertical-alignment: center;
                     horizontal-stretch: 0;
                 }
-                document-title := Text {
+                document-title := PageTitle {
                     min-width: 0px;
                     horizontal-stretch: 0;
                     text: root.document-title;
@@ -584,48 +543,87 @@ export component FrappeFormView inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                if root.dirty || root.status-text != "": Rectangle { width: Theme.spacing-1; }
+                if root.dirty || root.status-text != "": Rectangle { width: 12px; }
                 if root.dirty || root.status-text != "": Rectangle {
                     width: status-badge.width;
-                    status-badge := Badge {
+                    status-badge := Rectangle {
                         y: (parent.height - self.height) / 2;
-                        text: root.dirty ? "Not Saved" : root.status-text;
-                        show-dot: false;
-                        border-width: 0px;
-                        indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
+                        width: badge-caption.preferred-width + 12px;
+                        height: 20px;
+                        border-radius: 10px;
+                        property <string> indicator: root.dirty || root.status-text == "Draft" || root.status-text == "Unpaid" ? "orange"
                             : root.status-text == "Cancelled" || root.status-text == "Overdue" || root.status-text == "Return" ? "red"
                             : root.status-text == "Paid" || root.status-text == "Completed" || root.status-text == "Active" ? "green"
                             : "blue";
+                        background: self.indicator == "orange" ? FrappeTokens.status-amber-bg
+                            : self.indicator == "red" ? FrappeTokens.status-red-bg
+                            : self.indicator == "green" ? FrappeTokens.status-green-bg
+                            : FrappeTokens.status-blue-bg;
+                        badge-caption := Text {
+                            text: root.dirty ? "Not Saved" : root.status-text;
+                            color: status-badge.indicator == "orange" ? FrappeTokens.status-amber-text
+                                : status-badge.indicator == "red" ? FrappeTokens.status-red-text
+                                : status-badge.indicator == "green" ? FrappeTokens.status-green-text
+                                : FrappeTokens.status-blue-text;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-size-12;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                     }
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
             }
-            if root.can-duplicate: FormHeaderAction {
-                label: "Duplicate";
-                width: 81px;
-                clicked => { root.action-selected("Duplicate"); }
+            for label in root.custom-buttons: PageHeadButton {
+                text: label;
+                clicked => { root.action-selected(label); }
             }
-            FormHeaderAction {
-                icon-only: true;
+            if root.view-actions.length > 0: PageHeadMenu {
+                text: "View";
+                items: root.view-actions;
+                picked(index, name) => { root.action-selected(name); }
+            }
+            if root.create-actions.length > 0: PageHeadMenu {
+                text: "Create";
+                primary: root.create-primary;
+                items: root.create-actions;
+                picked(index, name) => { root.action-selected(name); }
+            }
+            if root.grouped-actions.length > 0: PageHeadMenu {
+                text: "Actions";
+                items: root.grouped-actions;
+                menu-width: 230px;
+                picked(index, name) => { root.action-selected(name); }
+            }
+            if root.source-actions.length > 0: PageHeadMenu {
+                text: "Get Items From";
+                items: root.source-actions;
+                picked(index, name) => { root.source-type = name; root.source-name = ""; }
+            }
+            if !root.new-document && root.document-name != "": PageHeadButton {
                 icon: @image-url("icons/chevron-left.svg");
                 accessible-name: "Previous document";
                 clicked => { root.previous-document(); }
             }
-            FormHeaderAction {
-                icon-only: true;
+            if !root.new-document && root.document-name != "": PageHeadButton {
                 icon: @image-url("icons/chevron-right.svg");
                 accessible-name: "Next document";
                 clicked => { root.next-document(); }
             }
-            menu-button := FormHeaderAction {
-                icon-only: true;
+            if !root.new-document && root.document-name != "" && root.actions.length > 0: PageHeadMenu {
                 icon: @image-url("icons/more-horizontal.svg");
                 accessible-name: "Document actions";
-                clicked => { root.actions-open = !root.actions-open; }
+                items: root.actions;
+                picked(index, name) => {
+                    if name == "Email" { root.email-open = true; }
+                    else { root.action-selected(name); }
+                }
             }
-            if root.show-primary-action: FormHeaderAction {
-                primary: true;
-                label: root.primary-action-text;
+            if root.show-primary-action: PageHeadButton {
+                primary: root.primary-action-text != "Cancel";
+                text: root.primary-action-text;
                 accessible-name: root.primary-action-text + " document";
                 enabled: !root.busy;
                 clicked => { root.primary-action(); }
@@ -1180,18 +1178,46 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    if root.actions-open: Rectangle {
-        x: header-chrome.x + header-row.x + menu-button.x + menu-button.width - self.width;
-        y: root.header-height; width: 176px; height: 10px + root.actions.length * 30px;
-        border-radius: Theme.radius-lg; border-width: 1px; border-color: Theme.border; background: Theme.surface;
-        accessible-role: list; accessible-label: "Document actions";
-        for action[index] in root.actions: ActionRow {
-            x: 4px; y: 4px + index * 30px; width: parent.width - 8px;
-            label: action;
-            activated(name) => {
-                root.actions-open = false;
-                if name == "Email" { root.email-open = true; }
-                else { root.action-selected(name); }
+    if root.source-type != "": Rectangle {
+        width: root.width;
+        height: root.height;
+        background: Theme.overlay;
+        TouchArea { clicked => { root.source-type = ""; } }
+        Rectangle {
+            width: min(420px, parent.width - 32px);
+            height: 144px;
+            background: Theme.surface;
+            border-radius: 8px;
+            x: (parent.width - self.width) / 2;
+            y: 60px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                PageTitle { text: "Get Items From " + root.source-type; }
+                input := FormLineInput {
+                    text <=> root.source-name;
+                    accessible-label: root.source-type + " ID";
+                    accepted(_) => {
+                        if root.source-name != "" {
+                            root.source-picked(root.source-type, root.source-name);
+                            root.source-type = "";
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PageHeadButton { text: "Close"; clicked => { root.source-type = ""; } }
+                    PageHeadButton {
+                        text: "Get Items";
+                        primary: true;
+                        enabled: root.source-name != "";
+                        clicked => {
+                            root.source-picked(root.source-type, root.source-name);
+                            root.source-type = "";
+                        }
+                    }
+                }
             }
         }
     }

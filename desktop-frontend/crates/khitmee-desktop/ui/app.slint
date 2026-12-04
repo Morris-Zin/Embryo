@@ -42,7 +42,19 @@ export component AppWindow inherits Window {
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
     in property <[string]> frappe-form-actions: [];
-    in property <bool> frappe-can-duplicate: false;
+    in property <[string]> frappe-form-custom-buttons;
+    in property <[string]> frappe-form-view-actions;
+    in property <[string]> frappe-form-create-actions;
+    in property <[string]> frappe-form-grouped-actions;
+    in property <[string]> frappe-form-source-actions;
+    in property <bool> frappe-form-create-primary;
+    in property <bool> frappe-form-new;
+    in property <[string]> frappe-add-options;
+    in property <[string]> frappe-tree-related-views;
+    in property <[string]> frappe-tree-menu-items;
+    in property <[string]> frappe-calendar-options;
+    callback frappe-head-action(string);
+    callback frappe-form-source-picked(string, string);
     public function copy-form-to-clipboard(value: string) {
         clipboard-input.text = value;
         clipboard-input.select-all();
@@ -137,6 +149,7 @@ export component AppWindow inherits Window {
     in property <string> counter-load-error;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
+    in property <[string]> frappe-view-options: ["List", "Report", "Dashboard"];
     in property <string> frappe-doctype-title: "";
     in property <string> frappe-add-label: "";
     in property <string> frappe-count-text: "";
@@ -340,7 +353,9 @@ export component AppWindow inherits Window {
     callback view-error-closed();
     callback dashboard-menu-picked(int);
     in property <string> calendar-sort-label: "Created On";
+    in property <bool> calendar-sort-ascending;
     callback calendar-sort-changed(int);
+    callback calendar-sort-direction-changed();
     callback calendar-filter-changed(string);
     callback calendar-selected(string);
     in property <string> calendar-period-label: "";
@@ -425,7 +440,7 @@ export component AppWindow inherits Window {
     in property <int> frappe-list-row-count: 0;
     callback frappe-tree-toggle(string);
     callback frappe-tree-open(string);
-    callback frappe-tree-expand-collapse();
+    callback frappe-tree-expand-collapse(bool);
     callback frappe-clear-filters();
     callback frappe-change-sort(string);
     callback frappe-tree-search-edited();
@@ -578,13 +593,14 @@ export component AppWindow inherits Window {
     property <bool> counter-screen: root.current-screen <= 4;
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
     out property <length> content-left: root.shell-visible ? shell-chrome.content-x : 0px;
-    out property <length> content-top: root.shell-visible ? 48px : 0px;
-    // The Frappe 16 sidebar keeps a full-height top bar, so views must not slide their
-    // page head under it; compact heads only apply to the legacy workspace sidebar.
+    out property <length> content-top: root.shell-visible ? shell-chrome.content-y : 0px;
+    // Pages own the top row only beside the Frappe 16 sidebar, which carries search and the
+    // bell; without it the shell bar stays so those utilities remain reachable.
+    property <bool> page-owns-head: root.desk-sidebar-loaded && !root.desk-sidebar-hidden
+        && (root.current-screen == 5 || root.current-screen == 6
+        || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13);
+    // Report and print views draw their own head row under the shell's empty bar.
     property <bool> report-or-print: root.current-screen == 10 || root.current-screen == 14;
-    property <bool> compact-desk-head: !root.desk-sidebar-loaded && !root.shell-sidebar-collapsed && root.width >= 1180px &&
-        ((root.current-screen == 6 && root.width >= 1600px) || root.current-screen == 7 ||
-            (root.current-screen == 5 && root.frappe-doctype-title == "Sales Invoice"));
     // Shell router callbacks
     public function focus-desk-shortcuts() { root-keys.focus(); }
     callback shell-doctype-clicked();
@@ -760,14 +776,15 @@ export component AppWindow inherits Window {
 
     if current-screen == 5: FrappeListView {
         x: root.content-left;
-        y: root.compact-desk-head ? 0px : 48px;
+        y: root.content-top;
         width: parent.width - root.content-left;
         height: parent.height - self.y;
         clip: true;
         embedded: true;
-        compact-head: root.compact-desk-head;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
+        add-options: root.frappe-add-options;
+        head-action(item) => { root.frappe-head-action(item); }
         add-label: root.frappe-add-label;
         count-text: root.frappe-count-text;
         nav-items: root.frappe-nav-items;
@@ -785,8 +802,7 @@ export component AppWindow inherits Window {
         show-load-more: root.frappe-show-load-more;
         show-add: root.frappe-show-add;
         active-filter-count: root.frappe-active-filter-count;
-        table-top: root.frappe-table-top + (root.compact-desk-head ? 48px : 0px);
-        active-view: root.frappe-active-view;
+        table-top: root.frappe-table-top;
         sort-label: root.frappe-sort-label;
         sort-ascending: root.frappe-sort-ascending;
         page-size: root.frappe-page-size;
@@ -809,22 +825,27 @@ export component AppWindow inherits Window {
         load-more => { root.frappe-load-more(); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }
+        desk-path: root.shell-desk-path;
+        view-options: root.frappe-view-options;
         view-selected(view) => { root.frappe-view-selected(view); }
         page-size-selected(size) => { root.frappe-page-size-selected(size); }
     }
 
     if current-screen == 7: FrappeTreeView {
         x: root.content-left;
-        y: root.compact-desk-head ? 0px : 48px;
+        y: root.content-top;
         width: parent.width - root.content-left;
         height: parent.height - self.y;
         clip: true;
         embedded: true;
-        compact-head: root.compact-desk-head;
         module-title: root.frappe-module-title;
         tree-title: root.shell-page-title;
         desk-path: root.shell-desk-path;
-        add-label: root.frappe-add-label;
+        doctype-title: root.frappe-doctype-title;
+        show-add: root.frappe-show-add;
+        related-views: root.frappe-tree-related-views;
+        tree-menu-items: root.frappe-tree-menu-items;
+        head-action(item) => { root.frappe-head-action(item); }
         company: root.frappe-tree-company;
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
@@ -833,27 +854,34 @@ export component AppWindow inherits Window {
         include-disabled <=> root.frappe-tree-include-disabled;
         search-edited => { root.frappe-tree-search-edited(); }
         include-disabled-changed => { root.frappe-tree-include-disabled-changed(); }
+        view-options: root.frappe-view-options;
         view-selected(view) => { root.frappe-view-selected(view); }
         loading: root.frappe-tree-loading;
         error-message: root.frappe-tree-error-message;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         toggle-node(value) => { root.frappe-tree-toggle(value); }
         open-node(value) => { root.frappe-tree-open(value); }
-        expand-collapse-clicked => { root.frappe-tree-expand-collapse(); }
+        expand-collapse-clicked(expand) => { root.frappe-tree-expand-collapse(expand); }
         add-clicked => { root.frappe-add-clicked(); }
         refresh-clicked => { root.frappe-refresh-clicked(); }
     }
 
     if current-screen == 6: FrappeFormView {
         actions: root.frappe-form-actions;
-        can-duplicate: root.frappe-can-duplicate;
+        custom-buttons: root.frappe-form-custom-buttons;
+        view-actions: root.frappe-form-view-actions;
+        create-actions: root.frappe-form-create-actions;
+        grouped-actions: root.frappe-form-grouped-actions;
+        source-actions: root.frappe-form-source-actions;
+        create-primary: root.frappe-form-create-primary;
+        new-document: root.frappe-form-new;
+        source-picked(doctype, name) => { root.frappe-form-source-picked(doctype, name); }
         x: root.content-left;
-        y: root.compact-desk-head ? 0px : 48px;
+        y: root.content-top;
         width: parent.width - root.content-left;
         height: parent.height - self.y;
         clip: true;
         embedded: true;
-        compact-head: root.compact-desk-head;
         module-title: root.frappe-module-title;
         doctype-title: root.frappe-doctype-title;
         document-title: root.current-form-title;
@@ -1105,9 +1133,9 @@ export component AppWindow inherits Window {
 
     if current-screen == 12: FrappeKanbanView {
         x: root.content-left - 281px;
-        y: 48px;
+        y: root.content-top;
         width: parent.width - root.content-left + 281px;
-        height: parent.height - 48px;
+        height: parent.height - self.y;
         clip: true;
         embedded: true;
         module-title: root.frappe-module-title;
@@ -1121,6 +1149,8 @@ export component AppWindow inherits Window {
         status-message: root.kanban-status-message;
         loading: root.kanban-loading;
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        desk-path: root.shell-desk-path;
+        view-options: root.frappe-view-options;
         view-selected(v) => { root.frappe-view-selected(v); }
         board-selected(b) => { root.kanban-board-selected(b); }
         card-opened(name) => { root.kanban-card-opened(name); }
@@ -1132,9 +1162,9 @@ export component AppWindow inherits Window {
 
     if current-screen == 13: FrappeCalendarView {
         x: root.content-left - 281px;
-        y: 48px;
+        y: root.content-top;
         width: parent.width - root.content-left + 281px;
-        height: parent.height - 48px;
+        height: parent.height - self.y;
         clip: true;
         embedded: true;
         module-title: root.frappe-module-title;
@@ -1142,6 +1172,11 @@ export component AppWindow inherits Window {
         nav-items: root.frappe-nav-items;
         dock-items: root.frappe-dock-items;
         period-label: root.calendar-period-label;
+        add-options: root.frappe-add-options;
+        calendar-options: root.frappe-calendar-options;
+        sort-ascending: root.calendar-sort-ascending;
+        sort-direction-changed => { root.calendar-sort-direction-changed(); }
+        head-action(item) => { root.frappe-head-action(item); }
         sort-label: root.calendar-sort-label;
         sort-changed(index) => { root.calendar-sort-changed(index); }
         filter-changed(value) => { root.calendar-filter-changed(value); }
@@ -1151,6 +1186,8 @@ export component AppWindow inherits Window {
         status-message: root.calendar-status-message;
         loading: root.calendar-loading;
         nav-selected(idx) => { root.frappe-nav-selected(idx); }
+        desk-path: root.shell-desk-path;
+        view-options: root.frappe-view-options;
         view-selected(v) => { root.frappe-view-selected(v); }
         prev-period => { root.calendar-prev-period(); }
         next-period => { root.calendar-next-period(); }
@@ -1217,9 +1254,9 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         visible: root.shell-visible;
-        compact-head: root.compact-desk-head;
         dock-only: root.current-screen == 14;
         dedicated-head: root.report-or-print;
+        page-owns-head: root.page-owns-head;
         sidebar-items: root.workspace-sidebar-items;
         desk-sidebar-loaded: root.desk-sidebar-loaded;
         desk-sidebar-hidden: root.desk-sidebar-hidden && root.current-screen != 14;
@@ -1237,12 +1274,11 @@ export component AppWindow inherits Window {
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
         breadcrumb: root.counter-screen ? root.shell-breadcrumb :
-            (root.report-or-print || root.current-screen == 6 || (root.compact-desk-head && root.current-screen == 7) ? "" :
+            (root.report-or-print || root.current-screen == 6 ? "" :
             (root.current-screen == 9 && root.shell-breadcrumb == "" ? root.workspace-title :
             (root.current-screen == 12 && root.kanban-active-board != "" ? root.kanban-active-board : root.shell-breadcrumb)));
         show-workspace-crumb: root.counter-screen;
-        doctype-crumb: root.report-or-print || root.counter-screen || (root.compact-desk-head && (root.current-screen == 6 || root.current-screen == 7))
-            ? "" : root.shell-doctype-crumb;
+        doctype-crumb: root.report-or-print || root.counter-screen ? "" : root.shell-doctype-crumb;
         doctype-clicked => { root.shell-doctype-clicked(); }
         can-go-back: root.shell-can-go-back;
         can-go-forward: root.shell-can-go-forward;
