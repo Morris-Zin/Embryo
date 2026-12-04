@@ -20,6 +20,7 @@ chrono-tz = "0.10"
 regex = "1"
 csv = "1.4"
 hayro = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 keyring = "4.2.0"
 reqwest = { version = "0.12.24", default-features = false, features = ["blocking", "json", "cookies", "charset", "http2", "system-proxy", "gzip"] }
 

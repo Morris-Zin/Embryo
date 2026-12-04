@@ -8,9 +8,9 @@ import { Design, Theme } from "theme.slint";
 import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
 import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
-import { FrappeFormView } from "frappe_form.slint";
+import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
-import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
+import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, WorkspaceBlock, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
@@ -226,6 +226,11 @@ export component AppWindow inherits Window {
     in property <string> frappe-primary-action-text: "Save";
     in property <bool> frappe-show-primary-action: true;
     in property <bool> frappe-show-form-sidebar: true;
+    in property <[FrappeFormPanel]> frappe-form-panels: [];
+    in property <image> frappe-form-avatar-image;
+    in property <bool> frappe-form-has-avatar-image;
+    in property <string> frappe-form-modified-by;
+    in property <string> frappe-form-created-by;
     in-out property <string> frappe-filter-text: "";
     in property <bool> frappe-show-load-more: false;
     in property <bool> frappe-show-add: true;
@@ -259,6 +264,7 @@ export component AppWindow inherits Window {
     in property <[WorkspaceLinkCardGroup]> workspace-link-groups: [];
     in property <[WorkspaceLinkEntry]> workspace-links: [];
     in property <[WorkspaceChartCard]> workspace-charts: [];
+    in property <[WorkspaceBlock]> workspace-blocks: [];
     in-out property <bool> awesomebar-open: false;
     in-out property <string> awesomebar-query: "";
     in property <bool> awesomebar-searching: false;
@@ -936,6 +942,11 @@ export component AppWindow inherits Window {
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
+        panels: root.frappe-form-panels;
+        avatar-image: root.frappe-form-avatar-image;
+        has-avatar-image: root.frappe-form-has-avatar-image;
+        modified-by: root.frappe-form-modified-by;
+        created-by: root.frappe-form-created-by;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         section-toggled(key) => { root.frappe-section-toggled(key); }
@@ -1039,6 +1050,7 @@ export component AppWindow inherits Window {
         link-groups: root.workspace-link-groups;
         links: root.workspace-links;
         charts: root.workspace-charts;
+        blocks: root.workspace-blocks;
         workspace-selected(name) => { root.workspace-selected(name); }
         shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }

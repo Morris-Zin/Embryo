@@ -2080,6 +2080,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_user_display(snap.user_display.into());
     app.set_workspace_server_display(snap.server_display.into());
     app.set_workspace_loading(snap.loading);
+    app.set_workspace_blocks(slint_model(snap.blocks));
     app.set_workspace_error_message(snap.error_message.into());
     let sidebar_items: Vec<_> = snap.sidebar_items
             .into_iter()
@@ -2138,7 +2139,8 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .map(|link| WorkspaceLinkEntry {
                 report_filters: link.report_filters.into(),
                 group_index: link.group_index,
-                row_index: link.row_index,
+                row_y: link.row_y,
+                row_height: link.row_height,
                 label: link.label.into(),
                 link_to: link.link_to.into(),
                 link_type: link.link_type.into(),
@@ -2155,8 +2157,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
                 chart_type: chart.chart_type.into(),
                 summary_text: chart.summary_text.into(),
                 legend_text: chart.legend_text.into(),
-                max_text: chart.max_text.into(),
-                mid_text: chart.mid_text.into(),
+                ticks: slint_model(chart.ticks.into_iter().map(SharedString::from).collect()),
                 points: slint_model(
                     chart
                         .points

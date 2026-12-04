@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(snap.charts.len(), 1);
         assert_eq!(snap.charts[0].points.len(), 3);
         assert!((snap.charts[0].points[2].ratio - 1.0).abs() < 0.001);
-        assert_eq!(snap.charts[0].max_text, "100");
+        assert_eq!(snap.charts[0].ticks, ["100", "80", "60", "40", "20", "0"]);
         assert_eq!(snap.charts[0].points[0].label, "Jan");
         assert_eq!(snap.charts[0].legend_text, "Revenue");
 

@@ -3144,6 +3144,7 @@ dependencies = [
  "csv",
  "hayro",
  "i-slint-backend-testing",
+ "image",
  "keyring",
  "khitmee-catalog",
  "khitmee-erp",

@@ -46,7 +46,24 @@ pub(super) fn bind_dashboard(
             let doctype = target.to_string();
             let mut draft = serde_json::json!({"doctype": doctype, "docstatus": 0});
             if !field.is_empty() && !name.is_empty() {
-                draft[field.as_str()] = name.into();
+                let parent = active_frappe_doctype(&state);
+                match (doctype.as_str(), field.as_str()) {
+                    ("Address" | "Contact", "links") => {
+                        draft["links"] = serde_json::json!([{"link_doctype": parent, "link_name": name}]);
+                    }
+                    ("Event", "event_participants") => {
+                        draft["event_participants"] = serde_json::json!([{"reference_doctype": parent, "reference_docname": name}]);
+                    }
+                    ("Party Specific Item", "party") => {
+                        draft["party_type"] = parent.into();
+                        draft["party"] = name.into();
+                    }
+                    ("Quotation", "party_name") => {
+                        draft["quotation_to"] = parent.into();
+                        draft["party_name"] = name.into();
+                    }
+                    _ => draft[field.as_str()] = name.into(),
+                }
             }
             open_new_form(&app, &mut state, &mut desk.borrow_mut(), doctype, Some(draft));
         }

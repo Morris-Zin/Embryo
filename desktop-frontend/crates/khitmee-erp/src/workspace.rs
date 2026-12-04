@@ -47,6 +47,12 @@ pub struct WorkspaceNumberCard {
     pub value_text: String,
     pub color: String,
     pub filters_json: String,
+    #[serde(default)]
+    pub display_value: String,
+    #[serde(default)]
+    pub display_tooltip: String,
+    #[serde(default)]
+    pub comparison: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +93,15 @@ pub struct WorkspacePage {
     pub number_cards: Vec<WorkspaceNumberCard>,
     pub link_cards: Vec<WorkspaceLinkCard>,
     pub charts: Vec<WorkspaceChart>,
+    #[serde(default)]
+    pub content: Vec<WorkspaceContentBlock>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceContentBlock {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub data: Value,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -730,7 +745,13 @@ impl ErpClient {
             "frappe.desk.desktop.get_desktop_page",
             &json!({ "page": page_arg }),
         )?;
-        Ok(parse_workspace_page(page_name, &payload))
+        let mut workspace = parse_workspace_page(page_name, &payload);
+        if let Ok(doc) = self.get_document("Workspace", page_name) {
+            workspace.content = doc["content"].as_str()
+                .and_then(|content| serde_json::from_str(content).ok())
+                .unwrap_or_default();
+        }
+        Ok(workspace)
     }
 
     pub fn workspace_number_card_value(
@@ -1001,7 +1022,7 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                 .get("value")
                 .map(parse_number_card_value)
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "â€”".to_owned());
+                .unwrap_or_else(|| "—".to_owned());
             Some(WorkspaceNumberCard {
                 name: resolved_name.clone(),
                 label: if label.is_empty() {
@@ -1014,6 +1035,9 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                 value_text,
                 color: json_str(item, "color"),
                 filters_json: json_str(item, "filters_json"),
+                display_value: String::new(),
+                display_tooltip: String::new(),
+                comparison: String::new(),
             })
         })
         .collect();
@@ -1172,6 +1196,7 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
         number_cards,
         link_cards,
         charts,
+        content: Vec::new(),
     }
 }
 
