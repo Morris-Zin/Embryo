@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "seasonal"))
 import verify_run  # noqa: E402
 import background_posting  # noqa: E402
+from steady_arrival import check_steady_arrivals  # noqa: E402
 
 import evaluate_run as base  # noqa: E402
 
@@ -1344,6 +1345,7 @@ CASHIER_REQUIRED_GATE_NAMES = frozenset({
     "Cashier submit-to-confirmation p95",
     "Cashier scheduled-to-confirmation p95",
     "Steady backlog",
+    "Steady arrival lattice",
     "Synchronous voucher posting",
     "Large-basket acceptance p95",
     "Large-basket confirmation p95",
@@ -1490,6 +1492,19 @@ def overload_recovery_gates(events):
     if events["config"].get("steady_target_rate"):
         return []
     return [overload_failure_gate(events), recovery_gate(events)]
+
+
+def steady_arrival_gates(events, *, shared_hour=False):
+    if not events["config"].get("steady_target_rate"):
+        return []
+    name = "Steady arrival lattice"
+    threshold = "every voucher follows the native 60-minute schedule and completes within its observed run"
+    try:
+        count = check_steady_arrivals(events["config"], events["events"], REGULAR_TEMPLATE_SHAPES,
+                                      shared_hour=shared_hour)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        return [Gate(name, "FAIL", str(exc), threshold)]
+    return [Gate(name, "PASS", f"{count} voucher starts matched", threshold)]
 
 
 def steady_schedule_gates(events, *, adr0006_large_sale_amendment=False):
@@ -1703,6 +1718,7 @@ def evaluate_events(events, k6_summary, *, cashier_only=False, adr0006_large_sal
             latency_gate("Cashier search p95", search_rows, SEARCH_P95_MS),
             retry_identity_gate(indexed),
             workflow_completion_gate(indexed),
+            *steady_arrival_gates(indexed),
             *steady_schedule_gates(indexed, adr0006_large_sale_amendment=adr0006_large_sale_amendment),
             *overload_recovery_gates(indexed),
             summary_gate(indexed, managers_enabled),
@@ -1875,7 +1891,7 @@ def render_markdown(run_label, gates, count_rows, feature_statuses, verification
     return "\n".join(lines)
 
 
-def evaluate(args):
+def evaluate(args, *, shared_hour=False):
     events = verify_run.parse_events(args.k6_log)
     summary = load_json(args.k6_summary, required=True)
     verification = load_json(args.verification) if args.verification else None
@@ -1904,6 +1920,7 @@ def evaluate(args):
     gates.append(correctness_gate(verification, events))
     gates.append(retry_identity_gate(events))
     gates.append(workflow_completion_gate(events))
+    gates.extend(steady_arrival_gates(events, shared_hour=shared_hour))
     gates.extend(steady_schedule_gates(events, adr0006_large_sale_amendment=amendment))
     gates.extend(overload_recovery_gates(events))
     gates.extend(memory_gates(memory))

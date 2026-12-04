@@ -75,6 +75,8 @@ There is intentionally no public `expected_vouchers` aggregate. Use `result["off
 
 Individual sale/transfer start events may be resubmitted after submission using the same client voucher id; purchase recovery reuses that identity only in read-only lookups. Neither case emits an additional `voucher_start` event. A duplicate `voucher_start` client id is therefore a schedule defect, not retry evidence.
 
+The evaluator checks each k6 voucher stream's arrival slots for the configured hour. Each voucher's scheduled timestamp must match its declared slot, and its logged start and completion must occur in order within the measured window. Independent run provenance is required to establish that both streams shared the same mixed-load hour.
+
 Each contention burst submits the six sales and shared-stock transfer concurrently. A first-attempt confirmation uses the time its own HTTP response arrived for the event timestamp and both latency clocks. If a retry is needed, confirmation uses the successful retry response.
 
 `manager_outputs` is hash-only evidence in load order. Summary and first-detail-page hashes use `canonical-json-v1([columns,result])`: object keys are sorted recursively, array/row order is preserved, numbers use at most 15 fractional digits with trailing zeroes trimmed, and JSON is serialized without whitespace before SHA-256. For replay implementations, the canonical text `{"a":1,"b":[2,{"a":"x"}]}` must hash to `2c77e8e42231c5a2b199e37b8c1225614c241a3b2e7623a7ebd6f17815a4a738`. Export hashes are SHA-256 over the response body text exactly as received by k6. Each output carries actor, actor user, explicit report window, observation id, hash algorithm, and canonicalization; customer row values and export contents are not included.
@@ -104,3 +106,64 @@ Every HTTP helper emits a unique `X-K6-Request-Id` plus `X-K6-Endpoint-Class`. T
 - `SEASONAL_VERIFY=0` intentionally disables verification but writes a failing verifier artifact, so the scorecard remains NO-GO.
 
 The runner refuses the live `khitmee-erpnext` development stack. Use `http://127.0.0.1:18086` on the isolated perf environment.
+
+### Ten restored steady acceptance hours
+
+A successful `qualify_2gb.sh` invocation records a single run. Use the protected
+runner's explicit `--steady-rate 100` or `--steady-rate 125` for the two
+independent hour-long workloads. The ordinary margin phase does not count as a
+125/minute repeat.
+
+Before measuring, create a new owner-controlled directory, outside candidate
+write access, and retain its `steady-series-plan.json`. Use the exact approved
+harness and candidate commit IDs.
+
+```json
+{
+  "schema_version": "seasonal-steady-series-plan-v1",
+  "harness_commit": "<approved harness commit>",
+  "candidate_commit_sha": "<exact candidate commit>",
+  "seed_manifest_sha256": "<original workload seed manifest SHA-256>",
+  "fixture_manifest_sha256": "<original cold-volume companion SHA-256>",
+  "rates": [100, 125, 100, 125, 100, 125, 100, 125, 100, 125]
+}
+```
+
+Use the original pinned cold archive and companion, seed manifest, named
+actors, environment attestation, distinct off-guest k6 daemon, and opening and
+closing stock Oracle commands. In addition to those existing arguments, pass
+`--steady-rate 100 --series-plan /owner/series/steady-series-plan.json --series-slot 1`
+for the first example slot. Use the rate specified by the plan for each
+remaining slot. The runner reserves each slot once under the existing leases
+before restoring the fixture. Admission waits for the exclusive reservation
+and its directory entries to sync. An admitted slot stays reserved after
+failure or interruption. Use an owner filesystem that supports directory sync. The original result directories
+and closure receipts are written alongside the plan.
+
+Keep the original plan, slot reservations, and raw run directories in the
+owner's protected archive. The replay manifest for that directory has
+`schema_version` set to `seasonal-steady-series-v1`, the same `harness_commit`,
+the SHA-256 of the original plan in `plan_sha256`, and a `runs` array. Each of
+its ten entries identifies the original `slot`, `run_id`, and
+`seal_sha256` of that run's `steady-run-closure.json`.
+
+```sh
+python3 -B perf-suite/seasonal/qualification_decision.py \
+  --series-manifest /owner/series/manifest.json
+```
+
+Replay from the exact protected harness. The original workload evaluator's
+bytes must match the pinned Git tree. The evaluator and per-run qualification
+decision must both pass again on the sealed raw files.
+The series checks distinct restored lifetimes, unchanged application, fixture,
+image and environment scope, the actual remote k6 image, network and target,
+and the strict release receipts for both leases. Each receipt must match the
+acquisition recorded at admission and the latest observation in a continuous
+renewal history covering the measured run. The archived observations contain
+generation and digest fields without lease tokens. Both voucher streams must
+start within the first regular arrival interval after the original schedule
+marker and follow their native lattices through the same hour. Replay runs the
+stock CSV comparator against the retained bytes. A series pass establishes
+five passing frozen hours at each rate. Full qualification still requires the
+separate overload and recovery evidence and the comparison against the
+immutable resource baseline.

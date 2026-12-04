@@ -54,9 +54,12 @@ from autoloop.doctor import (
 )
 from autoloop.guard import (
     CheckCommandError,
+    DEFAULT_SHARD_RUNNER,
     GitHubAPIClient,
     GuardError,
+    SHARD_RUNNERS,
     ShadowOnlyError,
+    _GIT_BIN,
     advise_test_integrity,
     assert_clean_worktree_for_check,
     assert_safe_local_path,
@@ -84,6 +87,7 @@ from autoloop.leases import (
     acquire_lease,
     lease_status,
     release_lease,
+    release_lease_with_receipt,
     renew_lease,
     resource_lease_key,
     resource_lock_dir,
@@ -150,7 +154,7 @@ def _default_repo() -> Path:
     current = Path.cwd()
     try:
         proc = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], cwd=current, capture_output=True, text=True, check=False,
+            [_GIT_BIN, "rev-parse", "--show-toplevel"], cwd=current, capture_output=True, text=True, check=False,
         )
         if proc.returncode == 0 and proc.stdout.strip():
             return Path(proc.stdout.strip())
@@ -312,13 +316,25 @@ def _parse_shard_checks(specs: list[str]) -> dict[str, list[str]]:
     return checks
 
 
+def _parse_shard_runners(specs: list[str]) -> dict[str, str]:
+    runners: dict[str, str] = {}
+    for raw in specs:
+        sid, _, runner = (part.strip() for part in raw.partition("="))
+        if not sid or not runner:
+            raise IllegalTransitionError(f"invalid --shard-runner spec {raw!r}; expected shard_id=runner")
+        if sid in runners:
+            raise IllegalTransitionError(f"duplicate --shard-runner for shard {sid!r}")
+        runners[sid] = runner
+    return runners
+
+
 def _infer_github_repo_slug(repo: Path) -> str:
     """Infer the GitHub owner/name slug for doctor's read-only API client."""
     env_slug = os.environ.get("GITHUB_REPOSITORY") or ""
     if re.fullmatch(r"[^/\s]+/[^/\s]+", env_slug):
         return env_slug
     proc = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=repo, stdin=subprocess.DEVNULL,
+        [_GIT_BIN, "remote", "get-url", "origin"], cwd=repo, stdin=subprocess.DEVNULL,
         capture_output=True, text=True, check=False,
     )
     if proc.returncode != 0:
@@ -455,7 +471,7 @@ def _local_stack_contract(repo: Path, run_id: str) -> tuple[dict[str, Any], dict
 
 
 def _run_git(repo: Path, argv: list[str]) -> str:
-    proc = subprocess.run(["git", *argv], cwd=repo, capture_output=True, check=False)
+    proc = subprocess.run([_GIT_BIN, *argv], cwd=repo, capture_output=True, check=False)
     if proc.returncode != 0:
         raise GuardError(proc.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(argv)} failed")
     return proc.stdout.decode("utf-8", "replace").strip()
@@ -500,7 +516,7 @@ def _stack_opt_in_payload(repo: Path, run_id: str, args: argparse.Namespace) -> 
 
 def _dirty_paths_except_checkpoint(repo: Path, checkpoint_path: str) -> list[str]:
     proc = subprocess.run(
-        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        [_GIT_BIN, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
         cwd=repo,
         capture_output=True,
         check=False,
@@ -912,7 +928,7 @@ def _run_legacy_check(repo: Path, args: argparse.Namespace) -> dict[str, Any]:
     if not worktree.is_dir():
         raise GuardError(f"target worktree {worktree} does not exist")
     actual = git_rev_parse(worktree, "HEAD")
-    requested = git_rev_parse(worktree, args.head_ref)
+    requested = actual if args.head_ref == "HEAD" else git_rev_parse(worktree, args.head_ref)
     if actual != requested:
         raise GuardError(f"refusing check: target checkout HEAD ({actual}) != --head-ref ({requested})")
     checked_contract = (run["contract_sha256"], run["base_sha"])
@@ -1183,7 +1199,7 @@ def cmd_bootstrap_repo(repo: Path, *, repo_slug: str | None = None, dry_run: boo
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="autoloop", description="Opt-in autonomous workflow loop CLI (V3)")
-    parser.add_argument("--repo", type=Path, default=_default_repo(), help="Repository root path")
+    parser.add_argument("--repo", type=Path, help="Repository root path")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("profile", add_help=False, help="Profile existing local agent usage")
 
@@ -1223,6 +1239,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_grill.add_argument("--allowed-path", action="append", default=[])
     p_grill.add_argument("--allow-policy-path", action="append", default=[])
     p_grill.add_argument("--shard-check", action="append", default=[], help="shard_id=command")
+    p_grill.add_argument("--shard-runner", action="append", default=[], help=f"shard_id=runner ({', '.join(SHARD_RUNNERS)})")
     p_grill.add_argument("--models-json", default=None)
     p_grill.add_argument("--no-cloud-review", action="store_true")
     p_grill.add_argument("--no-deep-review", action="store_true")
@@ -1373,6 +1390,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_lease.add_argument("--token", default=None)
     p_lease.add_argument("--purpose", choices=("perf", "timing", "functional"),
                          help="Required as perf or timing when acquiring khitmee-perf")
+    p_lease.add_argument(
+        "--receipt-generation",
+        help="Require an exact acquisition generation and print a credential-free release receipt",
+    )
 
     # lint
     p_lint = sub.add_parser("lint", help="Run full-tree static rules from .autoloop/rules/*.py")
@@ -1489,6 +1510,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_res_cc.add_argument("--add-shard-paths", action="append", default=[], help="shard_id=glob1,glob2")
     p_res_cc.add_argument("--allow-policy-path", action="append", default=[])
     p_res_cc.add_argument("--shard-check", action="append", default=[], help="shard_id=command")
+    p_res_cc.add_argument("--shard-runner", action="append", default=[], help=f"shard_id=runner ({', '.join(SHARD_RUNNERS)})")
     p_res_cc.add_argument("--new-base-sha", default=None)
     p_res_cc.add_argument("--new-base-branch")
 
@@ -1582,7 +1604,7 @@ def main(argv: list[str] | None = None) -> int:
             require_phase2b("Admission")
         if remaining and cmd != "profile":
             parser.error(f"unrecognized arguments: {' '.join(remaining)}")
-        repo: Path = args.repo.resolve()
+        repo: Path = (args.repo if args.repo is not None else _default_repo()).resolve()
         if run_id := getattr(args, "run_id", None):
             refuse_local_enforcement(repo, run_id)
         if cmd == "profile":
@@ -1658,6 +1680,7 @@ def main(argv: list[str] | None = None) -> int:
                 allowed_paths=args.allowed_path,
                 allow_policy_paths=args.allow_policy_path,
                 shard_checks=shard_checks,
+                shard_runners=_parse_shard_runners(args.shard_runner),
                 models=models,
                 cloud_review=False if args.no_cloud_review else None,
                 deep_review=False if args.no_deep_review else None,
@@ -1820,6 +1843,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "shard_id": str(item.get("shard_id") or ""),
                         "shard_key": hashlib.sha256(str(item.get("shard_id") or "").encode("utf-8")).hexdigest()[:16],
+                        "runs_on": item.get("runs_on", DEFAULT_SHARD_RUNNER),
                     }
                     for item in shard_checks_list
                 ]
@@ -1883,6 +1907,8 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         elif cmd == "lease":
+            if args.receipt_generation is not None and args.action != "release":
+                raise LeaseError("--receipt-generation requires lease release")
             resource = args.resource
             if args.action == "acquire":
                 require_perf_lease_purpose(resource, args.purpose)
@@ -1909,7 +1935,12 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == "release":
                 if not args.token:
                     raise LeaseError("lease release requires --token")
-                _emit({"released": release_lease(resource, args.owner, token=args.token, lock_dir=lock_dir)})
+                if args.receipt_generation is None:
+                    _emit({"released": release_lease(resource, args.owner, token=args.token, lock_dir=lock_dir)})
+                else:
+                    _emit(release_lease_with_receipt(
+                        resource, args.owner, token=args.token, generation=args.receipt_generation, lock_dir=lock_dir,
+                    ))
             else:
                 _emit({**lease_status(resource, lock_dir=lock_dir), "resource": args.resource})
         elif cmd == "lint":
@@ -2016,6 +2047,7 @@ def main(argv: list[str] | None = None) -> int:
                     add_paths=add_paths,
                     allow_policy_paths=args.allow_policy_path or None,
                     shard_checks=shard_checks,
+                    shard_runners=_parse_shard_runners(args.shard_runner),
                     new_base_sha=args.new_base_sha,
                     new_base_branch=args.new_base_branch,
                 )

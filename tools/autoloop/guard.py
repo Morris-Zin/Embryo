@@ -50,6 +50,8 @@ INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
 EXPERIMENT_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 RUN_FILE_RE = re.compile(r"^\.autoloop/runs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.json$")
+DEFAULT_SHARD_RUNNER = "ubuntu-latest"
+SHARD_RUNNERS = (DEFAULT_SHARD_RUNNER, "windows-latest")
 
 CONTRACT_MARKER_RE = re.compile(
     r"<!--\s*autoloop-contract:v1\s+rev=(\d+)\s+sha256=([0-9a-f]{64})\s*-->"
@@ -431,6 +433,14 @@ def git_rev_parse(repo: Path, rev: str) -> str:
     return proc.stdout.decode("utf-8").strip()
 
 
+def _git_resolve_commit_pair(repo: Path, base: str, head: str) -> tuple[str, str]:
+    proc = _run_git(repo, ["rev-parse", "--revs-only", "--end-of-options", f"{base}^{{commit}}", f"{head}^{{commit}}", "--"])
+    commits = proc.stdout.decode("ascii").splitlines()
+    if len(commits) != 2 or any(not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) for oid in commits):
+        raise GuardError(f"failed to resolve base and head commits: {commits!r}")
+    return commits[0], commits[1]
+
+
 def git_merge_base(repo: Path, rev_a: str, rev_b: str) -> str:
     proc = _run_git(repo, ["merge-base", rev_a, rev_b], check=False)
     if proc.returncode != 0:
@@ -709,8 +719,7 @@ def git_restore_to_commit(
     allowed_paths: list[str],
 ) -> str | None:
     """Safely restore `worktree` code state back to `target_sha` while preserving framework metadata."""
-    resolved_target = git_rev_parse(worktree, target_sha)
-    resolved_head = git_rev_parse(worktree, "HEAD")
+    resolved_target, resolved_head = _git_resolve_commit_pair(worktree, target_sha, "HEAD")
     if resolved_head == resolved_target:
         return None
 
@@ -819,6 +828,23 @@ def canonical_json_bytes(obj: Any) -> bytes:
 
 def contract_sha256(contract: dict[str, Any]) -> str:
     return hashlib.sha256(canonical_json_bytes(contract)).hexdigest()
+
+
+def shard_runner(shard: dict[str, Any]) -> str:
+    if not isinstance(shard, dict):
+        raise GuardError("contract shard must be a JSON object")
+    runner = shard.get("runs_on", DEFAULT_SHARD_RUNNER)
+    if runner not in SHARD_RUNNERS:
+        raise GuardError(f"invalid shard runs_on {runner!r}; expected one of: {', '.join(SHARD_RUNNERS)}")
+    return runner
+
+
+def _validate_contract_runners(contract: dict[str, Any]) -> None:
+    shards = contract.get("shards", {})
+    if not isinstance(shards, dict):
+        raise GuardError("contract shards must be a JSON object")
+    for shard in shards.values():
+        shard_runner(shard)
 
 
 _VERIFICATION_NAMESPACE = "autoloop-verification-v1"
@@ -1089,6 +1115,7 @@ def open_oracle_mismatches(state: dict[str, Any], code_hash: str | None) -> dict
 
 
 def format_contract_comment(contract: dict[str, Any]) -> str:
+    _validate_contract_runners(contract)
     rev = int(contract["contract_revision"])
     digest = contract_sha256(contract)
     pretty = json.dumps(contract, indent=2, sort_keys=True)
@@ -1147,6 +1174,7 @@ def parse_latest_owner_contract(
             raise GuardError(
                 f"owner contract sha256 mismatch: marker={expected_sha} actual={actual_sha}"
             )
+        _validate_contract_runners(contract)
         by_rev.setdefault(rev, {})[actual_sha] = contract
     if not by_rev:
         return None
@@ -1632,6 +1660,7 @@ def _parse_all_owner_contracts(
             raise GuardError(
                 f"owner contract sha256 mismatch: marker={expected_sha} actual={actual_sha}"
             )
+        _validate_contract_runners(contract)
         contracts.append(contract)
     contracts.sort(key=lambda c: int(c.get("contract_revision") or 0), reverse=True)
     return contracts
@@ -1843,6 +1872,8 @@ def load_verified_local_contract(
             raise GuardError(f"run checkpoint shard {sid_k!r} allowed_paths tampered vs FrozenContractV1")
         if list(cshard_k.get("checks") or []) != list(rshard_k.get("checks") or []):
             raise GuardError(f"run checkpoint shard {sid_k!r} checks tampered vs FrozenContractV1")
+        if shard_runner(cshard_k) != shard_runner(rshard_k):
+            raise GuardError(f"run checkpoint shard {sid_k!r} runs_on tampered vs FrozenContractV1")
     return run_data, contract
 
 
@@ -1899,8 +1930,7 @@ def verify_untampered(
     contract_shards_map = contract["shards"]
     target_repo = git_repo or repo
     eff_base = base_ref or run_data.get("base_sha") or contract.get("base_branch") or main_ref
-    base_sha = git_rev_parse(target_repo, eff_base)
-    head_sha = git_rev_parse(target_repo, head_ref)
+    base_sha, head_sha = _git_resolve_commit_pair(target_repo, eff_base, head_ref)
     mb_target = git_merge_base(target_repo, base_sha, head_sha)
     target_diff = git_diff_tree_entries(target_repo, mb_target, head_sha)
 
@@ -2076,6 +2106,7 @@ def verify_untampered(
             sid_k: {
                 "allowed_paths": list(cshard_k.get("allowed_paths") or []),
                 "checks": list(cshard_k.get("checks") or []),
+                **({"runs_on": cshard_k["runs_on"]} if "runs_on" in cshard_k else {}),
             }
             for sid_k, cshard_k in sorted(contract_shards_map.items())
         },
@@ -2124,16 +2155,25 @@ def verify_pr_integrity(
     policy_globs = [*(config.get("critical_policy_globs") or []), *EXTRA_SKILL_POLICY_GLOBS]
     max_prose_lines = int((config.get("limits") or {}).get("max_safeguard_prose_lines", 15))
 
-    rev_out = _run_git(repo, ["rev-parse", f"{base_sha}^{{commit}}", f"{head_sha}^{{commit}}", f"{main_ref}^{{commit}}"])
+    rev_out = _run_git(repo, [
+        "rev-parse", "--revs-only", "--end-of-options",
+        f"{base_sha}^{{commit}}", f"{head_sha}^{{commit}}", f"{main_ref}^{{commit}}", f"{head_sha}^{{tree}}", "--",
+    ])
     rev_lines = [ln.strip() for ln in rev_out.stdout.decode("utf-8").splitlines() if ln.strip()]
-    if len(rev_lines) != 3:
+    if len(rev_lines) != 4 or any(not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) for oid in rev_lines):
         raise GuardError(f"failed to resolve base/head/main commits: {rev_lines!r}")
-    resolved_base, resolved_head, resolved_main = rev_lines[0], rev_lines[1], rev_lines[2]
+    resolved_base, resolved_head, resolved_main, head_tree_oid = rev_lines
 
     # 3 Git comparisons (Git 2.50+ safe)
     mb_target = git_merge_base(repo, resolved_base, resolved_head)
     mb_main = mb_target if resolved_base == resolved_main else git_merge_base(repo, resolved_main, resolved_head)
-    merge_tree_oid = git_merge_tree(repo, resolved_base, resolved_head)
+    # When the target is already in the candidate's history, the merge result
+    # is the candidate tree. Retain the real merge for divergent histories.
+    is_fast_forward = mb_target == resolved_base
+    # The batched tree lookup repeats the caller's head spelling. Use it only
+    # for an immutable object ID, since a named ref may move between lookups.
+    pinned_head_tree = is_fast_forward and head_sha == resolved_head
+    merge_tree_oid = head_tree_oid if pinned_head_tree else git_merge_tree(repo, resolved_base, resolved_head)
 
     target_diff = git_diff_tree_entries(repo, mb_target, resolved_head)
     main_diff = target_diff if mb_main == mb_target else git_diff_tree_entries(repo, mb_main, resolved_head)
@@ -2189,7 +2229,6 @@ def verify_pr_integrity(
     ever_owner_autoloop_labeled = _ever_owner_labeled(pr_events, "autoloop", trusted_owners)
 
     # Detect any .autoloop/runs/*.json touched in diff OR in commit history since mb_target
-    is_fast_forward = mb_target == resolved_base
     head_entries_cached = merge_entries if is_fast_forward else None
     head_blobs_cached: dict[str, bytes] | None = merge_file_map if is_fast_forward else None
 
@@ -2578,7 +2617,8 @@ def verify_pr_integrity(
     # Candidate and shard jobs execute the head checkout. Review hashes can
     # omit metadata or preserve stack review across base movement, so compare
     # the complete Git trees independently of the code review identity.
-    require_tested_merge_tree(repo, resolved_head, merge_tree_oid)
+    if not pinned_head_tree:
+        require_tested_merge_tree(repo, resolved_head, merge_tree_oid)
 
     # Verify FrozenContractV1 fields match run record
     contract_shards = contract.get("shards") or {}
@@ -2588,12 +2628,20 @@ def verify_pr_integrity(
     active_paths: list[str] = []
     shard_checks_payload: list[dict[str, Any]] = []
     for sid, cshard in sorted(contract_shards.items()):
+        rshard = run_shards[sid] or {}
         c_allowed = list(cshard.get("allowed_paths") or [])
-        r_allowed = list((run_shards[sid] or {}).get("allowed_paths") or [])
+        r_allowed = list(rshard.get("allowed_paths") or [])
         if c_allowed != r_allowed:
             raise GuardError(f"shard {sid!r} allowed_paths tampered vs FrozenContractV1")
         active_paths.extend(c_allowed)
-        shard_checks_payload.append({"shard_id": sid, "checks": list(cshard.get("checks") or [])})
+        runner = shard_runner(cshard)
+        if runner != shard_runner(rshard):
+            raise GuardError(f"shard {sid!r} runs_on tampered vs FrozenContractV1")
+        shard_checks_payload.append({
+            "shard_id": sid,
+            "checks": list(cshard.get("checks") or []),
+            **({"runs_on": runner} if "runs_on" in cshard else {}),
+        })
 
     # Check PR-introduced scope against allowed_paths + strict metadata. Stacked
     # contracts use the independently attributed B delta; legacy contracts keep

@@ -41,27 +41,31 @@ def evaluator_spec(fixture: str, diagnostic: str, **overrides) -> RedProofSpec:
 
 
 class RedProofAcceptanceTest(unittest.TestCase):
-    def test_adr_repair_fixtures_pass(self):
-        cases = (
-            ("smoke_false_go", "smoke-run-cannot-qualify"),
-            ("wrong_restart_field", "unexpected-restart-count"),
-            ("softened_comparator", "gross-profit-percent-mismatch"),
-            ("removed_assertion", "missing-assertion:total"),
-        )
-        for fixture, diagnostic in cases:
-            with self.subTest(fixture=fixture):
-                record = run_red_proof(evaluator_spec(fixture, diagnostic))
-                self.assertEqual(record.verdict, ProofVerdict.PASS)
-                self.assertEqual(record.reasons, ())
-                self.assertTrue(proof_digest_matches(record))
-                self.assertEqual(len(record.runs), 4)
-                by_label = {run.label: run for run in record.runs}
-                self.assertEqual(by_label["old-counterexample"].verdict, "GO")
-                self.assertEqual(by_label["new-counterexample"].verdict, "NO-GO")
-                self.assertEqual(by_label["new-counterexample"].diagnostic, diagnostic)
-                self.assertEqual(by_label["old-control"].verdict, "GO")
-                self.assertEqual(by_label["new-control"].verdict, "GO")
-                self.assertTrue(all(run.infrastructure_error is None for run in record.runs))
+    def assert_adr_repair_fixture_passes(self, fixture, diagnostic):
+        record = run_red_proof(evaluator_spec(fixture, diagnostic))
+        self.assertEqual(record.verdict, ProofVerdict.PASS)
+        self.assertEqual(record.reasons, ())
+        self.assertTrue(proof_digest_matches(record))
+        self.assertEqual(len(record.runs), 4)
+        by_label = {run.label: run for run in record.runs}
+        self.assertEqual(by_label["old-counterexample"].verdict, "GO")
+        self.assertEqual(by_label["new-counterexample"].verdict, "NO-GO")
+        self.assertEqual(by_label["new-counterexample"].diagnostic, diagnostic)
+        self.assertEqual(by_label["old-control"].verdict, "GO")
+        self.assertEqual(by_label["new-control"].verdict, "GO")
+        self.assertTrue(all(run.infrastructure_error is None for run in record.runs))
+
+    def test_adr_repair_smoke_false_go(self):
+        self.assert_adr_repair_fixture_passes("smoke_false_go", "smoke-run-cannot-qualify")
+
+    def test_adr_repair_wrong_restart_field(self):
+        self.assert_adr_repair_fixture_passes("wrong_restart_field", "unexpected-restart-count")
+
+    def test_adr_repair_softened_comparator(self):
+        self.assert_adr_repair_fixture_passes("softened_comparator", "gross-profit-percent-mismatch")
+
+    def test_adr_repair_removed_assertion(self):
+        self.assert_adr_repair_fixture_passes("removed_assertion", "missing-assertion:total")
 
     def test_proof_record_is_typed_content_addressed_provenance(self):
         record = run_red_proof(evaluator_spec("smoke_false_go", "smoke-run-cannot-qualify"))

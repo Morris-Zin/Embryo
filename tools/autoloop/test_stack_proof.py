@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 import json
 import os
 import shutil
@@ -10,12 +11,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NamedTuple
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from autoloop._test_repo import RepoTemplate
 from autoloop.guard import (
     _GIT_BIN,
     GuardError,
@@ -133,52 +136,104 @@ class FakeGitHubClient:
         return []
 
 
+class StackShape(NamedTuple):
+    repo: RepoTemplate
+    main_sha: str
+    a_anchor: str
+    b_before_merge: str
+    a_tip: str
+    merge_head: str
+    head_b: str
+
+
+@cache
+def _stack_shape() -> StackShape:
+    with tempfile.TemporaryDirectory(prefix="autoloop-shape-template-") as temp:
+        return _build_stack_shape(Path(temp))
+
+
+def _build_stack_shape(root: Path) -> StackShape:
+    repo = root / "repo"
+    repo.mkdir()
+    _git(repo, "init", "--template=", "-b", "branch-b")
+    _git(repo, "config", "core.autocrlf", "false")
+    _git(repo, "config", "gc.auto", "0")
+
+    # Construct the fixture's history without checking out every intermediate tree.
+    # Mark 5 is the clean merge of A's later work into B.
+    stream = bytearray()
+
+    def line(command: str) -> None:
+        stream.extend(command.encode("ascii") + b"\n")
+
+    def data(content: bytes) -> None:
+        line(f"data {len(content)}")
+        stream.extend(content + b"\n")
+
+    def commit(branch: str, mark: int, message: str, files: dict[str, bytes], *,
+               parent: int | None = None, merge: int | None = None) -> None:
+        line(f"commit refs/heads/{branch}")
+        line(f"mark :{mark}")
+        line("committer Morris-Zin <morris@example.com> 1700000000 +0000")
+        data(message.encode("ascii"))
+        if parent is not None:
+            line(f"from :{parent}")
+        if merge is not None:
+            line(f"merge :{merge}")
+        for path, content in files.items():
+            line(f"M 100644 inline {path}")
+            data(content)
+        line("")
+
+    later_edit = {
+        "a_later.py": b"def a_later():\n    return 'later'\n",
+        "shared.py": b"shared base\nparent edit\n",
+    }
+    commit("main", 1, "initial main", {
+        ".autoloop/config.json": (REPO_ROOT / ".autoloop/config.json").read_bytes(),
+        "shared.py": b"shared base\n",
+        "README.md": b"# fixture\n",
+    })
+    commit("branch-a", 2, "A initial code and checkpoint", {
+        "a.py": b"def a():\n    return 'a'\n",
+        ".autoloop/runs/run-a.json": _json_text({"run_id": "run-a", "issue_number": 17}).encode(),
+    }, parent=1)
+    commit("branch-b", 3, "B independent code and checkpoint", {
+        "b.py": b"def b():\n    return 'b'\n",
+        ".autoloop/runs/run-b.json": _json_text({"run_id": "run-b", "issue_number": 10}).encode(),
+    }, parent=2)
+    commit("branch-a", 4, "A later commit", later_edit, parent=2)
+    commit("branch-b", 5, "integrate A into B", later_edit, parent=3, merge=4)
+    commit("branch-b", 6, "B edits a file A also edited", {
+        "shared.py": b"shared base\nparent edit\nb edit\n",
+    }, parent=5)
+    line("reset refs/remotes/origin/main")
+    line("from :1")
+    line("")
+    marks_path = root / "marks"
+    subprocess.run(
+        [_GIT_BIN, "fast-import", "--quiet", f"--export-marks={marks_path}"], cwd=repo,
+        input=stream, capture_output=True, check=True,
+    )
+    _git(repo, "reset", "--hard", "branch-b")
+    marks = dict(row.split() for row in marks_path.read_text(encoding="ascii").splitlines())
+    return StackShape(RepoTemplate.read(repo), *(marks[f":{number}"] for number in range(1, 7)))
+
+
 class StackGitShapeTests(unittest.TestCase):
     """The #19 shape: B carries A's checkpoint and merges A's later commit."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name) / "repo"
-        self.repo.mkdir()
-        _git(self.repo, "init", "-b", "main")
-        _git(self.repo, "config", "user.name", "Morris-Zin")
-        _git(self.repo, "config", "user.email", "morris@example.com")
-        _git(self.repo, "config", "core.autocrlf", "false")
-        _git(self.repo, "config", "gc.auto", "0")
-        (self.repo / ".autoloop").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPO_ROOT / ".autoloop/config.json", self.repo / ".autoloop/config.json")
-        _write_lf(self.repo / "shared.py", "shared base\n")
-        _write_lf(self.repo / "README.md", "# fixture\n")
-        self.main_sha = _commit_all(self.repo, "initial main")
-        _git(self.repo, "update-ref", "refs/remotes/origin/main", self.main_sha)
-
-        _git(self.repo, "checkout", "-b", "branch-a")
-        _write_lf(self.repo / "a.py", "def a():\n    return 'a'\n")
-        _write_lf(
-            self.repo / ".autoloop/runs/run-a.json",
-            _json_text({"run_id": "run-a", "issue_number": 17}),
-        )
-        self.a_anchor = _commit_all(self.repo, "A initial code and checkpoint")
-
-        _git(self.repo, "checkout", "-b", "branch-b")
-        _write_lf(self.repo / "b.py", "def b():\n    return 'b'\n")
-        _write_lf(
-            self.repo / ".autoloop/runs/run-b.json",
-            _json_text({"run_id": "run-b", "issue_number": 10}),
-        )
-        self.b_before_merge = _commit_all(self.repo, "B independent code and checkpoint")
-
-        _git(self.repo, "checkout", "branch-a")
-        _write_lf(self.repo / "a_later.py", "def a_later():\n    return 'later'\n")
-        _write_lf(self.repo / "shared.py", "shared base\nparent edit\n")
-        self.a_tip = _commit_all(self.repo, "A later commit")
-
-        _git(self.repo, "checkout", "branch-b")
-        _git(self.repo, "merge", "--no-ff", "branch-a", "-m", "integrate A into B")
-        self.merge_head = _git(self.repo, "rev-parse", "HEAD")
-
-        _write_lf(self.repo / "shared.py", "shared base\nparent edit\nb edit\n")
-        self.head_b = _commit_all(self.repo, "B edits a file A also edited")
+        shape = _stack_shape()
+        shape.repo.copy_to(self.repo)
+        self.main_sha = shape.main_sha
+        self.a_anchor = shape.a_anchor
+        self.b_before_merge = shape.b_before_merge
+        self.a_tip = shape.a_tip
+        self.merge_head = shape.merge_head
+        self.head_b = shape.head_b
 
     def tearDown(self) -> None:
         self._tmp.cleanup()

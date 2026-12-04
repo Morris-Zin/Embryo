@@ -781,6 +781,12 @@ fn handle_forwarded_route(path: Option<String>) {
     });
 }
 
+#[cfg(test)]
+thread_local! {
+    // Let the headless harness exercise bindings installed by main itself.
+    static AFTER_CALLBACK_BINDINGS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let main_entered = std::time::Instant::now();
     let mut args = env::args_os().skip(1);
@@ -793,7 +799,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if env::var_os("SLINT_BACKEND").is_none() {
         env::set_var("SLINT_BACKEND", "software");
     }
-    let launch_args = crate::app_state::parse_launch_args(env::args().skip(1))
+    #[cfg(not(test))]
+    let args = env::args().skip(1);
+    #[cfg(test)]
+    let args = std::iter::empty();
+    let launch_args = crate::app_state::parse_launch_args(args)
         .unwrap_or_else(|error| {
             eprintln!("khitmee-desktop: {error}");
             std::process::exit(2);
@@ -2278,6 +2288,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     }));
+    #[cfg(test)]
+    if let Some(test) = AFTER_CALLBACK_BINDINGS.with(|slot| slot.borrow_mut().take()) {
+        test();
+        return Ok(());
+    }
     app.show()?;
     // Headless tape replay has no winit window or RedrawRequested event.
     if env::var("SLINT_BACKEND").is_ok_and(|backend| backend.starts_with("headless")) {

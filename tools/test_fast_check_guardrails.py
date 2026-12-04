@@ -1,4 +1,7 @@
+import contextlib
 import fnmatch
+import io
+import os
 import re
 import sys
 import tempfile
@@ -465,11 +468,12 @@ class TestZizmorGate(unittest.TestCase):
 
 class TestParallelUnittestSelection(unittest.TestCase):
 	def test_tools_suite_uses_measured_test_parallelism(self):
-		command = fc.unittest_parallel_command(Path("/repo"))
+		with mock.patch.object(fc.os, "cpu_count", return_value=32):
+			command = fc.unittest_parallel_command(Path("/repo"))
 
 		self.assertIn("--level", command)
 		self.assertEqual(command[command.index("--level") + 1], "test")
-		self.assertEqual(command[command.index("-j") + 1], "12")
+		self.assertEqual(command[command.index("-j") + 1], "16" if os.name == "nt" else "12")
 		self.assertEqual(command[command.index("-s") + 1], "/repo/tools")
 
 	def test_shared_tools_suite_selects_unit_tests_and_leaves_dedicated_ci_suites_out(self):
@@ -508,6 +512,79 @@ class TestParallelUnittestSelection(unittest.TestCase):
 		self.assertEqual(fc._git_safe_dir(win_root), "C:/work/Khitmee-ERPNext")
 		command = fc.unittest_parallel_command(Path("C:/work/Khitmee-ERPNext"))
 		self.assertEqual(command[command.index("-s") + 1], "C:/work/Khitmee-ERPNext/tools")
+
+	def test_windows_tools_suite_uses_wsl_python_and_keeps_discovery_patterns(self):
+		root = Path("E:/work with spaces/Khitmee-ERPNext")
+		wsl = fc.WslToolsRuntime("/home/dev/.cache/venv/bin/python", 4)
+		with mock.patch.object(fc, "unittest_parallel_include_patterns", return_value=["test_*", "autoloop.test_*"]):
+			argv = fc.unittest_parallel_command(root, wsl=wsl)
+			self.assertEqual(argv[argv.index(wsl.python) + 1:], [
+				"-B", "-m", "unittest_parallel", "-s", "/mnt/e/work with spaces/Khitmee-ERPNext/tools",
+				"-p", "test_*.py", "--level", "test", "-j", "4", "-q", "-k", "test_*", "-k", "autoloop.test_*",
+			])
+		self.assertEqual(argv[:6], ["wsl.exe", "-d", "KhitmeeERPNext", "--cd", "/mnt/e/work with spaces/Khitmee-ERPNext", "--"])
+		self.assertIn("GIT_CONFIG_VALUE_0=/mnt/e/work with spaces/Khitmee-ERPNext", argv)
+
+	def test_tools_suite_keeps_native_python_without_the_wsl_distro(self):
+		root = Path("E:/work/Khitmee-ERPNext")
+		probe = mock.Mock(return_value=mock.Mock(returncode=1))
+		with mock.patch.object(fc, "run") as setup:
+			runtime = fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe)
+		setup.assert_not_called()
+		self.assertIsNone(runtime)
+		self.assertEqual(fc.unittest_parallel_command(root, wsl=runtime)[0], sys.executable)
+
+	def test_unprovisioned_wsl_environment_keeps_the_native_offline_tools_suite(self):
+		root = Path("E:/work/Khitmee-ERPNext")
+		probe = mock.Mock(return_value=mock.Mock(returncode=0))
+		with (
+			mock.patch.object(fc, "windows_path_to_wsl", return_value="/mnt/e/work"),
+			mock.patch.object(fc, "run", return_value="null\n") as setup,
+			contextlib.redirect_stderr(io.StringIO()) as stderr,
+		):
+			runtime = fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe)
+		self.assertIsNone(runtime)
+		self.assertIn("--check-only", setup.call_args.args[0])
+		self.assertIn("fast-check-wsl-setup", stderr.getvalue())
+		self.assertEqual(fc.unittest_parallel_command(root, wsl=runtime)[0], sys.executable)
+
+	def test_explicit_wsl_setup_is_the_only_provisioning_path(self):
+		root = Path("E:/work/Khitmee-ERPNext")
+		probe = mock.Mock(return_value=mock.Mock(returncode=0))
+		with (
+			mock.patch.object(fc, "windows_path_to_wsl", return_value="/mnt/e/work"),
+			mock.patch.object(fc, "run", return_value='["/home/dev/.cache/venv/bin/python", 8]\n') as setup,
+		):
+			runtime = fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe, provision=True)
+		self.assertNotIn("--check-only", setup.call_args.args[0])
+		self.assertEqual(runtime.cpus, 8)
+
+	def test_tools_suite_surfaces_wsl_dependency_setup_errors(self):
+		root = Path("E:/work/Khitmee-ERPNext")
+		probe = mock.Mock(return_value=mock.Mock(returncode=0))
+		with (
+			mock.patch.object(fc, "windows_path_to_wsl", return_value="/mnt/e/work"),
+			mock.patch.object(fc, "run", side_effect=RuntimeError("missing dependency")),
+		):
+			with self.assertRaisesRegex(RuntimeError, "KhitmeeERPNext WSL dev environment setup failed.*missing dependency"):
+				fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe)
+
+	def test_windows_linked_worktree_routes_git_metadata_with_the_tools_command(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			root = Path(tmp)
+			(root / ".git").write_text("gitdir: E:/repo/.git/worktrees/example\n", encoding="utf-8")
+			with (
+				mock.patch.object(fc, "windows_path_to_wsl", side_effect=[
+					"/mnt/c/worktree", "/mnt/c/tools/fast_check_wsl.py", "/mnt/e/repo/.git/worktrees/example", "/mnt/c/worktree",
+				]),
+				mock.patch.object(fc, "run", return_value='setup output\n["/home/dev/.cache/venv/bin/python", 24]\n'),
+			):
+				probe = mock.Mock(return_value=mock.Mock(returncode=0))
+				wsl = fc.wsl_tools_runtime(root, os_name="nt", which=lambda binary: binary, runner=probe)
+				argv = fc.unittest_parallel_command(root, wsl=wsl)
+		self.assertIn("KHITMEE_FAST_CHECK_GIT_DIR=/mnt/e/repo/.git/worktrees/example", argv)
+		self.assertIn("KHITMEE_FAST_CHECK_WORK_TREE=/mnt/c/worktree", argv)
+		self.assertEqual(argv[argv.index("-j") + 1], str(fc.TOOLS_TEST_PARALLEL_WORKERS))
 
 	def test_financial_and_seeder_suites_keep_sequential_discovery(self):
 		self.assertEqual(fc.PYTHON_TEST_SERIAL_SUITES, (

@@ -11,7 +11,8 @@ import sys
 import sysconfig
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from functools import cache
+from pathlib import Path, PurePosixPath
 
 DEV_BOOTSTRAP_COMMAND = "python -m pip install --group apps/khitmee_ops/pyproject.toml:dev"
 CORE_ROOTS = frozenset(("erpnext", "frappe"))
@@ -71,6 +72,18 @@ PYTHON_TEST_SERIAL_SUITES = (
 )
 TOOLS_TEST_PARALLEL_WORKERS = 12
 TOOLS_VERIFY_TEST_TIMEOUT = 60
+DEV_DEPENDENCY_MANIFEST = "apps/khitmee_ops/pyproject.toml"
+
+# Re-run the host-specific paths when the full suite runs under WSL. The opt-in
+# shard smoke still runs in CI's autoloop-windows-smoke job without its local flag.
+WINDOWS_TOOLS_TESTS = (
+	"TestScenario5WindowsSafetyLeasesAndRollback",
+	"test_attempt_log_and_route_statistics",
+	"test_windows_shard_workflow_runs_cmd_and_writes_attestation",
+	"test_windows_cache_preparation_creates_entries",
+	"test_parity_help_is_offline_and_live_project_env_is_refused",
+	"test_all_run_steps_parse",
+)
 
 # Function-level entries document caller-enforced batching or transitional pre-existing queries.
 SQL_IN_BATCH_ALLOWLIST = {
@@ -181,7 +194,7 @@ def windows_path_to_wsl(path):
 	text = str(path).replace("\\", "/")
 	match = re.fullmatch(r"([A-Za-z]):(?:/(.*))?", text)
 	if match is None:
-		raise RuntimeError(f"cannot translate non-Windows path for WSL docker compose: {path}")
+		raise RuntimeError(f"cannot translate non-Windows path for WSL: {path}")
 	suffix = match.group(2) or ""
 	return f"/mnt/{match.group(1).lower()}" + (f"/{suffix}" if suffix else "")
 
@@ -243,9 +256,9 @@ def attribute_chain(node):
 	return list(reversed(parts))
 
 
-def core_import_bindings(tree):
+def _core_import_bindings(nodes):
 	bindings = {}
-	for node in ast.walk(tree):
+	for node in nodes:
 		if isinstance(node, ast.Import):
 			for alias in node.names:
 				root = alias.name.split(".", 1)[0]
@@ -363,11 +376,11 @@ def _collect_module_constants(tree):
 	return values
 
 
-def _dynamic_import_helpers(tree):
+def _dynamic_import_helpers(function_nodes):
 	helpers = set()
-	for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+	for function, children in function_nodes.items():
 		params = {arg.arg for arg in function.args.args}
-		for node in ast.walk(function):
+		for node in children:
 			if not isinstance(node, ast.Return) or node.value is None:
 				continue
 			for param in params:
@@ -408,12 +421,12 @@ def _mutation_root_and_attr(target, values, setattr_node=None):
 	return chain[0], ".".join(chain[1:])
 
 
-def _collect_function_param_mutations(tree):
+def _collect_function_param_mutations(function_nodes):
 	mutations = {}
-	for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+	for function, children in function_nodes.items():
 		params = [arg.arg for arg in function.args.args]
 		entries = []
-		for node in ast.walk(function):
+		for node in children:
 			candidates = []
 			if isinstance(node, ast.Assign):
 				candidates = [target for assignment_target in node.targets for target in _iter_assignment_targets(assignment_target)]
@@ -633,13 +646,18 @@ class _MonkeyPatchScopeScanner:
 				self.visit_expr(node.value)
 
 
-def scan_monkey_patch_file(path, display_path=None):
+def scan_monkey_patch_file(path, display_path=None, *, read_tree=parse_python):
 	display_path = display_path or _posix(path)
-	tree = parse_python(path)
-	bindings = core_import_bindings(tree)
+	tree = read_tree(path)
+	nodes = tuple(ast.walk(tree))
+	function_nodes = {
+		node: tuple(ast.walk(node))
+		for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+	}
+	bindings = _core_import_bindings(nodes)
 	module_values = _collect_module_constants(tree)
-	import_helpers = _dynamic_import_helpers(tree)
-	param_mutations = _collect_function_param_mutations(tree)
+	import_helpers = _dynamic_import_helpers(function_nodes)
+	param_mutations = _collect_function_param_mutations(function_nodes)
 	violations = []
 
 	def scan_scope(nodes, values):
@@ -654,15 +672,15 @@ def scan_monkey_patch_file(path, display_path=None):
 		scanner.visit_statements(nodes)
 
 	scan_scope(tree.body, module_values)
-	for function in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+	for function in function_nodes:
 		scan_scope(function.body, module_values)
 	return violations
 
 
-def scan_monkey_patches(root):
+def scan_monkey_patches(root, *, read_tree=parse_python):
 	violations = []
 	for path in production_python_files(root):
-		violations.extend(scan_monkey_patch_file(path, _rel_to_root(path, root)))
+		violations.extend(scan_monkey_patch_file(path, _rel_to_root(path, root), read_tree=read_tree))
 	return violations
 
 
@@ -881,13 +899,17 @@ def _export_boundary_allowed(app_rel, tools_rel):
 	)
 
 
-def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None):
-	tree = parse_python(path)
+def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None, *, read_tree=parse_python):
+	tree = read_tree(path)
+	summary_allowed = _summary_boundary_allowed(app_rel, tools_rel)
+	export_allowed = _export_boundary_allowed(app_rel, tools_rel)
+	if summary_allowed and export_allowed:
+		return []
 	violations = []
 	for node in ast.walk(tree):
 		if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
 			continue
-		if not _summary_boundary_allowed(app_rel, tools_rel):
+		if not summary_allowed:
 			matched = [term for term in SUMMARY_BOUNDARY_TERMS if term in node.value]
 			matched = [term for term in matched if term.startswith("tab") or "tab" + term not in matched]
 			for term in matched:
@@ -897,7 +919,7 @@ def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None)
 					"package-boundary",
 					f"forbidden summary storage reference {term!r}; callers must use {QUERY_PROFIT_HINT}",
 				))
-		if not _export_boundary_allowed(app_rel, tools_rel):
+		if not export_allowed:
 			matched = [term for term in EXPORT_BOUNDARY_TERMS if term in node.value]
 			matched = [term for term in matched if term.startswith("tab") or "tab" + term not in matched]
 			for term in matched:
@@ -910,7 +932,7 @@ def scan_package_boundary_file(path, display_path, app_rel=None, tools_rel=None)
 	return violations
 
 
-def scan_package_boundaries(root):
+def scan_package_boundaries(root, *, read_app_tree=parse_python):
 	violations = []
 	base = package_root(root)
 	if base.exists():
@@ -919,7 +941,9 @@ def scan_package_boundaries(root):
 			if "__pycache__" in rel_parts:
 				continue
 			app_rel = path.relative_to(base).as_posix()
-			violations.extend(scan_package_boundary_file(path, _rel_to_root(path, root), app_rel=app_rel))
+			violations.extend(scan_package_boundary_file(
+				path, _rel_to_root(path, root), app_rel=app_rel, read_tree=read_app_tree,
+			))
 	tools = root / "tools"
 	if tools.exists():
 		for path in sorted(tools.rglob("*.py")):
@@ -973,10 +997,10 @@ def _function_calls_batched(function):
 	)
 
 
-def scan_sql_footguns_file(path, display_path=None):
+def scan_sql_footguns_file(path, display_path=None, *, read_tree=parse_python):
 	display_path = display_path or _posix(path)
-	tree = parse_python(path)
-	parents = _parent_map(tree)
+	tree = read_tree(path)
+	parents = None
 	violations = []
 	seen = set()
 
@@ -988,6 +1012,9 @@ def scan_sql_footguns_file(path, display_path=None):
 		violations.append(GuardrailViolation(display_path, node.lineno, rule, message))
 
 	def dynamic_in_allowed(node):
+		nonlocal parents
+		if parents is None:
+			parents = _parent_map(tree)
 		function = _owning_function(node, parents)
 		function_name = function.name if function else "<module>"
 		allowlist_key = f"{display_path}:{function_name}"
@@ -1012,10 +1039,10 @@ def scan_sql_footguns_file(path, display_path=None):
 	return violations
 
 
-def scan_sql_footguns(root):
+def scan_sql_footguns(root, *, read_tree=parse_python):
 	violations = []
 	for path in production_python_files(root):
-		violations.extend(scan_sql_footguns_file(path, _rel_to_root(path, root)))
+		violations.extend(scan_sql_footguns_file(path, _rel_to_root(path, root), read_tree=read_tree))
 	return violations
 
 
@@ -1063,11 +1090,12 @@ def scan_oracle_registry(root):
 
 def run_guardrails(root):
 	violations = []
+	read_app_tree = cache(parse_python)
 	violations.extend(scan_core_file_changes(root))
 	violations.extend(scan_hooks_overrides(root))
-	violations.extend(scan_monkey_patches(root))
-	violations.extend(scan_package_boundaries(root))
-	violations.extend(scan_sql_footguns(root))
+	violations.extend(scan_monkey_patches(root, read_tree=read_app_tree))
+	violations.extend(scan_package_boundaries(root, read_app_tree=read_app_tree))
+	violations.extend(scan_sql_footguns(root, read_tree=read_app_tree))
 	violations.extend(scan_oracle_registry(root))
 	violations.extend(scan_verify_kernel_import_boundaries(root))
 	if violations:
@@ -1188,27 +1216,99 @@ def unittest_parallel_include_patterns(root, suite="tools"):
 	return patterns
 
 
-def unittest_parallel_command(root, suite="tools"):
+@dataclass(frozen=True)
+class WslToolsRuntime:
+	python: str
+	cpus: int
+	git_dir: str | None = None
+
+
+def wsl_tools_runtime(root, os_name=os.name, which=shutil.which, runner=subprocess.run, *, provision=False):
+	if os_name != "nt" or not (which("wsl.exe") or which("wsl")):
+		return None
+	prefix = ["wsl.exe", "-d", WSL_DOCKER_DISTRO, "--cd"]
+	try:
+		available = runner([*prefix, "/", "--", "true"], capture_output=True, timeout=5)
+	except (FileNotFoundError, subprocess.TimeoutExpired):
+		return None
+	if available.returncode:
+		return None
+	try:
+		helper = Path(__file__).resolve().with_name("fast_check_wsl.py")
+		output = run([
+			*prefix, windows_path_to_wsl(root), "--", "python3", "-B", windows_path_to_wsl(helper),
+			DEV_DEPENDENCY_MANIFEST, *(() if provision else ("--check-only",)),
+		], root)
+		prepared = json.loads(output.strip().rsplit("\n", 1)[-1])
+		if prepared is None:
+			print(
+				f"fast-check: {WSL_DOCKER_DISTRO} WSL tools environment is not provisioned; running the tools suite "
+				"natively. Run `python tools/khitmee_dev.py fast-check-wsl-setup` once (needs network) to enable it.",
+				file=sys.stderr,
+			)
+			return None
+		python, cpus = prepared
+		git_dir = None
+		git_file = Path(root) / ".git"
+		if git_file.is_file():
+			pointer = git_file.read_text(encoding="utf-8").strip().removeprefix("gitdir: ")
+			if re.match(r"^[A-Za-z]:[/\\]", pointer):
+				git_dir = windows_path_to_wsl(pointer)
+		return WslToolsRuntime(python, cpus, git_dir)
+	except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+		raise RuntimeError(
+			f"{WSL_DOCKER_DISTRO} WSL dev environment setup failed; check Python 3.11+, venv, "
+			f"and access to the pinned dev group: {error}"
+		) from error
+
+
+def unittest_parallel_command(root, suite="tools", *, wsl=None):
+	workers = TOOLS_TEST_PARALLEL_WORKERS
+	command_root = Path(root)
+	prefix = [sys.executable]
+	if wsl is not None:
+		workers = min(workers, wsl.cpus)
+		linux_root = windows_path_to_wsl(root)
+		command_root = PurePosixPath(linux_root)
+		prefix = [
+			"wsl.exe", "-d", WSL_DOCKER_DISTRO, "--cd", linux_root, "--", "env",
+			"PYTHONDONTWRITEBYTECODE=1", "GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=safe.directory", f"GIT_CONFIG_VALUE_0={linux_root}",
+		]
+		if wsl.git_dir is not None:
+			prefix.extend((f"KHITMEE_FAST_CHECK_WORK_TREE={linux_root}", f"KHITMEE_FAST_CHECK_GIT_DIR={wsl.git_dir}"))
+		prefix.append(wsl.python)
+	elif os.name == "nt" and suite == "tools":
+		# This suite spends much of its time waiting for native Git and Python children.
+		# Cap worker count to avoid oversubscription on larger Windows hosts.
+		workers = min(16, os.cpu_count() or workers)
 	command = [
-		sys.executable,
+		*prefix,
 		"-B",
 		"-m",
 		"unittest_parallel",
 		"-s",
-		(Path(root) / suite).as_posix(),
+		(command_root / suite).as_posix(),
 		"-p",
 		"test_*.py",
 		"--level",
 		"test",
 		"-j",
-		str(TOOLS_TEST_PARALLEL_WORKERS),
+		str(workers),
 		"-q",
 	]
 	if suite != "tools":
 		# Nested suites (tools/verify) import their packages as `verify.*`; without the
 		# tools top level, discovery imports `packs.*` before `tools` is on sys.path.
-		command.extend(("-t", (Path(root) / "tools").as_posix()))
+		command.extend(("-t", (command_root / "tools").as_posix()))
 	for pattern in unittest_parallel_include_patterns(root, suite):
+		command.extend(("-k", pattern))
+	return command
+
+
+def windows_tools_test_command(root):
+	command = [sys.executable, "-B", "-m", "unittest", "discover", "-s", (Path(root) / "tools").as_posix()]
+	for pattern in WINDOWS_TOOLS_TESTS:
 		command.extend(("-k", pattern))
 	return command
 
@@ -1244,6 +1344,8 @@ def check(root):
 	def python_tests():
 		import re
 
+		wsl = wsl_tools_runtime(root)
+
 		def assert_tests_ran(suite, output):
 			match = re.search(r"Ran (\d+) tests?", output)
 			if not match or int(match.group(1)) < 1:
@@ -1254,9 +1356,11 @@ def check(root):
 				argv, cwd = unittest_discovery_invocation(root, suite)
 				output = run(argv, cwd)
 				assert_tests_ran(suite, output)
+			if wsl is not None:
+				assert_tests_ran("Windows tools", run(windows_tools_test_command(root), root))
 
 		def tools_suite():
-			assert_tests_ran("tools", run(unittest_parallel_command(root), root))
+			assert_tests_ran("tools", run(unittest_parallel_command(root, wsl=wsl), root))
 			# Separate invocation (own -t tools import root, own timeout). It runs after
 			# the shared tools suite rather than alongside it: a third concurrent
 			# suite starved the tools run past its timeout on 4-vCPU CI runners.
@@ -1278,6 +1382,15 @@ def check(root):
 				future.result()
 
 	def bash_syntax():
+		bash = shutil.which("bash") or "bash"
+		if os.name == "nt":
+			git = shutil.which("git")
+			windows = Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()
+			if git and Path(bash).resolve().is_relative_to(windows):
+				# Avoid invoking the Windows WSL shim once for each local script.
+				native = Path(git).resolve().parent.parent / "bin/bash.exe"
+				if native.is_file():
+					bash = str(native)
 		files = subprocess.check_output(["git", "-c", "safe.directory=" + _git_safe_dir(root), "ls-files",
 										"--cached", "--others", "--exclude-standard", "-z", "--", "*.sh"],
 										cwd=root).decode().split("\0")
@@ -1288,7 +1401,7 @@ def check(root):
 			# Match Git's LF repository representation on Windows checkouts.
 			if name.startswith("tools/") and (b"\r" in source or source.startswith(b"\xef\xbb\xbf")):
 				return name, b"requires LF and UTF-8 without BOM"
-			result = subprocess.run(["bash", "-n"], input=source.replace(b"\r\n", b"\n"),
+			result = subprocess.run([bash, "-n"], input=source.replace(b"\r\n", b"\n"),
 									cwd=root, capture_output=True)
 			return name, result.stderr if result.returncode else b""
 

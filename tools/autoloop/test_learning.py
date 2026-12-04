@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from functools import cache
 import importlib.util
+import io
 import json
 import os
 import py_compile
@@ -19,9 +21,10 @@ TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from autoloop._test_repo import RepoTemplate
 from autoloop.cli import main as cli_main
 from autoloop.consolidate import apply, consolidation_due, plan
-from autoloop.guard import GuardError
+from autoloop.guard import GuardError, _GIT_BIN
 from autoloop.guards import attach_guard, lesson_status, plan_guard, verify_guard, verify_lessons
 from autoloop.lessons import iter_lessons, lesson_id, matching_lessons, normalize_lesson, record_lesson
 
@@ -36,21 +39,33 @@ V1 = {
 }
 
 
+def _git(root, *args):
+    return subprocess.run([_GIT_BIN, *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+@cache
+def _repo_template():
+    with tempfile.TemporaryDirectory(prefix="autoloop-learning-template-") as temp:
+        root = Path(temp)
+        _git(root, "init", "-q", "--template=")
+        with (root / ".git/config").open("ab") as config:
+            config.write(b"\n[user]\n\temail = t@example.com\n\tname = t\n[maintenance]\n\tauto = false\n")
+        (root / "apps").mkdir()
+        (root / "apps" / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (root / ".autoloop" / "lessons").mkdir(parents=True)
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "init")
+        return RepoTemplate.read(root)
+
+
 class Repo:
     def __init__(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.git("init", "-q")
-        self.git("config", "user.email", "t@example.com")
-        self.git("config", "user.name", "t")
-        (self.root / "apps").mkdir()
-        (self.root / "apps" / "app.py").write_text("x = 1\n", encoding="utf-8")
-        (self.root / ".autoloop" / "lessons").mkdir(parents=True)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "init")
+        _repo_template().copy_to(self.root)
 
     def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+        return _git(self.root, *args)
 
     def lesson_file(self, name, data):
         path = self.root / ".autoloop" / "lessons" / name
@@ -607,12 +622,11 @@ class GuardTests(unittest.TestCase):
         self.repo.lesson_file("a.json", V1)
 
         def cli(*args):
-            result = subprocess.run(
-                [sys.executable, str(TOOLS / "autoloop" / "cli.py"), "--repo", str(root), *args],
-                check=False, capture_output=True, text=True, cwd=root,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            return json.loads(result.stdout)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = cli_main(["--repo", str(root), *args])
+            self.assertEqual(code, 0, stdout.getvalue() + stderr.getvalue())
+            return json.loads(stdout.getvalue())
 
         attached = cli("guard-attach", "--lesson", "a.json", "--type", "property_law", "--ref", ref, "--run")
         self.assertEqual(attached["status"], "guarded", attached)

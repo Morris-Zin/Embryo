@@ -23,7 +23,8 @@ def document_events():
                 inputs["items"][0]["rate"]=4.00
                 inputs["posting_date"]="2026-11-27"
     req={"seed":11,"fixture_sha256":"e"*64,"baseline_commit":"4"*40}
-    return events,{"request":req,"arm":{"namespace":"orig","fixture_sha256":req["fixture_sha256"]},"image":image}
+    return events,{"schema":evidence.SCHEMA,"request":req,
+                   "arm":{"namespace":"orig","fixture_sha256":req["fixture_sha256"]},"image":image}
 
 
 class NativeReplayTest(unittest.TestCase):
@@ -60,7 +61,7 @@ class NativeReplayTest(unittest.TestCase):
         ev,before=document_events()
         ids=[e["client_voucher_id"] for e in ev if e["event"]=="voucher_complete"]
         source_order=[ids[2],ids[3],ids[1],ids[0]]
-        after={"arm":before["arm"],"image":before["image"],"completed":len(ids),
+        after={"schema":evidence.SCHEMA,"arm":before["arm"],"image":before["image"],"completed":len(ids),
                "completed_ids_sha256":replay.sha(sorted(ids)),"compatible_serial_order":source_order,
                "ledger_order":{"method":"posted-sle-per-warehouse-item-v1","movements":3,"streams":2,"sha256":"c"*64}}
         plan=replay.extract(ev,before,"2026-11-27",after=after)
@@ -69,6 +70,29 @@ class NativeReplayTest(unittest.TestCase):
         after["compatible_serial_order"]=None
         with self.assertRaisesRegex(ValueError,"compatible serial schedule"):
             replay.extract(ev,before,"2026-11-27",after=after)
+
+    def test_capture_schema_must_match_both_source_receipts_and_replay_plan(self):
+        events, before = document_events()
+        legacy = dict(before, schema="khitmee-stock-posting-capture-v1")
+        with self.assertRaisesRegex(ValueError, "opening receipt has a different posting capture schema"):
+            replay.extract(events, legacy, "2026-11-27")
+        with self.assertRaisesRegex(ValueError, "closing receipt has a different posting capture schema"):
+            replay.extract(events, before, "2026-11-27", after=legacy)
+        unversioned = {key: value for key, value in before.items() if key != "schema"}
+        with self.assertRaisesRegex(ValueError, "opening receipt has a different posting capture schema"):
+            replay.extract(events, unversioned, "2026-11-27")
+        with self.assertRaisesRegex(ValueError, "closing receipt has a different posting capture schema"):
+            replay.extract(events, before, "2026-11-27", after=unversioned)
+        plan = replay.extract(events, before, "2026-11-27")
+        self.assertEqual(plan["posting_capture_schema"], evidence.SCHEMA)
+        replay.validate_plan(plan)
+        legacy_plan = dict(plan, schema="khitmee-native-replay-plan-v1")
+        del legacy_plan["posting_capture_schema"]
+        with self.assertRaisesRegex(ValueError, "unsupported stock plan"):
+            replay.validate_plan(legacy_plan)
+        plan["posting_capture_schema"] = legacy["schema"]
+        with self.assertRaisesRegex(ValueError, "replay plan has a different posting capture schema"):
+            replay.validate_plan(plan)
 
     def test_native_document_builders_run_all_four_types_as_named_actor(self):
         ev,before=document_events()

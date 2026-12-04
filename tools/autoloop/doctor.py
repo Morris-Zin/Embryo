@@ -47,6 +47,9 @@ CHECKS_PRODUCIBLE = "checks.producible"
 CHECK_THREADS_RESOLVED = "threads.resolved"
 
 RULES_READ_PERMISSION = "repository administration:read (rulesets/branch protection)"
+RULE_EDIT_CONTEXT = "verify-rule-edit"
+RULE_EDIT_WORKFLOW = ".github/workflows/verify-rule-edit.yml"
+GITHUB_ACTIONS_APP = 15368
 _STAGE_ORDER = {
     FindingStage.PRE_REVIEW: 0,
     FindingStage.REVIEW: 1,
@@ -86,13 +89,23 @@ def _api_get(client: Any, path: str) -> Any:
     return client._request_json(url)
 
 
-def _api_get_paginated(client: Any, path: str, *, list_key: str | None = None) -> list[Any]:
+def _api_get_paginated(
+    client: Any, path: str, *, list_key: str | None = None, require_total: bool = False
+) -> list[Any]:
     """Thin paginated GET wrapper over the client's existing request helper."""
     items: list[Any] = []
     page = 1
+    total = None
     while True:
         sep = "&" if "?" in path else "?"
         data = _api_get(client, f"{path}{sep}per_page=100&page={page}")
+        if require_total:
+            count = data.get("total_count") if isinstance(data, dict) else None
+            if type(count) is not int or count < 0 or (total is not None and count != total):
+                raise DoctorEvidenceError(f"inconsistent GitHub response total for {path}")
+            total = count
+            if not isinstance(data.get(list_key), list):
+                raise DoctorEvidenceError(f"paginated GitHub response for {path} is not a list")
         batch = data.get(list_key) if list_key is not None else data
         if not batch:
             break
@@ -102,6 +115,8 @@ def _api_get_paginated(client: Any, path: str, *, list_key: str | None = None) -
         if len(batch) < 100:
             break
         page += 1
+    if require_total and len(items) != total:
+        raise DoctorEvidenceError(f"incomplete GitHub response for {path}")
     return items
 
 
@@ -170,6 +185,18 @@ def extract_required_contexts(rules: list[dict[str, Any]]) -> tuple[str, ...]:
             for item in legacy.get("checks") or []:
                 add_context(item)
     return tuple(dict.fromkeys(contexts))
+
+
+def _rule_edit_integration(rules: list[dict[str, Any]]) -> bool:
+    configs = [
+        check.get("integration_id")
+        for rule in rules
+        if isinstance(rule, dict) and rule.get("type") == "required_status_checks"
+        and isinstance(rule.get("parameters"), dict)
+        for check in rule["parameters"].get("required_status_checks") or ()
+        if isinstance(check, dict) and check.get("context") == RULE_EDIT_CONTEXT
+    ]
+    return bool(configs) and all(app == GITHUB_ACTIONS_APP for app in configs)
 
 
 _REVIEW_THREADS_QUERY = """
@@ -348,6 +375,176 @@ def _trusted_final_target_tip(repo: Path, final_target_ref: str) -> str | None:
         return None
 
 
+def _same_pull_request(record: dict[str, Any], pr: dict[str, Any]) -> bool:
+    return (
+        record["number"] == pr["number"] and record["id"] == pr["id"]
+        and all(
+            (record[side]["ref"], record[side]["sha"], record[side]["repo"]["id"])
+            == (pr[side]["ref"], pr[side]["sha"], pr[side]["repo"]["id"])
+            for side in ("base", "head")
+        )
+    )
+
+
+def _only_pull_request(records: list[dict[str, Any]], pr: dict[str, Any]) -> bool:
+    if not isinstance(records, list) or len(records) != 1:
+        raise DoctorEvidenceError("the rule-edit result has an ambiguous PR association")
+    return _same_pull_request(records[0], pr)
+
+
+def _latest_rule_edit_run(client: Any, pr: dict[str, Any], workflow_id: int) -> dict[str, Any] | None:
+    head_sha = pr["head"]["sha"]
+    query = urllib.parse.urlencode({"event": "pull_request_target", "head_sha": head_sha})
+    runs = _api_get_paginated(
+        client, f"actions/workflows/{workflow_id}/runs?{query}",
+        list_key="workflow_runs", require_total=True,
+    )
+    matched = {}
+    for run in runs:
+        if (
+            (run["workflow_id"], run["path"], run["event"], run["head_sha"])
+            != (workflow_id, RULE_EDIT_WORKFLOW, "pull_request_target", head_sha)
+            or run["repository"]["id"] != pr["base"]["repo"]["id"]
+        ):
+            raise DoctorEvidenceError("the rule-edit workflow has ambiguous run provenance")
+        associations = run["pull_requests"]
+        if not isinstance(associations, list) or len(associations) != 1:
+            raise DoctorEvidenceError("the rule-edit result has an ambiguous PR association")
+        association = associations[0]
+        if association["number"] != pr["number"]:
+            continue
+        if association["id"] != pr["id"]:
+            raise DoctorEvidenceError("the rule-edit run has a contradictory PR identity")
+        if run["head_repository"]["id"] != pr["head"]["repo"]["id"]:
+            raise DoctorEvidenceError("the rule-edit run's head repository differs")
+        number = run["run_number"]
+        if type(number) is not int or number < 1 or number in matched:
+            raise DoctorEvidenceError("the latest rule-edit run cannot be determined")
+        matched[number] = run
+    return matched[max(matched)] if matched else None
+
+
+def _current_rule_edit_run(
+    client: Any, pr: dict[str, Any], created_at: datetime, changed_at: datetime,
+) -> dict[str, Any]:
+    workflow = _api_get(client, "actions/workflows/verify-rule-edit.yml")
+    if workflow["path"] != RULE_EDIT_WORKFLOW or workflow["state"] != "active":
+        raise DoctorEvidenceError("the registered rule-edit workflow is unavailable")
+    workflow_id = workflow["id"]
+    if type(workflow_id) is not int or workflow_id < 1:
+        raise DoctorEvidenceError("the registered rule-edit workflow has no identity")
+    head_sha = pr["head"]["sha"]
+    run = _latest_rule_edit_run(client, pr, workflow_id)
+    if run is None:
+        return {"problem": "no trusted rule-edit run for the current PR, base, and head"}
+    run_id, attempt, suite_id = run["id"], run["run_attempt"], run["check_suite_id"]
+    if any(type(value) is not int or value < 1 for value in (run_id, attempt, suite_id)):
+        raise DoctorEvidenceError("the latest rule-edit attempt has no stable identity")
+    run_identity = {"run_id": run_id, "run_attempt": attempt, "suite_id": suite_id}
+    if not _only_pull_request(run["pull_requests"], pr):
+        return {**run_identity, "problem": "the latest rule-edit run does not match the current PR, base, and head"}
+    started = _parse_time(run["run_started_at"])
+    if started is None or started < created_at or started <= changed_at:
+        return {**run_identity, "problem": "the latest rule-edit attempt predates a current PR change"}
+    if run["status"] != "completed":
+        return {**run_identity, "problem": "the latest rule-edit attempt is still running"}
+    if run["conclusion"] != "success":
+        return {**run_identity, "conclusion": run["conclusion"]}
+
+    jobs = _api_get_paginated(
+        client, f"actions/runs/{run_id}/attempts/{attempt}/jobs",
+        list_key="jobs", require_total=True,
+    )
+    guard_jobs = [job for job in jobs if job["name"] == RULE_EDIT_CONTEXT]
+    if len(guard_jobs) != 1:
+        raise DoctorEvidenceError("the latest rule-edit attempt has no unique guard job")
+    job = guard_jobs[0]
+    check_id = job["id"]
+    if type(check_id) is not int or check_id < 1:
+        raise DoctorEvidenceError("the latest rule-edit job has no check run identity")
+    check_path = f"check-runs/{check_id}"
+    if (
+        (job["run_id"], job["run_attempt"], job["head_sha"], job["status"], job["conclusion"])
+        != (run_id, attempt, head_sha, "completed", "success")
+        or job["check_run_url"].casefold() != f"{client.api_url}/repos/{client.repo_slug}/{check_path}".casefold()
+    ):
+        raise DoctorEvidenceError("the latest rule-edit job does not match the successful attempt")
+    verdicts = [
+        (step["status"], step["conclusion"])
+        for step in job["steps"] if step["name"] == "Check PR judge-side changes"
+    ]
+    if verdicts != [("completed", "success")]:
+        raise DoctorEvidenceError("the current trusted rule-edit verdict step did not succeed")
+    check = _api_get(client, check_path)
+    if (
+        (check["id"], check["name"], check["head_sha"], check["status"], check["conclusion"])
+        != (check_id, RULE_EDIT_CONTEXT, head_sha, "completed", "success")
+        or check["app"]["id"] != GITHUB_ACTIONS_APP
+        or check["check_suite"]["id"] != suite_id
+        or not _only_pull_request(check["pull_requests"], pr)
+    ):
+        raise DoctorEvidenceError("the rule-edit check does not match the trusted attempt")
+    current = _api_get(client, f"actions/runs/{run_id}")
+    latest = _latest_rule_edit_run(client, pr, workflow_id)
+    freshness_fields = (
+        "id", "run_number", "run_attempt", "check_suite_id", "workflow_id", "event", "head_sha",
+        "status", "conclusion", "run_started_at",
+    )
+    if latest is None or any(
+        any(candidate[key] != run[key] for key in freshness_fields)
+        or not _only_pull_request(candidate["pull_requests"], pr)
+        for candidate in (current, latest)
+    ):
+        return {**run_identity, "problem": "the rule-edit workflow changed during collection"}
+    return {
+        **run_identity, "workflow_id": workflow_id, "check_id": check_id, "app_id": GITHUB_ACTIONS_APP,
+        "base_sha": pr["base"]["sha"], "head_sha": head_sha, "conclusion": "success",
+    }
+
+
+def _collect_rule_edit_guard(
+    client: Any, repo: Path, pr: dict[str, Any], default_branch: str,
+    rules: list[dict[str, Any]], events: list[dict[str, Any]], pushed_at: str | None,
+) -> dict[str, Any]:
+    base = pr["base"]
+    if (
+        base["ref"] != default_branch
+        or base["sha"] != _trusted_final_target_tip(repo, f"refs/heads/{default_branch}")
+        or not _rule_edit_integration(rules)
+    ):
+        return {"problem": "rule-edit requires the exact trusted default base and GitHub Actions integration"}
+    workflow = _git_show_bytes(repo, base["sha"], RULE_EDIT_WORKFLOW)
+    if not workflow or not _git_show_bytes(repo, base["sha"], "tools/verify/rule_edit.py"):
+        return {"problem": "the trusted base lacks the rule-edit workflow or gate"}
+    try:
+        contexts = workflow_job_contexts(
+            workflow.decode("utf-8"), base_ref=base["ref"], changed_files=(), event="pull_request_target",
+        )
+    except (TypeError, ValueError):
+        return {"problem": "the trusted rule-edit workflow is malformed"}
+    if RULE_EDIT_CONTEXT not in contexts:
+        return {"problem": "the trusted base lacks the rule-edit pull_request_target producer"}
+    producer = {"producer": RULE_EDIT_WORKFLOW}
+    created_at = pr.get("created_at")
+    created = _parse_time(created_at) if isinstance(created_at, str) else None
+    changes = [pushed_at, *(
+        event.get("created_at") for event in events
+        if event.get("event") == "base_ref_changed"
+        or (event.get("label") == "allow-rule-edit" and event.get("event") in ("labeled", "unlabeled"))
+    )]
+    parsed = [_parse_time(value) if isinstance(value, str) else None for value in changes]
+    if created is None or None in parsed:
+        return {**producer, "problem": "the current PR creation, push, or authorization time is unavailable"}
+    try:
+        return {**producer, **_current_rule_edit_run(client, pr, created, max(parsed))}
+    except GuardError:
+        return {**producer, "problem": "cannot read rule-edit provenance; check GitHub Actions and Checks read access"}
+    except DoctorEvidenceError as exc:
+        return {**producer, "problem": str(exc)}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {**producer, "problem": "malformed GitHub rule-edit provenance"}
+
+
 def _collect_parent_landing(
     client: Any,
     repo: Path,
@@ -485,6 +682,11 @@ def _collect_once(client: Any, repo: Path, pr_number: int, *, config: dict[str, 
         "contract_issue_number": owner["contract_issue_number"] if owner is not None else None,
         "review_threads": tuple(threads),
     }
+    if RULE_EDIT_CONTEXT in required_contexts:
+        evidence["rule_edit_guard"] = _collect_rule_edit_guard(
+            client, repo, pr, default_branch, rules, events, pushed_at,
+        )
+        evidence["rule_edit_pr_updated_at"] = pr.get("updated_at")
 
     collected_at = datetime.now(UTC).replace(microsecond=0).isoformat()
     snapshot = Snapshot(
@@ -515,7 +717,11 @@ def collect_snapshot(client: Any, repo: Path, pr_number: int, *, config: dict[st
             "base_sha": str((current.get("base") or {}).get("sha") or ""),
             "head_sha": str((current.get("head") or {}).get("sha") or ""),
         }
-        if current_identity == identity:
+        rule_edit_unchanged = (
+            RULE_EDIT_CONTEXT not in snapshot.required_contexts
+            or current.get("updated_at") == snapshot.doctor_evidence["rule_edit_pr_updated_at"]
+        )
+        if current_identity == identity and rule_edit_unchanged:
             return snapshot
         if attempt == 1:
             raise DoctorMovedError(
@@ -694,18 +900,18 @@ def _as_str_list(value: Any) -> list[str]:
     return []
 
 
-def _workflow_pull_request_config(data: dict[str, Any]) -> dict[str, Any] | None:
+def _workflow_trigger_config(data: dict[str, Any], event: str) -> dict[str, Any] | None:
     trigger = data.get("on")
     if trigger is None and True in data:
         trigger = data[True]
     if isinstance(trigger, str):
-        return {} if trigger == "pull_request" else None
+        return {} if trigger == event else None
     if isinstance(trigger, (list, tuple)):
-        return {} if "pull_request" in trigger else None
+        return {} if event in trigger else None
     if isinstance(trigger, dict):
-        if "pull_request" not in trigger:
+        if event not in trigger:
             return None
-        value = trigger.get("pull_request")
+        value = trigger.get(event)
         return value if isinstance(value, dict) else {}
     return None
 
@@ -731,10 +937,12 @@ def _paths_allow_change(changed_files: tuple[str, ...], patterns: list[str], *, 
     return False
 
 
-def workflow_job_contexts(text: str, *, base_ref: str, changed_files: tuple[str, ...]) -> tuple[str, ...]:
+def workflow_job_contexts(
+    text: str, *, base_ref: str, changed_files: tuple[str, ...], event: str = "pull_request",
+) -> tuple[str, ...]:
     """Return job check contexts this trusted workflow can produce for the PR."""
     data = parse_workflow_yaml(text)
-    pull_request = _workflow_pull_request_config(data)
+    pull_request = _workflow_trigger_config(data, event)
     if pull_request is None:
         return ()
 
@@ -1065,17 +1273,28 @@ def _checks_producible_finding(
                 repair=f"fix trusted workflow {path} on the default branch",
             )
         for context in contexts:
-            producers.setdefault(context, []).append(str(path))
+            if context != RULE_EDIT_CONTEXT:
+                producers.setdefault(context, []).append(str(path))
 
+    # Rule-edit provenance only comes from the live collector. A checkpoint
+    # cannot supply this evidence or nominate a same-named ordinary job.
+    rule_edit = (getattr(snapshot, "doctor_evidence", {}) or {}).get("rule_edit_guard", {})
+    if rule_edit.get("producer") == RULE_EDIT_WORKFLOW:
+        producers[RULE_EDIT_CONTEXT] = [RULE_EDIT_WORKFLOW]
     unproducible = [context for context in required if context not in producers]
     observed_runs: dict[str, str | None] = {}
     for context, conclusion in snapshot.check_runs:
-        observed_runs.setdefault(context, conclusion)
+        if context != RULE_EDIT_CONTEXT:
+            observed_runs.setdefault(context, conclusion)
+    if RULE_EDIT_CONTEXT in producers:
+        observed_runs[RULE_EDIT_CONTEXT] = rule_edit.get("conclusion")
     incomplete = [context for context in required if context in producers and not observed_runs.get(context)]
     failing = [
         context
         for context in required
-        if context in producers and observed_runs.get(context) not in (None, "success", "neutral", "skipped")
+        if context in producers and observed_runs.get(context) not in (
+            (None, "success") if context == RULE_EDIT_CONTEXT else (None, "success", "neutral", "skipped")
+        )
     ]
     observed = {
         "required_contexts": list(required),
@@ -1086,10 +1305,19 @@ def _checks_producible_finding(
         "incomplete": incomplete,
         "failing": failing,
     }
-    expected = {"every_required_context": "a trusted pull_request workflow producer and a successful current check run"}
+    expected = {"every_required_context": "a trusted workflow producer and a successful current check run"}
+    if RULE_EDIT_CONTEXT in required:
+        observed["rule_edit_guard"] = rule_edit
+        expected[RULE_EDIT_CONTEXT] = "a successful current trusted-base pull_request_target attempt"
     if unproducible:
         repairs = []
         for context in unproducible:
+            if context == RULE_EDIT_CONTEXT:
+                repairs.append(
+                    f"verify the trusted default-base producer in {RULE_EDIT_WORKFLOW}: "
+                    f"{rule_edit.get('problem', 'live rule-edit producer evidence is unavailable')}"
+                )
+                continue
             candidate_workflow = next(iter(sorted((workflow_sources or {}).keys())), ".github/workflows/<workflow>.yml")
             repairs.append(
                 f"required context {context} has no producer; fix {candidate_workflow} so a job named {context} "
@@ -1113,13 +1341,16 @@ def _checks_producible_finding(
             repair="inspect and fix failing required check run(s): " + ", ".join(failing),
         )
     if incomplete:
+        repair = "wait for required candidate CI context(s) to complete: " + ", ".join(incomplete)
+        if RULE_EDIT_CONTEXT in incomplete:
+            repair += f"; {rule_edit.get('problem', 'collect the current trusted rule-edit attempt')}"
         return Finding(
             check_id=CHECKS_PRODUCIBLE,
             stage=FindingStage.MERGE,
             status=FindingStatus.PENDING,
             observed=observed,
             expected=expected,
-            repair="wait for required candidate CI context(s) to complete: " + ", ".join(incomplete),
+            repair=repair,
         )
     return Finding(
         check_id=CHECKS_PRODUCIBLE,

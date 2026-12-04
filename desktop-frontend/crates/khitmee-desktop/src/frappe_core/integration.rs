@@ -4425,6 +4425,22 @@ pub fn bind_full_desk_callbacks(
 }
 
 #[cfg(test)]
+#[path = "desktop_test_support.rs"]
+mod desktop_test_support;
+#[cfg(test)]
+#[path = "form_actions_tests.rs"]
+mod form_actions_tests;
+#[cfg(test)]
+#[path = "list_open_tests.rs"]
+mod list_open_tests;
+#[cfg(test)]
+#[path = "../app_state/session_tests.rs"]
+mod session_tests;
+#[cfg(test)]
+#[path = "../app_state/routes_tests.rs"]
+mod routes_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

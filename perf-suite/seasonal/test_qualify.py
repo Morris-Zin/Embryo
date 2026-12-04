@@ -75,16 +75,19 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertIn("python.exe", source)
         self.assertIn("wslpath", source)
         self.assertIn('LEASE_DOMAIN="windows-interop"', source)
-        self.assertIn('lease_cli acquire --resource khitmee-perf', source)
-        self.assertIn('lease_cli renew --resource khitmee-perf', source)
-        self.assertIn('lease_cli renew --resource host-timing', source)
-        self.assertIn('lease_cli release --resource khitmee-perf', source)
-        self.assertIn('lease_cli release --resource host-timing', source)
-        self.assertLess(source.index('acquire --resource khitmee-perf --owner'), source.index('acquire --resource host-timing --owner'))
+        for resource in ('khitmee-perf', 'host-timing'):
+            for action in ('acquire', 'renew', 'release'):
+                self.assertIn(f'{action}_run_lease {resource}', source)
+        self.assertLess(source.index('acquire_run_lease khitmee-perf'), source.index('acquire_run_lease host-timing'))
+        self.assertIn('args=(--receipt-generation "$generation")', source)
         self.assertIn('lease-renew.failed', source)
         decision = (ROOT / "qualification_decision.py").read_text(encoding="utf-8")
         self.assertIn('lease_renewal_failed', decision)
-        self.assertIn('trap cleanup EXIT INT TERM', source)
+        self.assertIn('trap cleanup EXIT', source)
+        self.assertIn("trap 'exit 130' INT", source)
+        self.assertIn("trap 'exit 143' TERM", source)
+        self.assertLess(source.index('release_run_lease host-timing'),
+                        source.index('qualification_series.py" seal-run'))
         self.assertIn('cannot use Windows lease interop', source)
 
     def test_foreign_load_is_recorded_and_marks_timing_invalid(self):
@@ -306,7 +309,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             "qualification_decision.py", "guest_attestation.py", "--oracle-command",
         ):
             self.assertIn(token, combined)
-        self.assertLess(source.index("app_tree.py"), source.index("lease_cli acquire --resource khitmee-perf"))
+        self.assertLess(source.index("app_tree.py"), source.index("acquire_run_lease khitmee-perf"))
         deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
         self.assertIn('"bench", "--site", args.site, "migrate"', deploy)
         self.assertIn('user.add_roles("Accounts User", "Accounts Manager")', deploy)
@@ -2611,6 +2614,59 @@ class Adr0008BackgroundPostingTests(unittest.TestCase):
         header_result = csv_export_compare.compare_csv_text(expected, header_changed, currency_precision=2)
         self.assertFalse(header_result["passed"])
         self.assertIn("header_mismatch", {row["kind"] for row in header_result["mismatches"]})
+
+    def test_issue28_csv_identical_text_scans_once_without_detail_keys(self):
+        import csv_export_compare
+
+        expected = 'Item,Amount\r\n"A\r\nquoted",1.004\r\nA,1.004\r\nTotal,2.008\r\n'
+        actual = expected.encode("utf-8").decode("utf-8")
+        self.assertIsNot(expected, actual)
+        with (
+            patch.object(csv_export_compare, "scan_csv", wraps=csv_export_compare.scan_csv) as scan,
+            patch.object(csv_export_compare.json, "dumps", side_effect=AssertionError("unexpected detail key")),
+        ):
+            comparison = csv_export_compare.compare_csv_text(expected, actual, currency_precision=3)
+        self.assertEqual(scan.call_count, 1)
+        self.assertTrue(comparison["passed"])
+        self.assertEqual(comparison["detail_rows_compared"], 2)
+        self.assertEqual(comparison["total_rows_compared"], 1)
+
+    def test_issue28_csv_identical_text_preserves_empty_and_malformed_diagnostics(self):
+        import csv_export_compare
+
+        empty = csv_export_compare.compare_csv_text("", "")
+        self.assertFalse(empty["passed"])
+        self.assertEqual([row["kind"] for row in empty["mismatches"]], ["expected_empty", "actual_empty"])
+
+        malformed = "Item,Amount\nA\nTotal,0.000\n"
+        verdict = csv_export_compare.compare_csv_text(malformed, malformed)
+        self.assertFalse(verdict["passed"])
+        self.assertEqual(verdict["detail_rows_compared"], 1)
+        self.assertEqual(verdict["total_rows_compared"], 1)
+        left, right = verdict["mismatches"]
+        self.assertEqual(left, {"kind": "column_count_mismatch", "side": "expected",
+                                "row_indexes": [1], "expected_columns": 2})
+        self.assertEqual(right, {**left, "side": "actual"})
+        self.assertIsNot(left["row_indexes"], right["row_indexes"])
+
+    def test_issue28_csv_identical_text_preserves_parser_and_currency_exceptions(self):
+        import csv
+        from decimal import InvalidOperation, localcontext
+
+        import csv_export_compare
+
+        with localcontext() as context:
+            context.traps[InvalidOperation] = True
+            with self.assertRaises(InvalidOperation):
+                csv_export_compare.compare_csv_text("Item,Amount\nTotal,Inf\n", "Item,Amount\nTotal,Inf\n")
+
+        limit = csv.field_size_limit(8)
+        try:
+            oversized = "a,b\n000000000,3\n"
+            with self.assertRaises(csv.Error):
+                csv_export_compare.compare_csv_text(oversized, oversized)
+        finally:
+            csv.field_size_limit(limit)
 
 
 class FreshStockCsvTests(unittest.TestCase):
