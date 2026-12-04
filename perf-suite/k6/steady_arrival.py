@@ -101,7 +101,7 @@ def planned_starts(events, phase, scale, regular_shapes):
     return expected
 
 
-def check_steady_arrivals(config, events, regular_shapes):
+def check_steady_arrivals(config, events, regular_shapes, *, shared_hour=False):
     """Return the number of matched starts on the native schedule with causal completion clocks."""
     target = config["steady_target_rate"]
     if type(target) is not int or target not in (100, 125):
@@ -184,4 +184,11 @@ def check_steady_arrivals(config, events, regular_shapes):
         raise ValueError(f"steady voucher starts matched {len(seen)}, expected {len(expected)}")
     if clients != completed.keys():
         raise ValueError("steady voucher completion has no matching start")
+    if shared_hour:
+        # Both native executors start at zero, but their clocks can start a few
+        # milliseconds after setup logs the shared start. Both must begin in
+        # the first regular interval so all scheduled slots fit in that hour.
+        first_interval = 60_000 * scale_den / rates[False]
+        if max(origins.values()) >= scheduled_begin + first_interval:
+            raise ValueError("steady voucher streams do not share the attested scheduled hour")
     return len(seen)

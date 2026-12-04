@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,8 @@ from csv_export_compare import PINNED_EXPORT_CURRENCY_PRECISION, compare_csv_fil
 from k6_runtime_receipt import project as project_k6_runtime
 from qualification_decision import PINNED_ACCEPTANCE_FIXTURE_SHA256, decide, main
 import qualification_series as series
+from qualification_series import series_lease
+from autoloop import leases
 import test_qualify
 
 SOURCE = {'commit': 'a' * 40, 'source_sha256': 'b' * 64}
@@ -42,6 +45,30 @@ def hex_hash(raw):
     return sha256(raw.encode()).hexdigest()
 
 
+def make_lease_evidence(artifact, start):
+    acquisitions = {}
+    with tempfile.TemporaryDirectory() as directory:
+        lock_dir = Path(directory)
+        for resource in series_lease.RESOURCES:
+            path = artifact / series_lease.history_name(resource)
+            with patch.object(leases.time, 'time', return_value=start - 60):
+                lease = leases.acquire_lease(resource, 'test-owner', ttl_s=900, lock_dir=lock_dir)
+            token = lease['token']
+            generation = series_lease.append_observation(path, resource, lease, acquisition=True)
+            for seconds in range(660, 3541, 720):
+                with patch.object(leases.time, 'time', return_value=start + seconds):
+                    lease = leases.renew_lease(resource, 'test-owner', ttl_s=900, lock_dir=lock_dir, token=token)
+                series_lease.append_observation(path, resource, lease, acquisition=False)
+            with patch.object(leases.time, 'time', return_value=start + 3605):
+                receipt = leases.release_lease_with_receipt(resource, 'test-owner', lock_dir=lock_dir,
+                                                            token=token, generation=generation)
+            write(artifact / series_lease.release_name(resource), receipt)
+            acquisitions[resource] = series_lease.read_history(path, resource)[0]
+            if token.encode() in path.read_bytes():
+                raise AssertionError('lease token escaped into retained history')
+    return acquisitions
+
+
 def make_arm(root, slot, rate, *, reused_db=None):
     start_time = datetime(2026, 11, 29, tzinfo=timezone.utc) + timedelta(hours=slot * 2)
     run_id = f"qualify-adr-2gb-guest-cap2-{rate}-{start_time.strftime('%Y%m%dT%H%M%SZ')}"
@@ -53,9 +80,10 @@ def make_arm(root, slot, rate, *, reused_db=None):
     path.parent.mkdir(exist_ok=True)
     write(path, reservation)
     base = slot * 2 * series.HOUR_NS
+    acquisitions = make_lease_evidence(artifact, start_time.timestamp())
     write(artifact / 'series-inputs.json', {'harness': SOURCE, 'seed_manifest_sha256': SEED_SHA256,
                                           'boot_sha256': 'd' * 64, 'started_ns': base,
-                                          'reservation': reservation})
+                                          'reservation': reservation, 'lease_acquisitions': acquisitions})
     update(artifact / 'fixture-restore.json', restored_from_immutable_fixture=True,
            fixture_manifest_sha256=COMPANION_SHA256,
            run_epoch={'run_id': run_id, 'nonce': f'{slot:032x}', 'boot_sha256': 'd' * 64,
@@ -78,8 +106,6 @@ def make_arm(root, slot, rate, *, reused_db=None):
     update(artifact / 'load-generator-attestation.json', guest_daemon_identity={'daemon_id': 'guest-daemon'},
            generator_daemon_identity={'daemon_id': 'remote-daemon', 'name': 'builder', 'server_version': '29.1',
                                       'operating_system': 'Ubuntu 24.04', 'kernel_version': '6.8.0'})
-    for name in series.RELEASE_FILES:
-        write(artifact / name, {'released': True})
     for name in ('oracle-before-command.exit', 'csv-export-verification.exit'):
         (artifact / name).write_text('0\n')
     (artifact / 'container-stats.csv').write_text('offline stats fixture\n')
@@ -216,7 +242,7 @@ class SeriesReceiptTests(unittest.TestCase):
     def test_unsealed_corruption_and_rehashed_false_release_are_refused(self):
         entry = self.entries[0]
         root = self.root / entry['run_id']
-        lease = root / series.RELEASE_FILES[0]
+        lease = root / series_lease.release_name('khitmee-perf')
         close = root / 'steady-run-closure.json'
         original_lease, original_close = lease.read_bytes(), close.read_bytes()
         try:
@@ -225,15 +251,41 @@ class SeriesReceiptTests(unittest.TestCase):
                 self.replay()
             changed = seal(root, entry['slot'], read(close)['closed_ns'])
             self.write_manifest([changed, *self.entries[1:]])
-            with self.assertRaisesRegex(ValueError, 'lease release was not affirmed'):
+            with self.assertRaisesRegex(ValueError, 'owner lease release or renewal history'):
                 self.replay()
         finally:
             lease.write_bytes(original_lease)
             close.write_bytes(original_close)
 
     def test_rejects_workload_gate_failure_independent_of_saved_success(self):
-        with self.assertRaisesRegex(ValueError, 'original workload evaluator'):
+        pinned_data = (series.ROOT / series.EVALUATOR).read_bytes()
+        with patch.object(series, 'git', return_value=pinned_data), self.assertRaisesRegex(ValueError, 'original workload evaluator'):
             self.replay(judge=series.replay_workload)
+
+    def test_rehashed_release_must_match_its_acquisition_and_latest_renewal(self):
+        entry, other = self.entries[:2]
+        root = self.root / entry['run_id']
+        receipt = root / series_lease.release_name('khitmee-perf')
+        history = root / series_lease.history_name('khitmee-perf')
+        close = root / 'steady-run-closure.json'
+        original = {path: path.read_bytes() for path in (receipt, history, close)}
+        lines = original[history].splitlines(keepends=True)
+        try:
+            for path, data in (
+                (receipt, (self.root / other['run_id'] / receipt.name).read_bytes()),
+                (history, b''.join(lines[:-1])),
+                (history, b''.join(lines[:1] + lines[2:])),
+            ):
+                with self.subTest(path=path.name, size=len(data)):
+                    path.write_bytes(data)
+                    changed = seal(root, entry['slot'], read(close)['closed_ns'])
+                    self.write_manifest([changed, *self.entries[1:]])
+                    with self.assertRaisesRegex(ValueError, 'owner lease release or renewal history'):
+                        self.replay()
+                    path.write_bytes(original[path])
+        finally:
+            for path, data in original.items():
+                path.write_bytes(data)
 
     def test_rejects_image_change_even_with_self_consistent_new_raw_digests(self):
         entry = self.entries[0]
@@ -384,14 +436,33 @@ class SeriesReceiptTests(unittest.TestCase):
             series.verify_independence(runs)
 
 
-if __name__ == '__main__':
-    unittest.main()
+class HarnessBindingTests(unittest.TestCase):
+    def test_git_clean_index_cannot_hide_changed_evaluator_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / series.EVALUATOR
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'# pinned source\n')
+            with patch.object(series, 'ROOT', root):
+                for args in (('init', '--quiet'), ('add', series.EVALUATOR),
+                             ('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                              'commit', '--quiet', '-m', 'pin evaluator'),
+                             ('update-index', '--assume-unchanged', series.EVALUATOR)):
+                    subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True)
+                source = series.harness_identity()
+                target.write_bytes(b'raise AssertionError("unverified evaluator executed")\n')
+                series.git('diff', '--quiet', 'HEAD', '--', series.EVALUATOR)
+                with self.assertRaisesRegex(ValueError, 'evaluator bytes differ from the pinned Git tree'):
+                    series.harness_identity()
+                with self.assertRaisesRegex(ValueError, 'evaluator bytes differ from the pinned Git tree'):
+                    series.replay_workload(root, 'test', source)
 
 
 class ReservationDurabilityTests(unittest.TestCase):
     def make_plan(self, root):
         artifact = root / 'qualify-adr-2gb-guest-cap2-100-20261129T010000Z'
         artifact.mkdir()
+        make_lease_evidence(artifact, 1_800_000_000.0)
         write(artifact / 'app-tree.json', {'app_commit_sha': CANDIDATE})
         seed, fixture = root / 'seed.json', root / 'fixture.manifest.json'
         seed.write_bytes(SEED_CONTENT)

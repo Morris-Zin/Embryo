@@ -89,8 +89,8 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
         cls.events = dict(zip((100, 125), json.loads(output.stdout), strict=True))
 
     @staticmethod
-    def gate(events):
-        return evaluator.steady_arrival_gates(evaluator.normalize_events(events))[0]
+    def gate(events, *, shared_hour=False):
+        return evaluator.steady_arrival_gates(evaluator.normalize_events(events), shared_hour=shared_hour)[0]
 
     def copy_events(self, rate):
         # The native fixture's clock events contain only scalars. The config
@@ -106,6 +106,24 @@ console.log(JSON.stringify([fixture(100, 88), fixture(125, 110)]));
                 gate = self.gate(events)
                 self.assertEqual(gate.status, "PASS", gate.observed)
                 self.assertEqual(gate.observed, f"{rate * 60} voucher starts matched")
+                self.assertEqual(self.gate(events, shared_hour=True).status, "PASS")
+
+    def test_two_individually_valid_streams_must_share_one_attested_hour(self):
+        for rate in (100, 125):
+            for delayed_stream in (False, True):
+                with self.subTest(rate=rate, delayed_stream=delayed_stream):
+                    events = self.copy_events(rate)
+                    delayed = {event["client_voucher_id"] for event in events
+                               if event["event"] == "voucher_start" and event["contention"] is delayed_stream}
+                    delay = timedelta(hours=1)
+                    for event in events:
+                        if event.get("client_voucher_id") in delayed or event["event"] == "measured_window_end":
+                            event["at"] = (datetime.fromisoformat(event["at"]) + delay).isoformat()
+                            if event["event"] == "voucher_start":
+                                event["scheduled_at_ms"] += 3_600_000
+                    self.assertEqual(self.gate(events).status, "PASS")
+                    self.assertIn("do not share the attested scheduled hour",
+                                  self.gate(events, shared_hour=True).observed)
 
     def test_complete_mix_and_fast_terminals_in_two_minutes_do_not_make_an_hour(self):
         events = self.copy_events(100)

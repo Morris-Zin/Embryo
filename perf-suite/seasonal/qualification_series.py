@@ -12,12 +12,13 @@ import sqlite3
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 from csv_export_compare import PINNED_EXPORT_CURRENCY_PRECISION, compare_csv_files
 from guest_resources import event_time
 from k6_runtime_receipt import SCHEMA as K6_RUNTIME_SCHEMA, instant
 from resource_proof import SERVICES
+import series_lease
 import verify_run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,9 +29,12 @@ PLAN_FILE = 'steady-series-plan.json'
 RUN_SCHEMA = 'seasonal-steady-run-closure-v1'
 RUN_ID = re.compile(r'qualify-adr-2gb-guest-cap([23])-(100|125)-[0-9]{8}T[0-9]{6}Z')
 WATCHED = ('perf-suite/seasonal', 'perf-suite/k6', 'perf-suite/docker', 'perf-suite/scripts', 'tools/autoloop')
+EVALUATOR = 'perf-suite/k6/evaluate_seasonal.py'
+LEASE_FILES = tuple(name for resource in series_lease.RESOURCES
+                    for name in (series_lease.history_name(resource), series_lease.release_name(resource)))
 RAW_FILES = (
     'series-inputs.json', 'app-tree.json', 'final-result.json', 'fixture-restore.json',
-    'lease-khitmee-perf-release.json', 'lease-host-timing-release.json',
+    *LEASE_FILES,
     'seasonal-verification.json', 'resource-proof-before.json', 'resource-proof-after.json',
     'foreign-load-start.json', 'foreign-load-end.json',
     'candidate-deployment.json', 'candidate-migration.json', 'candidate-apps.json',
@@ -42,7 +46,6 @@ RAW_FILES = (
     'csv-export-verification.exit', 'csv-export-verification.json',
     'measured-export.csv', 'stock-export.csv', 'stock-export-filters.json',
 )
-RELEASE_FILES = ('lease-khitmee-perf-release.json', 'lease-host-timing-release.json')
 HOUR_NS = 3_600_000_000_000
 
 
@@ -123,14 +126,16 @@ def git(*args):
 
 
 def harness_identity():
+    commit = git('rev-parse', 'HEAD').decode('ascii').strip()
+    require(hex_id(commit, 40), 'invalid protected harness commit')
     git('diff', '--quiet', 'HEAD', '--', *WATCHED)
     tracked = git('ls-files', '-z', '--', *WATCHED).decode('utf-8').split('\0')[:-1]
     require(tracked and len(tracked) == len(set(tracked)), 'unexpected protected harness tracked inputs')
     require(not git('ls-files', '--others', '--exclude-standard', '-z', '--',
                     'perf-suite/seasonal', 'perf-suite/k6'), 'untracked files in protected judge and workload paths')
     entries = {name: hash_file(file_path(ROOT, name)) for name in tracked}
-    commit = git('rev-parse', 'HEAD').decode('ascii').strip()
-    require(hex_id(commit, 40), 'invalid protected harness commit')
+    require(entries.get(EVALUATOR) == sha256(git('cat-file', 'blob', f'{commit}:{EVALUATOR}')).hexdigest(),
+            'workload evaluator bytes differ from the pinned Git tree')
     return {'commit': commit, 'source_sha256': sha256(canonical(entries)).hexdigest()}
 
 
@@ -173,11 +178,23 @@ def reserved_slot(artifact, source, slot):
     return reservation, path
 
 
-def started_inputs(seed_manifest, boot_sha256, harness, started_ns, reservation):
+def lease_histories(artifact):
+    return {resource: series_lease.read_history(file_path(artifact, series_lease.history_name(resource)), resource)
+            for resource in series_lease.RESOURCES}
+
+
+def lease_acquisitions(histories):
+    starts = {resource: history[0] for resource, history in histories.items()}
+    require(len({row['owner'] for row in starts.values()}) == 1, 'series leases have different owners')
+    return starts
+
+
+def started_inputs(seed_manifest, boot_sha256, harness, started_ns, reservation, acquisitions):
     seed_sha256 = hash_file(seed_manifest)
     require(seed_sha256 == reservation['seed_manifest_sha256'], 'seed manifest does not match the original series plan')
     return {'harness': harness, 'seed_manifest_sha256': seed_sha256,
-            'boot_sha256': boot_sha256, 'started_ns': started_ns, 'reservation': reservation}
+            'boot_sha256': boot_sha256, 'started_ns': started_ns, 'reservation': reservation,
+            'lease_acquisitions': acquisitions}
 
 
 def record_inputs(artifact, seed_manifest, fixture_manifest, slot):
@@ -187,7 +204,8 @@ def record_inputs(artifact, seed_manifest, fixture_manifest, slot):
             'cold-volume companion does not match the original series plan')
     path.parent.mkdir(mode=0o700, exist_ok=True)
     require(path.parent.resolve(strict=True) == path.parent, 'series reservation directory is redirected')
-    inputs = started_inputs(seed_manifest, boot_digest(), source, time.monotonic_ns(), reservation)
+    inputs = started_inputs(seed_manifest, boot_digest(), source, time.monotonic_ns(), reservation,
+                            lease_acquisitions(lease_histories(artifact)))
     # The reserved slot stays consumed even if the workload fails or is interrupted.
     write_object(path, reservation)
     # Persist the directory entries for both the reservation store and the
@@ -196,9 +214,10 @@ def record_inputs(artifact, seed_manifest, fixture_manifest, slot):
     write_object(artifact / 'series-inputs.json', inputs)
 
 
-def lease_releases_ok(artifact):
-    return all(canonical(read_object(file_path(artifact, name))) == canonical({'released': True})
-               for name in RELEASE_FILES)
+def verify_lease_releases(artifact, histories, measured_window):
+    for resource, history in histories.items():
+        receipt = read_object(file_path(artifact, series_lease.release_name(resource)))
+        series_lease.verify_release(receipt, history, measured_window)
 
 
 def seal_run(artifact, seed_manifest, slot):
@@ -208,33 +227,44 @@ def seal_run(artifact, seed_manifest, slot):
     reservation, path = reserved_slot(artifact, source, slot)
     require(read_object(file_path(artifact.parent, path.relative_to(artifact.parent))) == reservation,
             'original protected slot reservation changed')
-    current = started_inputs(seed_manifest, boot_digest(), source, initial['started_ns'], reservation)
+    histories = lease_histories(artifact)
+    current = started_inputs(seed_manifest, boot_digest(), source, initial['started_ns'], reservation,
+                             lease_acquisitions(histories))
     require(canonical(initial) == canonical(current), 'protected harness, seed or boot changed during the run')
-    require(lease_releases_ok(artifact), 'owner lease release was not affirmed')
     result = read_object(file_path(artifact, 'final-result.json'))
     require(result.get('qualified_passed') is True and result.get('exit_code') == 0,
             'single-run verdict did not pass')
+    events = verify_run.parse_events(artifact / 'k6.log')
+    verify_lease_releases(artifact, histories, measured_hour(events['events']))
     hashes = raw_hashes(artifact)
     write_object(artifact / 'steady-run-closure.json',
                  {'schema_version': RUN_SCHEMA, 'run_id': artifact.name,
                   'closed_ns': closed_ns, 'files': hashes})
 
 
-def replay_workload(artifact, run_id):
-    # Reuse the complete evaluator used by run_k6.sh. Never rely on a historical
-    # scorecard label or only the process exit captured by the launcher.
+def replay_workload(artifact, run_id, source):
+    # Compile the verified source bytes directly. An ambient module or bytecode
+    # cache must not substitute for the evaluator selected by the series plan.
+    path = file_path(ROOT, EVALUATOR)
+    data = path.read_bytes()
+    require(data == git('cat-file', 'blob', f"{source['commit']}:{EVALUATOR}"),
+            'workload evaluator bytes differ from the pinned Git tree')
+    judge = ModuleType('_seasonal_series_evaluator')
+    judge.__file__ = str(path)
     original_path = sys.path[:]
-    sys.path.insert(0, str(ROOT / 'perf-suite/k6'))
+    sys.path.insert(0, str(path.parent))
+    sys.modules[judge.__name__] = judge
     try:
-        from evaluate_seasonal import evaluate
+        exec(compile(data, str(path), 'exec'), judge.__dict__)
+        verdict, _ = judge.evaluate(SimpleNamespace(
+            k6_log=artifact / 'k6.log', k6_summary=artifact / 'k6-summary.json',
+            verification=artifact / 'seasonal-verification.json',
+            attribution=artifact / 'attribution/attribution-summary.json',
+            stats_csv=artifact / 'container-stats.csv', run_label=run_id, cashier_only=False,
+        ), shared_hour=True)
     finally:
         sys.path[:] = original_path
-    verdict, _ = evaluate(SimpleNamespace(
-        k6_log=artifact / 'k6.log', k6_summary=artifact / 'k6-summary.json',
-        verification=artifact / 'seasonal-verification.json',
-        attribution=artifact / 'attribution/attribution-summary.json',
-        stats_csv=artifact / 'container-stats.csv', run_label=run_id, cashier_only=False,
-    ))
+        del sys.modules[judge.__name__]
     return verdict == 'GO'
 
 
@@ -320,7 +350,6 @@ def checked_run(artifact, entry, source, decide, workload_judge):
     require(set(closure) == {'schema_version', 'run_id', 'closed_ns', 'files'}
             and closure['schema_version'] == RUN_SCHEMA and closure['run_id'] == run_id, 'run closure identity changed')
     require(raw_hashes(artifact) == closure['files'], 'run raw evidence differs from its closure')
-    require(lease_releases_ok(artifact), 'owner lease release was not affirmed')
     inputs, restore, epoch, times = restore_window(artifact, closure, source)
     reservation, reservation_path = reserved_slot(artifact, source, entry['slot'])
     require(inputs.get('reservation') == reservation
@@ -345,6 +374,10 @@ def checked_run(artifact, entry, source, decide, workload_judge):
             and phases[0].get('start_seconds') == 0 and phases[0].get('duration_seconds') == 3600,
             'raw workload is not the exact single-rate hour')
     measured_window = measured_hour(events['events'])
+    histories = lease_histories(artifact)
+    acquisitions = lease_acquisitions(histories)
+    require(inputs.get('lease_acquisitions') == acquisitions, 'original lease acquisition changed')
+    verify_lease_releases(artifact, histories, measured_window)
     prefix = config.get('run_prefix')
     require(isinstance(prefix, str) and prefix and all(voucher.startswith(prefix) for voucher in events['started'])
             and events['started'].keys() == events['completed'].keys(),
@@ -355,7 +388,7 @@ def checked_run(artifact, entry, source, decide, workload_judge):
                 'missing or duplicate workload events')
 
     replay_export(artifact, closure['files'])
-    require(workload_judge(artifact, run_id), 'original workload evaluator did not pass on replay')
+    require(workload_judge(artifact, run_id, source), 'original workload evaluator did not pass on replay')
     replayed = decide(artifact, saved['workload_exit'], run_id, 'acceptance', steady_rate=rate)
     require(replayed['qualified_passed'] is True and replayed['exit_code'] == 0, 'original protected judge did not pass on replay')
     app = read_object(file_path(artifact, 'app-tree.json'))
@@ -394,6 +427,7 @@ def checked_run(artifact, entry, source, decide, workload_judge):
     return {
         'run_id': run_id, 'rate': rate, 'slot': entry['slot'], 'seal_sha256': entry['seal_sha256'], 'cohort': cohort,
         'ids': (prefix, epoch['nonce'], events['k6_log_sha256'], *service_ids, generator_id),
+        'lease_generations': tuple(row['generation'] for row in acquisitions.values()),
         'boot_sha256': inputs['boot_sha256'], 'window': (times[0], times[-1]),
         'measured_window': measured_window, 'samples': replayed['guest_resources'],
     }
@@ -405,6 +439,8 @@ def verify_independence(runs):
             'runs reuse a workload, restore epoch or service generation')
     generations = [generation for run in runs for generation in run['ids'][3:]]
     require(len(set(generations)) == len(generations), 'a prior service or generator generation was reused')
+    leases = [generation for run in runs for generation in run['lease_generations']]
+    require(len(set(leases)) == len(leases), 'an owner lease acquisition was reused')
     measured = sorted(run['measured_window'] for run in runs)
     require(all(right[0] >= left[1] for left, right in zip(measured, measured[1:])), 'measured run windows overlap')
     for boot in {run['boot_sha256'] for run in runs}:

@@ -273,6 +273,8 @@ echo "Candidate app tree evidence: $APP_TREE_METADATA"
 
 PERF_LEASE_TOKEN=""
 TIMING_LEASE_TOKEN=""
+PERF_LEASE_GENERATION=""
+TIMING_LEASE_GENERATION=""
 RENEW_PID=""
 GUEST_SAMPLER_PID=""
 TEMP_SCRIPT_PATHS=()
@@ -304,6 +306,16 @@ stop_guest_sampler() {
   fi
 }
 
+release_run_lease() {
+  local resource="$1" token="$2" generation="$3"
+  local args=()
+  if [[ -n "$generation" ]]; then
+    args=(--receipt-generation "$generation")
+  fi
+  lease_cli release --resource "$resource" --owner "$OWNER" --token "$token" "${args[@]}" \
+    >"$ARTIFACT_DIR/lease-${resource}-release.json" 2>/dev/null || true
+}
+
 cleanup() {
   local status=$?
   trap '' INT TERM
@@ -316,12 +328,10 @@ cleanup() {
     python3 -B "$SCRIPT_DIR/foreign_load.py" --output "$ARTIFACT_DIR/foreign-load-end.json" >/dev/null 2>&1 || true
   fi
   if [[ -n "$TIMING_LEASE_TOKEN" ]]; then
-    lease_cli release --resource host-timing --owner "$OWNER" --token "$TIMING_LEASE_TOKEN" \
-      >"$ARTIFACT_DIR/lease-host-timing-release.json" 2>/dev/null || true
+    release_run_lease host-timing "$TIMING_LEASE_TOKEN" "$TIMING_LEASE_GENERATION"
   fi
   if [[ -n "$PERF_LEASE_TOKEN" ]]; then
-    lease_cli release --resource khitmee-perf --owner "$OWNER" --token "$PERF_LEASE_TOKEN" \
-      >"$ARTIFACT_DIR/lease-khitmee-perf-release.json" 2>/dev/null || true
+    release_run_lease khitmee-perf "$PERF_LEASE_TOKEN" "$PERF_LEASE_GENERATION"
   fi
   if ((${#TEMP_SCRIPT_PATHS[@]})); then
     rm -f "${TEMP_SCRIPT_PATHS[@]}" >/dev/null 2>&1 || true
@@ -339,24 +349,44 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-PERF_LEASE_JSON="$ARTIFACT_DIR/lease-khitmee-perf.json"
-TIMING_LEASE_JSON="$ARTIFACT_DIR/lease-host-timing.json"
-if ! lease_cli acquire --resource khitmee-perf --owner "$OWNER" --ttl 900 > "$PERF_LEASE_JSON"; then
+acquire_run_lease() {
+  local resource="$1" token_var="$2" generation_var="$3" lease_record token generation
+  lease_record="$(lease_cli acquire --resource "$resource" --owner "$OWNER" --ttl 900)" || return 1
+  token="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$lease_record")" || return 1
+  printf -v "$token_var" '%s' "$token"
+  if [[ -n "$SERIES_PLAN" ]]; then
+    generation="$(python3 -B "$SCRIPT_DIR/series_lease.py" acquire "$resource" "$ARTIFACT_DIR" <<<"$lease_record")" || return 1
+    printf -v "$generation_var" '%s' "$generation"
+  else
+    (umask 077; printf '%s\n' "$lease_record" >"$ARTIFACT_DIR/lease-${resource}.json")
+  fi
+}
+
+renew_run_lease() {
+  local resource="$1" token="$2"
+  if [[ -n "$SERIES_PLAN" ]]; then
+    lease_cli renew --resource "$resource" --owner "$OWNER" --token "$token" --ttl 900 \
+      | python3 -B "$SCRIPT_DIR/series_lease.py" renew "$resource" "$ARTIFACT_DIR"
+  else
+    lease_cli renew --resource "$resource" --owner "$OWNER" --token "$token" --ttl 900
+  fi
+}
+
+if ! acquire_run_lease khitmee-perf PERF_LEASE_TOKEN PERF_LEASE_GENERATION; then
   echo "NO-GO: khitmee-perf lease is unavailable through $LEASE_DOMAIN" >&2
   exit 5
 fi
-PERF_LEASE_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$PERF_LEASE_JSON")"
-if ! lease_cli acquire --resource host-timing --owner "$OWNER" --ttl 900 > "$TIMING_LEASE_JSON"; then
+if ! acquire_run_lease host-timing TIMING_LEASE_TOKEN TIMING_LEASE_GENERATION; then
   echo "NO-GO: host-timing lease is unavailable through $LEASE_DOMAIN after acquiring khitmee-perf" >&2
   exit 5
 fi
-TIMING_LEASE_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TIMING_LEASE_JSON")"
 (
+  umask 077
   while :; do
     sleep 240
     renew_ok=1
-    lease_cli renew --resource khitmee-perf --owner "$OWNER" --token "$PERF_LEASE_TOKEN" --ttl 900 >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
-    lease_cli renew --resource host-timing --owner "$OWNER" --token "$TIMING_LEASE_TOKEN" --ttl 900 >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
+    renew_run_lease khitmee-perf "$PERF_LEASE_TOKEN" >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
+    renew_run_lease host-timing "$TIMING_LEASE_TOKEN" >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
     if ((renew_ok == 0)); then
       : >"$ARTIFACT_DIR/lease-renew.failed"
     fi

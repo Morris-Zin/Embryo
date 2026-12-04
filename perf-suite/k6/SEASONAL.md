@@ -152,13 +152,18 @@ python3 -B perf-suite/seasonal/qualification_decision.py \
   --series-manifest /owner/series/manifest.json
 ```
 
-Replay from the exact protected harness. The original workload evaluator and
-per-run qualification decision must both pass again on the sealed raw files.
+Replay from the exact protected harness. The original workload evaluator's
+bytes must match the pinned Git tree. The evaluator and per-run qualification
+decision must both pass again on the sealed raw files.
 The series checks distinct restored lifetimes, unchanged application, fixture,
 image and environment scope, the actual remote k6 image, network and target,
-and the original release of both leases. It checks the complete measured
-hour from the original k6 schedule marker and runs the stock CSV comparator
-against the retained bytes. A series pass establishes five passing frozen hours
-at each rate. Full
-qualification still requires the separate overload and recovery evidence and
-the comparison against the immutable resource baseline.
+and the strict release receipts for both leases. Each receipt must match the
+acquisition recorded at admission and the latest observation in a continuous
+renewal history covering the measured run. The archived observations contain
+generation and digest fields without lease tokens. Both voucher streams must
+start within the first regular arrival interval after the original schedule
+marker and follow their native lattices through the same hour. Replay runs the
+stock CSV comparator against the retained bytes. A series pass establishes
+five passing frozen hours at each rate. Full qualification still requires the
+separate overload and recovery evidence and the comparison against the
+immutable resource baseline.
