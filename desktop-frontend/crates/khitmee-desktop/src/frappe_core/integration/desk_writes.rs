@@ -219,6 +219,20 @@ pub(super) fn bind_grid(
             let mut draft = original.clone();
             let child_doctype = table["options"].as_str().unwrap_or_default();
             let fields = frappe_fields(&child);
+            // Drop the untouched starter row (unsaved, no required value set) so bulk entry
+            // doesn't leave an invalid first row behind, as Frappe's empty-row cleanup does.
+            let required: Vec<&str> = fields.iter()
+                .filter(|field| value_is_truthy(field.get("reqd")))
+                .filter_map(|field| field["fieldname"].as_str())
+                .collect();
+            let untouched: Vec<usize> = draft[key.as_str()].as_array().into_iter().flatten().enumerate()
+                .filter(|(_, row)| value_is_truthy(row.get("__islocal")) && !required.is_empty()
+                    && required.iter().all(|field| !js_truthy(row.get(*field))))
+                .map(|(index, _)| index)
+                .collect();
+            for index in untouched.into_iter().rev() {
+                delete_child_row(&mut draft, key.as_str(), index);
+            }
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
@@ -321,6 +335,17 @@ pub(super) fn bind_grid(
             }
         }
     });
+}
+
+/// JavaScript truthiness, as Frappe uses to decide whether a grid cell holds a value.
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
+    }
 }
 
 fn grid_transfer_fields(child: &Value) -> impl Iterator<Item = &Value> {
