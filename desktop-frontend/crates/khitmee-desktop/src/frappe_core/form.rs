@@ -1975,7 +1975,7 @@ pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     render_frappe_form(app, state, false);
 }
 
-fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors: bool) {
+pub(crate) fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors: bool) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(metadata_payload) = state.frappe_metadata.get(&doctype).cloned() else { return };
     let Some(meta) = frappe_root_meta(&metadata_payload, &doctype) else { return };
@@ -1988,8 +1988,8 @@ fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preserve_editors:
     state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
 }
 
-// Enrichment runs while the user can type. Replacing the model destroys the
-// repeated controls and drops keyboard focus, even when values are unchanged.
+// Asynchronous enrichment and checkbox edits can run while a field has focus.
+// Keep controls for unchanged field keys when updating conditional fields.
 fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
     let model = app.get_frappe_form_fields();
     let Some(current) = model.as_any().downcast_ref::<VecModel<FrappeField>>() else {
@@ -2087,7 +2087,7 @@ fn apply_frappe_form(
     let single_column_form = frappe_boolish(meta.get("hide_toolbar"));
     let show_submit_banner = frappe_boolish(meta.get("is_submittable"))
         && document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 0;
-    app.set_frappe_show_submit_banner(show_submit_banner);
+    app.set_frappe_show_submit_banner(show_submit_banner && !is_unsaved_new);
     let intro_text = frappe_form_intro_text(&meta, &document).unwrap_or_default();
     app.set_frappe_banner_text(state.desk_loads.form_feedback.as_deref().unwrap_or(&intro_text).into());
     let show_cancel_action = frappe_boolish(meta.get("is_submittable"))
@@ -2129,7 +2129,7 @@ fn apply_frappe_form(
         1 => show_cancel_action && can("can_cancel"),
         _ => form_can_write && !form_js_disabled && !form_js_save_disabled,
     });
-    app.set_frappe_show_form_sidebar(!single_column_form);
+    app.set_frappe_show_form_sidebar(!single_column_form && !is_unsaved_new);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let has_tabbed_layout = frappe_fields(&meta).iter().any(|field| {
         field.get("fieldtype").and_then(|value| value.as_str()) == Some("Tab Break")

@@ -111,6 +111,8 @@ def route_environment(route: str) -> dict[str, str]:
 		return env
 	if segments[1] == "home":
 		return env
+	if segments[1] == "khitmee-stock-transfer":
+		return {"KHITMEE_INITIAL_SCREEN": "stock-transfer"}
 	if segments[1] == "query-report" and len(segments) >= 3:
 		return {"KHITMEE_INITIAL_SCREEN": "report", "KHITMEE_REPORT_NAME": segments[2]}
 	if segments[1] == "print" and len(segments) >= 4:
@@ -258,7 +260,12 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	screen_env = route_environment(route)
 	screen = screen_env["KHITMEE_INITIAL_SCREEN"]
 	env = native_environment()
-	env.update(screen_env)
+	command = [str(exe)]
+	if urllib.parse.urlsplit(route).path.endswith("/new"):
+		env.pop("KHITMEE_INITIAL_SCREEN", None)
+		command.append(route)
+	else:
+		env.update(screen_env)
 	if report_filters:
 		env["KHITMEE_REPORT_FILTERS"] = json.dumps(report_filters)
 	env.update({
@@ -280,7 +287,7 @@ def _capture_native(route, width, height, theme, work, native_url, wait_for_data
 	native_dir.mkdir(parents=True, exist_ok=True)
 	pace_native_login()
 	started = time.perf_counter()
-	process = subprocess.Popen([str(exe)], cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+	process = subprocess.Popen(command, cwd=FRONTEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 	timings = {"native_process_spawn_ms": (time.perf_counter() - started) * 1000}
 	try:
 		deadline = started + 18

@@ -266,6 +266,62 @@ def lint_counter_invoice_totals() -> list[str]:
     ]
 
 
+def lint_control_contrast() -> list[str]:
+    theme = ROOT / "crates/khitmee-desktop/ui/theme.slint"
+    theme_body = theme.read_text(encoding="utf-8").split("export global Design", 1)[0]
+    colors = dict(re.findall(r"out property <color> ([\w-]+): ([^;]+);", theme_body))
+    pairs = (
+        ("text-muted", "surface", 4.5),       # form and checkbox labels
+        ("text-subtle", "surface", 4.5),      # helper and disabled checkbox labels
+        ("text-subtle", "surface-muted", 4.5),
+        ("text-subtle", "input-surface", 4.5),
+        ("text", "input-surface", 4.5),
+        ("on-primary", "primary", 4.5),
+        ("on-primary", "primary-hover", 4.5),
+        ("on-primary", "primary-active", 4.5),
+        ("primary-text", "primary-soft", 4.5),
+        ("control-border", "surface", 3.0),
+        ("control-border", "surface-muted", 3.0),
+        ("control-border", "input-surface", 3.0),
+        ("checkbox-border", "surface", 3.0),
+        ("checkbox-border", "input-surface", 3.0),
+        ("checkbox-checked", "surface", 3.0),
+        ("checkbox-mark", "checkbox-checked", 3.0),
+        ("checkbox-mark", "checkbox-disabled-checked", 3.0),
+        ("focus-ring", "surface", 3.0),
+        ("focus-ring", "surface-muted", 3.0),
+        ("focus-ring", "input-surface", 3.0),
+        ("info", "info-soft", 4.5),
+    )
+
+    def luminance(token: str, dark: bool) -> float:
+        value = colors[token]
+        if value.startswith("dark ? "):
+            dark_color, light_color = value.removeprefix("dark ? ").split(" : ")
+            value = dark_color if dark else light_color
+        if not value.startswith("#"):
+            return luminance(value, dark)
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ValueError(f"{token} must resolve to an opaque RGB color")
+        srgb = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+        return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+    errors = []
+    for dark in (False, True):
+        mode = "dark" if dark else "light"
+        for foreground, background, minimum in pairs:
+            try:
+                low, high = sorted((luminance(foreground, dark), luminance(background, dark)))
+            except (KeyError, ValueError, RecursionError) as error:
+                errors.append(f"{theme}: cannot verify {mode} contrast: {error}")
+                continue
+            contrast = (high + 0.05) / (low + 0.05)
+            if contrast < minimum:
+                errors.append(f"{theme}: {mode} {foreground} on {background} is {contrast:.2f}:1, expected {minimum}:1")
+    return errors
+
+
 def main() -> int:
     warnings = lint_design_system_literal_warnings()
     for warning in warnings:
@@ -273,6 +329,7 @@ def main() -> int:
     errors = (
         lint_dependencies() + lint_design_token_centralization()
         + lint_frappe_generic_architecture() + lint_registry() + lint_counter_invoice_totals()
+        + lint_control_contrast()
     )
     if errors:
         for error in errors:

@@ -28,7 +28,7 @@ export component DeskNotificationBell inherits FocusScope {
         width: parent.width;
         height: parent.height;
         background: bell-hit.has-hover || Theme.desk-notifications-open ? Theme.surface-hover : transparent;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: Theme.focus-ring;
         border-radius: Theme.radius-md;
 
@@ -81,7 +81,7 @@ component NotificationHeaderAction inherits FocusScope {
         height: parent.height;
         background: hit.has-hover ? Theme.surface-hover : transparent;
         border-radius: Theme.radius-md;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: Theme.focus-ring;
         Image {
             x: 6px; y: 6px;
@@ -117,7 +117,7 @@ component NotificationListRow inherits FocusScope {
         width: parent.width;
         height: parent.height;
         background: row-hit.has-hover ? Theme.surface-hover : root.entry.unread ? Theme.surface-muted : transparent;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: Theme.focus-ring;
         border-radius: Theme.radius-md;
         Rectangle {

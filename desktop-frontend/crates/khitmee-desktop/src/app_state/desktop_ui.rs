@@ -27,6 +27,46 @@ pub(crate) fn focus(window: &slint::Window) {
     window.with_winit_window(|window| window.focus_window());
 }
 
+pub(crate) fn restore_window(window: &slint::Window, saved: &super::WindowState) {
+    window.set_size(slint::PhysicalSize::new(saved.width, saved.height));
+    if let (Some(x), Some(y)) = (saved.x, saved.y) {
+        #[cfg(windows)]
+        let (x, y) = visible_window_position(x, y, saved.width, saved.height);
+        window.set_position(slint::PhysicalPosition::new(x, y));
+    }
+    if saved.maximized {
+        window.set_maximized(true);
+    }
+}
+
+#[cfg(windows)]
+fn visible_window_position(x: i32, y: i32, width: u32, height: u32) -> (i32, i32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+
+    let width = i32::try_from(width).unwrap_or(i32::MAX);
+    let height = i32::try_from(height).unwrap_or(i32::MAX);
+    let rect = RECT { left: x, top: y, right: x.saturating_add(width), bottom: y.saturating_add(height) };
+    let mut monitor_info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // Use the nearest monitor, including monitors with legitimate negative
+    // coordinates. Keep the sidebar and header accessible after a display change.
+    let available = unsafe {
+        let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut monitor_info) != 0
+    };
+    if !available {
+        return (x, y);
+    }
+    let work = monitor_info.rcWork;
+    (
+        x.clamp(work.left, work.right.saturating_sub(width).max(work.left)),
+        y.clamp(work.top, work.bottom.saturating_sub(height).max(work.top)),
+    )
+}
+
 pub(crate) fn bind_saved_session_startup(
     app: &AppWindow,
     env_auth: EnvAuthConfig,
