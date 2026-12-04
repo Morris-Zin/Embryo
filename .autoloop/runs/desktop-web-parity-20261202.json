@@ -16,24 +16,6 @@
   "check_timings": {
     "shard:shard_codegen": [
       {
-        "at": "2026-12-04T02:52:13Z",
-        "head_sha": "4c86d953a5e03f249e84d07a937f65aace8c6eb4",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 42.6,
-          "fast_check.py/autoloop_lint": 10.178,
-          "fast_check.py/bash": 1.205,
-          "fast_check.py/compose": 4.48,
-          "fast_check.py/guardrails": 10.753,
-          "fast_check.py/javascript": 0.452,
-          "fast_check.py/knip": 5.323,
-          "fast_check.py/python": 42.187,
-          "fast_check.py/ruff_and_dev_deps": 0.597,
-          "fast_check.py/zizmor_workflows": 0.949,
-          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.632
-        }
-      },
-      {
         "at": "2026-12-04T03:16:42Z",
         "head_sha": "6574d1ee98e312ed952a41bcdb582bf43dbb2636",
         "passed": true,
@@ -104,27 +86,27 @@
           "fast_check.py/zizmor_workflows": 1.862,
           "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.822
         }
+      },
+      {
+        "at": "2026-12-04T05:47:21Z",
+        "head_sha": "cf21084d2f235ba93d918d80c898fd740abfc3e2",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 45.872,
+          "fast_check.py/autoloop_lint": 2.492,
+          "fast_check.py/bash": 0.56,
+          "fast_check.py/compose": 1.98,
+          "fast_check.py/guardrails": 6.043,
+          "fast_check.py/javascript": 0.132,
+          "fast_check.py/knip": 2.168,
+          "fast_check.py/python": 45.613,
+          "fast_check.py/ruff_and_dev_deps": 0.095,
+          "fast_check.py/zizmor_workflows": 0.676,
+          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.633
+        }
       }
     ],
     "shard:shard_counter": [
-      {
-        "at": "2026-12-04T03:00:47Z",
-        "head_sha": "c9c13cd86ec0a81b5b5f8a1e1e8c083ba3a07db9",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 35.404,
-          "fast_check.py/autoloop_lint": 4.721,
-          "fast_check.py/bash": 0.622,
-          "fast_check.py/compose": 1.32,
-          "fast_check.py/guardrails": 7.308,
-          "fast_check.py/javascript": 0.241,
-          "fast_check.py/knip": 2.727,
-          "fast_check.py/python": 35.147,
-          "fast_check.py/ruff_and_dev_deps": 0.167,
-          "fast_check.py/zizmor_workflows": 1.381,
-          "shard_counter #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 47.869
-        }
-      },
       {
         "at": "2026-12-04T03:24:34Z",
         "head_sha": "810901b988926acdfa2264e52e0b85584cd6fbf0",
@@ -196,27 +178,27 @@
           "fast_check.py/zizmor_workflows": 0.822,
           "shard_counter #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 55.131
         }
+      },
+      {
+        "at": "2026-12-04T05:56:14Z",
+        "head_sha": "88ea3d223975fa1b74da820ada055afec15d55ad",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 39.915,
+          "fast_check.py/autoloop_lint": 4.374,
+          "fast_check.py/bash": 0.536,
+          "fast_check.py/compose": 1.759,
+          "fast_check.py/guardrails": 7.12,
+          "fast_check.py/javascript": 0.187,
+          "fast_check.py/knip": 2.742,
+          "fast_check.py/python": 39.628,
+          "fast_check.py/ruff_and_dev_deps": 0.163,
+          "fast_check.py/zizmor_workflows": 0.548,
+          "shard_counter #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 52.141
+        }
       }
     ],
     "shard:shard_crawler": [
-      {
-        "at": "2026-12-04T02:53:18Z",
-        "head_sha": "6b48ea537fc418058772f39beb243e4ba1d9dfa6",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 37.937,
-          "fast_check.py/autoloop_lint": 3.598,
-          "fast_check.py/bash": 0.626,
-          "fast_check.py/compose": 1.783,
-          "fast_check.py/guardrails": 6.687,
-          "fast_check.py/javascript": 0.355,
-          "fast_check.py/knip": 3.363,
-          "fast_check.py/python": 37.664,
-          "fast_check.py/ruff_and_dev_deps": 0.349,
-          "fast_check.py/zizmor_workflows": 0.678,
-          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.219
-        }
-      },
       {
         "at": "2026-12-04T03:17:47Z",
         "head_sha": "d458c43afb5a7d8ed53e6761a1bca1fbd3a0ee4e",
@@ -288,27 +270,27 @@
           "fast_check.py/zizmor_workflows": 0.496,
           "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.214
         }
+      },
+      {
+        "at": "2026-12-04T05:48:26Z",
+        "head_sha": "a932f6ceef413631fd75f80e85576a0c681ffbb6",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 38.03,
+          "fast_check.py/autoloop_lint": 3.213,
+          "fast_check.py/bash": 0.466,
+          "fast_check.py/compose": 1.629,
+          "fast_check.py/guardrails": 5.66,
+          "fast_check.py/javascript": 0.267,
+          "fast_check.py/knip": 2.278,
+          "fast_check.py/python": 37.749,
+          "fast_check.py/ruff_and_dev_deps": 0.127,
+          "fast_check.py/zizmor_workflows": 0.528,
+          "shard_crawler #1: python -m unittest discover -s desktop-frontend/oracle/crawler -p \"test_*.py\"": 0.219
+        }
       }
     ],
     "shard:shard_e2e": [
-      {
-        "at": "2026-12-04T03:18:56Z",
-        "head_sha": "055c21dc8b9a81f7024c508acad1d75dc2f93171",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 45.567,
-          "fast_check.py/autoloop_lint": 2.557,
-          "fast_check.py/bash": 0.9,
-          "fast_check.py/compose": 1.984,
-          "fast_check.py/guardrails": 6.085,
-          "fast_check.py/javascript": 0.144,
-          "fast_check.py/knip": 2.1,
-          "fast_check.py/python": 45.309,
-          "fast_check.py/ruff_and_dev_deps": 0.116,
-          "fast_check.py/zizmor_workflows": 0.537,
-          "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.407
-        }
-      },
       {
         "at": "2026-12-04T03:54:50Z",
         "head_sha": "0cf3c21314b1f0729afd335224d92be494c1310f",
@@ -379,27 +361,27 @@
           "fast_check.py/zizmor_workflows": 0.54,
           "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.448
         }
+      },
+      {
+        "at": "2026-12-04T05:49:31Z",
+        "head_sha": "d945be59e66fb581e6835d6d407ccc2d367f447e",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 41.253,
+          "fast_check.py/autoloop_lint": 2.879,
+          "fast_check.py/bash": 0.492,
+          "fast_check.py/compose": 0.987,
+          "fast_check.py/guardrails": 6.087,
+          "fast_check.py/javascript": 0.137,
+          "fast_check.py/knip": 2.22,
+          "fast_check.py/python": 40.998,
+          "fast_check.py/ruff_and_dev_deps": 0.1,
+          "fast_check.py/zizmor_workflows": 0.535,
+          "shard_e2e #1: python -m unittest discover -s desktop-frontend/e2e -p \"test_*.py\"": 0.376
+        }
       }
     ],
     "shard:shard_grids": [
-      {
-        "at": "2026-12-04T03:02:46Z",
-        "head_sha": "3093f5fefaf87b317f3a35b0f58cc613562f99a6",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 44.664,
-          "fast_check.py/autoloop_lint": 3.729,
-          "fast_check.py/bash": 1.568,
-          "fast_check.py/compose": 1.377,
-          "fast_check.py/guardrails": 6.833,
-          "fast_check.py/javascript": 0.223,
-          "fast_check.py/knip": 2.438,
-          "fast_check.py/python": 44.402,
-          "fast_check.py/ruff_and_dev_deps": 0.105,
-          "fast_check.py/zizmor_workflows": 0.546,
-          "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 48.441
-        }
-      },
       {
         "at": "2026-12-04T03:26:27Z",
         "head_sha": "5f66664f8f31d01356928c7855e443c71adcf72a",
@@ -471,27 +453,27 @@
           "fast_check.py/zizmor_workflows": 0.555,
           "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 55.314
         }
+      },
+      {
+        "at": "2026-12-04T05:58:06Z",
+        "head_sha": "198fd7adc0648eeb1f1d6d7501bb6b1a3f7d6ba9",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 43.161,
+          "fast_check.py/autoloop_lint": 3.905,
+          "fast_check.py/bash": 0.488,
+          "fast_check.py/compose": 2.074,
+          "fast_check.py/guardrails": 7.008,
+          "fast_check.py/javascript": 0.185,
+          "fast_check.py/knip": 2.308,
+          "fast_check.py/python": 42.905,
+          "fast_check.py/ruff_and_dev_deps": 0.156,
+          "fast_check.py/zizmor_workflows": 0.587,
+          "shard_grids #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 44.763
+        }
       }
     ],
     "shard:shard_integration": [
-      {
-        "at": "2026-12-04T02:59:00Z",
-        "head_sha": "61a0a6954fbcd507264df06bc956ea40125dd5cd",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 39.63,
-          "fast_check.py/autoloop_lint": 2.793,
-          "fast_check.py/bash": 0.431,
-          "fast_check.py/compose": 1.354,
-          "fast_check.py/guardrails": 5.939,
-          "fast_check.py/javascript": 0.126,
-          "fast_check.py/knip": 2.306,
-          "fast_check.py/python": 39.34,
-          "fast_check.py/ruff_and_dev_deps": 0.172,
-          "fast_check.py/zizmor_workflows": 0.528,
-          "shard_integration #1: python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 195.852
-        }
-      },
       {
         "at": "2026-12-04T03:22:50Z",
         "head_sha": "95eff3550f871751873a6e809f62a6d0012ee462",
@@ -563,27 +545,27 @@
           "fast_check.py/zizmor_workflows": 1.432,
           "shard_integration #1: python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 196.439
         }
+      },
+      {
+        "at": "2026-12-04T05:54:17Z",
+        "head_sha": "cbc7c5a2584983c435140aa609bf888cbc842295",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 38.308,
+          "fast_check.py/autoloop_lint": 3.013,
+          "fast_check.py/bash": 0.498,
+          "fast_check.py/compose": 1.083,
+          "fast_check.py/guardrails": 5.726,
+          "fast_check.py/javascript": 0.156,
+          "fast_check.py/knip": 2.193,
+          "fast_check.py/python": 38.046,
+          "fast_check.py/ruff_and_dev_deps": 0.101,
+          "fast_check.py/zizmor_workflows": 0.521,
+          "shard_integration #1: python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 205.346
+        }
       }
     ],
     "shard:shard_lifecycle": [
-      {
-        "at": "2026-12-04T03:04:37Z",
-        "head_sha": "e57df0c46ff8ebd01202aa09bf179117d666b759",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 37.15,
-          "fast_check.py/autoloop_lint": 4.616,
-          "fast_check.py/bash": 0.496,
-          "fast_check.py/compose": 1.521,
-          "fast_check.py/guardrails": 7.104,
-          "fast_check.py/javascript": 0.24,
-          "fast_check.py/knip": 2.568,
-          "fast_check.py/python": 36.808,
-          "fast_check.py/ruff_and_dev_deps": 0.111,
-          "fast_check.py/zizmor_workflows": 0.605,
-          "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 48.238
-        }
-      },
       {
         "at": "2026-12-04T03:28:14Z",
         "head_sha": "e53224da8f761b31cf49ac253cf19eeb0bfbb8cd",
@@ -655,27 +637,27 @@
           "fast_check.py/zizmor_workflows": 0.621,
           "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 55.356
         }
+      },
+      {
+        "at": "2026-12-04T05:59:56Z",
+        "head_sha": "d7e07695ea0abf85cb2610ed8569af324774b602",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 39.03,
+          "fast_check.py/autoloop_lint": 4.583,
+          "fast_check.py/bash": 0.475,
+          "fast_check.py/compose": 1.084,
+          "fast_check.py/guardrails": 7.292,
+          "fast_check.py/javascript": 0.143,
+          "fast_check.py/knip": 2.241,
+          "fast_check.py/python": 38.769,
+          "fast_check.py/ruff_and_dev_deps": 0.188,
+          "fast_check.py/zizmor_workflows": 0.537,
+          "shard_lifecycle #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 46.519
+        }
       }
     ],
     "shard:shard_nav": [
-      {
-        "at": "2026-12-04T03:06:20Z",
-        "head_sha": "2889d8f45e07ae5550b54375e6dbd68ca2514695",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 33.827,
-          "fast_check.py/autoloop_lint": 4.288,
-          "fast_check.py/bash": 0.528,
-          "fast_check.py/compose": 1.047,
-          "fast_check.py/guardrails": 7.138,
-          "fast_check.py/javascript": 0.175,
-          "fast_check.py/knip": 2.563,
-          "fast_check.py/python": 33.554,
-          "fast_check.py/ruff_and_dev_deps": 0.157,
-          "fast_check.py/zizmor_workflows": 0.617,
-          "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 43.827
-        }
-      },
       {
         "at": "2026-12-04T03:30:14Z",
         "head_sha": "883b27ec56fa42f58d9d7564d40940d1feddc307",
@@ -747,27 +729,27 @@
           "fast_check.py/zizmor_workflows": 0.567,
           "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 48.173
         }
+      },
+      {
+        "at": "2026-12-04T06:01:48Z",
+        "head_sha": "9d4d387a82fd302a97bf84644f26a74091263f32",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 40.815,
+          "fast_check.py/autoloop_lint": 3.401,
+          "fast_check.py/bash": 1.247,
+          "fast_check.py/compose": 1.168,
+          "fast_check.py/guardrails": 7.024,
+          "fast_check.py/javascript": 0.178,
+          "fast_check.py/knip": 2.329,
+          "fast_check.py/python": 40.528,
+          "fast_check.py/ruff_and_dev_deps": 0.113,
+          "fast_check.py/zizmor_workflows": 0.578,
+          "shard_nav #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 45.625
+        }
       }
     ],
     "shard:shard_packaging": [
-      {
-        "at": "2026-12-04T03:08:07Z",
-        "head_sha": "57671791389632eaae6ac4a3ca83cc6ee8f776d7",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 35.069,
-          "fast_check.py/autoloop_lint": 4.005,
-          "fast_check.py/bash": 0.488,
-          "fast_check.py/compose": 1.14,
-          "fast_check.py/guardrails": 7.064,
-          "fast_check.py/javascript": 0.263,
-          "fast_check.py/knip": 2.53,
-          "fast_check.py/python": 34.761,
-          "fast_check.py/ruff_and_dev_deps": 0.193,
-          "fast_check.py/zizmor_workflows": 0.585,
-          "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 47.099
-        }
-      },
       {
         "at": "2026-12-04T03:32:01Z",
         "head_sha": "b055ea30a0e7c67e97525e16411463e53e41b1c5",
@@ -839,27 +821,27 @@
           "fast_check.py/zizmor_workflows": 1.401,
           "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 41.842
         }
+      },
+      {
+        "at": "2026-12-04T06:03:36Z",
+        "head_sha": "7b4bd33d5573affa6cf8085c832107d2201cfca3",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 38.273,
+          "fast_check.py/autoloop_lint": 4.081,
+          "fast_check.py/bash": 0.445,
+          "fast_check.py/compose": 1.087,
+          "fast_check.py/guardrails": 7.02,
+          "fast_check.py/javascript": 0.171,
+          "fast_check.py/knip": 2.208,
+          "fast_check.py/python": 38.006,
+          "fast_check.py/ruff_and_dev_deps": 0.115,
+          "fast_check.py/zizmor_workflows": 0.543,
+          "shard_packaging #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 46.214
+        }
       }
     ],
     "shard:shard_services": [
-      {
-        "at": "2026-12-04T03:10:07Z",
-        "head_sha": "eef27f3435e07379754dcfa0499b470a9487eb43",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 47.96,
-          "fast_check.py/autoloop_lint": 4.204,
-          "fast_check.py/bash": 0.542,
-          "fast_check.py/compose": 1.744,
-          "fast_check.py/guardrails": 7.875,
-          "fast_check.py/javascript": 0.203,
-          "fast_check.py/knip": 2.523,
-          "fast_check.py/python": 47.674,
-          "fast_check.py/ruff_and_dev_deps": 0.164,
-          "fast_check.py/zizmor_workflows": 0.567,
-          "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 44.763
-        }
-      },
       {
         "at": "2026-12-04T03:33:55Z",
         "head_sha": "e305f3cb57a63f12df2185eba2396dc4172c98aa",
@@ -931,27 +913,27 @@
           "fast_check.py/zizmor_workflows": 0.627,
           "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 40.55
         }
+      },
+      {
+        "at": "2026-12-04T06:05:28Z",
+        "head_sha": "815cd64f8cc0065465b18a3c06ea2c9d3e8e3c0c",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 39.766,
+          "fast_check.py/autoloop_lint": 3.347,
+          "fast_check.py/bash": 0.503,
+          "fast_check.py/compose": 1.955,
+          "fast_check.py/guardrails": 6.462,
+          "fast_check.py/javascript": 0.182,
+          "fast_check.py/knip": 2.567,
+          "fast_check.py/python": 39.499,
+          "fast_check.py/ruff_and_dev_deps": 0.17,
+          "fast_check.py/zizmor_workflows": 0.496,
+          "shard_services #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 45.21
+        }
       }
     ],
     "shard:shard_verify": [
-      {
-        "at": "2026-12-04T03:13:45Z",
-        "head_sha": "b817e8bb373d06d25887cb53d1705a346290c98c",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 41.309,
-          "fast_check.py/autoloop_lint": 3.831,
-          "fast_check.py/bash": 0.468,
-          "fast_check.py/compose": 2.209,
-          "fast_check.py/guardrails": 7.007,
-          "fast_check.py/javascript": 0.221,
-          "fast_check.py/knip": 2.43,
-          "fast_check.py/python": 41.02,
-          "fast_check.py/ruff_and_dev_deps": 0.132,
-          "fast_check.py/zizmor_workflows": 0.649,
-          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 39.368
-        }
-      },
       {
         "at": "2026-12-04T03:37:36Z",
         "head_sha": "544967bdc6a2896d733c8a9e89732a16820fd9b4",
@@ -1023,27 +1005,27 @@
           "fast_check.py/zizmor_workflows": 0.59,
           "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 40.588
         }
+      },
+      {
+        "at": "2026-12-04T06:09:10Z",
+        "head_sha": "248a74bd381661a43824809236cb2dcc35c64251",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 39.593,
+          "fast_check.py/autoloop_lint": 3.753,
+          "fast_check.py/bash": 0.449,
+          "fast_check.py/compose": 1.565,
+          "fast_check.py/guardrails": 6.718,
+          "fast_check.py/javascript": 0.137,
+          "fast_check.py/knip": 2.263,
+          "fast_check.py/python": 39.321,
+          "fast_check.py/ruff_and_dev_deps": 0.121,
+          "fast_check.py/zizmor_workflows": 0.56,
+          "shard_verify #1: python -m unittest_parallel -s tools/verify -t tools -p \"test_*.py\" --level test -j 4 -q && python -m ruff check --config apps/khitmee_ops/pyproject.toml tools/verify": 43.698
+        }
       }
     ],
     "shard:shard_views": [
-      {
-        "at": "2026-12-04T03:11:56Z",
-        "head_sha": "ff357b2f6783649234396414d7c155d7859991a6",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 37.684,
-          "fast_check.py/autoloop_lint": 4.599,
-          "fast_check.py/bash": 0.478,
-          "fast_check.py/compose": 1.097,
-          "fast_check.py/guardrails": 7.492,
-          "fast_check.py/javascript": 0.164,
-          "fast_check.py/knip": 2.638,
-          "fast_check.py/python": 37.404,
-          "fast_check.py/ruff_and_dev_deps": 0.167,
-          "fast_check.py/zizmor_workflows": 0.584,
-          "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 46.162
-        }
-      },
       {
         "at": "2026-12-04T03:35:47Z",
         "head_sha": "ba348ed1e75b10bfe98ae336b5127619570ec241",
@@ -1114,6 +1096,24 @@
           "fast_check.py/ruff_and_dev_deps": 0.181,
           "fast_check.py/zizmor_workflows": 0.611,
           "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 41.806
+        }
+      },
+      {
+        "at": "2026-12-04T06:07:17Z",
+        "head_sha": "d67f1ed3353a9ceae80df6344030aa052eaec139",
+        "passed": true,
+        "steps": {
+          "fast_check.py": 39.133,
+          "fast_check.py/autoloop_lint": 3.922,
+          "fast_check.py/bash": 0.442,
+          "fast_check.py/compose": 1.913,
+          "fast_check.py/guardrails": 6.844,
+          "fast_check.py/javascript": 0.178,
+          "fast_check.py/knip": 2.146,
+          "fast_check.py/python": 38.853,
+          "fast_check.py/ruff_and_dev_deps": 0.12,
+          "fast_check.py/zizmor_workflows": 0.537,
+          "shard_views #1: python desktop-frontend/tools/architecture_lint.py && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked": 46.19
         }
       }
     ]
@@ -5781,6 +5781,274 @@
       "at": "2026-12-04T05:45:49Z",
       "event": "resolve-finding",
       "finding_id": "sidebar_noswitch"
+    },
+    {
+      "at": "2026-12-04T05:46:04Z",
+      "base_branch": "main",
+      "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+      "event": "refresh-base",
+      "status": "locked"
+    },
+    {
+      "at": "2026-12-04T05:46:12Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_codegen",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:47:21Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_codegen",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:47:27Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_crawler",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:48:26Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_crawler",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:48:28Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_e2e",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:49:31Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_e2e",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:49:53Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_integration",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:54:18Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_integration",
+      "static_lint": {
+        "base_counts": {},
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:54:19Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_counter",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:56:14Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_counter",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:56:16Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_grids",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:58:06Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_grids",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:58:08Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_lifecycle",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:59:56Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_lifecycle",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T05:59:58Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_nav",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:01:48Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_nav",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:01:50Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_packaging",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:03:36Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_packaging",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:03:41Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_services",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:05:28Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_services",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:05:30Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_views",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:07:17Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_views",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:07:23Z",
+      "branch": null,
+      "event": "start-shard",
+      "shard": "shard_verify",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T06:09:10Z",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "event": "shard-passed",
+      "shard": "shard_verify",
+      "static_lint": {
+        "base_counts": {
+          "desktop-isolate-automation-startup": 1
+        },
+        "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+        "head_counts": {},
+        "warning_count": 0
+      },
+      "status": "gate_passed"
+    },
+    {
+      "at": "2026-12-04T06:09:47Z",
+      "event": "submit-for-review",
+      "status": "awaiting_deep_review"
     }
   ],
   "issue_number": 64,
@@ -6125,8 +6393,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "83d51ed2e30e75e6f32d6e5a429185370c1105b9",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "cf21084d2f235ba93d918d80c898fd740abfc3e2",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6141,8 +6409,8 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "83d51ed2e30e75e6f32d6e5a429185370c1105b9",
+      "status": "passed",
+      "trusted_policy_pass_sha": "cf21084d2f235ba93d918d80c898fd740abfc3e2",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6162,13 +6430,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "c608c1744c3132241a98cf542da850a452b2e044",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "88ea3d223975fa1b74da820ada055afec15d55ad",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6183,8 +6451,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "c608c1744c3132241a98cf542da850a452b2e044",
+      "status": "passed",
+      "trusted_policy_pass_sha": "88ea3d223975fa1b74da820ada055afec15d55ad",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6198,8 +6466,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "9651652776f741ce49082ebbe1c44dd9bb5318fe",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "a932f6ceef413631fd75f80e85576a0c681ffbb6",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6214,8 +6482,8 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "9651652776f741ce49082ebbe1c44dd9bb5318fe",
+      "status": "passed",
+      "trusted_policy_pass_sha": "a932f6ceef413631fd75f80e85576a0c681ffbb6",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6229,19 +6497,15 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "e906335fad06fc3dfe062709e3c238d81813572e",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "d945be59e66fb581e6835d6d407ccc2d367f447e",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
-        "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
-        },
-        "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
+        "policy_shas": {},
+        "sha256": "4d83c68dbc4a212306a4d5295e254209b0df5e5219e6037490d9f19c547cf78e",
         "static_lint": {
-          "base_counts": {
-            "desktop-isolate-automation-startup": 1
-          },
+          "base_counts": {},
           "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
           "head_counts": {},
           "warning_count": 0
@@ -6250,8 +6514,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "e906335fad06fc3dfe062709e3c238d81813572e",
+      "status": "passed",
+      "trusted_policy_pass_sha": "d945be59e66fb581e6835d6d407ccc2d367f447e",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6277,13 +6541,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "c31fe33bf8ba82ecbf996a0cf5f92b31afb0ed42",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "198fd7adc0648eeb1f1d6d7501bb6b1a3f7d6ba9",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6298,8 +6562,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "c31fe33bf8ba82ecbf996a0cf5f92b31afb0ed42",
+      "status": "passed",
+      "trusted_policy_pass_sha": "198fd7adc0648eeb1f1d6d7501bb6b1a3f7d6ba9",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6384,8 +6648,8 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "282f4759c7574e22261041bb017ffccfd0548f44",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "cbc7c5a2584983c435140aa609bf888cbc842295",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6401,8 +6665,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "282f4759c7574e22261041bb017ffccfd0548f44",
+      "status": "passed",
+      "trusted_policy_pass_sha": "cbc7c5a2584983c435140aa609bf888cbc842295",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6421,13 +6685,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "dae047e75ad085af308becbf1a643ee6aca4a880",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "d7e07695ea0abf85cb2610ed8569af324774b602",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6442,8 +6706,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "dae047e75ad085af308becbf1a643ee6aca4a880",
+      "status": "passed",
+      "trusted_policy_pass_sha": "d7e07695ea0abf85cb2610ed8569af324774b602",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6461,13 +6725,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "58d8704f5d5b9db9e23882c4d0e76b16e726ff6d",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "9d4d387a82fd302a97bf84644f26a74091263f32",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6482,8 +6746,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "58d8704f5d5b9db9e23882c4d0e76b16e726ff6d",
+      "status": "passed",
+      "trusted_policy_pass_sha": "9d4d387a82fd302a97bf84644f26a74091263f32",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6501,13 +6765,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "30ea21ff40f9c7bdc34eeccc3b48b26da7dc9478",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "7b4bd33d5573affa6cf8085c832107d2201cfca3",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6522,8 +6786,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "30ea21ff40f9c7bdc34eeccc3b48b26da7dc9478",
+      "status": "passed",
+      "trusted_policy_pass_sha": "7b4bd33d5573affa6cf8085c832107d2201cfca3",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6547,13 +6811,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "8195667132c3a35067b72e1709f36031eaef4df4",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "815cd64f8cc0065465b18a3c06ea2c9d3e8e3c0c",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6568,8 +6832,8 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "8195667132c3a35067b72e1709f36031eaef4df4",
+      "status": "passed",
+      "trusted_policy_pass_sha": "815cd64f8cc0065465b18a3c06ea2c9d3e8e3c0c",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6588,13 +6852,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "fe91fb6619554c205db81c70a29732eec8097c96",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "248a74bd381661a43824809236cb2dcc35c64251",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6608,8 +6872,8 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "fe91fb6619554c205db81c70a29732eec8097c96",
+      "status": "passed",
+      "trusted_policy_pass_sha": "248a74bd381661a43824809236cb2dcc35c64251",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -6625,13 +6889,13 @@
       ],
       "goal": "",
       "has_passed_individually": true,
-      "last_green_sha": "5a93785f837522bdfc038cf2a6c14ce91ef4069d",
-      "passed_code_tree_sha256": null,
+      "last_green_sha": "d67f1ed3353a9ceae80df6344030aa052eaec139",
+      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
         "policy_shas": {
-          "shard_integration": "282f4759c7574e22261041bb017ffccfd0548f44"
+          "shard_integration": "cbc7c5a2584983c435140aa609bf888cbc842295"
         },
         "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
         "static_lint": {
@@ -6646,15 +6910,15 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "in_progress",
-      "trusted_policy_pass_sha": "5a93785f837522bdfc038cf2a6c14ce91ef4069d",
+      "status": "passed",
+      "trusted_policy_pass_sha": "d67f1ed3353a9ceae80df6344030aa052eaec139",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     }
   },
-  "status": "in_progress",
+  "status": "awaiting_deep_review",
   "total_attempts": 0,
-  "updated_at": "2026-12-04T05:45:49Z",
+  "updated_at": "2026-12-04T06:09:47Z",
   "verification": {
     "integrated": {
       "decisions": {
