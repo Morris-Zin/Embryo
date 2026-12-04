@@ -1720,6 +1720,9 @@ pub(super) struct FormExtras {
     customer_companies: Option<serde_json::Value>,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
+    /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
+    /// document read used for the form does not carry it.
+    onload: Option<serde_json::Value>,
 }
 
 struct LoadedForm {
@@ -1998,7 +2001,9 @@ fn build_form_panels(
         ("contact_html", "contact_list", "contact", "Contact", "No contacts added yet"),
     ] {
         if fields.contains(&field) {
-            let rows = doc["__onload"][list].as_array().map(Vec::as_slice).unwrap_or_default();
+            let rows = doc["__onload"][list].as_array()
+                .or_else(|| extras.onload.as_ref().and_then(|onload| onload[list].as_array()))
+                .map(Vec::as_slice).unwrap_or_default();
             let mut actions = rows.iter().filter_map(|row| row["name"].as_str())
                 .map(|name| action(name, target, "", name)).collect::<Vec<_>>();
             actions.push(action(&format!("New {target}"), target, "links", ""));
@@ -2069,6 +2074,10 @@ fn load_form_extras(
                 "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
                 &serde_json::json!({"customer": name}),
             ).ok();
+        }
+        if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
+            extras.onload = client.load_doc_with_info(doctype, name).ok()
+                .and_then(|bundle| bundle.doc.get("__onload").cloned());
         }
         let party = serde_json::json!({"party_type": doctype, "party": name});
         if has_field("frequently_bought_html") {
