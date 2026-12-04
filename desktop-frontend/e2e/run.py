@@ -19,7 +19,7 @@ from drivers import SetupError, canonical_route, route_parts, until
 from drivers.native import NativeDriver
 from drivers.web import WebSession, storage_state_from_bench
 from scenario import interpolate, load_scenarios
-from visual import capture_header, compare
+from visual import capture_header, capture_region, compare
 
 
 ROOT = Path(__file__).resolve().parent
@@ -54,12 +54,15 @@ def screenshot(driver, directory, stem, row):
 
 
 def check_visual(driver, step, target, directory, stem, reference):
+    reference = reference.setdefault(stem, {})
     if target == "native" and "baseline" not in reference:
-        return "BLOCKED", "a passing web calibration", "web header baseline unavailable", {}
+        name = "header" if step["region"] == "form_header" else "sidebar"
+        return "BLOCKED", "a passing web calibration", f"web {name} baseline unavailable", {}
 
-    candidate = capture_header(driver, directory, stem)
+    capture = capture_header if step["region"] == "form_header" else partial(capture_region, region=step["region"])
+    candidate = capture(driver, directory, stem)
     if target == "web":
-        repeat = capture_header(driver, directory, f"{stem}-repeat")
+        repeat = capture(driver, directory, f"{stem}-repeat")
         baseline = compare(candidate, repeat, directory, f"{stem}-web-noise", 0)
         floor = baseline["meanSsim"]
         if floor < 0.95:
@@ -191,6 +194,19 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
                     driver, step, target, directory, stem, reference,
                 )
                 row.update(status=status, expected=expected, actual=actual, **evidence)
+            elif verb == "sidebar_matches_web":
+                if target == "web":
+                    actual = until(driver.sidebar_snapshot, bool, timeout)
+                    if not actual or not actual["rows"]:
+                        raise SetupError("Web Desk did not expose a populated module sidebar")
+                    reference[stem] = actual
+                    row.update(actual=actual)
+                elif stem not in reference:
+                    raise SetupError("Web sidebar snapshot is unavailable")
+                else:
+                    expected = reference[stem]
+                    actual = until(driver.sidebar_snapshot, lambda value: value == expected, timeout)
+                    row.update(status="PASS" if actual == expected else "FAIL", expected=expected, actual=actual)
             else:
                 passed, expected, actual = check_step(driver, bench, context, step, step.get("timeout", timeout), state)
                 row.update(status="PASS" if passed else "FAIL", expected=expected, actual=actual)
@@ -257,7 +273,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                 if scenario["name"] == "form_quick_entry":
                     context["stock_uom"] = bench.item_defaults["stock_uom"]
                 order_scenario = scenario["name"] in {"form_lifecycle", "form_grid_totals"}
-                if order_scenario or scenario["name"] == "form_connections":
+                if order_scenario or scenario["name"] in {"form_connections", "form_new_delivery_note"}:
                     context["customer"] = cleanup.enter_context(
                         bench.customer_fixture(context["document"].lower()),
                     )
@@ -266,6 +282,10 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                         context["document"].lower(), context["document"], context["customer"],
                         tax_rate=10 if scenario["name"] == "form_grid_totals" else None,
                     ))
+                if scenario["name"] == "form_new_delivery_note":
+                    context["site_today"] = cleanup.enter_context(
+                        bench.delivery_note_draft(context["customer"], context["document"]),
+                    )
                 if scenario["name"] == "calendar_event":
                     todo = cleanup.enter_context(bench.todo_fixture(context["document"].lower()))
                     context["calendar_todo"] = todo["name"]

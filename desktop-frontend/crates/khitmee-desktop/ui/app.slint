@@ -15,6 +15,7 @@ import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, R
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
+import { DeskSidebarModule, DeskSidebarRow } from "desk_sidebar.slint";
 import { StartupSplash } from "splash.slint";
 
 export { Theme }
@@ -100,6 +101,20 @@ export component AppWindow inherits Window {
     in property <bool> shell-can-go-back: false;
     in property <bool> shell-can-go-forward: false;
     in-out property <bool> shell-sidebar-collapsed: false;
+    in property <bool> desk-sidebar-loaded;
+    @testable in-out property <bool> test-desk-sidebar-loaded: root.desk-sidebar-loaded;
+    in property <bool> desk-sidebar-hidden;
+    in property <bool> desk-sidebar-desktop;
+    in property <string> desk-sidebar-title;
+    in property <image> desk-sidebar-icon;
+    in property <image> desk-sidebar-logo;
+    in property <string> desk-sidebar-icon-name;
+    in property <[DeskSidebarRow]> desk-sidebar-rows;
+    in property <[DeskSidebarModule]> desk-sidebar-dock;
+    in property <[DeskSidebarModule]> desk-sidebar-apps;
+    callback desk-sidebar-app-selected(string);
+    callback desk-sidebar-module-selected(string);
+    callback desk-sidebar-row-selected(int, bool);
     in property <bool> shell-busy: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
     in-out property <string> invoice-filter-text: "";
@@ -116,6 +131,8 @@ export component AppWindow inherits Window {
     in property <bool> counter-pricing-ready: false;
     in property <bool> counter-print-retry: false;
     in property <bool> counter-print-busy: false;
+    in property <bool> counter-loading: false;
+    in property <string> counter-load-error;
     in property <string> frappe-module-title: "";
     in property <string> frappe-active-workspace: "";
     in property <string> frappe-doctype-title: "";
@@ -345,12 +362,12 @@ export component AppWindow inherits Window {
     in property <bool> print-status-is-error: false;
     in property <bool> print-loading: false;
 
-    callback warehouse-selected(string);
+    callback warehouse-selected(int);
     callback customer-selected(string);
     callback customer-filter-edited(string);
     callback payment-selected(string);
     callback print-format-selected(string);
-    callback target-warehouse-selected(string);
+    callback target-warehouse-selected(int);
     callback transfer-mode-selected(string);
     callback outgoing-stock-entry-edited(string);
     callback search-edited(string);
@@ -363,6 +380,7 @@ export component AppWindow inherits Window {
     callback clear-lines();
     callback submit-print();
     callback retry-counter-print();
+    callback retry-counter-load();
     callback screen-navigated(int);
     callback invoice-filter-edited(string);
     callback invoice-load-more();
@@ -636,8 +654,8 @@ export component AppWindow inherits Window {
         payment-selected(value) => { root.payment-selected(value); }
         print-format-selected(value) => { root.print-format-selected(value); }
         submit-request: root.counter-submit-request;
-        submit-busy: root.counter-submit-busy || root.shell-busy;
-        check-sale: root.counter-sale-review && !root.shell-busy;
+        submit-busy: root.counter-submit-busy || root.counter-loading || root.shell-busy;
+        check-sale: root.counter-sale-review && !root.counter-loading && !root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-busy: root.counter-print-busy;
@@ -646,7 +664,8 @@ export component AppWindow inherits Window {
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
         active-search-index <=> root.active-search-index;
-        status-text: root.status-text;
+        status-text: root.counter-loading ? "Loading counter data…" : root.counter-load-error != "" ? root.counter-load-error : root.status-text;
+        load-retry: !root.counter-loading && root.counter-load-error != "";
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
         navigate(screen) => { root.screen-navigated(screen); }
@@ -661,6 +680,7 @@ export component AppWindow inherits Window {
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
         retry-print-clicked => { root.retry-counter-print(); }
+        retry-load-clicked => { root.retry-counter-load(); }
     }
 
     if current-screen == 1: CounterScreen {
@@ -675,7 +695,7 @@ export component AppWindow inherits Window {
         transfer-mode-index <=> root.counter-mode-index;
         outgoing-stock-entry <=> root.counter-outgoing-entry;
         submit-request: root.counter-submit-request;
-        submit-busy: root.counter-submit-busy || root.shell-busy;
+        submit-busy: root.counter-submit-busy || root.counter-loading || root.shell-busy;
         pricing-ready: root.counter-pricing-ready;
         print-retry: root.counter-print-retry;
         print-busy: root.counter-print-busy;
@@ -689,7 +709,8 @@ export component AppWindow inherits Window {
         voucher-lines: root.voucher-lines;
         search-open <=> root.search-open;
         active-search-index <=> root.active-search-index;
-        status-text: root.status-text;
+        status-text: root.counter-loading ? "Loading counter data…" : root.counter-load-error != "" ? root.counter-load-error : root.status-text;
+        load-retry: !root.counter-loading && root.counter-load-error != "";
         total-qty-text: root.total-qty-text;
         subtotal-text: root.subtotal-text;
         navigate(screen) => { root.screen-navigated(screen); }
@@ -704,6 +725,7 @@ export component AppWindow inherits Window {
         clear-lines => { root.clear-lines(); }
         submit-print => { root.submit-print(); }
         retry-print-clicked => { root.retry-counter-print(); }
+        retry-load-clicked => { root.retry-counter-load(); }
     }
 
     if current-screen == 2: InvoiceScreen {
@@ -870,7 +892,6 @@ export component AppWindow inherits Window {
         primary-action-text: root.frappe-primary-action-text;
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
-        shell-sidebar-width: root.content-left;
         nav-selected(index) => { root.frappe-nav-selected(index); }
         tab-selected(index) => { root.frappe-tab-selected(index); }
         section-toggled(key) => { root.frappe-section-toggled(key); }
@@ -1165,8 +1186,21 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         visible: root.shell-visible;
-        compact-head: root.compact-desk-head;
+        compact-head: !root.desk-sidebar-loaded && root.compact-desk-head;
         sidebar-items: root.workspace-sidebar-items;
+        desk-sidebar-loaded: root.desk-sidebar-loaded;
+        desk-sidebar-hidden: root.desk-sidebar-hidden;
+        desk-sidebar-desktop: root.desk-sidebar-desktop;
+        desk-sidebar-title: root.desk-sidebar-title;
+        desk-sidebar-icon: root.desk-sidebar-icon;
+        desk-sidebar-logo: root.desk-sidebar-logo;
+        desk-sidebar-icon-name: root.desk-sidebar-icon-name;
+        desk-sidebar-rows: root.desk-sidebar-rows;
+        desk-sidebar-dock: root.desk-sidebar-dock;
+        desk-sidebar-apps: root.desk-sidebar-apps;
+        desk-sidebar-app-selected(path) => { root.desk-sidebar-app-selected(path); }
+        desk-sidebar-module-selected(name) => { root.desk-sidebar-module-selected(name); }
+        desk-sidebar-row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
         breadcrumb: root.counter-screen ? root.shell-breadcrumb :

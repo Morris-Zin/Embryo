@@ -70,6 +70,7 @@ frappe.printing.page.print.print.get_print_settings_to_show
 frappe.utils.print_format.download_pdf
 frappe.www.printview.get_html_and_style
 erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule
+erpnext.accounts.party.get_party_details
 erpnext.accounts.utils.get_account_balances_coa
 erpnext.accounts.utils.get_fiscal_year
 erpnext.accounts.doctype.account.account.get_children
@@ -80,6 +81,7 @@ erpnext.selling.doctype.customer.customer_overview.get_customer_companies
 erpnext.setup.doctype.company.company.get_default_company_address
 erpnext.selling.doctype.sales_order.sales_order.get_stock_reservation_status
 erpnext.stock.dashboard.item_dashboard.get_data
+erpnext.stock.dashboard_chart_source.stock_value_by_item_group.stock_value_by_item_group.get
 erpnext.stock.doctype.stock_settings.stock_settings.get_enable_stock_uom_editing
 erpnext.stock.doctype.warehouse.warehouse.get_children
 erpnext.stock.get_item_details.apply_price_list

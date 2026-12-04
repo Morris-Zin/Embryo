@@ -16,6 +16,10 @@ if (parts[0] === 'home' || !parts.length) await openNativeHome(slint);
 await eventually(async () => {
   const elements = await slint.elements();
   const labels = elements.map((element) => element.accessibleLabel);
+  if (parts[0] === 'khitmee-stock-transfer') {
+    return labels.includes('Stock Transfer') && elements.some((element) =>
+      element.accessibleLabel === 'Source warehouse' && element.accessibleRole === 'Combobox' && element.accessibleValue);
+  }
   if (parts[0] === 'home' || !parts.length) {
     return true; // openNativeHome verified the workspace title and its readiness.
   }
@@ -32,8 +36,12 @@ await eventually(async () => {
   if (parts[1]) {
     // The form exposes the loaded invoice identity directly. The workspace
     // breadcrumb can move when shell chrome changes, independently of loading.
-    return labels.includes('Back to list') && elements.some((element) =>
-      element.accessibleRole === 'Text' && element.accessibleValue === parts[1] &&
+    const crumb = elements.find((element) => element.accessibleLabel === 'Back to list');
+    const doctype = crumb?.accessibleValue;
+    return doctype?.toLowerCase().replaceAll(' ', '-') === parts[0] && elements.some((element) =>
+      element.accessibleRole === 'Text' && (parts[1] === 'new'
+        ? element.accessibleLabel === `New ${doctype}`
+        : element.accessibleValue === parts[1]) &&
       element.typeNamesAndIds?.some(({ id }) => id === 'FrappeFormView::document-title'));
   }
   const observation = await nativeObservation(slint).catch(() => null);

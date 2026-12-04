@@ -8,6 +8,7 @@ import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 import { DeskNotificationBell } from "notifications.slint";
 import { DeskBreadcrumb, DeskButton, DeskDropdownMenu, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
+import { DeskNavigation, DeskAppGrid, DeskSidebarModule, DeskSidebarRow } from "desk_sidebar.slint";
 
 component ShellBarButton inherits DeskButton {
     in property <string> label;
@@ -41,6 +42,19 @@ component WorkspaceBreadcrumb inherits DeskBreadcrumb {
 
 export component AppShell inherits FocusScope {
     in property <[WorkspaceSidebarEntry]> sidebar-items;
+    in property <bool> desk-sidebar-loaded;
+    in property <bool> desk-sidebar-hidden;
+    in property <bool> desk-sidebar-desktop;
+    in property <string> desk-sidebar-title;
+    in property <image> desk-sidebar-icon;
+    in property <image> desk-sidebar-logo;
+    in property <string> desk-sidebar-icon-name;
+    in property <[DeskSidebarRow]> desk-sidebar-rows;
+    in property <[DeskSidebarModule]> desk-sidebar-dock;
+    in property <[DeskSidebarModule]> desk-sidebar-apps;
+    callback desk-sidebar-app-selected(string);
+    callback desk-sidebar-module-selected(string);
+    callback desk-sidebar-row-selected(int, bool);
     in property <string> user-initial: "A";
     in property <string> user-name: "Administrator";
     in property <string> server-url: "";
@@ -62,6 +76,8 @@ export component AppShell inherits FocusScope {
     callback toggle-dark-mode();
 
     property <bool> user-menu-open: false;
+    property <bool> module-grid-open: false;
+    changed desk-sidebar-title => { root.module-grid-open = false; }
     property <int> sidebar-key-index: 0;
 
     function activate-workspace(index: int) {
@@ -69,7 +85,9 @@ export component AppShell inherits FocusScope {
         root.sidebar-selected(index);
     }
 
-    out property <length> sidebar-width: root.sidebar-collapsed ? 0px : 281px;
+    out property <length> sidebar-width: root.desk-sidebar-loaded
+        ? (root.desk-sidebar-hidden ? 0px : root.sidebar-collapsed ? 57px : 281px)
+        : (root.sidebar-collapsed ? 0px : 281px);
     out property <length> content-x: root.sidebar-width;
     out property <length> content-y: 48px;
     out property <length> notification-inset: 16px;
@@ -78,11 +96,32 @@ export component AppShell inherits FocusScope {
     focus-on-tab-navigation: false;
     KeyBinding {
         keys: @keys(Escape);
-        enabled: root.user-menu-open;
-        activated => { root.user-menu-open = false; }
+        enabled: root.user-menu-open || root.module-grid-open;
+        activated => {
+            root.user-menu-open = false;
+            root.module-grid-open = false;
+        }
     }
 
-    if !root.sidebar-collapsed: Rectangle {
+    if root.desk-sidebar-loaded && !root.desk-sidebar-hidden: DeskNavigation {
+        x: 0px; y: 0px; width: root.sidebar-width; height: root.height;
+        dock: root.desk-sidebar-dock;
+        rows: root.desk-sidebar-rows;
+        title: root.desk-sidebar-title;
+        title-icon: root.desk-sidebar-icon;
+        app-logo: root.desk-sidebar-logo;
+        title-icon-name: root.desk-sidebar-icon-name;
+        user-initial: root.user-initial;
+        show-panel: !root.sidebar-collapsed;
+        grid-open <=> root.module-grid-open;
+        search => { root.open-awesomebar(); }
+        logout => { root.logout(); }
+        toggle-dark => { root.toggle-dark-mode(); }
+        module-selected(name) => { root.desk-sidebar-module-selected(name); }
+        row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
+    }
+
+    if !root.desk-sidebar-loaded && !root.sidebar-collapsed: Rectangle {
         x: 0px;
         y: 0px;
         width: root.sidebar-width;
@@ -409,9 +448,18 @@ export component AppShell inherits FocusScope {
             accessible-name: "Reload";
             clicked => { root.reload(); }
         }
-        DeskNotificationBell {
+        if !root.desk-sidebar-loaded || root.desk-sidebar-hidden: DeskNotificationBell {
             x: root.compact-head ? -88px - self.width : parent.width - self.width - root.notification-inset;
             y: 8px;
+        }
+        if root.desk-sidebar-loaded && !root.desk-sidebar-hidden: ShellBarButton {
+            x: parent.width - 46px;
+            y: 9px;
+            label: "";
+            leading-icon: @image-url("icons/panel-left.svg");
+            show-leading-icon: true;
+            accessible-name: root.sidebar-collapsed ? "Expand sidebar" : "Collapse sidebar";
+            clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
         }
     }
 
@@ -422,5 +470,26 @@ export component AppShell inherits FocusScope {
         height: root.height - 48px;
         background: transparent;
         @children
+    }
+
+    if root.visible && (root.desk-sidebar-desktop || (root.module-grid-open && !root.desk-sidebar-hidden)): Rectangle {
+        y: root.desk-sidebar-desktop ? 48px : 0px;
+        width: parent.width;
+        height: parent.height - self.y;
+        background: root.desk-sidebar-desktop ? Theme.surface : Theme.overlay;
+        TouchArea {
+            width: parent.width; height: parent.height;
+            clicked => { root.module-grid-open = false; }
+        }
+        DeskAppGrid {
+            width: min(root.desk-sidebar-desktop ? 876px : 600px, parent.width - 32px);
+            height: min(344px, parent.height - 32px);
+            x: (parent.width - self.width) / 2;
+            y: root.desk-sidebar-desktop ? 70px : (parent.height - self.height) / 2;
+            standalone: root.desk-sidebar-desktop;
+            apps: root.desk-sidebar-apps;
+            dismissed => { root.module-grid-open = false; }
+            selected(path) => { root.module-grid-open = false; root.desk-sidebar-app-selected(path); }
+        }
     }
 }

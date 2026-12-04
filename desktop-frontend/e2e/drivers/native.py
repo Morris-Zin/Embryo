@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 from http.client import HTTPConnection, HTTPException
 from urllib.error import URLError
@@ -230,6 +231,7 @@ class NativeDriver:
         self.process = None
         self.mcp = None
         self.builder_heading = ""
+        self.scratch = None
 
     def close(self):
         if self.mcp is not None:
@@ -243,6 +245,9 @@ class NativeDriver:
                 self.process.kill()
                 self.process.wait(timeout=4)
         self.process = None
+        if self.scratch is not None:
+            self.scratch.cleanup()
+            self.scratch = None
 
     def open_route(self, route):
         launch = launch_environment(route)
@@ -283,11 +288,15 @@ class NativeDriver:
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]
+        self.scratch = TemporaryDirectory(prefix="khitmee-desk-e2e-")
         env = {
             **os.environ, "KHITMEE_ERP_URL": self.credentials.url,
             "KHITMEE_ERP_USER": self.credentials.user, "KHITMEE_ERP_PASS": self.credentials.password,
             "KHITMEE_INITIAL_SCREEN": launch["screen"], "SLINT_MCP_PORT": str(port),
             "SLINT_EMIT_DEBUG_INFO": "1", "SLINT_SCALE_FACTOR": "1",
+            "KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
+            "KHITMEE_STATE_DIR": self.scratch.name,
+            "APPDATA": os.path.join(self.scratch.name, "appdata"),
         }
         route = launch.get("route")
         if route:
@@ -308,6 +317,7 @@ class NativeDriver:
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except OSError as error:
+            self.close()
             raise SetupError(f"Native executable could not start: {error}") from error
         self.mcp = Mcp(port)
 
@@ -362,7 +372,17 @@ class NativeDriver:
         user = self.credentials.user.strip().casefold() if self.credentials else ""
         if user and any(value.casefold() == user for value in labels):
             return True
-        return bool({value.casefold() for value in labels} & AUTHENTICATED_SIDEBAR_LABELS)
+        if {value.casefold() for value in labels} & AUTHENTICATED_SIDEBAR_LABELS:
+            return True
+        if "Back" not in buttons:
+            return False
+        try:
+            root = self.mcp.data("get_window_properties", windowHandle=window)["rootElementHandle"]
+            properties = self.mcp.data("get_element_properties", elementHandle=root)
+            return any(prop["name"].replace("_", "-") == "test-desk-sidebar-loaded" and prop["value"] is True
+                       for prop in properties.get("testableProperties", []))
+        except WINDOW_POLL_ERRORS:
+            return False
 
     def wait_for_authenticated_window(self, timeout=25):
         deadline = time.monotonic() + timeout
@@ -512,6 +532,36 @@ class NativeDriver:
 
     def click_sidebar(self, label):
         self.click(self.find(re.escape(label), "Button"))
+
+    def toggle_sidebar_section(self, label):
+        self.click(self.find(re.escape(label) + r", (expanded|collapsed)", "Button"))
+
+    def sidebar_elements(self, name):
+        handles = self.mcp.data(
+            "find_elements_by_id", windowHandle=self.window, elementsId=f"DeskNavigation::{name}",
+        )["elementHandles"]
+        return [self.mcp.data("get_element_properties", elementHandle=handle) for handle in handles]
+
+    def sidebar_snapshot(self):
+        def properties(element):
+            return {prop["name"].replace("_", "-").removeprefix("test-"): prop["value"]
+                    for prop in element["testableProperties"]}
+
+        panels = self.sidebar_elements("module-panel")
+        if not panels:
+            return None
+        header = properties(panels[0])
+        rows = sorted(map(properties, self.sidebar_elements("module-row")), key=lambda row: row["order"])
+        for row in rows:
+            del row["order"]
+        return {**header, "rows": rows}
+
+    def sidebar_region(self, path):
+        panel = self.sidebar_elements("module-panel")[0]
+        origin, size = panel["absolutePosition"], panel["size"]
+        self.screenshot(path)
+        top = origin.get("y", 0)
+        return 0, top, origin.get("x", 0) + size["width"], top + size["height"]
 
     def click_breadcrumb(self, index):
         breadcrumb = self.breadcrumb()
@@ -679,6 +729,19 @@ class NativeDriver:
     def grid_action(self, table, label, operation, row=1, field=None, value=None):
         if operation == "add":
             self.click_form_control(label + " Add Row", "Button")
+        elif operation == "link":
+            route = route_parts(self.route())
+            if route not in (["delivery-note", "new"], ["delivery-note", "New Delivery Note"]) or (
+                table, field, value
+            ) != ("items", "item_code", self.context["document"]):
+                raise ActionError("Item selection requires a disposable Delivery Note")
+            self.named_action("Save document", {"Button"}, timeout=20, require_enabled=True)
+            self.click_form_control(label + " Add Row", "Button")
+            self.click_form_control(f"Edit {label} row {row}", "Button")
+            self.click_current(lambda: self.named_action("Search Item Code", {"Button"}))
+            self.input("Search Item", value)
+            self.click_current(lambda: self.named_action(value, {"ListItem"}))
+            self.click_current(lambda: self.named_action("Done", {"Button"}, require_enabled=True))
         elif operation == "inline":
             field_label = {
                 "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",

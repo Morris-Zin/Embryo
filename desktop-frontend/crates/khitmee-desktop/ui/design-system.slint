@@ -31,7 +31,7 @@ export component ActionHitTarget inherits FocusScope {
 
     Rectangle {
         border-radius: Theme.radius-sm;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: Theme.focus-ring;
     }
     touch := TouchArea {
@@ -140,15 +140,8 @@ export component PrintRadio inherits Rectangle {
         height: 14px;
         border-radius: 7px;
         border-width: 1px;
-        border-color: checked ? root.test-selected-color : Design.muted-light;
+        border-color: checked ? root.test-selected-color : Theme.control-border;
         background: root.test-background;
-        Rectangle {
-            x: 1px; y: -13px; width: 13px; height: 40px;
-            accessible-role: radio-button;
-            accessible-label: root.text;
-            accessible-value: root.value;
-            accessible-enabled: true;
-        }
         Rectangle {
             x: 3px;
             y: 3px;
@@ -169,7 +162,15 @@ export component PrintRadio inherits Rectangle {
         font-family: root.test-font-family;
         vertical-alignment: center;
     }
-    TouchArea { clicked => { root.clicked(); } }
+    ActionHitTarget {
+        width: parent.width; height: parent.height;
+        accessible-role: radio-button;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        accessible-value: root.value;
+        label: root.text;
+        activated => { root.clicked(); }
+    }
 }
 
 export component PanelBox inherits Rectangle {
@@ -248,7 +249,7 @@ export component Button inherits FocusScope {
         width: parent.width;
         height: parent.height;
         border-radius: Theme.radius-md;
-        border-width: root.variant == "secondary" || root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : (root.variant == "secondary" ? 1px : 0px);
         border-color: root.has-focus ? Theme.focus-ring : (root.variant == "secondary" ? Theme.border-strong : transparent);
         opacity: root.enabled ? 1.0 : 0.56;
         background: !root.enabled ? Theme.surface-muted :
@@ -325,7 +326,7 @@ export component IconButton inherits FocusScope {
         width: parent.width;
         height: parent.height;
         border-radius: Theme.radius-md;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: root.has-focus ? Theme.focus-ring : transparent;
         opacity: root.enabled ? 1.0 : 0.48;
         background: !root.enabled ? transparent :
@@ -378,8 +379,8 @@ component DSLineInput inherits Rectangle {
     width: 220px;
     height: Theme.control-height-md;
     border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    border-width: input.has-focus ? Theme.focus-width : 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.control-border;
     background: !root.enabled || root.read-only ? Theme.surface-muted : Theme.surface;
     opacity: root.enabled ? 1.0 : 0.62;
     forward-focus: input;
@@ -445,8 +446,8 @@ component DSSearchInput inherits Rectangle {
     width: 240px;
     height: Theme.control-height-md;
     border-radius: Theme.radius-md;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.focus-ring : Theme.border;
+    border-width: input.has-focus ? Theme.focus-width : 1px;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.control-border;
     background: root.enabled ? Theme.surface : Theme.surface-muted;
     opacity: root.enabled ? 1.0 : 0.62;
     forward-focus: input;
@@ -556,8 +557,8 @@ export component Select inherits FocusScope {
         width: parent.width;
         height: parent.height;
         border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: root.has-focus || popup.is-open ? Theme.focus-ring : Theme.border;
+        border-width: root.has-focus || popup.is-open ? Theme.focus-width : 1px;
+        border-color: root.has-focus || popup.is-open ? Theme.focus-ring : Theme.control-border;
         background: root.enabled ? Theme.surface : Theme.surface-muted;
         opacity: root.enabled ? 1.0 : 0.62;
 
@@ -567,6 +568,7 @@ export component Select inherits FocusScope {
             enabled: root.enabled;
             mouse-cursor: root.enabled ? pointer : not-allowed;
             clicked => {
+                root.focus();
                 if (popup.is-open) { popup.close(); } else { popup.show(); }
             }
         }
@@ -640,8 +642,9 @@ export component Select inherits FocusScope {
                         accessible-item-selected: index == root.selected-index;
                         activated => {
                             root.selected-index = index;
-                            popup.close();
+                            // Notify the owner before closing disposes this popup row.
                             root.selected(item);
+                            popup.close();
                         }
                     }
                     Text {
@@ -649,7 +652,7 @@ export component Select inherits FocusScope {
                         width: parent.width - Theme.spacing-4;
                         height: parent.height;
                         text: item;
-                        color: index == root.selected-index ? Theme.primary : Theme.text;
+                        color: index == root.selected-index ? Theme.primary-text : Theme.text;
                         font-family: Theme.font-family;
                         font-size: Theme.font-size-13;
                         font-weight: index == root.selected-index ? Theme.font-weight-medium : Theme.font-weight-regular;
@@ -662,19 +665,37 @@ export component Select inherits FocusScope {
     }
 }
 
+// Desk fills follow the oracle. The boundary and focus ring meet the native
+// controls' contrast requirements on both the fill and surrounding surface.
+export component DeskFieldBoundary inherits Rectangle {
+    in property <bool> focused: false;
+    in property <bool> enabled: true;
+    border-radius: Theme.radius-lg;
+    border-width: root.enabled ? 1px : 0px;
+    border-color: Theme.control-border;
+    if root.focused: Rectangle {
+        x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+        border-radius: Theme.radius-lg + 3px;
+        border-width: Theme.focus-width;
+        border-color: Theme.focus-ring;
+    }
+}
+
 export component Checkbox inherits FocusScope {
     in property <string> text: "";
     in property <string> accessible-name: "";
     in-out property <bool> checked: false;
     callback toggled(bool);
 
-    width: row.preferred-width;
-    height: Theme.control-height-sm;
+    width: max(Theme.minimum-target, row.preferred-width);
+    height: max(Theme.minimum-target, Theme.control-height-sm);
     accessible-role: checkbox;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
     accessible-enabled: root.enabled;
     accessible-checkable: true;
     accessible-checked: root.checked;
+    accessible-action-default => { root.toggle-value(); }
+    @testable in-out property <bool> test-keyboard-focused: root.has-focus;
 
     function toggle-value() {
         if (root.enabled) {
@@ -694,34 +715,42 @@ export component Checkbox inherits FocusScope {
 
     row := HorizontalLayout {
         spacing: Theme.spacing-2;
-        alignment: center;
+        alignment: root.text == "" ? center : start;
 
         Rectangle {
-            width: 16px;
-            height: 16px;
-            y: parent.height / 2 - 8px;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-sm;
-            border-width: root.has-focus ? 2px : 1px;
-            border-color: root.has-focus ? Theme.focus-ring : (root.checked ? Theme.primary : Theme.checkbox-border);
-            background: root.checked ? (root.enabled ? Theme.primary : Theme.checkbox-checked) :
-                (root.enabled ? Theme.surface : Theme.surface-muted);
-            opacity: root.enabled || root.checked ? 1.0 : 0.58;
+            border-width: 1px;
+            property <color> checked-fill: root.enabled ? Theme.checkbox-checked : Theme.checkbox-disabled-checked;
+            border-color: root.checked ? self.checked-fill : Theme.checkbox-border;
+            background: root.checked ? self.checked-fill :
+                (root.enabled ? Theme.surface : Theme.input-surface);
 
             if root.checked: Image {
-                x: 2px;
-                y: 2px;
-                width: 12px;
-                height: 12px;
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: self.width;
                 source: @image-url("icons/check.svg");
-                colorize: !root.enabled && Theme.dark ? Theme.surface : Theme.on-primary;
+                colorize: Theme.checkbox-mark;
+            }
+            if root.has-focus: Rectangle {
+                x: -4px; y: -4px;
+                width: parent.width + 8px; height: parent.height + 8px;
+                border-radius: Theme.radius-lg;
+                border-width: Theme.focus-width;
+                border-color: Theme.focus-ring;
             }
         }
         if root.text != "": Text {
             text: root.text;
-            color: root.enabled ? Theme.text : Theme.text-subtle;
+            color: root.enabled ? Theme.text-muted : Theme.text-subtle;
             font-family: Theme.font-family;
-            font-size: Theme.font-size-13;
+            font-size: Theme.font-size-14;
             vertical-alignment: center;
+            wrap: word-wrap;
         }
     }
 
@@ -730,7 +759,7 @@ export component Checkbox inherits FocusScope {
         height: parent.height;
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : not-allowed;
-        clicked => { root.toggle-value(); }
+        clicked => { root.focus(); root.toggle-value(); }
     }
 }
 
@@ -877,7 +906,7 @@ export component Tabs inherits FocusScope {
                 width: label.preferred-width + Theme.spacing-5;
                 height: parent.height;
                 border-radius: Theme.radius-sm;
-                border-width: root.has-focus && index == root.selected-index ? 1px : 0px;
+                border-width: root.has-focus && index == root.selected-index ? Theme.focus-width : 0px;
                 border-color: Theme.focus-ring;
                 background: index == root.selected-index ? Theme.primary-soft : (tab-touch.has-hover ? Theme.surface-hover : transparent);
                 opacity: root.enabled ? 1.0 : 0.56;
@@ -901,7 +930,7 @@ export component Tabs inherits FocusScope {
                     width: parent.width - Theme.spacing-5;
                     height: parent.height;
                     text: item;
-                    color: index == root.selected-index ? Theme.primary : Theme.text-muted;
+                    color: index == root.selected-index ? Theme.primary-text : Theme.text-muted;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-13;
                     font-weight: index == root.selected-index ? Theme.font-weight-semibold : Theme.font-weight-medium;
@@ -1552,7 +1581,7 @@ component DSLinkInput inherits Rectangle {
                     width: parent.width - Theme.spacing-4;
                     height: parent.height;
                     text: item;
-                    color: index == root.active-index ? Theme.primary : Theme.text;
+                    color: index == root.active-index ? Theme.primary-text : Theme.text;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size-13;
                     vertical-alignment: center;

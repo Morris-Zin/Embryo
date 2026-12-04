@@ -1,4 +1,6 @@
 use super::*;
+use super::super::form::set_edited_field;
+use super::super::transaction_defaults;
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
@@ -304,6 +306,8 @@ pub(super) fn process_grid_item(
         match result {
             Ok(Some(doc)) => {
                 let name = state.frappe_current_document.clone();
+                // Save can be clicked as soon as the item RPC completes.
+                state.frappe_current_document_payload = Some(doc.clone());
                 crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
                 let modal = &desk.write.state.child_row_modal;
                 if modal.open {
@@ -452,6 +456,9 @@ pub(super) fn choose_form_link(
 ) {
     let Some(client) = state.erp_client.clone() else { return };
     let reference = active_frappe_doctype(state).to_owned();
+    let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
+        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key)
+    }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
         .and_then(|payload| extract_doctype_meta(payload, &reference))
         .map(|meta| {
@@ -469,14 +476,33 @@ pub(super) fn choose_form_link(
             client.validate_link_and_fetch(&target, &chosen, &reference, &sources)
         }).map_err(|error| friendly_message(error.as_ref()))?;
         let name = values["name"].as_str().ok_or_else(|| format!("Could not find {target}: {chosen}"))?;
-        let fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
+        let mut fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
             values.get(source).cloned().map(|value| (destination, value, only_empty))
         }).collect();
-        Ok((key, name.to_owned(), fetched))
+        let defaults = if let Some((mut draft, boot)) = draft {
+            if set_edited_field(&mut draft, &key, "Link", name) {
+                // Customer and supplier links can fetch the fields used to default an in-transit warehouse.
+                for (field, value, only_empty) in fetched.drain(..) {
+                    if !only_empty || !value_is_truthy(draft.get(&field)) {
+                        draft[field] = value;
+                    }
+                }
+                transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                Some(draft)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        Ok((key, name.to_owned(), fetched, defaults))
     }, move |app, state, _, result: Result<_, String>| {
         match result {
-            Ok((key, name, fetched)) => {
+            Ok((key, name, fetched, defaults)) => {
                 edit_frappe_form_field(app, state, &key, "Link", &name);
+                if let Some(defaults) = defaults {
+                    state.frappe_current_document_payload = Some(defaults);
+                }
                 if let Some(doc) = state.frappe_current_document_payload.as_mut() {
                     for (field, value, only_empty) in fetched {
                         if (!only_empty || !value_is_truthy(doc.get(&field))) && doc[&field] != value {
@@ -488,9 +514,45 @@ pub(super) fn choose_form_link(
                 let name = state.frappe_current_document.clone();
                 refresh_frappe_form(app, state, &name);
             }
-            Err(error) => show_alert(error, "red"),
+            Err(error) => {
+                show_frappe_form_error(app, "Update field", &error);
+                show_alert(error, "red");
+            }
         }
     });
+}
+
+pub(crate) fn edit_transaction_header(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
+    key: &str, fieldtype: &str, text: &str,
+) -> bool {
+    let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
+        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key)
+    }).cloned() else {
+        return false;
+    };
+    if app.get_frappe_form_busy() || !set_edited_field(&mut doc, key, fieldtype, text) {
+        return true;
+    }
+    let Some(client) = state.erp_client.clone() else { return false };
+    let boot = state.frappe_boot.clone().unwrap_or_default();
+    let key = key.to_owned();
+    spawn_form_operation(app, desk, move || {
+        transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key).map(|()| doc)
+    }, move |app, state, _, result| {
+        match result {
+            Ok(doc) => {
+                state.frappe_current_document_payload = Some(doc);
+                state.frappe_form_dirty = true;
+                refresh_frappe_form(app, state, "");
+            }
+            Err(error) => {
+                repaint_frappe_form(app, state);
+                show_frappe_form_error(app, "Update field", &error);
+            }
+        }
+    });
+    true
 }
 
 pub(super) fn start_quick_entry(app: &AppWindow, desk: &mut FullDeskControllers) {
@@ -535,9 +597,11 @@ pub(super) fn start_quick_entry(app: &AppWindow, desk: &mut FullDeskControllers)
                     show_alert("Saved", "green");
                     if let Some(name) = saved["name"].as_str().filter(|name| !name.is_empty()) {
                         if let Some(key) = link_source {
-                            edit_frappe_form_field(&app, &mut state, &key, "Link", name);
-                            let document = state.frappe_current_document.clone();
-                            refresh_frappe_form(&app, &mut state, &document);
+                            if !edit_transaction_header(&app, &state, &desk, &key, "Link", name) {
+                                edit_frappe_form_field(&app, &mut state, &key, "Link", name);
+                                let document = state.frappe_current_document.clone();
+                                refresh_frappe_form(&app, &mut state, &document);
+                            }
                         } else {
                             dispatch_navigation_target(&app, &mut state, &mut desk,
                                 WorkspaceNavigationTarget::DocumentForm { doctype, name: name.to_owned() });

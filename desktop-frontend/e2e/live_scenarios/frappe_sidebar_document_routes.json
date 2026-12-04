@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "frappe_sidebar_document_routes",
+  "steps": [
+    "open_route /app/accounting",
+    "open_route /app/sales-invoice",
+    "route_is /app/sales-invoice",
+    {"assert": "sidebar_matches_web"},
+    "open_route /app/query-report/General%20Ledger",
+    "route_is /app/query-report/General%20Ledger",
+    {"assert": "sidebar_matches_web"},
+    "open_route /app/item/{document}",
+    {"assert": "sidebar_matches_web"}
+  ]
+}

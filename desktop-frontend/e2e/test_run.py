@@ -119,7 +119,7 @@ class ScenarioTests(unittest.TestCase):
         live = load_scenarios(LIVE_SCENARIO_DIRS)
         self.assertEqual(
             {scenario_archetype(name, live[name]) for name in live.keys() - recorded.keys()},
-            {"calendar", "kanban", "print", "workspace"},
+            {"calendar", "form", "kanban", "print", "workspace"},
         )
 
     def test_open_list_row_can_select_a_generic_fixture_by_name(self):

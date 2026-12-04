@@ -189,7 +189,7 @@ component MenuButton inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: Theme.radius-lg;
     background: touch.has-hover || focus.has-focus ? Theme.surface-hover : Theme.surface-muted;
-    border-width: focus.has-focus ? 1px : 0px;
+    border-width: focus.has-focus ? Theme.focus-width : 0px;
     border-color: Theme.focus-ring;
     accessible-role: combobox;
     accessible-label: root.accessible-name;

@@ -126,7 +126,10 @@ export function deskRoute(page) {
     const [kind, name, detail] = route;
     const slug = (value) => encodeURIComponent(value.toLowerCase().replaceAll(' ', '-'));
     if (kind === 'Workspaces' && route.length === 2) return `/app/${slug(name)}`;
-    if (kind === 'Form') return `/app/${slug(name)}/${encodeURIComponent(detail)}`;
+    if (kind === 'Form') {
+      const local = window.cur_frm?.doc?.__islocal && detail === window.cur_frm.doc.name;
+      return `/app/${slug(name)}/${local ? 'new' : encodeURIComponent(detail)}`;
+    }
     if (kind === 'Tree') return `/app/${slug(name)}/view/tree`;
     if (kind === 'List') return `/app/${slug(name)}${detail && detail !== 'List' ? `/view/${slug(detail)}` : ''}`;
     if (kind === 'query-report') return `/app/query-report/${encodeURIComponent(name)}`;
@@ -237,6 +240,9 @@ export async function openCaptureRoute(page, baseUrl, route) {
     }, filters, { timeout: 5000 });
   } else if (route === '/app/sales-invoice') {
     await page.locator('.list-row a[data-doctype="Sales Invoice"]:visible').first().waitFor({ timeout: 25000 });
+  } else if (route.endsWith('/new')) {
+    await page.locator('.form-layout:visible .frappe-control:visible').first().waitFor({ timeout: 20000 });
+    await page.evaluate(() => frappe.after_ajax());
   } else if (route.startsWith('/app/sales-invoice/')) {
     await page.locator('.form-layout:visible').first().waitFor({ timeout: 20000 });
     // render_complete is dispatched before the serial refresh hooks finish.

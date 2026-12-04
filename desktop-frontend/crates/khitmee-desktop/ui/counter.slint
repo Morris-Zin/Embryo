@@ -61,7 +61,7 @@ component PageTab inherits FocusScope {
         width: parent.width;
         height: parent.height;
         border-radius: self.height / 2;
-        border-width: root.has-focus ? 1px : 0px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
         border-color: Theme.focus-ring;
         background: root.active ? Theme.surface : (touch.has-hover ? Theme.surface-hover : transparent);
         drop-shadow-blur: root.active ? 3px : 0px;
@@ -344,12 +344,12 @@ export component CounterScreen inherits FocusScope {
     in-out property <int> active-search-index: 0;
 
     callback navigate(int);
-    callback warehouse-selected(string);
+    callback warehouse-selected(int);
     callback customer-selected(string);
     callback customer-filter-edited(string);
     callback payment-selected(string);
     callback print-format-selected(string);
-    callback target-warehouse-selected(string);
+    callback target-warehouse-selected(int);
     callback transfer-mode-selected(string);
     callback outgoing-stock-entry-edited(string);
     callback search-edited(string);
@@ -362,6 +362,7 @@ export component CounterScreen inherits FocusScope {
     callback clear-lines();
     callback submit-print();
     callback retry-print-clicked();
+    callback retry-load-clicked();
 
     // Bump to submit from outside the page (F9 while the shell has focus).
     in property <int> submit-request;
@@ -369,6 +370,7 @@ export component CounterScreen inherits FocusScope {
     in property <bool> check-sale: false;
     in property <bool> pricing-ready: false;
     in property <bool> print-retry: false;
+    in property <bool> load-retry: false;
     in property <bool> print-busy: false;
     // A quantity typed into a line but not yet applied.
     property <string> pending-quantity-code: "";
@@ -582,7 +584,7 @@ export component CounterScreen inherits FocusScope {
             content-padding: root.pad;
 
             FieldLabel { x: root.field-x(0); y: root.field-y(0); width: root.field-width; label: root.sales-mode ? "Shop warehouse" : "Source warehouse"; }
-            Select {
+            source-warehouse := Select {
                 x: root.field-x(0);
                 y: root.field-y(0) + 20px;
                 width: root.field-width;
@@ -591,7 +593,7 @@ export component CounterScreen inherits FocusScope {
                 placeholder-text: "Loading warehouses…";
                 accessible-name: root.sales-mode ? "Shop warehouse" : "Source warehouse";
                 selected-index <=> root.warehouse-index;
-                selected(value) => { root.warehouse-selected(value); }
+                selected(value) => { root.warehouse-selected(source-warehouse.selected-index); }
             }
 
             if root.sales-mode: FieldLabel { x: root.field-x(1); y: root.field-y(1); width: root.field-width; label: "Customer"; }
@@ -638,7 +640,7 @@ export component CounterScreen inherits FocusScope {
             }
 
             if !root.sales-mode: FieldLabel { x: root.field-x(1); y: root.field-y(1); width: root.field-width; label: "Target warehouse"; }
-            if !root.sales-mode: Select {
+            if !root.sales-mode: target-warehouse := Select {
                 x: root.field-x(1);
                 y: root.field-y(1) + 20px;
                 width: root.field-width;
@@ -647,7 +649,7 @@ export component CounterScreen inherits FocusScope {
                 placeholder-text: "Choose target warehouse";
                 accessible-name: "Target warehouse";
                 selected-index <=> root.target-warehouse-index;
-                selected(value) => { root.target-warehouse-selected(value); }
+                selected(value) => { root.target-warehouse-selected(target-warehouse.selected-index); }
             }
             if !root.sales-mode: FieldLabel { x: root.field-x(2); y: root.field-y(2); width: root.field-width; label: "Transfer mode"; }
             if !root.sales-mode: Select {
@@ -937,10 +939,10 @@ export component CounterScreen inherits FocusScope {
         }
         Text {
             x: root.pad + totals.width + root.pad;
-            width: max(0px, (root.print-retry ? retry.x : submit.x) - self.x - root.pad);
+            width: max(0px, (root.load-retry ? retry-load.x : root.print-retry ? retry.x : submit.x) - self.x - root.pad);
             height: parent.height;
             text: root.status-text;
-            color: Theme.text-muted;
+            color: root.load-retry ? Theme.danger : Theme.text-muted;
             font-family: Theme.font-family;
             font-size: Theme.font-size-13;
             horizontal-alignment: center;
@@ -969,6 +971,17 @@ export component CounterScreen inherits FocusScope {
             visible: root.print-retry;
             enabled: !root.submit-busy && !root.print-busy;
             clicked => { root.retry-print-clicked(); }
+        }
+        retry-load := Button {
+            x: (root.print-retry ? retry.x : submit.x) - self.width - Theme.spacing-2;
+            y: submit.y;
+            width: 108px;
+            height: submit.height;
+            text: "Retry Load";
+            variant: "secondary";
+            visible: root.load-retry;
+            enabled: !root.submit-busy;
+            clicked => { root.retry-load-clicked(); }
         }
     }
     if root.submit-busy: TouchArea {
