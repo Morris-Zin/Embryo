@@ -929,7 +929,6 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
         }
         Route::Print { doctype, name, format } => {
             desk_print::prepare(state, desk, doctype, name, format);
-            desk_print::load_startup_warning(app, state, desk);
             (doctype, FrappeViewMode::PrintPreview)
         }
         _ => return,

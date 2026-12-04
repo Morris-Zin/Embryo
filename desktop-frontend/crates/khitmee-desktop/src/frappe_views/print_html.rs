@@ -1,4 +1,5 @@
 //! Windows fallback for sites that can render a print format as HTML but cannot export it as PDF.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 #[cfg(windows)]
 pub(super) fn to_pdf(
@@ -6,6 +7,8 @@ pub(super) fn to_pdf(
     preview: &khitmee_erp::views::PrintHtmlAndStyle,
     paper_size: &str,
     orientation: &str,
+    default_paper: &str,
+    fetch_private: impl Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
@@ -25,20 +28,17 @@ pub(super) fn to_pdf(
     let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
     let html = dir.path().join("preview.html");
     let pdf = dir.path().join("preview.pdf");
-    let paper = match paper_size {
-        "A3" | "A5" | "Letter" | "Legal" | "Tabloid" => paper_size,
-        _ => "A4",
-    };
-    let layout = if orientation == "Landscape" { "landscape" } else { "portrait" };
+    let size = page_size_rule(paper_size, orientation, default_paper, &preview.style);
+    let style = inline_private_resources(&preview.style, &origin, &fetch_private);
+    let body = inline_private_resources(&preview.html, &origin, &fetch_private);
     let page = format!(
         r#"<!DOCTYPE html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: {origin}; font-src data: {origin}; base-uri {origin}">
-<base href="{origin}/"><style>{}
-@page {{ size: {paper} {layout}; margin: 12mm; }}
+<base href="{origin}/"><style>{style}
+@page {{ {size}margin: 12mm; }}
 html,body {{ margin: 0; background: white; }}
 .print-format {{ padding: 0 !important; margin: 0 !important; max-width: none !important; }}
-</style>{}"#,
-        preview.style, preview.html,
+</style>{body}"#,
     );
     std::fs::write(&html, page).map_err(|err| err.to_string())?;
     let url = reqwest::Url::from_file_path(&html).map_err(|_| "Invalid preview path")?;
@@ -68,5 +68,129 @@ html,body {{ margin: 0; background: white; }}
             return Err("HTML print rendering timed out".into());
         }
         std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+const PAPER_SIZES: &[&str] = &["A3", "A4", "A5", "Letter", "Legal", "Tabloid"];
+
+/// The `size` declaration for the wrapper's `@page` rule. An explicit choice wins. With both
+/// left at "Default", the print format's own `@page size` is kept, else the site's Print
+/// Settings page size applies (Edge would otherwise use its locale default).
+fn page_size_rule(paper_size: &str, orientation: &str, default_paper: &str, format_style: &str) -> String {
+    let explicit_paper = PAPER_SIZES.contains(&paper_size);
+    let layout = match orientation {
+        "Landscape" => " landscape",
+        "Portrait" => " portrait",
+        _ => "",
+    };
+    if !explicit_paper && layout.is_empty() && style_sets_page_size(format_style) {
+        return String::new();
+    }
+    let paper = if explicit_paper {
+        paper_size
+    } else if PAPER_SIZES.contains(&default_paper) {
+        default_paper
+    } else {
+        "A4"
+    };
+    format!("size: {paper}{layout}; ")
+}
+
+fn style_sets_page_size(style: &str) -> bool {
+    let lower = style.to_ascii_lowercase();
+    lower.match_indices("@page").any(|(at, _)| {
+        lower[at..].split('}').next().is_some_and(|block| block.contains("size"))
+    })
+}
+
+/// The isolated Edge profile has no ERPNext session, so `/private/files/` resources (for
+/// example a letterhead image) are fetched with the signed-in client and embedded as data
+/// URIs. Public resources still load from the ERP origin allowed by the CSP.
+fn inline_private_resources(text: &str, origin: &str, fetch: &impl Fn(&str) -> Option<Vec<u8>>) -> String {
+    const MAX_RESOURCES: usize = 20;
+    const MAX_BYTES: usize = 8 * 1024 * 1024;
+    let pattern = regex::Regex::new(&format!(
+        r#"(?:{})?(/private/files/[^"'()\s<>]+)"#,
+        regex::escape(origin),
+    ))
+    .expect("static private file pattern");
+    let mut cache: Vec<(String, Option<String>)> = Vec::new();
+    pattern
+        .replace_all(text, |captures: &regex::Captures| {
+            let path = captures[1].to_owned();
+            if let Some((_, uri)) = cache.iter().find(|(seen, _)| seen == &path) {
+                return uri.clone().unwrap_or_else(|| captures[0].to_owned());
+            }
+            let uri = (cache.len() < MAX_RESOURCES)
+                .then(|| fetch(&path))
+                .flatten()
+                .filter(|bytes| bytes.len() <= MAX_BYTES)
+                .map(|bytes| format!("data:{};base64,{}", mime_for(&path), base64_encode(&bytes)));
+            cache.push((path, uri.clone()));
+            uri.unwrap_or_else(|| captures[0].to_owned())
+        })
+        .into_owned()
+}
+
+fn mime_for(path: &str) -> &'static str {
+    let lower = path.split(['?', '#']).next().unwrap_or(path).to_ascii_lowercase();
+    match lower.rsplit('.').next().unwrap_or_default() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_layout_keeps_the_format_page_size_or_uses_print_settings() {
+        assert_eq!(page_size_rule("", "", "Letter", "@page { size: A5 landscape; }"), "");
+        assert_eq!(page_size_rule("", "", "Letter", ".x { color: red }"), "size: Letter; ");
+        assert_eq!(page_size_rule("Default", "Default", "", ""), "size: A4; ");
+        assert_eq!(page_size_rule("A3", "", "Letter", "@page { size: A5; }"), "size: A3; ");
+        assert_eq!(page_size_rule("", "Landscape", "Letter", ""), "size: Letter landscape; ");
+    }
+
+    #[test]
+    fn private_files_are_embedded_and_public_ones_untouched() {
+        let html = r#"<img src="/private/files/head.png"><img src="http://erp.local/private/files/head.png"><img src="/files/logo.png">"#;
+        let out = inline_private_resources(html, "http://erp.local", &|path: &str| {
+            (path == "/private/files/head.png").then(|| b"abc".to_vec())
+        });
+        assert_eq!(out.matches("data:image/png;base64,YWJj").count(), 2);
+        assert!(out.contains(r#"src="/files/logo.png""#));
+        let missing = inline_private_resources(r#"<img src="/private/files/x.jpg">"#, "http://erp.local", &|_: &str| None);
+        assert!(missing.contains("/private/files/x.jpg"));
+    }
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64_encode(input.as_bytes()), expected);
+        }
     }
 }

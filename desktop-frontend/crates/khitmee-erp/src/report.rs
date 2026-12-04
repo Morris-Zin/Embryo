@@ -34,6 +34,10 @@ pub struct ReportFilterDef {
     pub mandatory: bool,
     #[serde(default)]
     pub wildcard_filter: bool,
+    /// Hidden filters still carry defaults and route values into the report run;
+    /// only the filter bar skips them (Frappe keeps them in `query_report.filters`).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// Inclusive ERPNext fiscal-year date range used to prefill accounting report filters.
@@ -507,9 +511,6 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                     if fieldname.is_empty() {
                         return None;
                     }
-                    if item.get("hidden").is_some_and(value_as_bool) {
-                        return None;
-                    }
                     let label = item
                         .get("label")
                         .and_then(Value::as_str)
@@ -540,6 +541,7 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         .get("wildcard_filter")
                         .map(value_as_bool)
                         .unwrap_or(false);
+                    let hidden = item.get("hidden").is_some_and(value_as_bool);
                     Some(ReportFilterDef {
                         fieldname,
                         label,
@@ -548,6 +550,7 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         default_value,
                         mandatory,
                         wildcard_filter,
+                        hidden,
                     })
                 })
                 .collect()
@@ -675,9 +678,7 @@ fn parse_js_filter_object(
     }
     let label = extract_js_prop(obj, "label").unwrap_or_else(|| humanize_fieldname(&fieldname));
     let fieldtype = extract_js_prop(obj, "fieldtype").unwrap_or_else(|| "Data".to_owned());
-    if extract_js_bool_prop(obj, "hidden") {
-        return None;
-    }
+    let hidden = extract_js_bool_prop(obj, "hidden");
     let options = extract_js_prop(obj, "options").or_else(|| {
         let options = extract_js_prop_value(obj, "options")?;
         if !options.starts_with('[') {
@@ -733,6 +734,7 @@ fn parse_js_filter_object(
         default_value,
         mandatory,
         wildcard_filter,
+        hidden,
     })
 }
 

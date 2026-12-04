@@ -486,6 +486,7 @@ impl ReportController {
                         .map(|row| value_to_text(&row[3])).unwrap_or_default();
                     FilterState::from_def(ReportFilterDef {
                         wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
+                        hidden: false,
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
                     })
                 }).collect();
@@ -828,6 +829,7 @@ impl ReportController {
             .state
             .filters
             .iter()
+            .filter(|f| !f.def.hidden)
             .map(|f| FilterRowDto {
                 fieldname: f.def.fieldname.clone(),
                 label: f.def.label.clone(),
@@ -1154,6 +1156,7 @@ mod tests {
                     default_value: "Khitmee Co".to_owned(),
                     mandatory: true,
                     wildcard_filter: false,
+                    hidden: false,
                 },
                 ReportFilterDef {
                     fieldname: "periodicity".to_owned(),
@@ -1163,6 +1166,7 @@ mod tests {
                     default_value: "Monthly".to_owned(),
                     mandatory: false,
                     wildcard_filter: false,
+                    hidden: false,
                 },
                 ReportFilterDef {
                     fieldname: "show_zero".to_owned(),
@@ -1172,6 +1176,7 @@ mod tests {
                     default_value: String::new(),
                     mandatory: false,
                     wildcard_filter: false,
+                    hidden: false,
                 },
             ],
         }
@@ -1188,6 +1193,7 @@ mod tests {
                 default_value: "2026-01-01".to_owned(),
                 mandatory: true,
                 wildcard_filter: false,
+                hidden: false,
             }),
             FilterState::from_def(ReportFilterDef {
                 fieldname: "show_zero".to_owned(),
@@ -1197,6 +1203,7 @@ mod tests {
                 default_value: String::new(),
                 mandatory: false,
                 wildcard_filter: false,
+                hidden: false,
             }),
         ];
         let overrides = json!({

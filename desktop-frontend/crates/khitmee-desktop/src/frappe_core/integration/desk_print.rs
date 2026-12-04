@@ -1,36 +1,6 @@
 use super::*;
 use crate::frappe_views::PrintPreviewState;
 
-pub(super) fn load_startup_warning(
-    app: &AppWindow,
-    state: &PilotState,
-    desk: &mut FullDeskControllers,
-) {
-    if desk.views.startup_warning_checked {
-        return;
-    }
-    let Some(client) = state.erp_client.clone() else { return };
-    let context = crate::frappe_views::dashboard::DynamicContext::from_boot(
-        state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
-    );
-    let generation = desk.view_generation.clone();
-    let token = generation.current();
-    desk.views.startup_warning_checked = true;
-    let app = app.as_weak();
-    crate::runtime::spawn_erp_background(
-        app,
-        move || crate::frappe_views::dashboard::startup_filter_error(&client, &context),
-        move |app, warning| with_desk_state(|_, desk| {
-            if generation.is_current(token) {
-                if let Some(warning) = warning {
-                    app.set_view_error_message(warning.clone().into());
-                    desk.views.error_dialog = warning;
-                }
-            }
-        }),
-    );
-}
-
 pub(super) fn prepare(
     state: &PilotState,
     desk: &mut FullDeskControllers,

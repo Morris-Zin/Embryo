@@ -321,7 +321,23 @@ impl PrintPreviewState {
         if preview.html.trim().is_empty() {
             return Err("ERPNext returned an empty print format".into());
         }
-        let pdf = super::print_html::to_pdf(client.base_url(), &preview, &self.paper_size, &self.orientation)?;
+        // "Default" means the site's Print Settings page size, not Edge's locale default.
+        let default_paper = client
+            .get_method(
+                "frappe.client.get_single_value",
+                &[("doctype", "Print Settings"), ("field", "pdf_page_size")],
+            )
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let pdf = super::print_html::to_pdf(
+            client.base_url(),
+            &preview,
+            &self.paper_size,
+            &self.orientation,
+            &default_paper,
+            |path| client.get_bytes(path).ok(),
+        )?;
         if pdf.starts_with(b"%PDF-") {
             Ok(pdf)
         } else {
