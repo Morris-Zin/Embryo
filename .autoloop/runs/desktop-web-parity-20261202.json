@@ -1267,30 +1267,30 @@
       "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Attach and Refresh Attachments run synchronous ERP HTTP from the Slint callback (integration.rs:3995,4017; frappe_write/controller.rs:551; write_path.rs:829), freezing the window on slow uploads"
     },
     "candidate_controls_replay_selection_and_verdict": {
-      "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
+      "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
       "finding_id": "candidate_controls_replay_selection_and_verdict",
-      "fix_summary": "Code fix unchanged and previously verified by deep review (rounds 1-9). Reopened only to correct the safeguard record; guard now an eligible test file or architecture artifact (regression tests added on test/desktop-safeguards 4538c31c where none existed).",
-      "opened_at": "2026-12-04T05:45:35Z",
-      "resolved_at": "2026-12-04T05:45:45Z",
+      "fix_summary": "Code fix unchanged and previously verified. Safeguard test strengthened per Astra round 11 on test/desktop-safeguards-2 79578bb8 (drives the production path; fails under targeted rollback).",
+      "opened_at": "2026-12-04T06:14:31Z",
+      "resolved_at": "2026-12-04T06:31:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
       "severity": "P1",
       "source": "review",
       "stage": "deep",
       "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Round 4: the isolation wrapper (.github/workflows/support/isolated-tape-replay.py) and its imports run from the PR checkout as the runner identity and control permission probe, launcher and tree digest before the report is hashed; the base build fallback runs Cargo in a base worktree nested under th"
+      "summary": "Safeguard test insufficient: supplies an already trusted TAPE_SOURCE/cwd; reverting the checkout step to the candidate wrapper or nesting the base build under the candidate checkout stays green."
     },
     "cold_start_first_launch": {
-      "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
+      "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
       "finding_id": "cold_start_first_launch",
-      "fix_summary": "Code fix unchanged and previously verified by deep review (rounds 1-9). Reopened only to correct the safeguard record; guard now an eligible test file or architecture artifact (regression tests added on test/desktop-safeguards 4538c31c where none existed).",
-      "opened_at": "2026-12-04T05:45:35Z",
-      "resolved_at": "2026-12-04T05:45:46Z",
+      "fix_summary": "Code fix unchanged and previously verified. Safeguard test strengthened per Astra round 11 on test/desktop-safeguards-2 79578bb8 (drives the production path; fails under targeted rollback).",
+      "opened_at": "2026-12-04T06:14:31Z",
+      "resolved_at": "2026-12-04T06:31:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
       "severity": "P2",
       "source": "incident",
       "stage": "deep",
       "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: First launch after install takes 908 ms to first window (750 ms before #82); warm median 73 ms. Budget: cold start to shell <= 400 ms."
+      "summary": "Safeguard test insufficient: source-text inspection and synthetic paint times; a packaged executable taking 908 ms after setup would still pass."
     },
     "form_header_overlap": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1306,17 +1306,17 @@
       "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Form header 'Not Saved' pill overlaps the prev/next buttons, and 'Not Saved' shows on a freshly opened unchanged document"
     },
     "form_sidebar_actions_missing": {
-      "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
+      "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
       "finding_id": "form_sidebar_actions_missing",
-      "fix_summary": "Code fix unchanged and previously verified by deep review (rounds 1-9). Reopened only to correct the safeguard record; guard now an eligible test file or architecture artifact (regression tests added on test/desktop-safeguards 4538c31c where none existed).",
-      "opened_at": "2026-12-04T05:45:35Z",
-      "resolved_at": "2026-12-04T05:45:46Z",
+      "fix_summary": "Code fix unchanged and previously verified. Safeguard test strengthened per Astra round 11 on test/desktop-safeguards-2 79578bb8 (drives the production path; fails under targeted rollback).",
+      "opened_at": "2026-12-04T06:14:31Z",
+      "resolved_at": "2026-12-04T06:31:47Z",
       "reviewer": "Codex GPT-6.2 Astra",
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
       "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: E2E form_tag/form_comment/form_assign: native form sidebar shows Tags/Assign as plain text with no Add Tag / Assign buttons and no comment Delete; web has these controls."
+      "summary": "Safeguard test insufficient: invokes callbacks directly and never exercises comment deletion; removing visible Add Tag/Assign/Delete comment controls stays green."
     },
     "form_write_silent": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -1358,30 +1358,30 @@
       "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: A PR changing only the isolation wrapper triggers the workflow, but impact selection omits the wrapper path (impact.py:33-35,77-84), replay selects zero scenarios and the ratchet accepts verified no impact; the empty-selection check (desktop-oracle-tapes.yml:155) also omits it. Classify wrapper chan"
     },
     "lifecycle_route_fidelity": {
-      "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
+      "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
       "finding_id": "lifecycle_route_fidelity",
-      "fix_summary": "Code fix unchanged and previously verified by deep review (rounds 1-9). Reopened only to correct the safeguard record; guard now an eligible test file or architecture artifact (regression tests added on test/desktop-safeguards 4538c31c where none existed).",
-      "opened_at": "2026-12-04T05:45:35Z",
-      "resolved_at": "2026-12-04T05:45:47Z",
+      "fix_summary": "Code fix unchanged and previously verified. Safeguard test strengthened per Astra round 11 on test/desktop-safeguards-2 79578bb8 (drives the production path; fails under targeted rollback).",
+      "opened_at": "2026-12-04T06:14:31Z",
+      "resolved_at": "2026-12-04T06:31:48Z",
       "reviewer": "Codex GPT-6.2 Astra",
       "severity": "P2",
       "source": "review",
       "stage": "deep",
       "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: Review #82: forwarded/restored routes lose fidelity: slug title-casing breaks acronym DocTypes (GL Entry -> Gl Entry), /new intent lost (Form not NewForm), khitmee-sales/stock-transfer/print routes ignored by the running instance, print-format and Kanban board discarded; Settings theme change not sy"
+      "summary": "Safeguard test insufficient: losing a named Kanban board or custom print format on forwarding still passes; sales/stock-transfer destinations not asserted."
     },
     "list_open_blank_form": {
-      "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
+      "evidence": "Astra deep review round 11 of 71cc3020 (2026-12-04)",
       "finding_id": "list_open_blank_form",
-      "fix_summary": "Code fix unchanged and previously verified by deep review (rounds 1-9). Reopened only to correct the safeguard record; guard now an eligible test file or architecture artifact (regression tests added on test/desktop-safeguards 4538c31c where none existed).",
-      "opened_at": "2026-12-04T05:45:35Z",
-      "resolved_at": "2026-12-04T05:45:48Z",
+      "fix_summary": "Code fix unchanged and previously verified. Safeguard test strengthened per Astra round 11 on test/desktop-safeguards-2 79578bb8 (drives the production path; fails under targeted rollback).",
+      "opened_at": "2026-12-04T06:14:31Z",
+      "resolved_at": "2026-12-04T06:31:47Z",
       "reviewer": "Codex GPT-6.2 Astra",
       "severity": "P1",
       "source": "incident",
       "stage": "deep",
       "status": "fixed_pending_review",
-      "summary": "Safeguard record invalid under guard.py (artifact selector/eligibility); code unchanged and previously verified fixed. Original: E2E list_open_back: clicking a Sales Invoice list row on native opens a blank form showing 'Pick a document' instead of the document (web opens the form)."
+      "summary": "Safeguard test insufficient: calls open_frappe_list_document directly; restoring the old on_frappe_open_row binding in main.rs stays green; visible form title not asserted."
     },
     "session_not_persisted": {
       "evidence": "Astra deep review round 10 of f134f671 (2026-12-04)",
@@ -6049,6 +6049,38 @@
       "at": "2026-12-04T06:09:47Z",
       "event": "submit-for-review",
       "status": "awaiting_deep_review"
+    },
+    {
+      "at": "2026-12-04T06:14:31Z",
+      "event": "record-review",
+      "stage": "deep",
+      "status": "in_progress",
+      "verdict": "reject"
+    },
+    {
+      "at": "2026-12-04T06:31:47Z",
+      "event": "resolve-finding",
+      "finding_id": "form_sidebar_actions_missing"
+    },
+    {
+      "at": "2026-12-04T06:31:47Z",
+      "event": "resolve-finding",
+      "finding_id": "list_open_blank_form"
+    },
+    {
+      "at": "2026-12-04T06:31:48Z",
+      "event": "resolve-finding",
+      "finding_id": "cold_start_first_launch"
+    },
+    {
+      "at": "2026-12-04T06:31:48Z",
+      "event": "resolve-finding",
+      "finding_id": "lifecycle_route_fidelity"
+    },
+    {
+      "at": "2026-12-04T06:31:48Z",
+      "event": "resolve-finding",
+      "finding_id": "candidate_controls_replay_selection_and_verdict"
     }
   ],
   "issue_number": 64,
@@ -6163,6 +6195,16 @@
       "at": "2026-12-04T05:45:35Z",
       "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
       "code_tree_sha256": "b64b7f64f74fcc1e337af06e382e9d2b19d9973ade3c6a20cebd6d3d9f62b752",
+      "contract_revision": 12,
+      "oracle_mismatch_ids": [],
+      "reviewer": "Codex GPT-6.2 Astra",
+      "stage": "deep",
+      "verdict": "reject"
+    },
+    {
+      "at": "2026-12-04T06:14:31Z",
+      "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
+      "code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
       "contract_revision": 12,
       "oracle_mismatch_ids": [],
       "reviewer": "Codex GPT-6.2 Astra",
@@ -6394,7 +6436,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "cf21084d2f235ba93d918d80c898fd740abfc3e2",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6409,7 +6451,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "cf21084d2f235ba93d918d80c898fd740abfc3e2",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6431,7 +6473,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "88ea3d223975fa1b74da820ada055afec15d55ad",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6451,7 +6493,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "88ea3d223975fa1b74da820ada055afec15d55ad",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6467,7 +6509,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "a932f6ceef413631fd75f80e85576a0c681ffbb6",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6482,7 +6524,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "a932f6ceef413631fd75f80e85576a0c681ffbb6",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6498,7 +6540,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "d945be59e66fb581e6835d6d407ccc2d367f447e",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6514,7 +6556,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "d945be59e66fb581e6835d6d407ccc2d367f447e",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6542,7 +6584,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "198fd7adc0648eeb1f1d6d7501bb6b1a3f7d6ba9",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6562,7 +6604,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "198fd7adc0648eeb1f1d6d7501bb6b1a3f7d6ba9",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6649,7 +6691,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "cbc7c5a2584983c435140aa609bf888cbc842295",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6665,7 +6707,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "cbc7c5a2584983c435140aa609bf888cbc842295",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6686,7 +6728,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "d7e07695ea0abf85cb2610ed8569af324774b602",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6706,7 +6748,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "d7e07695ea0abf85cb2610ed8569af324774b602",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6726,7 +6768,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "9d4d387a82fd302a97bf84644f26a74091263f32",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6746,7 +6788,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "9d4d387a82fd302a97bf84644f26a74091263f32",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6766,7 +6808,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "7b4bd33d5573affa6cf8085c832107d2201cfca3",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6786,7 +6828,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "7b4bd33d5573affa6cf8085c832107d2201cfca3",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6812,7 +6854,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "815cd64f8cc0065465b18a3c06ea2c9d3e8e3c0c",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6832,7 +6874,7 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "815cd64f8cc0065465b18a3c06ea2c9d3e8e3c0c",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6853,7 +6895,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "248a74bd381661a43824809236cb2dcc35c64251",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6872,7 +6914,7 @@
       },
       "pending_dead_end_sig": null,
       "retry_scope": null,
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "248a74bd381661a43824809236cb2dcc35c64251",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
@@ -6890,7 +6932,7 @@
       "goal": "",
       "has_passed_individually": true,
       "last_green_sha": "d67f1ed3353a9ceae80df6344030aa052eaec139",
-      "passed_code_tree_sha256": "e215d6e2f6da458c6a8d5ee99f87cdf628448ea0fb092e9b160961e2b927ae8e",
+      "passed_code_tree_sha256": null,
       "passed_tooling": {
         "base_sha": "d17913b1689b877efe95e7219c019605ad6a5972",
         "fast_check_ran": true,
@@ -6910,15 +6952,15 @@
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
+      "status": "in_progress",
       "trusted_policy_pass_sha": "d67f1ed3353a9ceae80df6344030aa052eaec139",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     }
   },
-  "status": "awaiting_deep_review",
+  "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-04T06:09:47Z",
+  "updated_at": "2026-12-04T06:31:48Z",
   "verification": {
     "integrated": {
       "decisions": {
