@@ -278,7 +278,9 @@ def run(envelope,plan,passwords,stock_contract,output):
 project,_ = validate_telemetry_window(message)
 backend = project + "-backend-1"
 require(inspect(backend)["Config"]["Labels"]["com.docker.compose.project"] == project,"wrong stock backend")
-source = "import json\\n" + message["program"] + "\\n"
+# Isolated Python ignores the backend's PYTHONPATH. Add the pinned app mount
+# after the installed Frappe and ERPNext packages so the site can load its hooks.
+source = "import json, sys\\nsys.path.append(" + repr(APP) + ")\\n" + message["program"] + "\\n"
 source += "plan,passwords = json.loads(" + repr(json.dumps([message["plan"],message["auth"]])) + ")\\n"
 source += "print('NATIVE_STOCK_EVENTS ' + json.dumps(post_native(plan,passwords)))\\n"
 out = command("docker","exec","-i","-w",BENCH+"/sites",backend,BENCH+"/env/bin/python","-IB","-",data=source.encode(),timeout=18000)
