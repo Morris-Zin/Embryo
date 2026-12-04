@@ -31,6 +31,8 @@ ORACLE_COMMAND=""
 CGROUP_PARENT="/sys/fs/cgroup/khitmeeperf.slice"
 ENVIRONMENT_ATTESTATION=""
 STEADY_RATE=""
+SERIES_PLAN=""
+SERIES_SLOT=""
 ADR0006_LARGE_SALE_AMENDMENT=0
 WRITE_CAP=2
 
@@ -43,6 +45,9 @@ One-command isolated 2 GiB seasonal qualification on the KhitmeeERPNext WSL stac
 Options:
   --seasonal-profile smoke|acceptance           Workload length (default smoke)
   --steady-rate 100|125                         One restored acceptance hour at this total voucher rate
+                                               Five passing sealed runs at each rate are required for steady-series credit
+  --series-plan PATH --series-slot 1..10        Use one original slot in an owner-controlled steady-series-plan.json
+                                               The plan directory also receives the protected run artifacts
   --adr0006-large-sale-amendment                Diagnostic only: apply ≤4 s p95 for 200-line sales on both clocks
   --runtime-profile adr-2gb-guest|adr0009-control|adr0009-write-admission
                                                Only adr-2gb-guest can qualify under the frozen resource envelope
@@ -91,6 +96,8 @@ while (($#)); do
     --seasonal-profile=*) SEASONAL_PROFILE_VALUE="${1#*=}"; shift ;;
     --steady-rate) STEADY_RATE="${2:?}"; shift 2 ;;
     --steady-rate=*) STEADY_RATE="${1#*=}"; shift ;;
+    --series-plan) SERIES_PLAN="${2:?}"; shift 2 ;;
+    --series-slot) SERIES_SLOT="${2:?}"; shift 2 ;;
     --adr0006-large-sale-amendment) ADR0006_LARGE_SALE_AMENDMENT=1; shift ;;
     --write-cap) WRITE_CAP="${2:?}"; shift 2 ;;
     --write-cap=*) WRITE_CAP="${1#*=}"; shift ;;
@@ -210,6 +217,17 @@ lease_cli() {
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_ID="qualify-${RUNTIME_PROFILE}-cap${WRITE_CAP}-${STEADY_RATE:-$SEASONAL_PROFILE_VALUE}-${STAMP}"
 ARTIFACT_DIR="$PERF_ROOT/results/${RUN_ID}"
+if [[ -n "$SERIES_PLAN" || -n "$SERIES_SLOT" ]]; then
+  if [[ -z "$STEADY_RATE" || "$PREFLIGHT_ONLY" != 0 || "$ADR0006_LARGE_SALE_AMENDMENT" != 0 ||
+        "$FIXTURE_SHA" != "$PINNED_FIXTURE_SHA" ||
+        ! "$SERIES_SLOT" =~ ^([1-9]|10)$ || "$SERIES_PLAN" != /*/steady-series-plan.json ||
+        ! -f "$SERIES_PLAN" || -L "$SERIES_PLAN" ||
+        "$(realpath -- "$SERIES_PLAN")" != "$SERIES_PLAN" || "$RUNTIME_PROFILE" != adr-2gb-guest ]]; then
+    echo "Steady series needs an explicit 100/125 rate, its original full-hour mode, a canonical plan path and slot 1..10." >&2
+    exit 2
+  fi
+  ARTIFACT_DIR="${SERIES_PLAN%/*}/${RUN_ID}"
+fi
 mkdir -p "$PERF_ROOT/results"
 if ! mkdir "$ARTIFACT_DIR"; then
   echo "Could not create a fresh qualification evidence directory: $ARTIFACT_DIR" >&2
@@ -255,9 +273,12 @@ echo "Candidate app tree evidence: $APP_TREE_METADATA"
 
 PERF_LEASE_TOKEN=""
 TIMING_LEASE_TOKEN=""
+PERF_LEASE_GENERATION=""
+TIMING_LEASE_GENERATION=""
 RENEW_PID=""
 GUEST_SAMPLER_PID=""
 TEMP_SCRIPT_PATHS=()
+SERIES_INPUTS_RECORDED=0
 
 run_bash_script() {
   local script="$1"
@@ -285,8 +306,19 @@ stop_guest_sampler() {
   fi
 }
 
+release_run_lease() {
+  local resource="$1" token="$2" generation="$3"
+  local args=()
+  if [[ -n "$generation" ]]; then
+    args=(--receipt-generation "$generation")
+  fi
+  lease_cli release --resource "$resource" --owner "$OWNER" --token "$token" "${args[@]}" \
+    >"$ARTIFACT_DIR/lease-${resource}-release.json" 2>/dev/null || true
+}
+
 cleanup() {
-  status=$?
+  local status=$?
+  trap '' INT TERM
   stop_guest_sampler
   if [[ -n "$RENEW_PID" ]]; then
     kill "$RENEW_PID" >/dev/null 2>&1 || true
@@ -296,38 +328,65 @@ cleanup() {
     python3 -B "$SCRIPT_DIR/foreign_load.py" --output "$ARTIFACT_DIR/foreign-load-end.json" >/dev/null 2>&1 || true
   fi
   if [[ -n "$TIMING_LEASE_TOKEN" ]]; then
-    lease_cli release --resource host-timing --owner "$OWNER" --token "$TIMING_LEASE_TOKEN" >/dev/null 2>&1 || true
+    release_run_lease host-timing "$TIMING_LEASE_TOKEN" "$TIMING_LEASE_GENERATION"
   fi
   if [[ -n "$PERF_LEASE_TOKEN" ]]; then
-    lease_cli release --resource khitmee-perf --owner "$OWNER" --token "$PERF_LEASE_TOKEN" >/dev/null 2>&1 || true
+    release_run_lease khitmee-perf "$PERF_LEASE_TOKEN" "$PERF_LEASE_GENERATION"
   fi
   if ((${#TEMP_SCRIPT_PATHS[@]})); then
     rm -f "${TEMP_SCRIPT_PATHS[@]}" >/dev/null 2>&1 || true
   fi
   rm -f "$PERF_ROOT/scripts/."*.lf-tmp.$$ "$PERF_ROOT/k6/."*.lf-tmp.$$ >/dev/null 2>&1 || true
   remove_materialized_tree
+  if [[ "$status" == 0 && "$SERIES_INPUTS_RECORDED" == 1 ]]; then
+    if ! python3 -B "$SCRIPT_DIR/qualification_series.py" seal-run "$ARTIFACT_DIR" "$MANIFEST" "$FIXTURE_MANIFEST" "$SERIES_SLOT"; then
+      echo "Steady series evidence withheld: this individual run has no verified closure." >&2
+    fi
+  fi
   exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-PERF_LEASE_JSON="$ARTIFACT_DIR/lease-khitmee-perf.json"
-TIMING_LEASE_JSON="$ARTIFACT_DIR/lease-host-timing.json"
-if ! lease_cli acquire --resource khitmee-perf --owner "$OWNER" --ttl 900 > "$PERF_LEASE_JSON"; then
+acquire_run_lease() {
+  local resource="$1" token_var="$2" generation_var="$3" lease_record token generation
+  lease_record="$(lease_cli acquire --resource "$resource" --owner "$OWNER" --ttl 900)" || return 1
+  token="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$lease_record")" || return 1
+  printf -v "$token_var" '%s' "$token"
+  if [[ -n "$SERIES_PLAN" ]]; then
+    generation="$(python3 -B "$SCRIPT_DIR/series_lease.py" acquire "$resource" "$ARTIFACT_DIR" <<<"$lease_record")" || return 1
+    printf -v "$generation_var" '%s' "$generation"
+  else
+    (umask 077; printf '%s\n' "$lease_record" >"$ARTIFACT_DIR/lease-${resource}.json")
+  fi
+}
+
+renew_run_lease() {
+  local resource="$1" token="$2"
+  if [[ -n "$SERIES_PLAN" ]]; then
+    lease_cli renew --resource "$resource" --owner "$OWNER" --token "$token" --ttl 900 \
+      | python3 -B "$SCRIPT_DIR/series_lease.py" renew "$resource" "$ARTIFACT_DIR"
+  else
+    lease_cli renew --resource "$resource" --owner "$OWNER" --token "$token" --ttl 900
+  fi
+}
+
+if ! acquire_run_lease khitmee-perf PERF_LEASE_TOKEN PERF_LEASE_GENERATION; then
   echo "NO-GO: khitmee-perf lease is unavailable through $LEASE_DOMAIN" >&2
   exit 5
 fi
-PERF_LEASE_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$PERF_LEASE_JSON")"
-if ! lease_cli acquire --resource host-timing --owner "$OWNER" --ttl 900 > "$TIMING_LEASE_JSON"; then
+if ! acquire_run_lease host-timing TIMING_LEASE_TOKEN TIMING_LEASE_GENERATION; then
   echo "NO-GO: host-timing lease is unavailable through $LEASE_DOMAIN after acquiring khitmee-perf" >&2
   exit 5
 fi
-TIMING_LEASE_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TIMING_LEASE_JSON")"
 (
+  umask 077
   while :; do
     sleep 240
     renew_ok=1
-    lease_cli renew --resource khitmee-perf --owner "$OWNER" --token "$PERF_LEASE_TOKEN" --ttl 900 >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
-    lease_cli renew --resource host-timing --owner "$OWNER" --token "$TIMING_LEASE_TOKEN" --ttl 900 >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
+    renew_run_lease khitmee-perf "$PERF_LEASE_TOKEN" >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
+    renew_run_lease host-timing "$TIMING_LEASE_TOKEN" >>"$ARTIFACT_DIR/lease-renew.log" 2>&1 || renew_ok=0
     if ((renew_ok == 0)); then
       : >"$ARTIFACT_DIR/lease-renew.failed"
     fi
@@ -367,14 +426,27 @@ if ((${#foreign_containers[@]} || ${#duplicate_containers[@]})); then
   exit 3
 fi
 
+# Reserve only an explicitly planned steady-series slot. A duplicate or
+# otherwise inadmissible slot must fail before the original cold restore.
+if [[ -n "$SERIES_PLAN" ]]; then
+  if ! python3 -B "$SCRIPT_DIR/qualification_series.py" record-inputs "$ARTIFACT_DIR" "$MANIFEST" "$FIXTURE_MANIFEST" "$SERIES_SLOT"; then
+    echo "NO-GO: original steady-series slot could not be reserved." >&2
+    exit 7
+  fi
+  SERIES_INPUTS_RECORDED=1
+fi
+
 # Refuse to touch the live project; down.sh performs its own live-state verification.
 run_bash_script "$PERF_ROOT/scripts/down.sh" >"$ARTIFACT_DIR/down.log" 2>&1
 
 echo "Restoring pinned fixture $FIXTURE_SHA"
+RESTORE_RUN_ARGS=()
+if [[ "$SERIES_INPUTS_RECORDED" == 1 ]]; then RESTORE_RUN_ARGS+=(--run-id "$RUN_ID"); fi
 python3 -B "$SCRIPT_DIR/fixture_restore.py" "$FIXTURE" \
   --expected-sha256 "$FIXTURE_SHA" \
   --fixture-manifest "$FIXTURE_MANIFEST" \
   --docker-dir "$DOCKER_DIR" \
+  "${RESTORE_RUN_ARGS[@]}" \
   --output "$ARTIFACT_DIR/fixture-restore.json" | tee "$ARTIFACT_DIR/fixture-restore.stdout"
 
 echo "Starting isolated base stack; the selected candidate tree is deployed before migration"
@@ -535,6 +607,9 @@ if [[ -n "$STEADY_RATE" ]]; then
     >"$ARTIFACT_DIR/guest-resources.jsonl" 2>"$ARTIFACT_DIR/guest-resources.stderr" &
   GUEST_SAMPLER_PID=$!
 fi
+# Only the explicit series path needs the additional stopped-container evidence.
+export QUALIFICATION_SERIES_K6_DIR=""
+if [[ "$SERIES_INPUTS_RECORDED" == 1 ]]; then export QUALIFICATION_SERIES_K6_DIR="$ARTIFACT_DIR"; fi
 set +e
 run_bash_script "$PERF_ROOT/k6/run_k6.sh" "$K6_SCENARIO" | tee "$ARTIFACT_DIR/workload.log"
 WORKLOAD_STATUS=${PIPESTATUS[0]}

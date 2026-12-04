@@ -75,16 +75,19 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertIn("python.exe", source)
         self.assertIn("wslpath", source)
         self.assertIn('LEASE_DOMAIN="windows-interop"', source)
-        self.assertIn('lease_cli acquire --resource khitmee-perf', source)
-        self.assertIn('lease_cli renew --resource khitmee-perf', source)
-        self.assertIn('lease_cli renew --resource host-timing', source)
-        self.assertIn('lease_cli release --resource khitmee-perf', source)
-        self.assertIn('lease_cli release --resource host-timing', source)
-        self.assertLess(source.index('acquire --resource khitmee-perf --owner'), source.index('acquire --resource host-timing --owner'))
+        for resource in ('khitmee-perf', 'host-timing'):
+            for action in ('acquire', 'renew', 'release'):
+                self.assertIn(f'{action}_run_lease {resource}', source)
+        self.assertLess(source.index('acquire_run_lease khitmee-perf'), source.index('acquire_run_lease host-timing'))
+        self.assertIn('args=(--receipt-generation "$generation")', source)
         self.assertIn('lease-renew.failed', source)
         decision = (ROOT / "qualification_decision.py").read_text(encoding="utf-8")
         self.assertIn('lease_renewal_failed', decision)
-        self.assertIn('trap cleanup EXIT INT TERM', source)
+        self.assertIn('trap cleanup EXIT', source)
+        self.assertIn("trap 'exit 130' INT", source)
+        self.assertIn("trap 'exit 143' TERM", source)
+        self.assertLess(source.index('release_run_lease host-timing'),
+                        source.index('qualification_series.py" seal-run'))
         self.assertIn('cannot use Windows lease interop', source)
 
     def test_foreign_load_is_recorded_and_marks_timing_invalid(self):
@@ -306,7 +309,7 @@ class QualifyEntryPointTests(unittest.TestCase):
             "qualification_decision.py", "guest_attestation.py", "--oracle-command",
         ):
             self.assertIn(token, combined)
-        self.assertLess(source.index("app_tree.py"), source.index("lease_cli acquire --resource khitmee-perf"))
+        self.assertLess(source.index("app_tree.py"), source.index("acquire_run_lease khitmee-perf"))
         deploy = (ROOT / "deploy_candidate.py").read_text(encoding="utf-8")
         self.assertIn('"bench", "--site", args.site, "migrate"', deploy)
         self.assertIn('user.add_roles("Accounts User", "Accounts Manager")', deploy)
