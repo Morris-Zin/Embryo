@@ -352,8 +352,9 @@ jobs:
           "OPENSSL_INCLUDE_DIR=$openssl\include" >> $env:GITHUB_ENV
           "$openssl\bin" >> $env:GITHUB_PATH
           # Hosted runners expose %TEMP% as an 8.3 short path (C:\Users\RUNNER~1); tests that
-          # compare resolved temp paths need one canonical long form, so use RUNNER_TEMP.
-          $temp = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName
+          # compare resolved temp paths need one canonical long form. Expand it in place so temp
+          # files stay on the same drive as before (tests build relative paths across them).
+          $temp = (Get-Item -LiteralPath $env:TEMP).FullName
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
 
