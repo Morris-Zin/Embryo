@@ -33,6 +33,10 @@ PLE = "Payment Ledger Entry"
 IDEM = "Khitmee Idempotency Log"
 PAYMENT = "Sales Invoice Payment"
 CHILD = {kind: seasonal.CHILD_TABLE[doctype][3:] for kind, doctype in TYPES.items()}
+GL_ADDITIONAL_NUMERIC_FIELDS = (
+    "debit_in_transaction_currency", "credit_in_transaction_currency", "transaction_exchange_rate",
+)
+GL_ADDITIONAL_FIELDS = (*GL_ADDITIONAL_NUMERIC_FIELDS, "transaction_currency", "finance_book", "project")
 FIELDS = {}
 for kind, doctype in TYPES.items():
     FIELDS[doctype] = ("name", "owner", "docstatus", *DOC_FIELDS[kind].split())
@@ -42,7 +46,7 @@ for kind, doctype in TYPES.items():
 FIELDS[CHILD["purchase_invoice"]] += ("purchase_receipt", "pr_detail")
 FIELDS[PAYMENT] = ("name", "parent", "parenttype", "idx", *finance.PAYMENT_ROW_FIELDS)
 FIELDS[GL] = ("name", "voucher_type", "voucher_no", "company", "posting_date", *finance.GL_ROW_FIELDS[:-1],
-              "against_voucher", "voucher_detail_no")
+              "against_voucher", "voucher_detail_no", *GL_ADDITIONAL_FIELDS)
 FIELDS[SLE] = ("name", "voucher_type", "voucher_no", "company", "posting_date", *finance.SLE_ROW_FIELDS[:-1],
                "voucher_detail_no", "posting_datetime", "creation")
 FIELDS[PLE] = ("name", "voucher_type", "voucher_no", "account", "account_type", "party_type", "party",
@@ -50,7 +54,7 @@ FIELDS[PLE] = ("name", "voucher_type", "voucher_no", "account", "account_type", 
                "against_voucher_type", "against_voucher_no", "delinked")
 FIELDS[IDEM] = ("name", "idempotency_key", "request_fingerprint", "reference_doctype", "reference_name")
 BEFORE = "posting-before.json"
-SCHEMA = "khitmee-stock-posting-capture-v1"
+SCHEMA = "khitmee-stock-posting-capture-v2"
 
 
 def need(ok, reason):
@@ -172,7 +176,9 @@ def capture_before(req, target, message):
     from seasonal_driver import artifact
     need(req["fixture_sha256"] == message["fixture_sha256"], "posting fixture mismatch")
     image, _ = database_image(target, message, None)
-    return artifact(Path(req["artifacts_dir"]), BEFORE, {"request": req, "arm": message, "image": image})
+    return artifact(Path(req["artifacts_dir"]), BEFORE, {
+        "schema": SCHEMA, "request": req, "arm": message, "image": image,
+    })
 
 
 def index_events(events):
@@ -249,6 +255,22 @@ def ensure_inventory(before, after):
     need(not changed, "unacknowledged posting or historical financial row change in " + ", ".join(changed))
 
 
+def require_gl_projection(rows):
+    need(isinstance(rows, list), "missing GL projection")
+    for row in rows:
+        need(isinstance(row, dict) and all(field in row for field in GL_ADDITIONAL_FIELDS),
+             "incomplete GL projection")
+        for field in GL_ADDITIONAL_FIELDS:
+            value = row[field]
+            if value is None:
+                continue
+            need(isinstance(value, str), "invalid GL projection type for " + field)
+            if field in GL_ADDITIONAL_NUMERIC_FIELDS:
+                number, error = finance.decimal_value(value)
+                need(not error and number is not None and number.is_finite(),
+                     "invalid GL projection decimal for " + field)
+
+
 def operation_data(event, indexed, name_map, bin_pin, *, native_stock=False):
     cid, kind, name = (event[k] for k in ("client_voucher_id", "type", "voucher_no"))
     doctype = TYPES[kind]
@@ -272,6 +294,7 @@ def operation_data(event, indexed, name_map, bin_pin, *, native_stock=False):
     registry = parity.document_detail_registry(children)
     ordinals = {n:r["key"] for n,r in registry.items()}
     gl = ledger_rows(rows(GL),name_map,ordinals)
+    require_gl_projection(gl)
     sle = ledger_rows(rows(SLE),name_map,ordinals)
     payment_ledger = ledger_rows(rows(PLE),name_map,ordinals)
     parity.validate_gl_detail_links(gl,registry)
@@ -368,6 +391,7 @@ def ledger_order(raw, names, predecessors=None):
 
 def collect_run(req, target, message, events):
     before = read_json(Path(req["artifacts_dir"]) / BEFORE)
+    need(before.get("schema") == SCHEMA, "pre-run financial inventory has a different capture schema")
     need(before["request"] == req and before["arm"] == message, "pre-run financial inventory belongs to another arm")
     done, names = index_events(events)
     after, raw = database_image(target, message, names)
@@ -386,7 +410,7 @@ def collect_run(req, target, message, events):
     except graphlib.CycleError:
         serial_order = None
     from seasonal_driver import artifact
-    artifact(Path(req["artifacts_dir"]), "posting-after.json", {"arm":message,"image":after,"bin":bins,
+    artifact(Path(req["artifacts_dir"]), "posting-after.json", {"schema":SCHEMA,"arm":message,"image":after,"bin":bins,
              "completed":len(done),"candidate_row_counts":{t:len(raw.get(t,[])) for t in FIELDS},
              "ledger_order":ordering,"compatible_serial_order":serial_order,
              "completed_ids_sha256":hashlib.sha256(canonical(sorted(done))).hexdigest()})
@@ -477,6 +501,7 @@ def capture(req, target, message, events, reference_path):
         need(expected["kind"] == event["type"] and expected["basket_hash"] == event["basket_hash"]
              and expected["actor_user"] == event["actor_user"] and expected["snapshot"]["bin"] == bins,
              "wrong stock input or snapshot for " + cid)
+        require_gl_projection(expected["snapshot"].get("gl"))
         snap, retry = operation_data(event,indexed,name_map,bins)
         op = {"client_voucher_id":cid,"kind":event["type"],
               "mode":finance.COMMITTED_RETRY if retry else finance.COMMITTED_POSTING,
@@ -485,6 +510,6 @@ def capture(req, target, message, events, reference_path):
         if retry:
             op["retry"] = retry
         operations.append(op)
-    return {"fixture_id":req["fixture_sha256"],"upstream_revision":ref["upstream_revision"],
+    return {"posting_capture_schema":SCHEMA,"fixture_id":req["fixture_sha256"],"upstream_revision":ref["upstream_revision"],
             "candidate_revision":req["commit"],"permissions":{"actors":sorted({e["actor_user"] for e in done.values()})},
             "seed":req["seed"],"operations":operations}
