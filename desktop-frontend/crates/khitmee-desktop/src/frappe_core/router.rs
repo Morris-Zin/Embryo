@@ -501,7 +501,7 @@ impl Route {
             "khitmee_transfer" => return Ok(Self::Counter(1)),
             _ => {}
         }
-        let (segments, query) = split_desk_path(path)?;
+        let (mut segments, query) = split_desk_path(path)?;
         if segments.is_empty() {
             return Ok(Self::Home {
                 workspace: String::new(),
@@ -529,6 +529,15 @@ impl Route {
             });
         }
 
+        // Frappe 16 prefixes Desk routes with the sidebar's module or workspace slug
+        // (/app/geo/translation/new, /app/build/todo/...). When the first segment is not a
+        // DocType but the second is, the first is that prefix.
+        if segments.len() >= 2
+            && !tables.knows_doctype(&segments[0].to_lowercase())
+            && tables.knows_doctype(&segments[1].to_lowercase())
+        {
+            segments.remove(0);
+        }
         let first_slug = segments[0].to_lowercase();
         // Desk may prefix a tree or report-builder route with its sidebar shell.
         // A DocType slug in that position still opens a document.
@@ -811,6 +820,26 @@ mod tests {
         Route::List {
             doctype: doctype.to_string(),
         }
+    }
+
+    #[test]
+    fn frappe16_module_prefix_is_dropped_before_a_doctype_slug() {
+        let mut tables = RouteTables::new();
+        tables.insert_doctype("Translation");
+        tables.insert_doctype("ToDo");
+        assert_eq!(
+            Route::parse_with_tables("/app/geo/translation/new", &tables).unwrap(),
+            Route::NewForm { doctype: "Translation".into() }
+        );
+        assert_eq!(
+            Route::parse_with_tables("/app/build/todo/view/calendar", &tables).unwrap(),
+            Route::Calendar { doctype: "ToDo".into() }
+        );
+        // A real DocType first segment is untouched, even if the name looks like a slug.
+        assert_eq!(
+            Route::parse_with_tables("/app/todo/translation", &tables).unwrap(),
+            Route::Form { doctype: "ToDo".into(), name: "translation".into() }
+        );
     }
 
     #[test]
