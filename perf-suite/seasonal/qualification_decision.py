@@ -496,6 +496,9 @@ def decide(
     ]
     return {
         'verdict': verdict,
+        'qualification_scope': 'single-run',
+        'steady_series_passed': False,
+        'full_campaign_qualified': False,
         'workload_passed': workload_passed,
         'workload_verdict': 'GO' if workload_passed else 'NO-GO',
         'qualification_evidence': qualification_evidence,
@@ -586,14 +589,30 @@ def decide(
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument('--artifact-dir', required=True)
-    parser.add_argument('--workload-exit', type=int, required=True)
-    parser.add_argument('--run-id', required=True)
-    parser.add_argument('--seasonal-profile', required=True)
+    parser.add_argument('--artifact-dir')
+    parser.add_argument('--workload-exit', type=int)
+    parser.add_argument('--run-id')
+    parser.add_argument('--seasonal-profile')
+    parser.add_argument('--series-manifest', type=pathlib.Path)
     parser.add_argument('--preflight', action='store_true')
     parser.add_argument('--steady-rate', type=int, choices=(100, 125))
     parser.add_argument('--adr0006-large-sale-amendment', action='store_true')
     args = parser.parse_args(argv)
+    if args.series_manifest is not None:
+        if any(value is not None for value in (args.artifact_dir, args.workload_exit, args.run_id,
+                                                args.seasonal_profile, args.steady_rate)
+               ) or args.preflight or args.adr0006_large_sale_amendment:
+            parser.error('--series-manifest cannot be combined with single-run flags')
+        from qualification_series import SERIES_SCOPE, replay_series
+        try:
+            result = replay_series(args.series_manifest, decide)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            result = {'qualification_scope': SERIES_SCOPE, 'steady_series_passed': False,
+                      'full_campaign_qualified': False, 'problem': str(exc)}
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result['steady_series_passed'] else 7
+    if any(value is None for value in (args.artifact_dir, args.workload_exit, args.run_id, args.seasonal_profile)):
+        parser.error('a single run requires --artifact-dir, --workload-exit, --run-id and --seasonal-profile')
     result = decide(
         args.artifact_dir, args.workload_exit, args.run_id, args.seasonal_profile, args.preflight,
         steady_rate=args.steady_rate,
@@ -601,7 +620,8 @@ def main(argv=None):
     )
     out = pathlib.Path(args.artifact_dir) / 'final-result.json'
     out.write_text(json.dumps(result, indent=2, sort_keys=True) + chr(10), encoding='utf-8')
-    print('FINAL ' + result['verdict'] + ' workload=' + result['workload_verdict'] + ' qualified=' + result['qualified'] + ' duplicates=' + str(result['duplicates']))
+    print('FINAL ' + result['verdict'] + ' workload=' + result['workload_verdict'] + ' qualified=' + result['qualified']
+          + ' duplicates=' + str(result['duplicates']) + ' scope=single-run steady-series=NOT-EVALUATED')
     print('final result: ' + str(out))
     return result['exit_code']
 

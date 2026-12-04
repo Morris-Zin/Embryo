@@ -205,6 +205,7 @@ def proof(runtime_profile=FROZEN_RUNTIME_PROFILE):
             "restart_evidence_ok": restart_evidence_ok,
             "oom_killed": bool(state.get("OOMKilled")),
             "image": (info.get("Config") or {}).get("Image"),
+            "image_id": info.get("Image") or "",
         }
         row.update(cgroup_limits(info))
         rows.append(row)

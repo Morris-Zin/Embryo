@@ -5,6 +5,7 @@ import { errorRate, errors } from '../lib/metrics.js';
 import { manifestContext } from '../lib/payloads.js';
 import { authenticate, currentMode } from '../lib/workflow.js';
 import { login } from '../lib/auth.js';
+import { simulatedPingMs } from '../lib/latency.js';
 import { buildSeasonalPlan, formatDurationSeconds, publicPlanConfig } from '../lib/seasonal_plan.js';
 import {
   logSeasonalEvent,
@@ -416,7 +417,10 @@ export function fullYearExportWorker(setupData) {
 }
 
 export function setup() {
-  logSeasonalEvent({ event: 'config', config: publicPlanConfig(plan) });
+  logSeasonalEvent({
+    event: 'config',
+    config: { ...publicPlanConfig(plan), simulated_rtt_ms: simulatedPingMs() },
+  });
   // The summary's HTTP counters include setup/discovery requests, so the
   // attribution evidence window starts before them rather than only before
   // the scheduled load. This keeps the k6 denominator and nginx log window aligned.
