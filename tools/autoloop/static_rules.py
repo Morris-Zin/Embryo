@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import importlib.util
+import os
 from pathlib import Path
 import re
 from stat import S_ISREG
@@ -145,9 +147,15 @@ def load_working_tree_file_map(repo: Path, max_blob_bytes: int = 10_000_000) -> 
     """Build a full repository file map from git tracked + untracked non-ignored files."""
     from .guard import GuardError, _GIT_BIN
 
+    git = [_GIT_BIN]
+    git_dir = os.environ.get("KHITMEE_FAST_CHECK_GIT_DIR")
+    if git_dir and repo.as_posix() == os.environ.get("KHITMEE_FAST_CHECK_WORK_TREE"):
+        # Linux Git cannot follow an absolute Windows .git pointer. Scope the
+        # translated arguments to this checkout so temp fixture repos use their own Git metadata.
+        git.extend((f"--git-dir={git_dir}", f"--work-tree={repo.as_posix()}"))
     raw = subprocess.check_output(
         [
-            _GIT_BIN,
+            *git,
             "-c",
             f"safe.directory={repo}",
             "ls-files",
@@ -159,27 +167,31 @@ def load_working_tree_file_map(repo: Path, max_blob_bytes: int = 10_000_000) -> 
         cwd=repo,
     )
     paths = sorted(set(filter(None, raw.decode("utf-8", errors="surrogateescape").split("\0"))))
-    file_map: dict[str, bytes] = {}
-    for rel in paths:
+    def read_entry(rel: str) -> tuple[str, bytes] | None:
         posix_rel = rel.replace("\\", "/")
         full_path = repo / posix_rel
         try:
             try:
                 metadata = full_path.lstat()
             except (FileNotFoundError, NotADirectoryError):
-                continue
+                return None
             if not S_ISREG(metadata.st_mode):
-                continue
+                return None
             if metadata.st_size > max_blob_bytes:
                 raise GuardError(
                     f"file {posix_rel!r} ({metadata.st_size} bytes) exceeds max_blob_bytes ({max_blob_bytes}); cannot skip static lint"
                 )
-            file_map[posix_rel] = full_path.read_bytes()
+            return posix_rel, full_path.read_bytes()
         except GuardError:
             raise
         except OSError as exc:
             raise GuardError(f"failed to read {posix_rel!r} for static lint: {exc}") from exc
-    return file_map
+    # Overlap filesystem requests for large checkouts, especially Windows
+    # drives under WSL. Preserve deterministic file and error ordering.
+    if len(paths) >= 256:
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            return dict(entry for entry in pool.map(read_entry, paths) if entry is not None)
+    return dict(entry for entry in map(read_entry, paths) if entry is not None)
 
 
 def lint_repo(
