@@ -1,0 +1,187 @@
+import { Theme, FrappeTokens } from "theme.slint";
+import { ActionHitTarget } from "design-system.slint";
+
+export component PageTitle inherits Text {
+    color: FrappeTokens.text-strong;
+    font-family: Theme.font-family;
+    font-size: Theme.font-size-16;
+    font-weight: Theme.font-weight-medium;
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+export component PageHeadButton inherits FocusScope {
+    in property <string> text;
+    in property <string> accessible-name: root.text;
+    in property <image> icon;
+    in property <image> trailing-icon;
+    in property <bool> primary;
+    in property <bool> joined-left;
+    in property <bool> joined-right;
+    in property <bool> plain;
+    callback clicked();
+
+    height: 28px;
+    min-width: 28px;
+    preferred-width: root.text == "" ? 28px : caption.preferred-width
+        + (root.icon.width > 0 ? 24px : 0px)
+        + (root.trailing-icon.width > 0 ? 22px : 0px) + 18px;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    key-pressed(event) => {
+        if root.enabled && (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+
+    property <color> ink: root.primary ? FrappeTokens.surface : FrappeTokens.text-strong;
+    Rectangle {
+        border-top-left-radius: root.joined-left ? 0px : 8px;
+        border-bottom-left-radius: root.joined-left ? 0px : 8px;
+        border-top-right-radius: root.joined-right ? 0px : 8px;
+        border-bottom-right-radius: root.joined-right ? 0px : 8px;
+        border-width: root.has-focus ? Theme.focus-width : 0px;
+        border-color: Theme.focus-ring;
+        background: root.primary ? (hit.has-hover ? FrappeTokens.text : FrappeTokens.text-strong)
+            : hit.has-hover ? Theme.surface-hover : root.plain ? transparent : FrappeTokens.control-bg;
+    }
+    if root.icon.width > 0: Image {
+        x: root.text == "" ? (parent.width - self.width) / 2 : 9px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: root.ink;
+    }
+    caption := Text {
+        x: root.icon.width > 0 ? 33px : 9px;
+        width: max(0px, parent.width - self.x - (root.trailing-icon.width > 0 ? 31px : 9px));
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-14;
+        font-weight: Theme.font-weight-regular;
+        color: root.ink;
+        vertical-alignment: center;
+    }
+    if root.trailing-icon.width > 0: Image {
+        x: parent.width - 25px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        source: root.trailing-icon;
+        colorize: root.ink;
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.focus(); root.clicked(); }
+    }
+}
+
+export component PageHeadMenu inherits PageHeadButton {
+    in property <[string]> items;
+    in property <string> selected;
+    in property <string> item-suffix;
+    in property <length> menu-width: 210px;
+    callback picked(int, string);
+
+    trailing-icon: root.text == "" ? @image-url("") : @image-url("icons/chevrons-up-down.svg");
+    accessible-action-expand => { if root.enabled { menu.show(); } }
+    clicked => { menu.show(); }
+
+    function select-item(index: int, item: string) {
+        root.picked(index, item);
+        menu.close();
+    }
+
+    menu := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: max(root.width, root.menu-width);
+        height: min(12, root.items.length) * 30px + 8px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: FrappeTokens.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: 8px;
+            clip: true;
+            Flickable {
+                content-height: root.items.length * 30px + 8px;
+                for item[index] in root.items: Rectangle {
+                    x: 4px;
+                    y: 4px + index * 30px;
+                    width: parent.width - 8px;
+                    height: 30px;
+                    border-radius: 6px;
+                    background: hit.has-hover || hit.has-focus || item == root.selected ? Theme.surface-hover : transparent;
+                    hit := ActionHitTarget {
+                        width: parent.width;
+                        height: parent.height;
+                        label: item + root.item-suffix;
+                        activated => { root.select-item(index, item); }
+                    }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text: item + root.item-suffix;
+                        color: FrappeTokens.text-strong;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size-14;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PageViewSwitcher inherits PageHeadMenu {
+    in property <string> view: "List";
+    callback view-selected(string);
+    text: root.view + " View";
+    icon: root.view == "Calendar" ? @image-url("icons/calendar.svg")
+        : root.view == "Tree" ? @image-url("icons/list-tree.svg")
+        : @image-url("icons/list.svg");
+    accessible-name: root.text;
+    selected: root.view;
+    item-suffix: " View";
+    picked(index, item) => { if item != root.view { root.view-selected(item); } }
+}
+
+export component PageAddButton inherits HorizontalLayout {
+    in property <string> text;
+    in property <[string]> items;
+    callback add();
+    callback picked(int, string);
+    horizontal-stretch: 0;
+    spacing: 1px;
+    PageHeadButton {
+        text: root.text;
+        primary: true;
+        joined-right: root.items.length > 0;
+        icon: @image-url("icons/plus.svg");
+        clicked => { root.add(); }
+    }
+    if root.items.length > 0: PageHeadMenu {
+        primary: true;
+        joined-left: true;
+        icon: @image-url("icons/chevron-down.svg");
+        accessible-name: "More Options";
+        items: root.items;
+        picked(index, item) => { root.picked(index, item); }
+    }
+}

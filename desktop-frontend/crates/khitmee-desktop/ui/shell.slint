@@ -7,7 +7,7 @@ import { ActionHitTarget } from "design-system.slint";
 import { WorkspaceSidebarEntry, WorkspaceIcon } from "frappe_workspace.slint";
 import { DeskNotificationBell } from "notifications.slint";
 import { DeskBreadcrumb, DeskButton, DeskDropdownMenu, DeskPageHead, DeskSidebarItem } from "generated/desk_chrome.slint";
-import { DeskTokens } from "generated/desk_tokens.slint";
+import { PageHeadButton } from "page_head.slint";
 import { DeskNavigation, DeskAppGrid, DeskSidebarModule, DeskSidebarRow } from "desk_sidebar.slint";
 
 component ShellBarButton inherits DeskButton {
@@ -62,6 +62,9 @@ export component AppShell inherits FocusScope {
     in property <string> doctype-crumb;
     in property <bool> show-workspace-crumb: false;
     in property <bool> compact-head: false;
+    in property <bool> dock-only: false;
+    in property <bool> dedicated-head: false;
+    in property <bool> page-owns-head: false;
     callback doctype-clicked();
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
@@ -86,10 +89,10 @@ export component AppShell inherits FocusScope {
     }
 
     out property <length> sidebar-width: root.desk-sidebar-loaded
-        ? (root.desk-sidebar-hidden ? 0px : root.sidebar-collapsed ? 57px : 281px)
+        ? (root.desk-sidebar-hidden ? 0px : (root.sidebar-collapsed || root.dock-only) ? 57px : 281px)
         : (root.sidebar-collapsed ? 0px : 281px);
     out property <length> content-x: root.sidebar-width;
-    out property <length> content-y: 48px;
+    out property <length> content-y: root.page-owns-head ? 0px : 48px;
     out property <length> notification-inset: 16px;
 
     focus-on-click: false;
@@ -112,7 +115,7 @@ export component AppShell inherits FocusScope {
         app-logo: root.desk-sidebar-logo;
         title-icon-name: root.desk-sidebar-icon-name;
         user-initial: root.user-initial;
-        show-panel: !root.sidebar-collapsed;
+        show-panel: !root.sidebar-collapsed && !root.dock-only;
         grid-open <=> root.module-grid-open;
         search => { root.open-awesomebar(); }
         logout => { root.logout(); }
@@ -142,7 +145,6 @@ export component AppShell inherits FocusScope {
         }
         Text {
             x: 48px; y: 12px; width: 180px; height: 24px;
-            visible: !root.compact-head;
             text: "Khitmee ERPNext";
             color: Theme.text;
             font-family: Theme.font-family;
@@ -352,33 +354,69 @@ export component AppShell inherits FocusScope {
         }
     }
 
-    DeskPageHead {
+    if root.page-owns-head || root.dedicated-head: HorizontalLayout {
+        // Without the Frappe 16 sidebar (which carries search and the bell) the cluster adds them.
+        property <bool> needs-utilities: !root.desk-sidebar-loaded || root.desk-sidebar-hidden;
+        x: root.content-x >= 281px ? root.content-x - self.width - 4px : root.content-x + 16px;
+        y: root.height - 36px;
+        width: self.needs-utilities ? 130px : 90px;
+        height: 28px;
+        spacing: 2px;
+        PageHeadButton {
+            icon: @image-url("icons/chevron-left.svg");
+            plain: true;
+            accessible-name: "Back";
+            enabled: root.can-go-back;
+            clicked => { root.navigate-back(); }
+        }
+        PageHeadButton {
+            icon: @image-url("icons/chevron-right.svg");
+            plain: true;
+            accessible-name: "Forward";
+            enabled: root.can-go-forward;
+            clicked => { root.navigate-forward(); }
+        }
+        if self.needs-utilities: PageHeadButton {
+            icon: @image-url("icons/search.svg");
+            plain: true;
+            accessible-name: "Search";
+            clicked => { root.open-awesomebar(); }
+        }
+        if self.needs-utilities: DeskNotificationBell { }
+        if root.desk-sidebar-loaded && !root.desk-sidebar-hidden: PageHeadButton {
+            icon: @image-url("icons/panel-left.svg");
+            plain: true;
+            accessible-name: root.sidebar-collapsed ? "Expand sidebar" : "Collapse sidebar";
+            clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+        }
+    }
+
+    if !root.page-owns-head: DeskPageHead {
+        visible: !root.dedicated-head;
         x: root.sidebar-width;
         y: 0px;
         width: root.width - root.sidebar-width;
         height: 48px;
         dark: Theme.dark;
-        fill: root.compact-head ? transparent : DeskTokens.style("page-head", "default", Theme.dark).fill;
-        show-bottom-rule: !root.compact-head;
 
         ShellBarButton {
-            x: root.compact-head ? -62px : 8px; y: 9px;
+            x: 8px; y: 9px;
             label: "‹";
             accessible-name: "Back";
             enabled: root.can-go-back;
             clicked => { root.navigate-back(); }
         }
         ShellBarButton {
-            x: root.compact-head ? -30px : 40px; y: 9px;
+            x: 40px; y: 9px;
             label: "›";
             accessible-name: "Forward";
             enabled: root.can-go-forward;
             clicked => { root.navigate-forward(); }
         }
         HorizontalLayout {
-            x: root.compact-head ? 16px : 80px;
+            x: 80px;
             y: 0px;
-            width: root.compact-head ? 220px : max(120px, parent.width - 80px - 302px);
+            width: max(120px, parent.width - 80px - 302px);
             height: 48px;
             spacing: 0px;
             for item[index] in root.sidebar-items: WorkspaceBreadcrumb {
@@ -409,7 +447,7 @@ export component AppShell inherits FocusScope {
                 horizontal-stretch: 1;
             }
         }
-        if !root.compact-head: Rectangle {
+        Rectangle {
             x: parent.width - 286px;
             y: 9px;
             width: 192px;
@@ -431,25 +469,15 @@ export component AppShell inherits FocusScope {
                 overflow: elide;
             }
         }
-        if root.compact-head: ShellBarButton {
-            x: -154px;
-            y: 9px;
-            label: "";
-            variant: "secondary";
-            leading-icon: @image-url("icons/search.svg");
-            show-leading-icon: true;
-            accessible-name: "Search";
-            clicked => { root.open-awesomebar(); }
-        }
         ShellBarButton {
-            x: root.compact-head ? -122px : parent.width - 86px;
+            x: parent.width - 86px;
             y: 9px;
             label: "⟳";
             accessible-name: "Reload";
             clicked => { root.reload(); }
         }
         if !root.desk-sidebar-loaded || root.desk-sidebar-hidden: DeskNotificationBell {
-            x: root.compact-head ? -88px - self.width : parent.width - self.width - root.notification-inset;
+            x: parent.width - self.width - root.notification-inset;
             y: 8px;
         }
         if root.desk-sidebar-loaded && !root.desk-sidebar-hidden: ShellBarButton {
@@ -465,9 +493,9 @@ export component AppShell inherits FocusScope {
 
     Rectangle {
         x: root.sidebar-width;
-        y: 48px;
+        y: root.content-y;
         width: root.width - root.sidebar-width;
-        height: root.height - 48px;
+        height: root.height - self.y;
         background: transparent;
         @children
     }

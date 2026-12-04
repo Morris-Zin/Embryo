@@ -1991,6 +1991,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
             repaint_frappe_form(&app, &mut state);
+            let tab_label = app.get_frappe_form_tabs().row_data(index as usize).map(|tab| tab.label.to_string());
+            if let Some(label) = tab_label {
+                frappe_core::form::load_party_item_panels(&app, &mut state, &label);
+            }
         }
     });
 
@@ -2156,28 +2160,8 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_tree_expand_collapse({
         let app = app.as_weak();
         let state = state.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state = state.borrow_mut();
-            let model = app.get_frappe_tree_nodes();
-            let mut visible_expandable = Vec::new();
-            let mut any_collapsed = false;
-            for index in 0..model.row_count() {
-                if let Some(node) = model.row_data(index) {
-                    if node.expandable && !node.is_root {
-                        visible_expandable.push(node.value.to_string());
-                        if !node.expanded {
-                            any_collapsed = true;
-                        }
-                    }
-                }
-            }
-            if any_collapsed {
-                state.frappe_tree_expanded = visible_expandable;
-            } else {
-                state.frappe_tree_expanded.clear();
-            }
-            refresh_frappe_list(&app, &mut state);
+        move |expand| {
+            frappe_core::list::expand_frappe_tree(&app.unwrap(), &mut state.borrow_mut(), expand);
         }
     });
 

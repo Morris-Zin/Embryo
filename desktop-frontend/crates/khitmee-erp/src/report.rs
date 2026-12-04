@@ -34,6 +34,10 @@ pub struct ReportFilterDef {
     pub mandatory: bool,
     #[serde(default)]
     pub wildcard_filter: bool,
+    /// Hidden filters still carry defaults and route values into the report run;
+    /// only the filter bar skips them (Frappe keeps them in `query_report.filters`).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// Inclusive ERPNext fiscal-year date range used to prefill accounting report filters.
@@ -54,6 +58,10 @@ pub struct ReportMetadata {
     pub is_standard: String,
     pub disabled: bool,
     pub add_total_row: bool,
+    #[serde(default)]
+    pub prepared_report: bool,
+    #[serde(default)]
+    pub grouped_filters: bool,
     #[serde(default)]
     pub filters: Vec<ReportFilterDef>,
 }
@@ -212,15 +220,17 @@ impl ErpClient {
             }),
         )?;
         let mut meta = parse_report_metadata_doc(&doc);
-        if meta.filters.is_empty() && meta.report_type == "Script Report" {
-            if let Ok(script_payload) = self.get_report_script(report_name) {
-                if let Some(script) = script_payload.get("script").and_then(Value::as_str) {
-                    let mut boot = None;
-                    meta.filters = parse_script_report_filters(script, |key| {
-                        let boot = boot.get_or_insert_with(|| self.desk_boot().ok());
-                        boot.as_ref().map(|boot| js_truthy(&boot["sysdefaults"][key]))
-                    });
-                }
+        if meta.filters.is_empty() && matches!(meta.report_type.as_str(), "Script Report" | "Query Report") {
+            let script_payload = crate::views::retry_when_busy(|| self.get_report_script(report_name))?;
+            if let Some(script) = script_payload.get("script").and_then(Value::as_str) {
+                meta.grouped_filters = script.contains("fieldtype: \"Break\"")
+                    || script.contains("fieldtype: 'Break'")
+                    || script.contains("\"fieldtype\": \"Break\"");
+                let mut boot = None;
+                meta.filters = parse_script_report_filters(script, |key| {
+                    let boot = boot.get_or_insert_with(|| self.desk_boot().ok());
+                    boot.as_ref().map(|boot| js_truthy(&boot["sysdefaults"][key]))
+                });
             }
         }
         Ok(meta)
@@ -334,9 +344,13 @@ impl ErpClient {
         // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
         // server never appends a totals row; don't treat the last data row as one.
         if let Some(group_by) = request.group_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            body["group_by"] = Value::String(group_by.to_owned());
-        }
-        if let Some(order_by) = request.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let qualified = format_report_builder_fields(&request.doctype, &[group_by.to_owned()]);
+            let column = &qualified[0];
+            body["fields"] = json!([column, {"COUNT": "name", "as": "count"}]);
+            body["with_comment_count"] = json!(0);
+            body["group_by"] = json!(column);
+            body["order_by"] = json!(format!("{column} asc"));
+        } else if let Some(order_by) = request.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             body["order_by"] = Value::String(order_by.to_owned());
         }
         let payload = self.post_method("frappe.desk.reportview.get", &body)?;
@@ -463,6 +477,8 @@ pub fn parse_report_list_response(payload: &Value) -> Vec<ReportMetadata> {
                 is_standard: get_str(i_std),
                 disabled: get_bool(i_dis),
                 add_total_row: get_bool(i_tot),
+                prepared_report: false,
+                grouped_filters: false,
                 filters: Vec::new(),
             });
         }
@@ -525,6 +541,7 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         .get("wildcard_filter")
                         .map(value_as_bool)
                         .unwrap_or(false);
+                    let hidden = item.get("hidden").is_some_and(value_as_bool);
                     Some(ReportFilterDef {
                         fieldname,
                         label,
@@ -533,6 +550,7 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         default_value,
                         mandatory,
                         wildcard_filter,
+                        hidden,
                     })
                 })
                 .collect()
@@ -570,6 +588,8 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
             .get("add_total_row")
             .map(value_as_bool)
             .unwrap_or(false),
+        prepared_report: doc.get("prepared_report").is_some_and(value_as_bool),
+        grouped_filters: false,
         filters,
     }
 }
@@ -579,14 +599,20 @@ fn parse_script_report_filters(
     script: &str,
     mut system_default: impl FnMut(&str) -> Option<bool>,
 ) -> Vec<ReportFilterDef> {
-    let Some(filters_pos) = script.find("filters") else {
+    let Some(array_slice) = script.match_indices("filters").find_map(|(start, key)| {
+        let before = &script[..start];
+        let after = &script[start + key.len()..];
+        let quoted = before.ends_with(['"', '\'']);
+        let after = if quoted { after.strip_prefix(['"', '\''])? } else { after };
+        if before.ends_with(|ch: char| ch.is_alphanumeric() || ch == '_') {
+            return None;
+        }
+        after.trim_start().strip_prefix(':')
+            .map(str::trim_start)
+            .filter(|value| value.starts_with('['))
+    }) else {
         return Vec::new();
     };
-    let rest = &script[filters_pos..];
-    let Some(bracket_start) = rest.find('[') else {
-        return Vec::new();
-    };
-    let array_slice = &rest[bracket_start..];
     let Some(array_block) = extract_balanced_block(array_slice, '[', ']') else {
         return Vec::new();
     };
@@ -652,9 +678,32 @@ fn parse_js_filter_object(
     }
     let label = extract_js_prop(obj, "label").unwrap_or_else(|| humanize_fieldname(&fieldname));
     let fieldtype = extract_js_prop(obj, "fieldtype").unwrap_or_else(|| "Data".to_owned());
-    let options = extract_js_prop(obj, "options").unwrap_or_default();
+    let hidden = extract_js_bool_prop(obj, "hidden");
+    let options = extract_js_prop(obj, "options").or_else(|| {
+        let options = extract_js_prop_value(obj, "options")?;
+        if !options.starts_with('[') {
+            return None;
+        }
+        let array = extract_balanced_block(options, '[', ']')?;
+        let values = array.split('}').filter_map(|entry| extract_js_prop(entry, "value"))
+            .collect::<Vec<_>>();
+        (!values.is_empty()).then(|| values.join("\n"))
+    }).unwrap_or_default();
     let default_value = extract_js_prop(obj, "default")
         .or_else(|| extract_js_scalar_prop(obj, "default"))
+        .or_else(|| {
+            let expression = extract_js_prop_value(obj, "default")?;
+            if fieldtype != "Date" {
+                return None;
+            }
+            if expression.starts_with("frappe.datetime.get_today()") {
+                return Some("frappe.datetime.get_today()".to_owned());
+            }
+            let offset = expression
+                .strip_prefix("frappe.datetime.add_months(frappe.datetime.get_today(),")?
+                .split_once(')')?.0.trim().parse::<i32>().ok()?;
+            Some(format!("frappe.datetime.add_months({offset})"))
+        })
         .or_else(|| {
             if fieldtype != "Check" {
                 return None;
@@ -685,6 +734,7 @@ fn parse_js_filter_object(
         default_value,
         mandatory,
         wildcard_filter,
+        hidden,
     })
 }
 

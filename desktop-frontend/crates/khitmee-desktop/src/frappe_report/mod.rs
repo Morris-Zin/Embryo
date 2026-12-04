@@ -6,9 +6,9 @@ use self::format::{
     format_cell_value, format_row_cell_value, format_summary_value, normalize_indicator, strip_html_tags,
     value_as_f64, value_to_text,
 };
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Local, Months, NaiveDate};
 use khitmee_erp::report::{
-    FiscalYearRange, ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
+    ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
     ReportResult, ReportRow,
 };
 use khitmee_erp::ErpClient;
@@ -51,10 +51,10 @@ impl FilterState {
             );
         let value = if def.fieldtype == "Check" {
             if checked { "1".to_owned() } else { String::new() }
-        } else if !def.default_value.is_empty() {
-            def.default_value.clone()
+        } else if def.fieldtype == "Date" {
+            date_filter_default(&def.default_value, Local::now().date_naive())
         } else {
-            String::new()
+            def.default_value.clone()
         };
         Self {
             def,
@@ -65,67 +65,23 @@ impl FilterState {
     }
 }
 
+fn date_filter_default(default: &str, today: NaiveDate) -> String {
+    if default == "frappe.datetime.get_today()" {
+        return today.to_string();
+    }
+    let Some(offset) = default.strip_prefix("frappe.datetime.add_months(")
+        .and_then(|value| value.strip_suffix(')'))
+        .and_then(|value| value.parse::<i32>().ok())
+    else {
+        return default.to_owned();
+    };
+    let months = Months::new(offset.unsigned_abs());
+    let date = if offset < 0 { today.checked_sub_months(months) } else { today.checked_add_months(months) };
+    date.map(|value| value.to_string()).unwrap_or_default()
+}
+
 fn required_filter_needs_value(filter: &FilterState) -> bool {
     filter.def.mandatory && filter.def.fieldtype != "Check" && filter.value.trim().is_empty()
-}
-
-fn is_company_filter(def: &ReportFilterDef) -> bool {
-    def.fieldname.eq_ignore_ascii_case("company")
-        || (def.fieldtype == "Link" && def.options == "Company")
-}
-
-fn date_filter_role(def: &ReportFilterDef) -> Option<bool> {
-    if def.fieldtype != "Date" {
-        return None;
-    }
-    let fieldname = def.fieldname.to_ascii_lowercase();
-    if matches!(
-        fieldname.as_str(),
-        "from_date" | "start_date" | "period_start_date"
-    ) || fieldname.ends_with("_from_date")
-    {
-        Some(true)
-    } else if matches!(
-        fieldname.as_str(),
-        "to_date" | "end_date" | "period_end_date"
-    ) || fieldname.ends_with("_to_date")
-    {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-fn apply_required_filter_prefill(
-    filters: &mut [FilterState],
-    company: Option<&str>,
-    fiscal_year: Option<(&str, &str)>,
-) {
-    for filter in filters.iter_mut() {
-        if !required_filter_needs_value(filter) {
-            continue;
-        }
-        if is_company_filter(&filter.def) {
-            if let Some(company) = company.filter(|value| !value.trim().is_empty()) {
-                filter.value = company.trim().to_owned();
-            }
-            continue;
-        }
-        if let (Some(is_start), Some((start_date, end_date))) =
-            (date_filter_role(&filter.def), fiscal_year)
-        {
-            filter.value = if is_start { start_date } else { end_date }.to_owned();
-        }
-    }
-}
-
-fn fallback_fiscal_year(today: NaiveDate) -> FiscalYearRange {
-    let year = today.year();
-    FiscalYearRange {
-        name: year.to_string(),
-        start_date: format!("{year:04}-01-01"),
-        end_date: format!("{year:04}-12-31"),
-    }
 }
 
 fn report_filter_env_overrides() -> Option<Map<String, Value>> {
@@ -179,6 +135,7 @@ pub struct SummaryCardDto {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridColumnDto {
     pub fieldname: String,
+    pub filter_value: String,
     pub label: String,
     pub numeric: bool,
     pub width_px: f32,
@@ -241,6 +198,8 @@ pub struct ProjectedReportView {
 pub struct ReportViewState {
     pub report_name: String,
     pub report_type: String,
+    pub prepared_report: bool,
+    pub grouped_filters: bool,
     pub ref_doctype: String,
     pub mode: ReportMode,
     pub filters: Vec<FilterState>,
@@ -260,6 +219,8 @@ impl Default for ReportViewState {
         Self {
             report_name: "Report".to_owned(),
             report_type: "Query Report".to_owned(),
+            prepared_report: false,
+            grouped_filters: false,
             ref_doctype: String::new(),
             mode: ReportMode::QueryOrScript,
             filters: Vec::new(),
@@ -339,6 +300,8 @@ impl ReportController {
             meta.report_type
         };
         self.state.ref_doctype = meta.ref_doctype;
+        self.state.prepared_report = meta.prepared_report;
+        self.state.grouped_filters = meta.grouped_filters;
         self.state.mode = ReportMode::QueryOrScript;
         self.state.filters = meta
             .filters
@@ -349,43 +312,6 @@ impl ReportController {
         self.state.sort_ascending = true;
         self.state.error_message = None;
         self.state.status_message = None;
-    }
-
-    /// Best-effort prefill of mandatory Company and date-range filters before deciding whether auto-run is possible.
-    fn prefill_required_filters(&mut self, client: &ErpClient) {
-        let needs_company = self
-            .state
-            .filters
-            .iter()
-            .any(|filter| required_filter_needs_value(filter) && is_company_filter(&filter.def));
-        let needs_dates = self
-            .state
-            .filters
-            .iter()
-            .any(|filter| required_filter_needs_value(filter) && date_filter_role(&filter.def).is_some());
-        if !needs_company && !needs_dates {
-            return;
-        }
-
-        let company = client.report_default_company();
-        let fiscal_year = if needs_dates {
-            let today = Local::now().date_naive();
-            let today_iso = today.format("%Y-%m-%d").to_string();
-            client
-                .current_fiscal_year_range(&today_iso, company.as_deref())
-                .unwrap_or_else(|| fallback_fiscal_year(today))
-        } else {
-            fallback_fiscal_year(Local::now().date_naive())
-        };
-        apply_required_filter_prefill(
-            &mut self.state.filters,
-            company.as_deref(),
-            if needs_dates {
-                Some((&fiscal_year.start_date, &fiscal_year.end_date))
-            } else {
-                None
-            },
-        );
     }
 
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
@@ -406,6 +332,7 @@ impl ReportController {
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
                 report_type: self.state.report_type.clone(),
+                prepared_report: self.state.prepared_report,
                 ref_doctype: self.state.ref_doctype.clone(),
                 mode: self.state.mode.clone(),
                 filters: self.state.filters.clone(),
@@ -427,6 +354,10 @@ impl ReportController {
         }
         self.state.is_loading = false;
         self.state.error_message = run.state.error_message;
+        self.state.status_message = run.state.status_message;
+        if self.state.status_message.as_deref() == Some("Please set filters") {
+            self.state.result = None;
+        }
     }
 
     /// Loads report metadata + filters from Frappe and immediately runs the report if mandatory filters are present.
@@ -448,32 +379,30 @@ impl ReportController {
         self.state.error_message = None;
         self.state.status_message = None;
 
-        match client.get_report_metadata(report_name) {
+        match khitmee_erp::views::retry_when_busy(|| client.get_report_metadata(report_name)) {
             Ok(meta) => {
                 self.set_metadata(meta);
             }
             Err(err) => {
-                // Allow running standard reports even when `Report` doc read is restricted.
-                self.state.report_name = report_name.to_owned();
-                self.state.report_type = "Query Report".to_owned();
-                self.state.mode = ReportMode::QueryOrScript;
-                self.state.status_message = Some(format!("Metadata fallback: {err}"));
+                self.state.is_loading = false;
+                let message = format!("Could not load report filters: {err}");
+                self.state.error_message = Some(message.clone());
+                return Err(message);
             }
         }
 
-        self.prefill_required_filters(client);
-        if let Some(overrides) = report_filter_env_overrides() {
-            apply_report_filter_overrides(&mut self.state.filters, &overrides);
+        let overrides = report_filter_env_overrides();
+        if let Some(overrides) = &overrides {
+            apply_report_filter_overrides(&mut self.state.filters, overrides);
         }
 
         apply_report_filter_overrides(&mut self.state.filters, route_filters);
-        let missing = self.missing_mandatory_filters();
-        if !missing.is_empty() {
+        if self.wait_for_required_filters() {
+            return Ok(());
+        }
+        if self.state.prepared_report && overrides.is_none() && route_filters.keys().all(|key| key == "include_dimensions" || key == "company") {
             self.state.is_loading = false;
-            self.state.status_message = Some(format!(
-                "Set required filters before running: {}",
-                missing.join(", ")
-            ));
+            self.state.status_message = Some("This is a background report".into());
             return Ok(());
         }
 
@@ -557,6 +486,7 @@ impl ReportController {
                         .map(|row| value_to_text(&row[3])).unwrap_or_default();
                     FilterState::from_def(ReportFilterDef {
                         wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
+                        hidden: false,
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
                     })
                 }).collect();
@@ -570,9 +500,43 @@ impl ReportController {
         Some((request.page_length, ascending, self.state.builder_has_more))
     }
 
+    pub(crate) fn builder_sort_label(&self) -> String {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return String::new() };
+        let field = request.order_by.as_deref().and_then(|order| order.rsplit_once(' ').map(|(field, _)| field))
+            .unwrap_or("creation").rsplit('.').next().unwrap_or("creation").trim_matches('`');
+        match field {
+            "creation" => "Created On".into(),
+            "modified" => "Updated On".into(),
+            "name" => "ID".into(),
+            field => self.builder_metadata.as_ref().and_then(|meta| {
+                crate::frappe_core::boot::frappe_fields(meta).iter().find(|df| df["fieldname"] == field)
+                    .and_then(|df| df["label"].as_str())
+            }).unwrap_or(field).to_owned(),
+        }
+    }
+
+    pub(crate) fn builder_filter_count(&self) -> usize {
+        match &self.state.mode {
+            ReportMode::ReportBuilder(request) => request.filters.as_array().map_or(0, Vec::len),
+            ReportMode::QueryOrScript => 0,
+        }
+    }
+
+    pub(crate) fn set_builder_group(&mut self, field: &str) -> bool {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return false };
+        if !field.is_empty() && !self.state.filters.iter().any(|filter| filter.def.fieldname == field) {
+            return false;
+        }
+        request.group_by = (!field.is_empty()).then(|| field.to_owned());
+        true
+    }
+
     pub(crate) fn prepare_builder_page(&mut self, size: usize) -> bool {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return false };
         if size > 0 {
+            if size == request.page_length {
+                return false;
+            }
             request.page_length = size;
         } else {
             let Some(order) = request.order_by.as_mut() else { return false };
@@ -614,6 +578,19 @@ impl ReportController {
     /// Updates a text/date/link/select filter value by `fieldname`.
     pub fn set_filter_value(&mut self, fieldname: &str, value: impl Into<String>) {
         let value = value.into();
+        if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
+            if !self.state.filters.iter().any(|filter| filter.def.fieldname == fieldname)
+                && request.fields.iter().any(|field| field == fieldname)
+            {
+                if let Some(rows) = request.filters.as_array_mut() {
+                    rows.retain(|row| row[1].as_str() != Some(fieldname));
+                    if !value.trim().is_empty() {
+                        rows.push(json!([request.doctype, fieldname, "like", format!("%{}%", value.trim())]));
+                    }
+                }
+                return;
+            }
+        }
         if let Some(filter) = self
             .state
             .filters
@@ -678,14 +655,7 @@ impl ReportController {
         self.state
             .filters
             .iter()
-            .filter(|f| f.def.mandatory)
-            .filter(|f| {
-                if f.def.fieldtype == "Check" {
-                    false
-                } else {
-                    f.value.trim().is_empty()
-                }
-            })
+            .filter(|f| required_filter_needs_value(f))
             .map(|f| f.def.label.clone())
             .collect()
     }
@@ -717,16 +687,13 @@ impl ReportController {
         client: &ErpClient,
         ignore_prepared_report: bool,
     ) -> Result<(), String> {
-        let missing = self.missing_mandatory_filters();
-        if !missing.is_empty() {
-            let msg = format!("Missing required filters: {}", missing.join(", "));
-            self.state.error_message = Some(msg.clone());
-            self.state.is_loading = false;
-            return Err(msg);
+        if self.wait_for_required_filters() {
+            return Ok(());
         }
 
         self.state.is_loading = true;
         self.state.error_message = None;
+        self.state.status_message = None;
 
         let outcome = match &self.state.mode {
             ReportMode::QueryOrScript => {
@@ -751,6 +718,16 @@ impl ReportController {
                 Err(msg)
             }
         }
+    }
+
+    pub(crate) fn wait_for_required_filters(&mut self) -> bool {
+        if self.missing_mandatory_filters().is_empty() {
+            return false;
+        }
+        self.state.is_loading = false;
+        self.state.error_message = None;
+        self.state.status_message = Some("Please set filters".into());
+        true
     }
 
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
@@ -852,6 +829,7 @@ impl ReportController {
             .state
             .filters
             .iter()
+            .filter(|f| !f.def.hidden)
             .map(|f| FilterRowDto {
                 fieldname: f.def.fieldname.clone(),
                 label: f.def.label.clone(),
@@ -953,6 +931,7 @@ impl ReportController {
             .iter()
             .map(|col| GridColumnDto {
                 fieldname: col.fieldname.clone(),
+                filter_value: self.builder_filter_value(&col.fieldname),
                 label: col.label.clone(),
                 numeric: col.is_numeric(),
                 width_px: col.width,
@@ -996,6 +975,16 @@ impl ReportController {
             cells,
             total_cells,
         }
+    }
+
+    fn builder_filter_value(&self, field: &str) -> String {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return String::new() };
+        request.filters.as_array().into_iter().flatten()
+            .find(|row| row[1].as_str() == Some(field))
+            .map(|row| {
+                let value = value_to_text(&row[3]);
+                if row[2] == "like" { value.trim_matches('%').to_owned() } else { value }
+            }).unwrap_or_default()
     }
     pub fn body_row_count(&self) -> usize {
         self.state.result.as_ref().map_or(0, |result| {
@@ -1156,6 +1145,8 @@ mod tests {
             is_standard: "Yes".to_owned(),
             disabled: false,
             add_total_row: true,
+            prepared_report: false,
+            grouped_filters: false,
             filters: vec![
                 ReportFilterDef {
                     fieldname: "company".to_owned(),
@@ -1165,6 +1156,7 @@ mod tests {
                     default_value: "Khitmee Co".to_owned(),
                     mandatory: true,
                     wildcard_filter: false,
+                    hidden: false,
                 },
                 ReportFilterDef {
                     fieldname: "periodicity".to_owned(),
@@ -1174,6 +1166,7 @@ mod tests {
                     default_value: "Monthly".to_owned(),
                     mandatory: false,
                     wildcard_filter: false,
+                    hidden: false,
                 },
                 ReportFilterDef {
                     fieldname: "show_zero".to_owned(),
@@ -1183,43 +1176,10 @@ mod tests {
                     default_value: String::new(),
                     mandatory: false,
                     wildcard_filter: false,
+                    hidden: false,
                 },
             ],
         }
-    }
-
-    #[test]
-    fn prefill_required_filters_uses_company_and_fiscal_year_without_overwriting_literals() {
-        let filter = |fieldname: &str, fieldtype: &str, options: &str, default: &str, mandatory: bool| {
-            FilterState::from_def(ReportFilterDef {
-                fieldname: fieldname.to_owned(),
-                label: fieldname.to_owned(),
-                fieldtype: fieldtype.to_owned(),
-                options: options.to_owned(),
-                default_value: default.to_owned(),
-                mandatory,
-                wildcard_filter: false,
-            })
-        };
-        let mut filters = vec![
-            filter("company", "Link", "Company", "", true),
-            filter("from_date", "Date", "", "", true),
-            filter("to_date", "Date", "", "", true),
-            filter("period_start_date", "Date", "", "2026-02-01", true),
-            filter("optional_company", "Link", "Company", "", false),
-        ];
-
-        apply_required_filter_prefill(
-            &mut filters,
-            Some("Khitmee Co"),
-            Some(("2026-01-01", "2026-12-31")),
-        );
-
-        assert_eq!(filters[0].value, "Khitmee Co");
-        assert_eq!(filters[1].value, "2026-01-01");
-        assert_eq!(filters[2].value, "2026-12-31");
-        assert_eq!(filters[3].value, "2026-02-01");
-        assert_eq!(filters[4].value, "");
     }
 
     #[test]
@@ -1233,6 +1193,7 @@ mod tests {
                 default_value: "2026-01-01".to_owned(),
                 mandatory: true,
                 wildcard_filter: false,
+                hidden: false,
             }),
             FilterState::from_def(ReportFilterDef {
                 fieldname: "show_zero".to_owned(),
@@ -1242,6 +1203,7 @@ mod tests {
                 default_value: String::new(),
                 mandatory: false,
                 wildcard_filter: false,
+                hidden: false,
             }),
         ];
         let overrides = json!({
@@ -1260,10 +1222,11 @@ mod tests {
     }
 
     #[test]
-    fn fallback_fiscal_year_is_calendar_year_for_manual_or_failed_lookup() {
-        let fallback = fallback_fiscal_year(NaiveDate::from_ymd_opt(2026, 5, 17).unwrap());
-        assert_eq!(fallback.start_date, "2026-01-01");
-        assert_eq!(fallback.end_date, "2026-12-31");
+    fn report_date_defaults_match_desk_at_month_end() {
+        let today = NaiveDate::from_ymd_opt(2026, 5, 31).unwrap();
+        assert_eq!(date_filter_default("frappe.datetime.add_months(-1)", today), "2026-04-30");
+        assert_eq!(date_filter_default("frappe.datetime.get_today()", today), "2026-05-31");
+        assert_eq!(date_filter_default("2026-01-01", today), "2026-01-01");
     }
 
     #[test]

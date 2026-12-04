@@ -1188,6 +1188,7 @@ pub(super) fn sync_list_window(app: &AppWindow, state: &PilotState) {
 enum BrowserData {
     List(LoadedList),
     Tree(super::tree::LoadedTree),
+    Single,
 }
 
 #[derive(Clone, PartialEq)]
@@ -1416,6 +1417,17 @@ pub(crate) fn change_list_sort(app: &AppWindow, state: &mut PilotState, field: &
 }
 
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
+    refresh_frappe_browser(app, state, false);
+}
+
+pub(crate) fn expand_frappe_tree(app: &AppWindow, state: &mut PilotState, expand: bool) {
+    if !expand {
+        state.frappe_tree_expanded.clear();
+    }
+    refresh_frappe_browser(app, state, expand);
+}
+
+fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: bool) {
     let doctype = active_frappe_doctype(state).to_owned();
     let screen = app.get_current_screen();
     // A few write actions also request an off-screen list refresh. Returning to
@@ -1435,7 +1447,7 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
     let metadata = state.frappe_metadata.get(&doctype).cloned();
     let boot = state.frappe_boot.clone();
     let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
-    let expanded = state.frappe_tree_expanded.clone();
+    let expanded = (!expand_all).then(|| state.frappe_tree_expanded.clone());
     let height = app.window().size().to_logical(app.window().scale_factor()).height;
     let include_disabled = app.get_frappe_tree_include_disabled();
     let request = ListRequest {
@@ -1500,8 +1512,10 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
             let boot = super::boot::route_boot(&client, boot);
-            let data = if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
-                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, &expanded, include_disabled))
+            let data = if frappe_boolish(meta.get("issingle")) {
+                BrowserData::Single
+            } else if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
+                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, expanded.as_deref(), include_disabled))
             } else {
                 BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
             };
@@ -1523,6 +1537,12 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                 }
                 let boot = state.frappe_boot.clone();
                 match data {
+                    BrowserData::Single => {
+                        app.set_frappe_list_loading(false);
+                        app.set_frappe_tree_loading(false);
+                        super::integration::open_single_form(app, state, desk, doctype);
+                        return;
+                    }
                     BrowserData::Tree(tree) => {
                         apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
                         if desk.router.current() == &(Route::List { doctype: doctype.clone() }) {
@@ -1530,6 +1550,11 @@ pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
                             apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                         }
                         super::tree::apply_frappe_tree(app, tree);
+                        if expand_all {
+                            state.frappe_tree_expanded = app.get_frappe_tree_nodes().iter()
+                                .filter(|node| node.expandable && node.expanded && !node.is_root)
+                                .map(|node| node.value.to_string()).collect();
+                        }
                     }
                     BrowserData::List(list) => {
                         let page = match shown {
@@ -1873,6 +1898,7 @@ fn apply_browser_chrome(
     app.set_frappe_module_title(frappe_sidebar_title(boot, &module).into());
     app.set_frappe_doctype_title(doctype.clone().into());
     app.set_frappe_add_label(format!("Add {doctype}").into());
+    super::integration::page_head::project(app, doctype, meta, boot);
     let sidebar_items = {
         let app_name = frappe_app_for_shell(boot, &module);
         frappe_sidebar_nav_items(boot, &module, &doctype, |icon_name| {
