@@ -262,12 +262,12 @@ class ReplayGateTests(unittest.TestCase):
             from pathlib import Path
             import sys
 
-            source, tools, executable, output = map(Path, sys.argv[1:5])
-            assert sys.flags.isolated and Path.cwd() == source
+            source, tools, executable, output = (Path(arg).resolve() for arg in sys.argv[1:5])
+            assert sys.flags.isolated and Path.cwd().resolve() == source
             assert tools == source / "desktop-frontend/oracle/tapes"
             assert executable.parent != source / "tape-build"
             assert sys.argv[-2:] == ["--selection", "tape-selection.json"]
-            assert output.parent == Path(os.environ["RUNNER_TEMP"])
+            assert output.parent == Path(os.environ["RUNNER_TEMP"]).resolve()
             assert sorted(file.name for file in output.iterdir()) == ["acl-probe"]
             (output / "report.json").write_bytes(output.name.encode())
             """), encoding="utf-8")
@@ -297,11 +297,12 @@ class ReplayGateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             evidence = dict(line.split("=", 1) for line in outputs.read_text(encoding="utf-8").splitlines())
             report = Path(evidence["report-path"])
-            self.assertEqual(report.parent.parent, runner)
+            self.assertEqual(report.parent.parent.resolve(), runner.resolve())
             self.assertNotEqual(report, previous)
             self.assertEqual(evidence["report-sha256"].lower(), digest(report.read_bytes()))
             protected = acl_log.read_text(encoding="utf-8").splitlines()
-            self.assertTrue({str(report.parent), str(trusted), str(workspace)} <= set(protected))
+            resolved = {str(Path(entry).resolve()) for entry in protected}
+            self.assertTrue({str(path.resolve()) for path in (report.parent, trusted, workspace)} <= resolved)
             previous = report
 
     @unittest.skipUnless(PWSH, "PowerShell is required for the replay job step")
