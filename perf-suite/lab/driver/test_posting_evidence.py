@@ -39,7 +39,10 @@ def fixture_data(prefix, native=False, lost=True):
         if kind!="transfer":
             for party,debit,credit in (("Supplier" if kind=="purchase_invoice" else None,"0.00","8.00"),(None,"8.00","0.00")):
                 raw[pe.GL].append(row(pe.GL,name=name+"-gl-"+credit,voucher_no=name,voucher_type=doctype,
-                                      party_type=party,party=party,debit=debit,credit=credit,is_cancelled="0"))
+                                      party_type=party,party=party,debit=debit,credit=credit,is_cancelled="0",
+                                      debit_in_transaction_currency=debit, credit_in_transaction_currency=credit,
+                                      transaction_exchange_rate="1.000000000", transaction_currency="USD",
+                                      finance_book="Operating", project=None))
         if kind!="purchase_invoice":
             movements = [("FROM","-2"),("TO","2")] if kind=="transfer" else [("W",quantity)]
             for wh,qty in movements:
@@ -199,6 +202,77 @@ class PostingEvidenceTest(unittest.TestCase):
         self.assertTrue(sql.endswith("ROLLBACK;\n"))
         for t in pe.FIELDS:
             self.assertIn("`tab"+t+"`",sql)
+
+    def test_extended_gl_fields_are_in_both_historical_and_selected_sql(self):
+        names = {kind: {"doc"} for kind in pe.TYPES}
+        captured_gl = [line for line in pe.sql_capture(names).splitlines() if "FROM `tabGL Entry`" in line]
+        self.assertEqual(len(captured_gl), 2)
+        for field in pe.GL_ADDITIONAL_FIELDS:
+            for line in captured_gl:
+                self.assertIn(f"CAST(`{field}` AS CHAR)", line)
+
+    def test_exact_gl_fields_survive_both_capture_paths_and_mutations_fail(self):
+        doc = self.capture()
+        self.assertEqual(doc["posting_capture_schema"], pe.SCHEMA)
+        sale = next(entry for entry in doc["operations"] if entry["kind"] == "sale")
+        for side in ("reference", "candidate"):
+            gl = sale[side]["snapshot"]["gl"]
+            for row in gl:
+                self.assertTrue(all(field in row for field in pe.GL_ADDITIONAL_FIELDS))
+                self.assertEqual(row["transaction_currency"], "USD")
+                self.assertIsNone(row["project"])
+        gl = self.rows[pe.GL][0]
+        for field, value in {
+            "debit_in_transaction_currency": "0.000000001",
+            "credit_in_transaction_currency": "8.000000001",
+            "transaction_exchange_rate": "1.000000001",
+            "transaction_currency": "EUR",
+            "finance_book": "operating",
+            "project": "",
+        }.items():
+            with self.subTest(field=field):
+                old = gl[field]
+                gl[field] = value
+                try:
+                    self.assertFalse(pe.finance.verify_evidence_document(self.capture())["ok"])
+                finally:
+                    gl[field] = old
+
+    def test_missing_or_malformed_gl_columns_refuse_both_sources(self):
+        original = pe.read_json(self.ref)
+        for side in ("reference", "candidate"):
+            for value in ("NaN", "Infinity", 1, None):
+                with self.subTest(side=side, value=value):
+                    changed = copy.deepcopy(original)
+                    target = self.rows[pe.GL][0] if side == "candidate" else next(iter(
+                        changed["operations"].values()))["snapshot"]["gl"][0]
+                    field = "transaction_exchange_rate"
+                    old = target[field]
+                    if value is None:
+                        del target[field]
+                    else:
+                        target[field] = value
+                    if side == "reference":
+                        self.write_reference(changed)
+                    try:
+                        with self.assertRaisesRegex(ValueError, "GL projection"):
+                            self.capture()
+                    finally:
+                        target[field] = old
+                        self.write_reference(original)
+
+    def test_legacy_reference_and_pre_run_inventory_cannot_be_relabelled_implicitly(self):
+        original = pe.read_json(self.ref)
+        self.write_reference(dict(original, schema="khitmee-stock-posting-capture-v1"))
+        with self.assertRaisesRegex(ValueError, "reference format"):
+            self.capture()
+        self.write_reference(original)
+        path = Path(self.req["artifacts_dir"]) / pe.BEFORE
+        before = pe.read_json(path)
+        before.pop("schema")
+        path.write_text(json.dumps(before), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "different capture schema"):
+            self.capture()
 
 
 class GuestBundleContractTest(unittest.TestCase):
