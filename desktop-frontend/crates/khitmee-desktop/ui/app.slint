@@ -36,6 +36,8 @@ export component AppWindow inherits Window {
     callback frappe-grid-move(string, int, int);
     callback frappe-grid-select(string, int, bool);
     callback frappe-grid-delete-selected(string);
+    callback frappe-grid-download(string);
+    callback frappe-grid-bulk-add(string, bool, string) -> bool;
     callback frappe-link-search(string, string, string, string);
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
@@ -921,6 +923,8 @@ export component AppWindow inherits Window {
         grid-move(table, row, offset) => { root.frappe-grid-move(table, row, offset); }
         grid-select(table, row, selected) => { root.frappe-grid-select(table, row, selected); }
         grid-delete-selected(table) => { root.frappe-grid-delete-selected(table); }
+        grid-download(table) => { root.frappe-grid-download(table); }
+        grid-bulk-add(table, upload, values) => { root.frappe-grid-bulk-add(table, upload, values) }
         assignment-requested => { root.frappe-assignment-requested(); }
     }
 

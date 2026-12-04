@@ -679,12 +679,21 @@ pub(crate) fn frappe_currency_symbol_for_field(
     frappe_currency_symbol(boot, &state.frappe_currency_symbols, &state.sysdefaults, code).to_owned()
 }
 
-pub(crate) fn frappe_user_datetime_text(value: Option<&serde_json::Value>, user_time_zone: &str) -> Option<String> {
+pub(crate) fn frappe_user_datetime_text(
+    value: Option<&serde_json::Value>,
+    system_time_zone: &str,
+    user_time_zone: &str,
+) -> Option<String> {
+    use chrono::TimeZone;
+    if system_time_zone == user_time_zone {
+        return None;
+    }
     let raw = value?.as_str()?;
-    let naive = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").ok()?;
-    let zone: chrono_tz::Tz = user_time_zone.parse().ok()?;
-    let utc = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc);
-    Some(utc.with_timezone(&zone).format("%Y-%m-%d %H:%M:%S").to_string())
+    let naive = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f").ok()?;
+    let system: chrono_tz::Tz = system_time_zone.parse().ok()?;
+    let user: chrono_tz::Tz = user_time_zone.parse().ok()?;
+    let local = system.from_local_datetime(&naive).earliest()?;
+    Some(local.with_timezone(&user).format("%Y-%m-%d %H:%M:%S").to_string())
 }
 
 

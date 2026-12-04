@@ -509,14 +509,39 @@ component DSSearchInput inherits Rectangle {
 
 export { DSSearchInput as SearchInput }
 
+export component DeskFormFieldPaint inherits Rectangle {
+    in property <bool> focused: false;
+    in property <bool> required-empty: false;
+    in property <bool> read-only: false;
+    background: root.read-only ? Theme.desk-read-only-surface : Theme.input-surface;
+    border-radius: 8px;
+    border-width: root.required-empty ? 1px : 0px;
+    border-color: Theme.desk-required-border;
+    if root.focused: Rectangle {
+        x: -2px; y: -2px; width: parent.width + 4px; height: parent.height + 4px;
+        border-radius: 10px;
+        border-width: Theme.focus-width;
+        border-color: Theme.focus-ring;
+    }
+}
+
 export component Select inherits FocusScope {
     in property <[string]> model;
+    in property <bool> desk-field: false;
+    in property <bool> required-empty: false;
+    in property <bool> bold: false;
     in property <string> placeholder-text: "Select…";
     in property <string> accessible-name: "";
     in-out property <int> selected-index: -1;
     out property <string> current-value: root.selected-index >= 0 && root.selected-index < root.model.length ? root.model[root.selected-index] : "";
     out property <bool> open: popup.is-open;
+    property <int> highlighted-index: -1;
     callback selected(string);
+
+    function open-popup() {
+        root.highlighted-index = root.selected-index;
+        popup.show();
+    }
 
     width: 220px;
     height: Theme.control-height-md;
@@ -524,7 +549,7 @@ export component Select inherits FocusScope {
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.placeholder-text;
     accessible-enabled: root.enabled;
     accessible-value: root.current-value;
-    accessible-action-expand => { if root.enabled && !popup.is-open { popup.show(); } }
+    accessible-action-expand => { if root.enabled && !popup.is-open { root.open-popup(); } }
 
     changed enabled => {
         if !root.enabled {
@@ -536,30 +561,54 @@ export component Select inherits FocusScope {
         if (!root.enabled) {
             reject
         } else if (event.text == Key.Return || event.text == " ") {
-            if (popup.is-open) { popup.close(); } else { popup.show(); }
+            if (popup.is-open) {
+                // Commit the highlighted option like the standard ComboBox does.
+                if (root.highlighted-index >= 0 && root.highlighted-index < root.model.length
+                    && root.highlighted-index != root.selected-index) {
+                    root.selected-index = root.highlighted-index;
+                    root.selected(root.current-value);
+                }
+                popup.close();
+            } else {
+                root.open-popup();
+            }
+            accept
+        } else if (event.text == Key.Escape && popup.is-open) {
+            popup.close();
             accept
         } else if (event.text == Key.DownArrow && root.model.length > 0) {
-            if (!popup.is-open) { popup.show(); }
-            root.selected-index = root.selected-index + 1 >= root.model.length ? 0 : root.selected-index + 1;
-            root.selected(root.current-value);
+            if (popup.is-open) {
+                root.highlighted-index = root.highlighted-index + 1 >= root.model.length ? 0 : root.highlighted-index + 1;
+            } else {
+                root.selected-index = root.selected-index + 1 >= root.model.length ? 0 : root.selected-index + 1;
+                root.selected(root.current-value);
+            }
             accept
         } else if (event.text == Key.UpArrow && root.model.length > 0) {
-            if (!popup.is-open) { popup.show(); }
-            root.selected-index = root.selected-index <= 0 ? root.model.length - 1 : root.selected-index - 1;
-            root.selected(root.current-value);
+            if (popup.is-open) {
+                root.highlighted-index = root.highlighted-index <= 0 ? root.model.length - 1 : root.highlighted-index - 1;
+            } else {
+                root.selected-index = root.selected-index <= 0 ? root.model.length - 1 : root.selected-index - 1;
+                root.selected(root.current-value);
+            }
             accept
         } else {
             reject
         }
     }
 
+    if root.desk-field: DeskFormFieldPaint {
+        focused: root.has-focus || popup.is-open;
+        required-empty: root.required-empty;
+    }
+
     Rectangle {
         width: parent.width;
         height: parent.height;
         border-radius: Theme.radius-md;
-        border-width: root.has-focus || popup.is-open ? Theme.focus-width : 1px;
+        border-width: root.desk-field ? 0px : (root.has-focus || popup.is-open ? Theme.focus-width : 1px);
         border-color: root.has-focus || popup.is-open ? Theme.focus-ring : Theme.control-border;
-        background: root.enabled ? Theme.surface : Theme.surface-muted;
+        background: root.desk-field ? transparent : (root.enabled ? Theme.surface : Theme.surface-muted);
         opacity: root.enabled ? 1.0 : 0.62;
 
         touch := TouchArea {
@@ -569,21 +618,29 @@ export component Select inherits FocusScope {
             mouse-cursor: root.enabled ? pointer : not-allowed;
             clicked => {
                 root.focus();
-                if (popup.is-open) { popup.close(); } else { popup.show(); }
+                if (popup.is-open) { popup.close(); } else { root.open-popup(); }
             }
         }
         Text {
-            x: Theme.spacing-3;
-            width: parent.width - Theme.spacing-6;
+            x: root.desk-field ? 8px : Theme.spacing-3;
+            width: parent.width - (root.desk-field ? 36px : Theme.spacing-6);
             height: parent.height;
             text: root.current-value == "" ? root.placeholder-text : root.current-value;
             color: root.current-value == "" || !root.enabled ? Theme.text-subtle : Theme.text;
             font-family: Theme.font-family;
-            font-size: Theme.font-size-13;
+            font-size: root.desk-field ? Theme.font-size-14 : Theme.font-size-13;
+            font-weight: root.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
             vertical-alignment: center;
             overflow: elide;
         }
-        Image {
+        if root.desk-field: Rectangle {
+            x: parent.width - 26px;
+            width: 14px;
+            height: 14px;
+            Image { x: 0px; y: 0px; width: 14px; height: 9px; source: @image-url("icons/chevron-up.svg"); colorize: Theme.text-subtle; }
+            Image { x: 0px; y: 5px; width: 14px; height: 9px; source: @image-url("icons/chevron-down.svg"); colorize: Theme.text-subtle; }
+        }
+        if !root.desk-field: Image {
             x: parent.width - Theme.spacing-4 - 6px;
             y: parent.height / 2 - 5px;
             width: 12px;
@@ -600,6 +657,36 @@ export component Select inherits FocusScope {
         width: root.width;
         height: root.model.length == 0 ? 40px : (root.model.length < 5 ? root.model.length : 5) * 30px + Theme.spacing-2;
         close-policy: close-on-click-outside;
+
+        // An open popup owns keyboard focus, so it handles the arrow and Enter keys itself
+        // (the same pattern as the standard ComboBox popup).
+        FocusScope {
+            width: 0px;
+            height: 0px;
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if (event.text == Key.DownArrow && root.model.length > 0) {
+                    root.highlighted-index = root.highlighted-index + 1 >= root.model.length ? 0 : root.highlighted-index + 1;
+                    accept
+                } else if (event.text == Key.UpArrow && root.model.length > 0) {
+                    root.highlighted-index = root.highlighted-index <= 0 ? root.model.length - 1 : root.highlighted-index - 1;
+                    accept
+                } else if (event.text == Key.Return || event.text == " ") {
+                    if (root.highlighted-index >= 0 && root.highlighted-index < root.model.length
+                        && root.highlighted-index != root.selected-index) {
+                        root.selected-index = root.highlighted-index;
+                        root.selected(root.current-value);
+                    }
+                    popup.close();
+                    accept
+                } else if (event.text == Key.Escape) {
+                    popup.close();
+                    accept
+                } else {
+                    reject
+                }
+            }
+        }
 
         Rectangle {
             width: parent.width;
@@ -632,7 +719,7 @@ export component Select inherits FocusScope {
                     width: parent.width - Theme.spacing-2;
                     height: 28px;
                     border-radius: Theme.radius-sm;
-                    background: index == root.selected-index ? Theme.primary-soft : (row-touch.has-hover ? Theme.surface-hover : transparent);
+                    background: index == root.highlighted-index ? Theme.primary-soft : (row-touch.has-hover ? Theme.surface-hover : transparent);
                     row-touch := ActionHitTarget {
                         width: parent.width;
                         height: parent.height;
@@ -682,12 +769,14 @@ export component DeskFieldBoundary inherits Rectangle {
 }
 
 export component Checkbox inherits FocusScope {
+    in property <bool> desk-field: false;
     in property <string> text: "";
     in property <string> accessible-name: "";
     in-out property <bool> checked: false;
     callback toggled(bool);
 
-    width: max(Theme.minimum-target, row.preferred-width);
+    out property <length> label-width: max(Theme.minimum-target, row.preferred-width);
+    width: root.label-width;
     height: max(Theme.minimum-target, Theme.control-height-sm);
     accessible-role: checkbox;
     accessible-label: root.accessible-name != "" ? root.accessible-name : root.text;
@@ -723,7 +812,7 @@ export component Checkbox inherits FocusScope {
             y: (parent.height - self.height) / 2;
             border-radius: Theme.radius-sm;
             border-width: 1px;
-            property <color> checked-fill: root.enabled ? Theme.checkbox-checked : Theme.checkbox-disabled-checked;
+            property <color> checked-fill: root.enabled ? (root.desk-field ? Theme.text : Theme.checkbox-checked) : Theme.checkbox-disabled-checked;
             border-color: root.checked ? self.checked-fill : Theme.checkbox-border;
             background: root.checked ? self.checked-fill :
                 (root.enabled ? Theme.surface : Theme.input-surface);
@@ -746,7 +835,7 @@ export component Checkbox inherits FocusScope {
         }
         if root.text != "": Text {
             text: root.text;
-            color: root.enabled ? Theme.text-muted : Theme.text-subtle;
+            color: root.desk-field ? Theme.text : (root.enabled ? Theme.text-muted : Theme.text-subtle);
             font-family: Theme.font-family;
             font-size: Theme.font-size-14;
             vertical-alignment: center;
