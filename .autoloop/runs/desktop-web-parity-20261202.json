@@ -16,24 +16,6 @@
   "check_timings": {
     "shard:shard_codegen": [
       {
-        "at": "2026-12-04T04:25:14Z",
-        "head_sha": "da7deb13561d901ca2f676bbc104814f2502169d",
-        "passed": true,
-        "steps": {
-          "fast_check.py": 35.53,
-          "fast_check.py/autoloop_lint": 3.286,
-          "fast_check.py/bash": 0.438,
-          "fast_check.py/compose": 0.976,
-          "fast_check.py/guardrails": 6.154,
-          "fast_check.py/javascript": 0.15,
-          "fast_check.py/knip": 2.222,
-          "fast_check.py/python": 35.228,
-          "fast_check.py/ruff_and_dev_deps": 0.101,
-          "fast_check.py/zizmor_workflows": 0.548,
-          "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.607
-        }
-      },
-      {
         "at": "2026-12-04T05:20:47Z",
         "head_sha": "83d51ed2e30e75e6f32d6e5a429185370c1105b9",
         "passed": true,
@@ -102,6 +84,23 @@
           "fast_check.py/ruff_and_dev_deps": 0.096,
           "fast_check.py/zizmor_workflows": 0.492,
           "shard_codegen #1: python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\"": 1.523
+        }
+      },
+      {
+        "at": "2026-12-04T07:12:31Z",
+        "head_sha": "69bb0c0c03f8cdecd60416b42daeb5da3ab3a56c",
+        "passed": false,
+        "steps": {
+          "fast_check.py": 19.797,
+          "fast_check.py/autoloop_lint": 3.924,
+          "fast_check.py/bash": 0.619,
+          "fast_check.py/compose": 2.385,
+          "fast_check.py/guardrails": 5.85,
+          "fast_check.py/javascript": 0.139,
+          "fast_check.py/knip": 2.636,
+          "fast_check.py/python": 19.548,
+          "fast_check.py/ruff_and_dev_deps": 0.153,
+          "fast_check.py/zizmor_workflows": 1.384
         }
       }
     ],
@@ -1113,8 +1112,8 @@
       }
     ]
   },
-  "contract_revision": 12,
-  "contract_sha256": "01fb0facbff87e753aea735e6306fc9902a5ad0796c10e839d880a37d6dd0f97",
+  "contract_revision": 13,
+  "contract_sha256": "3b438bd66938aa795e8ded1c584b2405d597a6ae0ec0d379ba6e5693d4c824c3",
   "created_at": "2026-12-02T04:30:48Z",
   "dead_ends": [],
   "findings": {
@@ -6768,6 +6767,28 @@
       "finding_id": "sidebar_noswitch",
       "layer": "layer_1_architecture",
       "status": "ready_to_merge"
+    },
+    {
+      "at": "2026-12-04T07:11:40Z",
+      "event": "request-contract-change",
+      "id": "amend-1",
+      "shard": "shard_integration"
+    },
+    {
+      "at": "2026-12-04T07:11:41Z",
+      "contract_revision": 13,
+      "decision": "approve",
+      "event": "resolve-contract-change",
+      "status": "in_progress"
+    },
+    {
+      "at": "2026-12-04T07:12:31Z",
+      "check_name": "fast_check.py",
+      "event": "check-failed",
+      "head_sha": "69bb0c0c03f8cdecd60416b42daeb5da3ab3a56c",
+      "shard": "shard_codegen",
+      "signature": "fast_check.py::AssertionError::test_seasonal_steady_plan.SeasonalSteadyPlanNodeTests.test_steady_plan_rejects_shared_sessions_and_alternate_manager_target.test_steady_plan_rejects_shared_sessions_and_alternate_manager_target",
+      "status": "in_progress"
     }
   ],
   "issue_number": 64,
@@ -7338,29 +7359,12 @@
         "python -m unittest discover -s desktop-frontend/oracle/codegen -p \"test_*.py\""
       ],
       "goal": "",
-      "has_passed_individually": true,
+      "has_passed_individually": false,
       "last_green_sha": "ea30dc3bc8a6eff6bd56b9f39a8b5f645fd39179",
-      "passed_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
-      "passed_tooling": {
-        "base_sha": "a8b0b346a617cdd28dade8366134b0b80a56ee87",
-        "fast_check_ran": true,
-        "policy_shas": {
-          "shard_integration": "7781aac4fda27bb1792c6b5730fcfc33d90a52fa"
-        },
-        "sha256": "c78b86089fd6dc831d65d929074ccd0190632bf50c0d49ef25c71c6ef76fee8f",
-        "static_lint": {
-          "base_counts": {
-            "desktop-isolate-automation-startup": 1
-          },
-          "base_sha": "a8b0b346a617cdd28dade8366134b0b80a56ee87",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
-      "pending_dead_end_sig": null,
+      "passed_code_tree_sha256": null,
+      "pending_dead_end_sig": "fast_check.py::AssertionError::test_seasonal_steady_plan.SeasonalSteadyPlanNodeTests.test_steady_plan_rejects_shared_sessions_and_alternate_manager_target.test_steady_plan_rejects_shared_sessions_and_alternate_manager_target",
       "retry_scope": null,
-      "status": "passed",
-      "trusted_policy_pass_sha": "ea30dc3bc8a6eff6bd56b9f39a8b5f645fd39179",
+      "status": "in_progress",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -7594,33 +7598,23 @@
         "desktop-frontend/tools/wttab.mjs",
         "docs/specs/**",
         "docs/verification/weakening-log-desktop-integration.jsonl",
-        "tools/autoloop/**"
+        "tools/autoloop/**",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/desktop_test_support.rs",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/form_actions_tests.rs",
+        "desktop-frontend/crates/khitmee-desktop/src/frappe_core/list_open_tests.rs"
       ],
       "attempts": 0,
       "checks": [
         "python desktop-frontend/tools/architecture_lint.py && python -m unittest discover -s desktop-frontend/oracle/tapes -p \"test_*.py\" && python -m unittest tools.autoloop.test_autoloop && cd desktop-frontend && .\\cargo-msvc.cmd cargo test --locked"
       ],
       "goal": "",
-      "has_passed_individually": true,
+      "has_passed_individually": false,
       "last_green_sha": "7781aac4fda27bb1792c6b5730fcfc33d90a52fa",
-      "passed_code_tree_sha256": "6018b9b9858eb4230f15ba233caa4265b74225bd2c76f8db6fcd7cdb8f02abf3",
-      "passed_tooling": {
-        "base_sha": "a8b0b346a617cdd28dade8366134b0b80a56ee87",
-        "fast_check_ran": true,
-        "policy_shas": {},
-        "sha256": "4d83c68dbc4a212306a4d5295e254209b0df5e5219e6037490d9f19c547cf78e",
-        "static_lint": {
-          "base_counts": {},
-          "base_sha": "a8b0b346a617cdd28dade8366134b0b80a56ee87",
-          "head_counts": {},
-          "warning_count": 0
-        }
-      },
+      "passed_code_tree_sha256": null,
       "pending_dead_end_sig": null,
       "retry_scope": null,
       "runs_on": "windows-latest",
-      "status": "passed",
-      "trusted_policy_pass_sha": "7781aac4fda27bb1792c6b5730fcfc33d90a52fa",
+      "status": "locked",
       "worker_strikes": 0,
       "worktree_path": "E:/wt-final"
     },
@@ -7870,9 +7864,9 @@
       "worktree_path": "E:/wt-final"
     }
   },
-  "status": "ready_to_merge",
+  "status": "in_progress",
   "total_attempts": 0,
-  "updated_at": "2026-12-04T07:06:26Z",
+  "updated_at": "2026-12-04T07:12:31Z",
   "verification": {
     "integrated": {
       "decisions": {
