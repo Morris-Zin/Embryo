@@ -49,6 +49,8 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-form-source-actions;
     in property <bool> frappe-form-create-primary;
     in property <bool> frappe-form-new;
+    in property <bool> frappe-form-single;
+    in property <bool> frappe-form-save-failed;
     in property <[string]> frappe-add-options;
     in property <[string]> frappe-tree-related-views;
     in property <[string]> frappe-tree-menu-items;
@@ -371,6 +373,7 @@ export component AppWindow inherits Window {
     in property <[string]> print-formats: [];
     in property <string> print-paper-size;
     in property <string> print-orientation;
+    in property <bool> print-show-item-options;
     in property <bool> print-compact-items;
     in property <bool> print-uom-after-quantity;
     in property <bool> print-show-zero-taxes;
@@ -383,6 +386,7 @@ export component AppWindow inherits Window {
     in property <[string]> print-letterheads: [];
     in property <string> print-active-letterhead: "";
     in property <string> print-title;
+    in property <string> print-breadcrumb-prefix;
     in property <[string]> print-languages: [];
     in property <string> print-active-language;
     in property <image> print-page-image;
@@ -879,6 +883,8 @@ export component AppWindow inherits Window {
         source-actions: root.frappe-form-source-actions;
         create-primary: root.frappe-form-create-primary;
         new-document: root.frappe-form-new;
+        single-doctype: root.frappe-form-single;
+        save-failed: root.frappe-form-save-failed;
         source-picked(doctype, name) => { root.frappe-form-source-picked(doctype, name); }
         x: root.content-left;
         y: root.content-top;
@@ -1220,6 +1226,7 @@ export component AppWindow inherits Window {
         active-print-format: root.print-active-format;
         paper-size: root.print-paper-size;
         orientation: root.print-orientation;
+        show-item-options: root.print-show-item-options;
         compact-items: root.print-compact-items;
         uom-after-quantity: root.print-uom-after-quantity;
         show-zero-taxes: root.print-show-zero-taxes;
@@ -1231,6 +1238,7 @@ export component AppWindow inherits Window {
         letterheads: root.print-letterheads;
         active-letterhead: root.print-active-letterhead;
         title: root.print-title;
+        breadcrumb-prefix: root.print-breadcrumb-prefix;
         languages: root.print-languages;
         active-language: root.print-active-language;
         page-image: root.print-page-image;
