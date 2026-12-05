@@ -442,6 +442,13 @@ fn load_draft(
                     Ok(mut response) if response["doctype"] == target
                         && response["docstatus"].as_i64().unwrap_or(0) == 0 =>
                     {
+                        if let Some(name) = saved_mapped_draft_name(&response) {
+                            navigate_and_load(&app, state, desk, Route::Form {
+                                doctype: target,
+                                name: name.to_owned(),
+                            });
+                            return;
+                        }
                         // Server mappers can return a document without a client-side local name.
                         // Give it a draft identity so form loading preserves the mapped values.
                         response["__islocal"] = json!(1);
@@ -465,9 +472,28 @@ fn load_draft(
     );
 }
 
+fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
+    response["name"].as_str().filter(|name| {
+        !name.is_empty() && !frappe_boolish(response.get("__islocal"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_mapping_keeps_its_document_identity() {
+        assert_eq!(
+            saved_mapped_draft_name(&json!({"name": "MAT-DN-00001", "docstatus": 0})),
+            Some("MAT-DN-00001")
+        );
+        assert_eq!(
+            saved_mapped_draft_name(&json!({"name": "new-delivery-note-1", "__islocal": 1})),
+            None
+        );
+        assert_eq!(saved_mapped_draft_name(&json!({"docstatus": 0})), None);
+    }
 
     #[test]
     fn mapping_drops_only_an_untouched_local_starter_row() {
