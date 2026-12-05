@@ -231,3 +231,9 @@ export global FrappeTokens {
     out property <color> heatmap-level-4: Theme.heatmap-level-4;
     out property <color> description-text: Theme.text-subtle;
 }
+
+// Rust-backed date helpers (wired in main.rs): Slint strings cannot be sliced.
+export global DateText {
+    // "YYYY-MM-DD" as [year, month, day]; today when blank or unparsable.
+    pure callback parts(string) -> [int];
+}
