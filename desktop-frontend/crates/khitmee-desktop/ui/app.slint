@@ -49,6 +49,8 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-form-source-actions;
     in property <bool> frappe-form-create-primary;
     in property <bool> frappe-form-new;
+    in property <bool> frappe-form-single;
+    in property <bool> frappe-form-save-failed;
     in property <[string]> frappe-add-options;
     in property <[string]> frappe-tree-related-views;
     in property <[string]> frappe-tree-menu-items;
@@ -882,6 +884,8 @@ export component AppWindow inherits Window {
         source-actions: root.frappe-form-source-actions;
         create-primary: root.frappe-form-create-primary;
         new-document: root.frappe-form-new;
+        single-doctype: root.frappe-form-single;
+        save-failed: root.frappe-form-save-failed;
         source-picked(doctype, name) => { root.frappe-form-source-picked(doctype, name); }
         x: root.content-left;
         y: root.content-top;

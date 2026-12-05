@@ -124,6 +124,7 @@ component FormTextArea inherits DeskInputAccessibility {
 
 component FormFieldControl inherits Rectangle {
     in property <FrappeField> field;
+    in property <bool> show-required-empty;
     in property <bool> busy: false;
     callback field-edited(string, string);
     callback link-opened(string, string);
@@ -191,7 +192,7 @@ component FormFieldControl inherits Rectangle {
         accessible-name: field.label;
         accessible-description: field.key;
         read-only: field.read-only || root.busy;
-        required: field.required;
+        required: root.show-required-empty && field.required;
         monospace: field.fieldtype == "Code" || field.fieldtype == "JSON";
         left-padding: field.code-gutter != "" ? 40px : Theme.spacing-3;
         edited(value) => { root.field-edited(field.key, value); }
@@ -216,7 +217,7 @@ component FormFieldControl inherits Rectangle {
         accessible-name: field.label;
         accessible-description: field.key;
         enabled: !root.busy;
-        required-empty: field.required && field.value == "";
+        required-empty: root.show-required-empty && field.required && field.value == "";
         bold: field.bold;
         placeholder-text: "";
         selected(value) => { root.field-edited(field.key, value); }
@@ -252,7 +253,7 @@ component FormFieldControl inherits Rectangle {
             accessible-name: field.label;
             accessible-description: field.key;
             form-control: true;
-            required: field.required;
+            required: root.show-required-empty && field.required;
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
@@ -409,6 +410,8 @@ export component FrappeFormView inherits Rectangle {
     in property <[string]> grouped-actions;
     in property <[string]> source-actions;
     in property <bool> create-primary;
+    in property <bool> single-doctype;
+    in property <bool> save-failed;
     in property <bool> new-document;
     in property <bool> compact-head: false;
     property <string> source-type;
@@ -568,7 +571,7 @@ export component FrappeFormView inherits Rectangle {
             HorizontalLayout {
                 spacing: 0px;
                 horizontal-stretch: 1;
-                doctype-breadcrumb := PageHeadButton {
+                if !root.single-doctype: doctype-breadcrumb := PageHeadButton {
                     plain: true;
                     width: crumb-size.preferred-width;
                     accessible-name: "Back to list";
@@ -591,7 +594,7 @@ export component FrappeFormView inherits Rectangle {
                     visible: false;
                     width: 0px;
                 }
-                Text {
+                if !root.single-doctype: Text {
                     width: 13px;
                     text: "/";
                     color: #7c7c7c;
@@ -674,12 +677,12 @@ export component FrappeFormView inherits Rectangle {
                 items: root.source-actions;
                 picked(index, name) => { root.source-type = name; root.source-name = ""; }
             }
-            if !root.new-document && root.document-name != "": PageHeadButton {
+            if !root.single-doctype && !root.new-document && root.document-name != "": PageHeadButton {
                 icon: @image-url("icons/chevron-left.svg");
                 accessible-name: "Previous document";
                 clicked => { root.previous-document(); }
             }
-            if !root.new-document && root.document-name != "": PageHeadButton {
+            if !root.single-doctype && !root.new-document && root.document-name != "": PageHeadButton {
                 icon: @image-url("icons/chevron-right.svg");
                 accessible-name: "Next document";
                 clicked => { root.next-document(); }
@@ -905,6 +908,7 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                show-required-empty: root.new-document || root.save-failed;
                 x: field.x * root.column-scale; y: field.y - root.content-top;
                 width: max(Theme.minimum-target, (field.width + root.column-gutter) * root.column-scale - root.column-gutter);
                 height: field.height + 28px + field.desc-height;
@@ -1252,9 +1256,9 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                x: parent.width - 102px; y: 15px; width: 88px; height: 28px; spacing: 2px;
-                IconButton { size: "sm"; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
-                IconButton { size: "sm"; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
+                x: parent.width - self.width - 14px; y: 15px; width: root.single-doctype ? 28px : 88px; height: 28px; spacing: 2px;
+                if !root.single-doctype: IconButton { size: "sm"; icon: root.edit-icon; accessible-name: "Edit document"; enabled: false; }
+                if !root.single-doctype: IconButton { size: "sm"; icon: root.print-icon; accessible-name: "Print document"; clicked => { root.action-selected("Print"); } }
                 IconButton { size: "sm"; icon: root.like-icon; accessible-name: "Like document"; enabled: false; }
             }
             Text {
@@ -1282,12 +1286,12 @@ export component FrappeFormView inherits Rectangle {
                     activated => { root.assignment-requested(); }
                 }
                 SidePanelRow { icon: root.attachment-icon; label: "Attachments"; }
-                SidePanelRow {
+                if !root.single-doctype: SidePanelRow {
                     icon: root.tag-icon; label: "Tags";
                     action-label: !root.tag-editor-open && root.collaboration-actions-enabled && root.document-name != "" ? "Add Tags" : "";
                     activated => { root.tag-editor-open = true; }
                 }
-                if root.tag-editor-open: FormLineInput {
+                if !root.single-doctype && root.tag-editor-open: FormLineInput {
                     accessible-name: "Tag";
                     read-only: root.busy;
                     accepted(tag) => {
@@ -1296,7 +1300,7 @@ export component FrappeFormView inherits Rectangle {
                         }
                     }
                 }
-                for tag in root.tags: HorizontalLayout {
+                for tag in (root.single-doctype ? [] : root.tags): HorizontalLayout {
                     spacing: Theme.spacing-1;
                     Rectangle {
                         height: Theme.control-height-sm;

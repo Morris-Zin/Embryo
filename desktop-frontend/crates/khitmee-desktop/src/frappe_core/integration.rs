@@ -1826,6 +1826,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.write.state.link_popup.dismiss();
     desk.write.state.child_row_modal.close();
     app.set_frappe_form_busy(false);
+    app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
