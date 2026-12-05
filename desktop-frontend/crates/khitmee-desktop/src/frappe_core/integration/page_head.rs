@@ -471,9 +471,10 @@ mod tests {
         let child = json!({"fields": [
             {"fieldname": "item_code", "reqd": 1},
             {"fieldname": "qty", "in_list_view": 1},
+            {"fieldname": "conversion_factor", "fieldtype": "Float", "default": "1", "reqd": 1},
             {"fieldname": "amount", "in_list_view": 1, "read_only": 1}
         ]});
-        let empty = json!({"__islocal": 1, "item_code": "", "qty": 0, "amount": 100});
+        let empty = json!({"__islocal": 1, "item_code": "", "qty": 0, "conversion_factor": 1.0, "amount": 100});
         let mut doc = json!({"items": [empty.clone()]});
         desk_writes::remove_untouched_starter_row(&mut doc, "items", &child);
         assert_eq!(doc["items"], json!([]));
@@ -481,6 +482,7 @@ mod tests {
         for rows in [
             json!([{"item_code": ""}]),
             json!([{"__islocal": 1, "qty": 2}]),
+            json!([{"__islocal": 1, "conversion_factor": 2.0}]),
             json!([{"__islocal": 1, "item_code": "SKU"}]),
             json!([empty.clone(), empty]),
         ] {

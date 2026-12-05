@@ -6,7 +6,7 @@ use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
 };
 use crate::runtime::services::alerts::show_alert;
-use khitmee_erp::write_path::{extract_doctype_meta, value_is_truthy};
+use khitmee_erp::write_path::{default_value_for_field, extract_doctype_meta, value_is_truthy};
 use serde_json::Value;
 use slint::Model;
 
@@ -360,10 +360,14 @@ pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &V
                 || (value_is_truthy(field.get("in_list_view"))
                     && !value_is_truthy(field.get("read_only")))
         })
-        .filter_map(|field| field["fieldname"].as_str())
+        .filter_map(|field| Some((field["fieldname"].as_str()?, field)))
         .peekable();
+    // A starter row can contain required defaults such as a conversion factor.
     if checked.peek().is_some()
-        && checked.all(|field| !crate::frappe_core::list::frappe_js_truthy(&row[field]))
+        && checked.all(|(name, field)| {
+            !crate::frappe_core::list::frappe_js_truthy(&row[name])
+                || default_value_for_field(field).as_ref() == row.get(name)
+        })
     {
         delete_child_row(doc, key, 0);
     }
