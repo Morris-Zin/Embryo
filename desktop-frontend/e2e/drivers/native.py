@@ -891,12 +891,28 @@ class NativeDriver:
     def move_kanban_card(self, card, column):
         if card != self.context.get("kanban_open_card"):
             raise ActionError("Kanban movement requires the disposable fixture card")
-        source = self.find(re.escape(card), "Button")
         lane = self.find(re.escape(column), "GroupBox")
+        source = self.find(re.escape(card), "Button")
+        # The accessibility tree includes clipped rows in a lane's vertical Flickable. Dragging
+        # from those coordinates never reaches the card's TouchArea even though Slint MCP reports
+        # the drag itself as successful, so wheel the lane until the fixture card is really visible.
+        for _ in range(12):
+            lane = self.find(re.escape(column), "GroupBox")
+            source = self.find(re.escape(card), "Button")
+            lane_top = lane["absolutePosition"]["y"]
+            lane_bottom = lane_top + lane["size"]["height"]
+            card_center = source["absolutePosition"]["y"] + source["size"]["height"] / 2
+            if lane_top + 36 <= card_center <= lane_bottom - 8:
+                break
+            delta = -min(360, card_center - lane_bottom + 96) if card_center >= lane_bottom else min(360, lane_top - card_center + 96)
+            self.mcp.call("scroll_element", elementHandle=lane["handle"], deltaY=delta)
+        else:
+            raise ActionError(f"Kanban card {card} did not become visible in its lane")
         origin, size = lane["absolutePosition"], lane["size"]
         self.mcp.call("drag_element", elementHandle=source["handle"], target={
             "x": origin["x"] + size["width"] / 2,
-            "y": origin["y"] + min(56, size["height"] / 2),
+            # Drop in the empty lower part of the lane rather than on its first card.
+            "y": origin["y"] + max(56, size["height"] - 24),
         })
 
     def click_action(self, action_name):

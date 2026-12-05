@@ -533,6 +533,26 @@ class DriverTests(unittest.TestCase):
         context.request.post.assert_not_called()
         driver.close()
 
+    def test_native_kanban_move_scrolls_clipped_card_and_drops_in_open_lane_space(self):
+        native = NativeDriver.__new__(NativeDriver)
+        native.context = dict(CONTEXT, kanban_open_card="TODO-OPEN")
+        native.mcp = Mock()
+        lane = {"handle": "lane", "accessibleRole": "GroupBox", "accessibleLabel": "Closed",
+                "absolutePosition": {"x": 700, "y": 100}, "size": {"width": 320, "height": 500}}
+        hidden = {"handle": "card0", "accessibleRole": "Button", "accessibleLabel": native.context["kanban_open_card"],
+                  "absolutePosition": {"x": 380, "y": 700}, "size": {"width": 296, "height": 80}}
+        shown = dict(hidden, handle="card1", absolutePosition={"x": 380, "y": 180})
+
+        def find(pattern, role):
+            return lane if role == "GroupBox" else shown if native.mcp.call.call_count else hidden
+
+        with patch.object(native, "find", side_effect=find):
+            native.move_kanban_card(native.context["kanban_open_card"], "Closed")
+        native.mcp.call.assert_any_call("scroll_element", elementHandle="lane", deltaY=-236.0)
+        native.mcp.call.assert_any_call(
+            "drag_element", elementHandle="card1", target={"x": 860.0, "y": 576.0}
+        )
+
     def test_native_rate_limited_login_blocks_setup(self):
         native = NativeDriver(None, None, CONTEXT)
         elements = [
