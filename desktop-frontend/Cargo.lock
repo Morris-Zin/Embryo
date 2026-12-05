@@ -3142,6 +3142,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "csv",
+ "fontique",
  "hayro",
  "i-slint-backend-testing",
  "image",

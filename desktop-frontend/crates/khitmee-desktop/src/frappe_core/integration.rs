@@ -4677,6 +4677,9 @@ mod form_actions_tests;
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
 #[cfg(test)]
+#[path = "kanban_move_tests.rs"]
+mod kanban_move_tests;
+#[cfg(test)]
 #[path = "../app_state/session_tests.rs"]
 mod session_tests;
 #[cfg(test)]

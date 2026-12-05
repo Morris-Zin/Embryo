@@ -33,3 +33,4 @@ slint-build.workspace = true
 
 [dev-dependencies]
 i-slint-backend-testing = "=1.19.1"
+fontique = { version = "=0.12.0", features = ["fontconfig-dlopen"] }
