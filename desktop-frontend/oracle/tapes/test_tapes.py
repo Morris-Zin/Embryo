@@ -1148,6 +1148,71 @@ class ReplayWorkflowTests(unittest.TestCase):
         self.assertEqual((scratch / seed.name).read_bytes(), b"viewport")
         self.assertIn("*test-sid:(OI)(CI)(M)", acl.call_args.args[0])
 
+    def permission_probe_fixture(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        executable = root / "khitmee-desktop.exe"
+        executable.touch()
+        protected = []
+        for name in ("tape selection.json", "replay.py", "acl-probe", executable.name):
+            path = root / name
+            path.write_bytes(name.encode())
+            protected.append(path)
+        with patch.dict("os.environ", {"SystemRoot": "C:/Windows", "ProgramFiles": "C:/Program Files"}):
+            launcher = self.isolation.Launcher(root, "TapeUser", "test-sid", "test-credential", executable)
+        return root, launcher, protected
+
+    def test_isolated_permission_probe_uses_cmd_builtins_without_runner_environment(self):
+        root, launcher, protected = self.permission_probe_fixture()
+        with (patch.object(self.isolation, "IsolatedProcess") as process,
+              patch.object(self.isolation.subprocess, "run") as acl):
+            probe = process.return_value
+            probe.wait.return_value = 0
+            probe.poll.return_value = 0
+            with redirect_stdout(StringIO()):
+                launcher.verify_permissions(protected)
+        argv, env, scratch, account, password = process.call_args.args
+        self.assertEqual(argv, ["C:/Windows/System32/cmd.exe", "/d", "/e:on", "/v:off", "/c",
+                                str(root / "verify-permissions.cmd")])
+        self.assertEqual((account, password), ("TapeUser", "test-credential"))
+        self.assertEqual(Path(env["KHITMEE_STATE_DIR"]), scratch)
+        self.assertNotIn("GITHUB_OUTPUT", env)
+        self.assertNotIn("GITHUB_WORKSPACE", env)
+        for index, path in enumerate(protected):
+            self.assertEqual(env[f"TAPE_PROTECTED_{index}"], str(path.resolve()))
+        self.assertIn("*test-sid:(OI)(CI)(M)", acl.call_args.args[0])
+        probe.wait.assert_called_once_with(timeout=30)
+        script = (root / "verify-permissions.cmd").read_bytes().decode("ascii")
+        self.assertTrue(script.startswith("@echo off\r\n"))
+        self.assertIn('echo probe>"%KHITMEE_STATE_DIR%\\probe.txt" || exit /b 1', script)
+        for index in range(len(protected)):
+            self.assertIn(f"if not defined TAPE_PROTECTED_{index} exit /b 1", script)
+            self.assertIn(f'type nul>>"%TAPE_PROTECTED_{index}%" && exit /b 1', script)
+        self.assertTrue(script.endswith("exit /b 0\r\n"))
+        self.assertNotIn("powershell", script.lower())
+        self.assertNotIn("icacls", script.lower())
+        self.assertNotIn(str(protected[0]), script)
+
+    def test_isolated_permission_probe_rejects_failure(self):
+        _, launcher, protected = self.permission_probe_fixture()
+        with (patch.object(self.isolation, "IsolatedProcess") as process,
+              patch.object(self.isolation.subprocess, "run")):
+            probe = process.return_value
+            probe.wait.return_value = 1
+            probe.poll.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, "permission probe failed"):
+                launcher.verify_permissions(protected)
+
+    def test_isolated_permission_probe_requires_real_targets(self):
+        root, launcher, protected = self.permission_probe_fixture()
+        with (patch.object(self.isolation, "IsolatedProcess") as process,
+              patch.object(self.isolation.subprocess, "run")):
+            for targets in ([], [root / "missing"], [root]):
+                with self.subTest(targets=targets), self.assertRaisesRegex(RuntimeError, "permission probe"):
+                    launcher.verify_permissions(targets)
+        process.assert_not_called()
+        self.assertEqual([path.read_bytes() for path in protected],
+                         [name.encode() for name in ("tape selection.json", "replay.py", "acl-probe", "khitmee-desktop.exe")])
+
     def test_isolated_replay_rejects_a_tooling_tree_change(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         driver = root / "replay.py"

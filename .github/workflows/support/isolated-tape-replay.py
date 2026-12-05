@@ -202,23 +202,31 @@ class Launcher:
 
     def verify_permissions(self, protected):
         # Use the same logon API and job as the candidate, with a trusted executable and a fresh scratch directory.
-        paths = ", ".join("'" + str(path).replace("'", "''") + "'" for path in protected)
-        script = f"""
-        $ErrorActionPreference = 'Stop'
-        [IO.File]::WriteAllText((Join-Path $env:KHITMEE_STATE_DIR 'probe.txt'), 'probe')
-        foreach ($file in @({paths})) {{
-            try {{
-                [IO.File]::Open($file, 'Open', 'Write').Dispose()
-                exit 1
-            }} catch [UnauthorizedAccessException] {{}}
-        }}
-        exit 0
-        """
-        probe_script = self.root / "verify-permissions.ps1"
-        probe_script.write_text(script, encoding="utf-8-sig")
-        powershell = self.system_root / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        probe = self.start([str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                            "-File", str(probe_script)], {})
+        protected = [Path(path).resolve() for path in protected]
+        if not protected:
+            raise RuntimeError("The replay isolation permission probe has no protected paths.")
+        for path in protected:
+            if not path.is_file():
+                raise RuntimeError(f"The replay isolation permission probe target is not a file: {path}")
+        probe_environment = {f"TAPE_PROTECTED_{index}": str(path) for index, path in enumerate(protected)}
+        checks = []
+        for index in range(len(protected)):
+            checks.extend((
+                f"if not defined TAPE_PROTECTED_{index} exit /b 1",
+                f'type nul>>"%TAPE_PROTECTED_{index}%" && exit /b 1',
+            ))
+        script = "\r\n".join((
+            "@echo off",
+            "if not defined KHITMEE_STATE_DIR exit /b 1",
+            'echo probe>"%KHITMEE_STATE_DIR%\\probe.txt" || exit /b 1',
+            *checks,
+            "exit /b 0",
+            "",
+        ))
+        probe_script = self.root / "verify-permissions.cmd"
+        probe_script.write_bytes(script.encode("ascii"))
+        cmd = self.system_root / "System32/cmd.exe"
+        probe = self.start([str(cmd), "/d", "/e:on", "/v:off", "/c", str(probe_script)], probe_environment)
         try:
             if probe.wait(timeout=30) != 0:
                 raise RuntimeError("The replay isolation permission probe failed.")
