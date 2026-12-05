@@ -63,6 +63,7 @@ export async function connectSlint(port, { minimumWidth = 0, timeout = 18000 } =
       const [handle] = elementHandles;
       return handle ? { handle } : null;
     },
+    elementProperties: (element) => structured('get_element_properties', { elementHandle: element.handle }),
     async elementsById(id, { shallow = false } = {}) {
       const { elementHandles } = await structured('find_elements_by_id', { windowHandle, elementsId: id });
       const results = await Promise.all(elementHandles.map((elementHandle) =>

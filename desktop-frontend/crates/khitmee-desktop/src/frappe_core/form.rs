@@ -1,6 +1,7 @@
 // Khitmee Desktop native Frappe rendering engine.
 #![allow(unused_imports, dead_code)]
 use crate::*;
+use super::state::replace_model_if_changed;
 use crate::frappe_write::ConfirmActionKind;
 use crate::runtime::services::alerts::show_alert;
 #[cfg(feature = "encrypted-catalog")]
@@ -2414,16 +2415,6 @@ fn update_form_fields(app: &AppWindow, fields: Vec<FrappeField>) {
     }
 }
 
-fn replace_form_model_if_changed<T: Clone + PartialEq + 'static>(
-    current: ModelRc<T>,
-    rows: Vec<T>,
-    replace: impl FnOnce(ModelRc<T>),
-) {
-    if !current.iter().eq(rows.iter().cloned()) {
-        replace(slint_model(rows));
-    }
-}
-
 fn empty_transaction_totals(
     meta: &serde_json::Value,
     document: &serde_json::Value,
@@ -2523,21 +2514,26 @@ fn apply_frappe_form(
     if !is_unsaved_new && can("can_create") {
         actions.push("Duplicate".into());
     }
-    let (view_actions, create_actions, grouped_actions, source_actions): (&[_], &[_], &[_], &[_]) =
+    let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
-            ("Sales Invoice", true, _) => (&[], &[], &[], &["Sales Order", "Quotation", "Timesheet", "Delivery Note"]),
             ("Sales Invoice", false, 1) => (
                 if frappe_boolish(document.get("update_stock")) { &["Accounting Ledger", "Stock Ledger"] } else { &["Accounting Ledger"] },
                 &["Payment", "Return / Credit Note", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
-                &[], &[],
+                &[],
             ),
-            ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[], &[]),
+            ("Quotation", false, 1) => (&[], &["Sales Order"], &[]),
+            ("Sales Order", false, 1) => (&[], &["Delivery Note", "Sales Invoice"], &[]),
+            ("Delivery Note", false, 1) => (&[], &["Sales Invoice"], &[]),
+            ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
+            ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
+            ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
+            ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
-                &["Get Customer Group Details"], &[],
+                &["Get Customer Group Details"],
             ),
-            _ => (&[], &[], &[], &[]),
+            _ => (&[], &[], &[]),
         };
     let visible_create = create_actions.iter().filter_map(|&label| {
         let target = match label {
@@ -2560,7 +2556,14 @@ fn apply_frappe_form(
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     app.set_frappe_form_grouped_actions(strings(grouped_actions));
-    app.set_frappe_form_source_actions(strings(source_actions));
+    app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
+        super::integration::page_head::item_sources(doctype)
+            .iter()
+            .map(|(source, _)| SharedString::from(*source))
+            .collect()
+    } else {
+        Vec::new()
+    }));
     app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
@@ -3419,9 +3422,9 @@ fn apply_frappe_form(
     app.set_frappe_nav_items(slint_model(
         nav_rows.into_iter().map(|(item, _)| item).collect(),
     ));
-    replace_form_model_if_changed(app.get_frappe_form_tabs(), tabs, |model| app.set_frappe_form_tabs(model));
+    replace_model_if_changed(app.get_frappe_form_tabs(), tabs, |model| app.set_frappe_form_tabs(model));
     app.set_frappe_dashboard_groups(slint_model(dashboard_groups));
-    replace_form_model_if_changed(app.get_frappe_dashboard_links(), dashboard_links, |model| {
+    replace_model_if_changed(app.get_frappe_dashboard_links(), dashboard_links, |model| {
         app.set_frappe_dashboard_links(model);
     });
     app.set_frappe_heatmap_cells(slint_model(heatmap_cells));
@@ -3453,10 +3456,10 @@ fn apply_frappe_form(
         app.set_frappe_form_fields(slint_model(fields));
     }
     app.set_frappe_description_blocks(slint_model(description_blocks));
-    replace_form_model_if_changed(app.get_frappe_child_tables(), child_tables, |model| app.set_frappe_child_tables(model));
+    replace_model_if_changed(app.get_frappe_child_tables(), child_tables, |model| app.set_frappe_child_tables(model));
     app.set_frappe_child_columns(slint_model(child_columns));
-    replace_form_model_if_changed(app.get_frappe_child_cells(), child_cells, |model| app.set_frappe_child_cells(model));
-    replace_form_model_if_changed(app.get_frappe_child_rows(), child_rows, |model| app.set_frappe_child_rows(model));
+    replace_model_if_changed(app.get_frappe_child_cells(), child_cells, |model| app.set_frappe_child_cells(model));
+    replace_model_if_changed(app.get_frappe_child_rows(), child_rows, |model| app.set_frappe_child_rows(model));
 }
 
 

@@ -9,7 +9,7 @@ use crate::frappe_workspace::state::{
 };
 use khitmee_erp::workspace::{
     normalize_awesomebar_query, AwesomebarCatalog, AwesomebarResult, SessionInfo, WorkspaceNumberCard, WorkspacePage,
-    WorkspaceSidebarItem,
+    WorkspaceChart, WorkspaceSidebarItem,
 };
 use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::ErpClient;
@@ -106,6 +106,12 @@ pub struct WorkspaceViewSnapshot {
     pub link_groups: Vec<WorkspaceLinkCardGroupViewModel>,
     pub charts: Vec<WorkspaceChartCardViewModel>,
     pub rows: Vec<Vec<crate::WorkspaceBlock>>,
+}
+
+pub(crate) enum WorkspaceWidget {
+    NumberCard(usize, WorkspaceNumberCard),
+    ShortcutCount(usize, String),
+    Chart(usize, WorkspaceChart),
 }
 
 pub struct WorkspaceController {
@@ -329,7 +335,11 @@ impl WorkspaceController {
         Ok(client.clone())
     }
 
-    pub fn hydrate_workspace_page(client: &ErpClient, page: &mut WorkspacePage) {
+    pub(crate) fn hydrate_workspace_page(
+        client: &ErpClient,
+        page: &mut WorkspacePage,
+        publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
+    ) {
         let boot = retry_when_busy(|| client.app_html()).ok()
             .and_then(|html| frappe_extract_boot(&html)).unwrap_or(Value::Null);
         let today = boot["server_date"].as_str().map(str::to_owned).unwrap_or_else(|| {
@@ -346,10 +356,10 @@ impl WorkspaceController {
         let (first, second) = page.number_cards.split_at_mut(middle);
         std::thread::scope(|scope| {
             if !second.is_empty() {
-                scope.spawn(|| Self::hydrate_number_cards(client, second, context, defaults));
+                scope.spawn(|| Self::hydrate_number_cards(client, second, context, defaults, middle, publish));
             }
-            Self::hydrate_number_cards(client, first, context, defaults);
-            for shortcut in &mut page.shortcuts {
+            Self::hydrate_number_cards(client, first, context, defaults, 0, publish);
+            for (index, shortcut) in page.shortcuts.iter_mut().enumerate() {
                 if shortcut.count_text.is_empty()
                     && shortcut.shortcut_type.eq_ignore_ascii_case("DocType")
                     && !shortcut.stats_filter.is_empty()
@@ -358,10 +368,14 @@ impl WorkspaceController {
                         client.workspace_shortcut_count(&shortcut.link_to, &shortcut.stats_filter)
                     }) {
                         shortcut.count_text = count.to_string();
+                        if let Some(publish) = publish {
+                            publish(WorkspaceWidget::ShortcutCount(index, shortcut.count_text.clone()));
+                        }
                     }
                 }
             }
-            for chart in &mut page.charts {
+            for (index, chart) in page.charts.iter_mut().enumerate() {
+                let previous = publish.map(|_| chart.clone());
                 let Ok(bundle) = retry_when_busy(|| client.load_doc_with_info("Dashboard Chart", &chart.chart_name)) else { continue };
                 let doc = &bundle.doc;
                 if let Some(chart_type) = doc["type"].as_str() {
@@ -386,8 +400,7 @@ impl WorkspaceController {
                 let filters = Value::Object(filters);
                 let data = match doc["chart_type"].as_str() {
                     Some("Custom") => {
-                        let Some(source) = doc["source"].as_str() else { continue };
-                        workspace_chart_source(client, source).and_then(|method| {
+                        doc["source"].as_str().and_then(|source| workspace_chart_source(client, source)).and_then(|method| {
                             retry_when_busy(|| client.post_method(&method, &json!({
                                 "chart_name": chart.chart_name,
                                 "filters": filters.to_string(),
@@ -411,6 +424,9 @@ impl WorkspaceController {
                         chart.summary_text = "Last synced just now".to_owned();
                     }
                 }
+                if let Some(publish) = publish.filter(|_| previous.as_ref() != Some(&*chart)) {
+                    publish(WorkspaceWidget::Chart(index, chart.clone()));
+                }
             }
         });
     }
@@ -420,9 +436,11 @@ impl WorkspaceController {
         cards: &mut [WorkspaceNumberCard],
         context: &DynamicContext,
         defaults: &SysDefaults,
+        start: usize,
+        publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
     ) {
         let mut metadata = std::collections::HashMap::new();
-        for card in cards {
+        for (index, card) in cards.iter_mut().enumerate() {
             let document = retry_when_busy(|| client.load_doc_with_info("Number Card", &card.name))
                 .map(|bundle| bundle.doc)
                 .or_else(|_| retry_when_busy(|| client.get_document("Number Card", &card.name)));
@@ -433,7 +451,12 @@ impl WorkspaceController {
             let filters = merged_filters(&doc, context);
             card.filters_json = filters.to_string();
             let result = retry_when_busy(|| client.number_card_get_result(&doc, Some(&filters)));
-            let Ok(result) = result else { continue };
+            let Ok(result) = result else {
+                if let Some(publish) = publish {
+                    publish(WorkspaceWidget::NumberCard(start + index, card.clone()));
+                }
+                continue;
+            };
             let raw = result.value;
             card.value_text = raw.to_string();
             let is_count = card.function.eq_ignore_ascii_case("Count");
@@ -467,6 +490,9 @@ impl WorkspaceController {
                     card.comparison = format!("{change:.0}% {period}").trim_end().to_owned();
                 }
             }
+            if let Some(publish) = publish {
+                publish(WorkspaceWidget::NumberCard(start + index, card.clone()));
+            }
         }
     }
 
@@ -494,7 +520,7 @@ impl WorkspaceController {
         let result = client
             .workspace_desktop_page(workspace_name)
             .map(|mut page| {
-                Self::hydrate_workspace_page(&client, &mut page);
+                Self::hydrate_workspace_page(&client, &mut page, None);
                 page
             })
             .map_err(|err| err.to_string());

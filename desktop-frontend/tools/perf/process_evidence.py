@@ -1,4 +1,4 @@
-"""Read Windows process counters or resize the client of an owned probe window."""
+"""Read Windows process counters or interact with an owned probe window."""
 
 import argparse
 import ctypes
@@ -76,6 +76,20 @@ def type_key(pid, key):
         raise RuntimeError("could not post probe key press")
 
 
+def click_client(pid, x, y):
+    hwnd = owned_window(pid)
+    user32 = ctypes.windll.user32
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    client = wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(client)) or not (0 <= x < client.right and 0 <= y < client.bottom):
+        raise ValueError("probe click must be within the measured window")
+    position = x | (y << 16)
+    # Send the normal Windows pointer sequence without moving the system cursor.
+    for message, buttons in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):
+        if not user32.PostMessageW(hwnd, message, buttons, position):
+            raise RuntimeError("could not post probe mouse click")
+
+
 def main():
     parser = argparse.ArgumentParser()
     action = parser.add_mutually_exclusive_group(required=True)
@@ -84,11 +98,14 @@ def main():
     action.add_argument("--job", help="Sample the dedicated Edge job by name")
     action.add_argument("--resize", type=int, nargs=3, metavar=("PID", "WIDTH", "HEIGHT"))
     action.add_argument("--key", nargs=2, metavar=("PID", "KEY"))
+    action.add_argument("--click", type=int, nargs=3, metavar=("PID", "X", "Y"))
     args = parser.parse_args()
     if args.resize:
         resize_client(*args.resize)
     elif args.key:
         type_key(int(args.key[0]), args.key[1])
+    elif args.click:
+        click_client(*args.click)
     elif args.job:
         from edge_job import job_snapshot
 

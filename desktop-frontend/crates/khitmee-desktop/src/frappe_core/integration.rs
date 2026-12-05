@@ -17,7 +17,11 @@ use crate::frappe_report::ReportController;
 use crate::frappe_views::{
     CalendarMode, FrappeViewMode, FrappeViewsController,
 };
-use crate::frappe_workspace::{WorkspaceController, WorkspaceNavigationTarget};
+use crate::frappe_workspace::controller::WorkspaceWidget;
+use crate::frappe_workspace::{
+    WorkspaceChartCardViewModel, WorkspaceController, WorkspaceNavigationTarget,
+    WorkspaceNumberCardViewModel, WorkspaceShortcutViewModel,
+};
 use crate::runtime::services::alerts::show_alert;
 use crate::runtime::{spawn_erp, RouteGeneration};
 use super::router::{ListViewState, RouteViewState};
@@ -30,7 +34,8 @@ use chrono::Local;
 use khitmee_erp::report::ReportBuilderRequest;
 use khitmee_erp::workspace::{parse_workspace_sidebar_items, SessionInfo, WorkspacePage, WorkspaceShortcut, WorkspaceSidebarItem};
 use khitmee_erp::{friendly_message, is_session_expired_error, ErpClient};
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, Model, SharedString};
+use std::collections::HashSet;
 use std::cell::{Cell, RefCell};
 use std::env;
 use std::rc::Rc;
@@ -166,6 +171,14 @@ enum WorkspaceAsyncMessage {
     CachedHome {
         generation: u64,
         page: WorkspacePage,
+    },
+    WorkspaceLayout {
+        generation: u64,
+        page: WorkspacePage,
+    },
+    WorkspaceWidget {
+        generation: u64,
+        widget: WorkspaceWidget,
     },
 }
 
@@ -930,9 +943,10 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
         }
         Route::Print { doctype, name, format } => {
             desk_print::prepare(state, desk, doctype, name, format);
-            // Desk shows its startup filter error here too (no default company); the oracle
-            // tapes record it, so keep parity.
-            desk_print::load_startup_warning(app, state, desk);
+            // The startup filter warning belongs to a print route opened at launch.
+            if !desk.router.can_go_back() {
+                desk_print::load_startup_warning(app, state, desk);
+            }
             (doctype, FrappeViewMode::PrintPreview)
         }
         _ => return,
@@ -1124,6 +1138,7 @@ pub struct FullDeskControllers {
     pending_attachments: attachments::PendingAttachments,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
+    pending_workspace_cards: Option<HashSet<usize>>,
     pub router: Router,
     list_route_filters: Option<Vec<serde_json::Value>>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
@@ -1183,6 +1198,7 @@ impl FullDeskControllers {
             pending_attachments: attachments::PendingAttachments::default(),
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
+            pending_workspace_cards: None,
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
@@ -1481,20 +1497,36 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
     let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
     desk.workspace_request = Some(workspace_name.clone());
+    desk.pending_workspace_cards = None;
     app.set_workspace_loading(true);
     app.set_workspace_error_message("".into());
     let weak = app.as_weak();
     spawn_erp(
         app.as_weak(),
         move || {
-            if let Some(page) = super::route_cache::cached_home(&client, &workspace_name) {
+            let cached = super::route_cache::cached_home(&client, &workspace_name);
+            let progressive = cached.is_none() && workspace_name.eq_ignore_ascii_case("Home");
+            if let Some(page) = cached {
                 let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
                     &app, WorkspaceAsyncMessage::CachedHome { generation, page },
                 ));
             }
             khitmee_erp::views::retry_when_busy(|| client.workspace_desktop_page(&workspace_name))
                 .map(|mut page| {
-                    WorkspaceController::hydrate_workspace_page(&client, &mut page);
+                    if progressive {
+                        let page = page.clone();
+                        let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
+                            &app, WorkspaceAsyncMessage::WorkspaceLayout { generation, page },
+                        ));
+                    }
+                    let publish = |widget| {
+                        let _ = weak.upgrade_in_event_loop(move |app| dispatch_workspace_async_message(
+                            &app, WorkspaceAsyncMessage::WorkspaceWidget { generation, widget },
+                        ));
+                    };
+                    WorkspaceController::hydrate_workspace_page(
+                        &client, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
+                    );
                     super::route_cache::save_home(&client, &page);
                     page
                 })
@@ -1538,6 +1570,7 @@ fn force_session_expired(
         desk_ref.view_generation.bump();
         desk_ref.workspace_generation.bump();
         desk_ref.workspace_request = None;
+        desk_ref.pending_workspace_cards = None;
         desk_ref.write.state.quick_entry.close();
         desk_ref.write.state.confirm_dialog.close();
         desk_ref
@@ -1678,6 +1711,27 @@ fn handle_workspace_async_message(
                 crate::runtime::perf_trace::data_applied(app.window());
             }
         }
+        WorkspaceAsyncMessage::WorkspaceLayout { generation, mut page } => {
+            let mut desk = desk.borrow_mut();
+            if desk.workspace_generation.is_current(generation)
+                && matches!(desk.router.current(), Route::Home { .. })
+            {
+                add_workspace_shortcuts(&mut page, state.borrow().frappe_boot.as_ref());
+                desk.pending_workspace_cards = Some((0..page.number_cards.len()).collect());
+                let _ = desk.workspace.finish_select_workspace(Ok(page));
+                sync_workspace_to_ui(app, &desk);
+                sync_awesomebar_to_ui(app, &desk);
+                crate::runtime::perf_trace::home_layout_applied();
+            }
+        }
+        WorkspaceAsyncMessage::WorkspaceWidget { generation, widget } => {
+            let mut desk = desk.borrow_mut();
+            if desk.workspace_generation.is_current(generation)
+                && matches!(desk.router.current(), Route::Home { .. })
+            {
+                apply_workspace_widget(app, &mut desk, widget);
+            }
+        }
         WorkspaceAsyncMessage::WorkspacePage { generation, result } => {
             let mut expired = false;
             {
@@ -1688,40 +1742,26 @@ fn handle_workspace_async_message(
                 desk_ref.workspace_request = None;
                 let result = match result {
                     Ok(mut page) => {
-                        let state = state.borrow();
-                        let links = frappe_sidebar_nav_items(
-                            state.frappe_boot.as_ref(), &page.name, "", |_| slint::Image::default(),
-                        );
-                        for (link, doctype) in links {
-                            let Some(doctype) = doctype else { continue };
-                            if page.shortcuts.iter().any(|shortcut| shortcut.link_to == doctype && shortcut.label == link.label.as_str()) {
-                                continue;
-                            }
-                            page.shortcuts.push(WorkspaceShortcut {
-                                label: link.label.to_string(),
-                                link_to: doctype,
-                                shortcut_type: "DocType".into(),
-                                color: String::new(),
-                                stats_filter: String::new(),
-                                format: String::new(),
-                                count_text: String::new(),
-                                doc_view: "List".into(),
-                            });
-                        }
+                        add_workspace_shortcuts(&mut page, state.borrow().frappe_boot.as_ref());
                         Ok(page)
-                    },
+                    }
                     Err(err) => {
                         expired = err.session_expired;
                         Err(err.message)
                     }
                 };
                 if !expired {
+                    let needs_sync = desk_ref.pending_workspace_cards.take().is_none_or(|cards| !cards.is_empty())
+                        || desk_ref.workspace.workspace.loading
+                        || result.as_ref().ok() != desk_ref.workspace.workspace.current_page.as_ref();
                     let loaded = desk_ref.workspace.finish_select_workspace(result).is_ok();
                     if loaded {
                         let workspace = desk_ref.workspace.workspace.active_workspace.clone();
                         desk_services::record_recent_route(&mut desk_ref, Route::Home { workspace });
                     }
-                    sync_workspace_to_ui(app, &desk_ref);
+                    if needs_sync || !loaded {
+                        sync_workspace_to_ui(app, &desk_ref);
+                    }
                     sync_awesomebar_to_ui(app, &desk_ref);
                     if loaded && !desk_ref.sidebar_pending && matches!(desk_ref.router.current(), Route::Home { .. }) {
                         crate::runtime::perf_trace::data_applied(app.window());
@@ -1736,6 +1776,61 @@ fn handle_workspace_async_message(
                 desk_services::start_notifications(
                     app, &desk.borrow(), state.borrow().frappe_boot.as_ref(),
                 );
+            }
+        }
+    }
+}
+
+fn add_workspace_shortcuts(page: &mut WorkspacePage, boot: Option<&serde_json::Value>) {
+    let links = frappe_sidebar_nav_items(boot, &page.name, "", |_| slint::Image::default());
+    for (link, doctype) in links {
+        let Some(doctype) = doctype else { continue };
+        if page.shortcuts.iter().any(|shortcut| shortcut.link_to == doctype && shortcut.label == link.label.as_str()) {
+            continue;
+        }
+        page.shortcuts.push(WorkspaceShortcut {
+            label: link.label.to_string(),
+            link_to: doctype,
+            shortcut_type: "DocType".into(),
+            color: String::new(),
+            stats_filter: String::new(),
+            format: String::new(),
+            count_text: String::new(),
+            doc_view: "List".into(),
+        });
+    }
+}
+
+fn apply_workspace_widget(app: &AppWindow, desk: &mut FullDeskControllers, widget: WorkspaceWidget) {
+    let Some(pending_cards) = &mut desk.pending_workspace_cards else { return };
+    let Some(page) = desk.workspace.workspace.current_page.as_mut() else { return };
+    match widget {
+        WorkspaceWidget::NumberCard(index, card) => {
+            let previous = &page.number_cards[index];
+            let height_changed = card.comparison.is_empty() != previous.comparison.is_empty()
+                && !page.number_cards.iter().enumerate().any(|(other, card)| {
+                    other != index && !card.comparison.is_empty()
+                });
+            page.number_cards[index] = card;
+            pending_cards.remove(&index);
+            let snapshot = desk.workspace.snapshot();
+            if let Some(card) = snapshot.number_cards.into_iter().nth(index) {
+                app.get_workspace_number_cards().set_row_data(index, workspace_number_card_item(card, true));
+            }
+            if height_changed {
+                sync_workspace_rows(app, snapshot.rows);
+            }
+        }
+        WorkspaceWidget::ShortcutCount(index, count) => {
+            page.shortcuts[index].count_text = count;
+            if let Some(tile) = desk.workspace.snapshot().shortcuts.into_iter().nth(index) {
+                app.get_workspace_shortcuts().set_row_data(index, workspace_shortcut_tile(tile));
+            }
+        }
+        WorkspaceWidget::Chart(index, chart) => {
+            page.charts[index] = chart;
+            if let Some(chart) = desk.workspace.snapshot().charts.into_iter().nth(index) {
+                app.get_workspace_charts().set_row_data(index, workspace_chart_card(chart));
             }
         }
     }
@@ -2084,9 +2179,7 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_user_display(snap.user_display.into());
     app.set_workspace_server_display(snap.server_display.into());
     app.set_workspace_loading(snap.loading);
-    app.set_workspace_rows(slint_model(
-        snap.rows.into_iter().map(|blocks| WorkspaceRow { blocks: slint_model(blocks) }).collect(),
-    ));
+    sync_workspace_rows(app, snap.rows);
     app.set_workspace_error_message(snap.error_message.into());
     let sidebar_items: Vec<_> = snap.sidebar_items
             .into_iter()
@@ -2104,30 +2197,14 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_shortcuts(slint_model(
         snap.shortcuts
             .into_iter()
-            .map(|tile| WorkspaceShortcutTile {
-                label: tile.label.into(),
-                link_to: tile.link_to.into(),
-                shortcut_type: tile.shortcut_type.into(),
-                count_text: tile.count_text.into(),
-                badge_theme: tile.badge_theme.into(),
-                doc_view: tile.doc_view.into(),
-                icon: tile.icon.into(),
-            })
+            .map(workspace_shortcut_tile)
             .collect(),
     ));
     app.set_workspace_number_cards(slint_model(
         snap.number_cards
             .into_iter()
-            .map(|card| WorkspaceNumberCardItem {
-                name: card.name.into(),
-                label: card.label.into(),
-                value_text: card.value_text.into(),
-                full_value_text: card.full_value_text.into(),
-                subtitle: card.subtitle.into(),
-                accent_theme: card.accent_theme.into(),
-                document_type: card.document_type.into(),
-                icon: card.icon.into(),
-            })
+            .enumerate()
+            .map(|(index, card)| workspace_number_card_item(card, !desk.pending_workspace_cards.as_ref().is_some_and(|cards| cards.contains(&index))))
             .collect(),
     ));
     app.set_workspace_link_groups(slint_model(
@@ -2144,31 +2221,56 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             })
             .collect(),
     ));
-    app.set_workspace_charts(slint_model(
-        snap.charts
-            .into_iter()
-            .map(|chart| WorkspaceChartCard {
-                chart_name: chart.chart_name.into(),
-                label: chart.label.into(),
-                chart_type: chart.chart_type.into(),
-                summary_text: chart.summary_text.into(),
-                legend_text: chart.legend_text.into(),
-                ticks: slint_model(chart.ticks.into_iter().map(SharedString::from).collect()),
-                points: slint_model(
-                    chart
-                        .points
-                        .into_iter()
-                        .map(|point| WorkspaceChartPoint {
-                            label: point.label.into(),
-                            value_text: point.value_text.into(),
-                            ratio: point.ratio,
-                            show_label: point.show_label,
-                        })
-                        .collect(),
-                ),
-            })
-            .collect(),
+    app.set_workspace_charts(slint_model(snap.charts.into_iter().map(workspace_chart_card).collect()));
+}
+
+fn sync_workspace_rows(app: &AppWindow, rows: Vec<Vec<WorkspaceBlock>>) {
+    app.set_workspace_rows(slint_model(
+        rows.into_iter().map(|blocks| WorkspaceRow { blocks: slint_model(blocks) }).collect(),
     ));
+}
+
+fn workspace_shortcut_tile(tile: WorkspaceShortcutViewModel) -> WorkspaceShortcutTile {
+    WorkspaceShortcutTile {
+        label: tile.label.into(),
+        link_to: tile.link_to.into(),
+        shortcut_type: tile.shortcut_type.into(),
+        count_text: tile.count_text.into(),
+        badge_theme: tile.badge_theme.into(),
+        doc_view: tile.doc_view.into(),
+        icon: tile.icon.into(),
+    }
+}
+
+fn workspace_number_card_item(card: WorkspaceNumberCardViewModel, action_enabled: bool) -> WorkspaceNumberCardItem {
+    WorkspaceNumberCardItem {
+        name: card.name.into(),
+        label: card.label.into(),
+        value_text: card.value_text.into(),
+        full_value_text: card.full_value_text.into(),
+        subtitle: card.subtitle.into(),
+        accent_theme: card.accent_theme.into(),
+        document_type: card.document_type.into(),
+        icon: card.icon.into(),
+        action_enabled,
+    }
+}
+
+fn workspace_chart_card(chart: WorkspaceChartCardViewModel) -> WorkspaceChartCard {
+    WorkspaceChartCard {
+        chart_name: chart.chart_name.into(),
+        label: chart.label.into(),
+        chart_type: chart.chart_type.into(),
+        summary_text: chart.summary_text.into(),
+        legend_text: chart.legend_text.into(),
+        ticks: slint_model(chart.ticks.into_iter().map(SharedString::from).collect()),
+        points: slint_model(chart.points.into_iter().map(|point| WorkspaceChartPoint {
+            label: point.label.into(),
+            value_text: point.value_text.into(),
+            ratio: point.ratio,
+            show_label: point.show_label,
+        }).collect()),
+    }
 }
 
 pub fn sync_awesomebar_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
@@ -3073,8 +3175,8 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |doctype, name| page_head::invoice_source(
-            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), doctype.as_str(), name.as_str(),
+        move |doctype, name, quantity| page_head::item_source(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), doctype.as_str(), name.as_str(), quantity.as_str(),
         )
     });
     app.on_frappe_action_selected({
@@ -3258,6 +3360,7 @@ pub fn bind_full_desk_callbacks(
         desk_ref.view_generation.bump();
             desk_ref.workspace_generation.bump();
             desk_ref.workspace_request = None;
+            desk_ref.pending_workspace_cards = None;
             desk_ref.write.state.quick_entry.close();
             desk_ref.write.state.confirm_dialog.close();
             if let Err(error) = crate::app_state::delete_stored_session(desk_ref.session_store.as_ref()) {
@@ -3566,12 +3669,12 @@ pub fn bind_full_desk_callbacks(
             let desk = desk.borrow();
             app.set_report_filter_choice_key(key.clone());
             app.set_report_filter_choices(slint_model(Vec::new()));
-            let Some((target, query)) = desk.report.filter_link_search(key.as_str()) else { return };
+            let Some((target, query, filters)) = desk.report.filter_link_search(key.as_str()) else { return };
             let Some(client) = state.erp_client.clone() else { return };
             let reference = desk.report.state().ref_doctype.clone();
             spawn_desk_background(
                 &app, &state.desk_loads.report_filter_search,
-                move || client.search_link(&target, &query, Some(&reference), None, 20).unwrap_or_default(),
+                move || client.search_link(&target, &query, Some(&reference), filters.as_ref(), 20).unwrap_or_default(),
                 move |app, _, _, options| {
                     if app.get_report_filter_choice_key() == key {
                         app.set_report_filter_choices(slint_model(options.into_iter().map(|option| option.value.into()).collect()));

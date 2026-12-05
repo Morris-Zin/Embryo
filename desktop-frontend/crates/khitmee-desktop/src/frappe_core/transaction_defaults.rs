@@ -36,6 +36,13 @@ fn user_default(value: &Value) -> Option<&str> {
     )
 }
 
+// Desk's erpnext.utils.get_party_details sends the user's default price list, not the
+// document's, then sets every returned field. Picking a party therefore replaces an
+// earlier price-list pick with the party's default (else the user default), as on web.
+fn party_price_list<'a>(boot: &'a Value, field: &str) -> Option<&'a str> {
+    user_default(&boot["user"]["defaults"][field])
+}
+
 fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
     boot["docs"]
         .as_array()?
@@ -312,7 +319,7 @@ pub(crate) fn apply_trigger(
                 json!({
                     "party": party, "party_type": party_type, "company": company,
                     "posting_date": date, "bill_date": doc["bill_date"],
-                    "price_list": user_default(&boot["user"]["defaults"][list]),
+                    "price_list": party_price_list(boot, list),
                     "currency": doc["currency"],
                     "fetch_payment_terms_template": !value_is_truthy(doc.get("ignore_default_payment_terms_template")),
                     "company_address": if selling { &doc["company_address"] } else { &doc["billing_address"] },
@@ -474,4 +481,21 @@ fn payment_defaults(client: &ErpClient, boot: &Value, doc: &mut Value) -> Result
     doc["references"] = json!([]);
     doc["tax_withholding_entries"] = json!([]);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn party_details_send_the_user_default_price_list_like_desk() {
+        let boot = json!({"user": {"defaults": {
+            "selling_price_list": "Standard Selling",
+            "buying_price_list": ["Standard Buying"]
+        }}});
+
+        assert_eq!(party_price_list(&boot, "selling_price_list"), Some("Standard Selling"));
+        assert_eq!(party_price_list(&boot, "buying_price_list"), Some("Standard Buying"));
+        assert_eq!(party_price_list(&json!({}), "selling_price_list"), None);
+    }
 }

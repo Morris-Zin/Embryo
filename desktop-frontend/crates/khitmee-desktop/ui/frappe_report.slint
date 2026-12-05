@@ -68,6 +68,8 @@ component ReportFilterInput inherits FocusScope {
     in property <string> fieldname;
     in property <bool> required: false;
     in property <bool> date: false;
+    in property <bool> link-open: false;
+    in property <bool> link-list-visible: false;
     in-out property <string> text <=> input.text;
     out property <bool> input-focused: input.has-focus;
     property <[int]> date-parts;
@@ -84,12 +86,6 @@ component ReportFilterInput inherits FocusScope {
     accessible-label: root.label;
     accessible-description: root.fieldname;
     accessible-value: root.text;
-    key-pressed(event) => {
-        if (event.text == Key.DownArrow) { root.navigate(1); return accept; }
-        if (event.text == Key.UpArrow) { root.navigate(-1); return accept; }
-        if (event.text == Key.Escape) { root.escape(); return accept; }
-        reject
-    }
 
     DeskFormFieldPaint {
         width: parent.width;
@@ -109,6 +105,12 @@ component ReportFilterInput inherits FocusScope {
         vertical-alignment: center;
         accessible-role: none;
         changed has-focus => { if (self.has-focus) { root.focused(); } }
+        key-pressed(event) => {
+            if (root.link-list-visible && event.text == Key.DownArrow) { root.navigate(1); return accept; }
+            if (root.link-list-visible && event.text == Key.UpArrow) { root.navigate(-1); return accept; }
+            if (root.link-open && event.text == Key.Escape) { root.escape(); return accept; }
+            reject
+        }
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
     }
@@ -478,7 +480,7 @@ export component FrappeReportPanel inherits Rectangle {
                 x: 15px + mod(index, parent.per-row) * parent.pitch;
                 y: (root.builder ? 13px : 15px) + floor(index / parent.per-row) * parent.row-step;
                 width: parent.pitch - parent.gap - (parent.collapsible && index == parent.per-row - 1 ? 25px : 0px);
-                height: 28px;
+                height: filter.fieldtype == "Check" ? 38px : 28px;
                 if filter.fieldtype == "Select" && filter.options.length > 0: Select {
                     width: parent.width;
                     height: 28px;
@@ -495,7 +497,7 @@ export component FrappeReportPanel inherits Rectangle {
                 }
                 if filter.fieldtype == "Check": Checkbox {
                     width: parent.width;
-                    height: 28px;
+                    height: self.label-width > self.width ? parent.height : 28px;
                     desk-field: true;
                     text: filter.label;
                     accessible-name: filter.label;
@@ -513,6 +515,8 @@ export component FrappeReportPanel inherits Rectangle {
                     fieldname: filter.fieldname;
                     required: filter.mandatory;
                     date: filter.fieldtype == "Date";
+                    link-open: root.link-open && root.link-key == filter.fieldname;
+                    link-list-visible: self.link-open && root.link-list-visible;
                     text: filter.value;
                     focused => {
                         if (filter.link-picker) {
@@ -539,9 +543,7 @@ export component FrappeReportPanel inherits Rectangle {
                         }
                     }
                     navigate(step) => {
-                        if (root.link-open && root.filter-choices.length > 0) {
-                            root.link-index = clamp(root.link-index + step, 0, root.filter-choices.length - 1);
-                        }
+                        root.link-index = clamp(root.link-index + step, 0, root.filter-choices.length - 1);
                     }
                     escape => { root.link-open = false; }
                     date-chosen(value) => { root.filter-accepted(filter.fieldname, value); }
@@ -1218,10 +1220,12 @@ export component FrappeReportPanel inherits Rectangle {
         clicked => { root.link-open = false; }
     }
     if root.link-list-visible: Rectangle {
+        // Both the keyboard scroll and the row layout use the same pitch.
+        property <length> row-height: 32px;
         x: clamp(root.link-x, 8px, max(8px, parent.width - self.width - 8px));
         y: root.link-y + 32px;
         width: max(root.link-width, 220px);
-        height: min(root.filter-choices.length, 8) * 32px + 8px;
+        height: min(root.filter-choices.length, 8) * self.row-height + 8px;
         background: FrappeTokens.surface;
         border-radius: 8px;
         border-width: 1px;
@@ -1230,16 +1234,23 @@ export component FrappeReportPanel inherits Rectangle {
         drop-shadow-offset-y: 4px;
         drop-shadow-color: Design.text.with-alpha(0.12);
         accessible-role: list;
-        Flickable {
+        link-suggestions := Flickable {
+            property <length> row-height: parent.row-height;
+            property <length> highlighted-top: root.link-index * self.row-height;
+            changed highlighted-top => {
+                // Slint uses a negative offset for scrolled content.
+                self.content-y = clamp(self.content-y, -self.highlighted-top,
+                    self.height - self.highlighted-top - self.row-height);
+            }
             x: 4px;
             y: 4px;
             width: parent.width - 8px;
             height: parent.height - 8px;
-            content-height: root.filter-choices.length * 32px;
+            content-height: root.filter-choices.length * self.row-height;
             for value[index] in root.filter-choices: Rectangle {
-                y: index * 32px;
+                y: index * link-suggestions.row-height;
                 width: parent.width;
-                height: 32px;
+                height: link-suggestions.row-height;
                 border-radius: 6px;
                 background: index == root.link-index || option-touch.has-hover ? FrappeTokens.control-bg : transparent;
                 accessible-role: list-item;

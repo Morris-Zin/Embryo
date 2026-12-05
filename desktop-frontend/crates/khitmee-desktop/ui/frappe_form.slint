@@ -416,7 +416,14 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> compact-head: false;
     property <string> source-type;
     property <string> source-name;
-    callback source-picked(string, string);
+    property <string> source-quantity;
+    callback source-picked(string, string, string);
+    function submit-source() {
+        if root.source-name != "" {
+            root.source-picked(root.source-type, root.source-name, root.source-quantity);
+            root.source-type = "";
+        }
+    }
     in property <[string]> actions;
     property <bool> email-open: false;
     in property <bool> embedded: false;
@@ -675,7 +682,11 @@ export component FrappeFormView inherits Rectangle {
             if root.source-actions.length > 0: PageHeadMenu {
                 text: "Get Items From";
                 items: root.source-actions;
-                picked(index, name) => { root.source-type = name; root.source-name = ""; }
+                picked(index, name) => {
+                    root.source-type = name;
+                    root.source-name = "";
+                    root.source-quantity = "1";
+                }
             }
             if !root.single-doctype && !root.new-document && root.document-name != "": PageHeadButton {
                 icon: @image-url("icons/chevron-left.svg");
@@ -1342,7 +1353,7 @@ export component FrappeFormView inherits Rectangle {
         TouchArea { clicked => { root.source-type = ""; } }
         Rectangle {
             width: min(420px, parent.width - 32px);
-            height: 144px;
+            height: root.source-type == "Product Bundle" ? 210px : 144px;
             background: Theme.surface;
             border-radius: 8px;
             x: (parent.width - self.width) / 2;
@@ -1354,11 +1365,15 @@ export component FrappeFormView inherits Rectangle {
                 input := FormLineInput {
                     text <=> root.source-name;
                     accessible-label: root.source-type + " ID";
-                    accepted(_) => {
-                        if root.source-name != "" {
-                            root.source-picked(root.source-type, root.source-name);
-                            root.source-type = "";
-                        }
+                    accepted(_) => { root.submit-source(); }
+                }
+                if root.source-type == "Product Bundle": VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Quantity"; color: Theme.text; }
+                    FormLineInput {
+                        text <=> root.source-quantity;
+                        accessible-label: "Quantity";
+                        accepted(_) => { root.submit-source(); }
                     }
                 }
                 HorizontalLayout {
@@ -1369,10 +1384,7 @@ export component FrappeFormView inherits Rectangle {
                         text: "Get Items";
                         primary: true;
                         enabled: root.source-name != "";
-                        clicked => {
-                            root.source-picked(root.source-type, root.source-name);
-                            root.source-type = "";
-                        }
+                        clicked => { root.submit-source(); }
                     }
                 }
             }
