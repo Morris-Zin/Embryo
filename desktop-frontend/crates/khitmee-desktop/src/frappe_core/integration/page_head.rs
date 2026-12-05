@@ -341,6 +341,7 @@ pub(super) fn item_source(
             }).map_err(|error| friendly_message(error.as_ref()))?;
             let items = items.as_array().filter(|items| !items.is_empty())
                 .ok_or_else(|| "ERPNext did not return any bundle items.".to_owned())?;
+            let first = crate::frappe_write::child_row_count(&draft, "items") + 1;
             for item in items.iter().filter_map(Value::as_object) {
                 let index = add_child_row(
                     &mut draft, "items", table["options"].as_str().unwrap_or_default(), Some(&child),
@@ -352,20 +353,22 @@ pub(super) fn item_source(
                         draft["items"][index][key] = value.clone();
                     }
                 }
-                if draft["items"][index]["rate"].is_null() {
-                    draft["items"][index]["rate"] = draft["items"][index]["price_list_rate"].clone();
-                }
             }
             let last = crate::frappe_write::child_row_count(&draft, "items");
-            let mut preview = khitmee_erp::views::retry_when_busy(|| {
-                client.preview_transaction_item_edit(&draft, last, "rate")
-            }).map_err(|error| friendly_message(error.as_ref()))?;
-            for key in ["__islocal", "__onload"] {
-                if let Some(value) = draft.get(key) {
-                    preview[key] = value.clone();
+            // Bundle rates come from ERPNext pricing. A zero returned by item details
+            // must go through pricing rules, just like any newly added item.
+            for row in first..=last {
+                let mut preview = khitmee_erp::views::retry_when_busy(|| {
+                    client.preview_transaction_item_edit(&draft, row, "qty")
+                }).map_err(|error| friendly_message(error.as_ref()))?;
+                for key in ["__islocal", "__onload"] {
+                    if let Some(value) = draft.get(key) {
+                        preview[key] = value.clone();
+                    }
                 }
+                draft = preview;
             }
-            Ok(preview)
+            Ok(draft)
         });
         return;
     }
