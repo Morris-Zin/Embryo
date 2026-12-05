@@ -537,18 +537,34 @@ class DriverTests(unittest.TestCase):
         native = NativeDriver.__new__(NativeDriver)
         native.context = dict(CONTEXT, kanban_open_card="TODO-OPEN")
         native.mcp = Mock()
+        source_lane = {"handle": "open-lane", "accessibleRole": "GroupBox", "accessibleLabel": "Open",
+                       "absolutePosition": {"x": 360, "y": 100}, "size": {"width": 320, "height": 500}}
         lane = {"handle": "lane", "accessibleRole": "GroupBox", "accessibleLabel": "Closed",
                 "absolutePosition": {"x": 700, "y": 100}, "size": {"width": 320, "height": 500}}
+        board = {"handle": "board", "accessibleRole": "GroupBox", "accessibleLabel": "Board",
+                 "absolutePosition": {"x": 0, "y": 0}, "size": {"width": 1900, "height": 900}}
         hidden = {"handle": "card0", "accessibleRole": "Button", "accessibleLabel": native.context["kanban_open_card"],
                   "absolutePosition": {"x": 380, "y": 700}, "size": {"width": 296, "height": 80}}
         shown = dict(hidden, handle="card1", absolutePosition={"x": 380, "y": 180})
+        scrolled = []
+
+        def call(name, **arguments):
+            if name == "scroll_element":
+                scrolled.append(arguments["elementHandle"])
 
         def find(pattern, role):
-            return lane if role == "GroupBox" else shown if native.mcp.call.call_count else hidden
+            if role == "GroupBox":
+                return lane
+            # Only scrolling the card's own lane can reveal it.
+            return shown if "open-lane" in scrolled else hidden
 
-        with patch.object(native, "find", side_effect=find):
+        native.mcp.call.side_effect = call
+        with patch.object(native, "find", side_effect=find), patch.object(
+            native, "tree", return_value=[board, source_lane, lane]
+        ):
             native.move_kanban_card(native.context["kanban_open_card"], "Closed")
-        native.mcp.call.assert_any_call("scroll_element", elementHandle="lane", deltaY=-236.0)
+        self.assertEqual(scrolled, ["open-lane"])
+        native.mcp.call.assert_any_call("scroll_element", elementHandle="open-lane", deltaY=-236.0)
         native.mcp.call.assert_any_call(
             "drag_element", elementHandle="card1", target={"x": 860.0, "y": 576.0}
         )
