@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -1191,6 +1192,27 @@ class ReplayWorkflowTests(unittest.TestCase):
         self.assertNotIn("powershell", script.lower())
         self.assertNotIn("icacls", script.lower())
         self.assertNotIn(str(protected[0]), script)
+
+    @unittest.skipUnless(os.name == "nt", "cmd.exe probe behavior requires Windows")
+    def test_cmd_permission_probe_batch_write_checks(self):
+        root, launcher, protected = self.permission_probe_fixture()
+        with (patch.object(self.isolation, "IsolatedProcess") as process,
+              patch.object(self.isolation.subprocess, "run")):
+            probe = process.return_value
+            probe.wait.return_value = 0
+            probe.poll.return_value = 0
+            with redirect_stdout(StringIO()):
+                launcher.verify_permissions(protected)
+        argv, env, scratch, _, _ = process.call_args.args
+        original = [path.read_bytes() for path in protected]
+        writable = subprocess.run(argv, env=env, cwd=scratch, capture_output=True)
+        self.assertEqual(writable.returncode, 1, writable.stdout + writable.stderr)
+        self.assertEqual((scratch / "probe.txt").read_bytes(), b"probe\r\n")
+        self.assertEqual([path.read_bytes() for path in protected], original)
+        denied_env = {**env, **{f"TAPE_PROTECTED_{index}": str(root) for index in range(len(protected))}}
+        denied = subprocess.run(argv, env=denied_env, cwd=scratch, capture_output=True)
+        self.assertEqual(denied.returncode, 0, denied.stdout + denied.stderr)
+        self.assertEqual([path.read_bytes() for path in protected], original)
 
     def test_isolated_permission_probe_rejects_failure(self):
         _, launcher, protected = self.permission_probe_fixture()
