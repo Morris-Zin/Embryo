@@ -6,7 +6,7 @@ use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
 };
 use crate::runtime::services::alerts::show_alert;
-use khitmee_erp::write_path::{extract_doctype_meta, value_is_truthy};
+use khitmee_erp::write_path::{default_value_for_field, extract_doctype_meta, value_is_truthy};
 use serde_json::Value;
 use slint::Model;
 
@@ -42,6 +42,10 @@ pub(super) fn bind_dashboard(
         move |target, field| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            if super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str()) {
+                return;
+            }
             let name = state.frappe_current_document.clone();
             let doctype = target.to_string();
             let mut draft = serde_json::json!({"doctype": doctype, "docstatus": 0});
@@ -65,7 +69,7 @@ pub(super) fn bind_dashboard(
                     _ => draft[field.as_str()] = name.into(),
                 }
             }
-            open_new_form(&app, &mut state, &mut desk.borrow_mut(), doctype, Some(draft));
+            open_new_form(&app, &mut state, &mut desk, doctype, Some(draft));
         }
     });
 }
@@ -236,22 +240,7 @@ pub(super) fn bind_grid(
             let mut draft = original.clone();
             let child_doctype = table["options"].as_str().unwrap_or_default();
             let fields = frappe_fields(&child);
-            // Replace the untouched starter row so bulk entry doesn't leave an invalid first row
-            // behind. Only the lone unsaved row qualifies, and only when every required or
-            // visible editable column is still empty; partially edited rows are kept.
-            let checked: Vec<&str> = fields.iter()
-                .filter(|field| value_is_truthy(field.get("reqd"))
-                    || (value_is_truthy(field.get("in_list_view")) && !value_is_truthy(field.get("read_only"))))
-                .filter_map(|field| field["fieldname"].as_str())
-                .collect();
-            let starter_untouched = match draft[key.as_str()].as_array().map(Vec::as_slice) {
-                Some([row]) => value_is_truthy(row.get("__islocal")) && !checked.is_empty()
-                    && checked.iter().all(|field| !js_truthy(row.get(*field))),
-                _ => false,
-            };
-            if starter_untouched {
-                delete_child_row(&mut draft, key.as_str(), 0);
-            }
+            remove_untouched_starter_row(&mut draft, key.as_str(), &child);
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
@@ -356,14 +345,31 @@ pub(super) fn bind_grid(
     });
 }
 
-/// JavaScript truthiness, as Frappe uses to decide whether a grid cell holds a value.
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
+/// Bulk entry and mapping replace the lone untouched local row.
+pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &Value) {
+    let Some([row]) = doc[key].as_array().map(Vec::as_slice) else {
+        return;
+    };
+    if !value_is_truthy(row.get("__islocal")) {
+        return;
+    }
+    let mut checked = frappe_fields(child)
+        .iter()
+        .filter(|field| {
+            value_is_truthy(field.get("reqd"))
+                || (value_is_truthy(field.get("in_list_view"))
+                    && !value_is_truthy(field.get("read_only")))
+        })
+        .filter_map(|field| Some((field["fieldname"].as_str()?, field)))
+        .peekable();
+    // A starter row can contain required defaults such as a conversion factor.
+    if checked.peek().is_some()
+        && checked.all(|(name, field)| {
+            !crate::frappe_core::list::frappe_js_truthy(&row[name])
+                || default_value_for_field(field).as_ref() == row.get(name)
+        })
+    {
+        delete_child_row(doc, key, 0);
     }
 }
 
