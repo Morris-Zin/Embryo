@@ -1082,6 +1082,12 @@ fn main() -> Result<(), slint::PlatformError> {
         desk.borrow_mut().workspace.restore_dark_mode(theme);
     }
     app.global::<Theme>().set_dark(desk.borrow().workspace.dark_mode());
+    app.global::<DateText>().on_parts(|text| {
+        use chrono::Datelike;
+        let date = chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::Local::now().date_naive());
+        slint::ModelRc::new(slint::VecModel::from(vec![date.year(), date.month() as i32, date.day() as i32]))
+    });
     PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     let (initial_screen, auto_login_pending) = resolve_initial_screen_and_bootstrap(&app, &state, &desk);
     let initial_route = desk.borrow().router.current().clone();
