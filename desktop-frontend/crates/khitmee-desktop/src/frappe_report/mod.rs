@@ -487,6 +487,7 @@ impl ReportController {
                     FilterState::from_def(ReportFilterDef {
                         wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
                         hidden: false,
+                        link_search_filters: Vec::new(),
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
                     })
                 }).collect();
@@ -852,7 +853,7 @@ impl ReportController {
             .collect()
     }
 
-    pub(crate) fn filter_link_search(&self, fieldname: &str) -> Option<(String, String)> {
+    pub(crate) fn filter_link_search(&self, fieldname: &str) -> Option<(String, String, Option<Value>)> {
         let filter = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname)?;
         let options = filter.def.options.as_str();
         let controller = self.state.filters.iter().find(|dependency| dependency.def.fieldname == options);
@@ -869,7 +870,17 @@ impl ReportController {
         } else {
             &filter.value
         };
-        Some((target.to_owned(), query.trim().to_owned()))
+        let filters: Map<String, Value> = filter.def.link_search_filters.iter().filter_map(|condition| {
+            let dependency = self.state.filters.iter()
+                .find(|candidate| candidate.def.fieldname == condition.source)?;
+            let value = dependency.value.trim();
+            if value.is_empty() && condition.omit_if_empty {
+                return None;
+            }
+            Some((condition.field.clone(), json!(value)))
+        }).collect();
+        let filters = (!filters.is_empty()).then_some(Value::Object(filters));
+        Some((target.to_owned(), query.trim().to_owned(), filters))
     }
 
     pub(crate) fn choose_filter_link(&mut self, fieldname: &str, selected: &str) {
@@ -1157,6 +1168,7 @@ mod tests {
                     mandatory: true,
                     wildcard_filter: false,
                     hidden: false,
+                    link_search_filters: Vec::new(),
                 },
                 ReportFilterDef {
                     fieldname: "periodicity".to_owned(),
@@ -1167,6 +1179,7 @@ mod tests {
                     mandatory: false,
                     wildcard_filter: false,
                     hidden: false,
+                    link_search_filters: Vec::new(),
                 },
                 ReportFilterDef {
                     fieldname: "show_zero".to_owned(),
@@ -1177,9 +1190,47 @@ mod tests {
                     mandatory: false,
                     wildcard_filter: false,
                     hidden: false,
+                    link_search_filters: Vec::new(),
                 },
             ],
         }
+    }
+
+    #[test]
+    fn link_search_uses_current_filter_values() {
+        use khitmee_erp::report::ReportLinkFilter;
+
+        let mut ctrl = ReportController::new("MMK");
+        let mut metadata = sample_metadata();
+        metadata.filters.push(ReportFilterDef {
+            fieldname: "warehouse".into(),
+            label: "Warehouse".into(),
+            fieldtype: "MultiSelectList".into(),
+            options: "Warehouse".into(),
+            default_value: String::new(),
+            mandatory: false,
+            wildcard_filter: false,
+            hidden: false,
+            link_search_filters: vec![ReportLinkFilter {
+                field: "company".into(),
+                source: "company".into(),
+                omit_if_empty: true,
+            }],
+        });
+        ctrl.set_metadata(metadata);
+        ctrl.set_filter_value("warehouse", "Stores, Work");
+        assert_eq!(
+            ctrl.filter_link_search("warehouse"),
+            Some(("Warehouse".into(), "Work".into(), Some(json!({"company": "Khitmee Co"})))),
+        );
+
+        ctrl.set_filter_value("company", "Other Company");
+        assert_eq!(
+            ctrl.filter_link_search("warehouse").unwrap().2,
+            Some(json!({"company": "Other Company"})),
+        );
+        ctrl.set_filter_value("company", String::new());
+        assert_eq!(ctrl.filter_link_search("warehouse").unwrap().2, None);
     }
 
     #[test]
@@ -1194,6 +1245,7 @@ mod tests {
                 mandatory: true,
                 wildcard_filter: false,
                 hidden: false,
+                link_search_filters: Vec::new(),
             }),
             FilterState::from_def(ReportFilterDef {
                 fieldname: "show_zero".to_owned(),
@@ -1204,6 +1256,7 @@ mod tests {
                 mandatory: false,
                 wildcard_filter: false,
                 hidden: false,
+                link_search_filters: Vec::new(),
             }),
         ];
         let overrides = json!({
