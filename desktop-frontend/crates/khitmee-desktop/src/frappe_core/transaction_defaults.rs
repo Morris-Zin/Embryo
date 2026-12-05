@@ -199,7 +199,11 @@ pub(super) fn initialize(
             doc["status"] = json!("Draft");
         }
     }
-    apply_trigger(client, boot, doc, "company")
+    apply_trigger(client, boot, doc, "company", false)
+}
+
+pub(super) fn is_price_list_field(field: &str) -> bool {
+    matches!(field, "selling_price_list" | "buying_price_list")
 }
 
 pub(crate) fn triggers(doc: &Value, field: &str) -> bool {
@@ -228,6 +232,7 @@ pub(crate) fn apply_trigger(
     boot: &Value,
     doc: &mut Value,
     field: &str,
+    price_list_selected: bool,
 ) -> Result<(), String> {
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     if doctype == "Payment Entry" {
@@ -324,13 +329,12 @@ pub(crate) fn apply_trigger(
                     "doctype": doctype,
                 }),
             )?;
-            if let Some(details) = details.as_object() {
-                for (key, value) in details {
-                    if key != party_field {
-                        doc[key] = value.clone();
-                    }
-                }
-            }
+            merge_party_details(
+                doc,
+                &details,
+                party_field,
+                price_list_selected.then_some(list),
+            );
             let internal = if selling {
                 "is_internal_customer"
             } else {
@@ -399,6 +403,21 @@ pub(crate) fn apply_trigger(
         doc["plc_conversion_rate"] = Value::Null;
     }
     Ok(())
+}
+
+fn merge_party_details(
+    doc: &mut Value,
+    details: &Value,
+    party_field: &str,
+    selected_price_list_field: Option<&str>,
+) {
+    if let Some(details) = details.as_object() {
+        for (key, value) in details {
+            if key != party_field && Some(key.as_str()) != selected_price_list_field {
+                doc[key] = value.clone();
+            }
+        }
+    }
 }
 
 fn payment_defaults(client: &ErpClient, boot: &Value, doc: &mut Value) -> Result<(), String> {
@@ -483,6 +502,32 @@ fn payment_defaults(client: &ErpClient, boot: &Value, doc: &mut Value) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn party_defaults_preserve_a_selected_price_list() {
+        let details = json!({
+            "party_name": "Customer display name",
+            "selling_price_list": "Customer Pricing",
+            "currency": "USD"
+        });
+        let mut quotation = json!({
+            "party_name": "CUSTOMER-1",
+            "selling_price_list": "Contract Pricing"
+        });
+
+        merge_party_details(
+            &mut quotation,
+            &details,
+            "party_name",
+            Some("selling_price_list"),
+        );
+        assert_eq!(quotation["selling_price_list"], "Contract Pricing");
+        assert_eq!(quotation["party_name"], "CUSTOMER-1");
+        assert_eq!(quotation["currency"], "USD");
+
+        merge_party_details(&mut quotation, &details, "party_name", None);
+        assert_eq!(quotation["selling_price_list"], "Customer Pricing");
+    }
 
     #[test]
     fn party_details_prefer_the_document_price_list() {

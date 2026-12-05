@@ -1762,12 +1762,14 @@ fn install_workspace_async_context(
 struct FormDraft {
     id: u64,
     pending: Cell<bool>,
+    price_list_selected: bool,
 }
 
 impl FormDraft {
     fn open(&mut self) {
         self.id = self.id.wrapping_add(1);
         self.pending.set(false);
+        self.price_list_selected = false;
     }
 
     fn begin_operation(&self) -> bool {

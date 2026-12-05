@@ -668,6 +668,7 @@ pub(super) fn choose_form_link(
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key)
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
+    let price_list_selected = desk.form_draft.price_list_selected;
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
         .and_then(|payload| extract_doctype_meta(payload, &reference))
         .map(|meta| {
@@ -696,20 +697,25 @@ pub(super) fn choose_form_link(
                         draft[field] = value;
                     }
                 }
-                transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                transaction_defaults::apply_trigger(
+                    &client, &boot, &mut draft, &key, price_list_selected,
+                )?;
                 Some(draft)
             } else {
-                None
+                transaction_defaults::is_price_list_field(&key).then_some(draft)
             }
         } else {
             None
         };
         Ok((key, name.to_owned(), fetched, defaults))
-    }, move |app, state, _, result: Result<_, String>| {
+    }, move |app, state, desk, result: Result<_, String>| {
         match result {
             Ok((key, name, fetched, defaults)) => {
                 edit_frappe_form_field(app, state, &key, "Link", &name);
                 if let Some(defaults) = defaults {
+                    if transaction_defaults::is_price_list_field(&key) {
+                        desk.form_draft.price_list_selected = true;
+                    }
                     state.frappe_current_document_payload = Some(defaults);
                 }
                 if let Some(doc) = state.frappe_current_document_payload.as_mut() {
@@ -745,12 +751,19 @@ pub(crate) fn edit_transaction_header(
     }
     let Some(client) = state.erp_client.clone() else { return false };
     let boot = state.frappe_boot.clone().unwrap_or_default();
+    let price_list_selected = if transaction_defaults::is_price_list_field(key) {
+        !text.trim().is_empty()
+    } else {
+        desk.form_draft.price_list_selected
+    };
     let key = key.to_owned();
     spawn_form_operation(app, desk, move || {
-        transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key).map(|()| doc)
-    }, move |app, state, _, result| {
+        transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key, price_list_selected)
+            .map(|()| doc)
+    }, move |app, state, desk, result| {
         match result {
             Ok(doc) => {
+                desk.form_draft.price_list_selected = price_list_selected;
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
                 refresh_frappe_form(app, state, "");
