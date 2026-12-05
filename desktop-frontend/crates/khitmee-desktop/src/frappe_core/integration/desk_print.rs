@@ -40,12 +40,11 @@ pub(super) fn prepare(
 ) {
     let mut preview = PrintPreviewState::new(doctype, name);
     preview.active_print_format = format.to_owned();
-    if let Some(language) = state
-        .frappe_boot
-        .as_ref()
-        .and_then(|boot| boot["lang"].as_str())
-    {
-        preview.user_language = language.to_owned();
+    if let Some(boot) = state.frappe_boot.as_ref() {
+        if let Some(language) = boot["lang"].as_str() {
+            preview.user_language = language.to_owned();
+        }
+        preview.set_boot_print_settings(boot);
     }
     desk.views.print_preview = preview;
 }
