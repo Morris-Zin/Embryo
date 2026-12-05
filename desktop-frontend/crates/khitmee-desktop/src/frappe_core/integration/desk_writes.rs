@@ -239,19 +239,7 @@ pub(super) fn bind_grid(
             // Replace the untouched starter row so bulk entry doesn't leave an invalid first row
             // behind. Only the lone unsaved row qualifies, and only when every required or
             // visible editable column is still empty; partially edited rows are kept.
-            let checked: Vec<&str> = fields.iter()
-                .filter(|field| value_is_truthy(field.get("reqd"))
-                    || (value_is_truthy(field.get("in_list_view")) && !value_is_truthy(field.get("read_only"))))
-                .filter_map(|field| field["fieldname"].as_str())
-                .collect();
-            let starter_untouched = match draft[key.as_str()].as_array().map(Vec::as_slice) {
-                Some([row]) => value_is_truthy(row.get("__islocal")) && !checked.is_empty()
-                    && checked.iter().all(|field| !js_truthy(row.get(*field))),
-                _ => false,
-            };
-            if starter_untouched {
-                delete_child_row(&mut draft, key.as_str(), 0);
-            }
+            drop_untouched_starter_row(&mut draft, key.as_str(), fields);
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
@@ -365,6 +353,20 @@ fn js_truthy(value: Option<&Value>) -> bool {
         Some(Value::String(text)) => !text.is_empty(),
         Some(_) => true,
     }
+}
+
+pub(super) fn drop_untouched_starter_row(doc: &mut Value, key: &str, fields: &[Value]) -> bool {
+    let checked: Vec<&str> = fields.iter()
+        .filter(|field| value_is_truthy(field.get("reqd"))
+            || (value_is_truthy(field.get("in_list_view")) && !value_is_truthy(field.get("read_only"))))
+        .filter_map(|field| field["fieldname"].as_str())
+        .collect();
+    let starter_untouched = match doc[key].as_array().map(Vec::as_slice) {
+        Some([row]) => value_is_truthy(row.get("__islocal")) && !checked.is_empty()
+            && checked.iter().all(|field| !js_truthy(row.get(*field))),
+        _ => false,
+    };
+    starter_untouched && delete_child_row(doc, key, 0)
 }
 
 fn grid_transfer_fields(child: &Value) -> impl Iterator<Item = &Value> {

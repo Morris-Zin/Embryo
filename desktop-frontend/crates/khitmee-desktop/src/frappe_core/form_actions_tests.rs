@@ -12,6 +12,7 @@ const COMMENT_DELETE: &str = "POST /api/method/frappe.client.delete";
 const DOCINFO: &str = "POST /api/method/frappe.desk.form.load.getdoc";
 const ASSIGN: &str = "POST /api/method/frappe.desk.form.assign_to.add";
 const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
+const MAP_DOCS: &str = "POST /api/method/frappe.model.mapper.map_docs";
 
 #[test]
 fn sidebar_actions_write_the_active_document_and_show_feedback() {
@@ -212,5 +213,130 @@ fn save_reports_missing_payload_server_failure_and_success() {
             assert!(request.body.contains("%22__unsaved%22%3A1"));
             assert!(request.body.contains("Check+the+stock+count"));
         }
+    });
+}
+
+fn sales_invoice_metadata() -> Value {
+    json!({"docs": [
+        {"name": "Sales Invoice", "doctype": "DocType", "fields": [
+            {"fieldname": "items", "fieldtype": "Table", "options": "Sales Invoice Item", "reqd": 1}
+        ]},
+        {"name": "Sales Invoice Item", "doctype": "DocType", "fields": [
+            {"fieldname": "item_code", "fieldtype": "Link", "options": "Item", "reqd": 1, "in_list_view": 1},
+            {"fieldname": "qty", "fieldtype": "Float", "reqd": 1, "in_list_view": 1},
+            {"fieldname": "rate", "fieldtype": "Currency", "in_list_view": 1}
+        ]}
+    ]})
+}
+
+fn invoice_starter_row() -> Value {
+    json!({
+        "doctype": "Sales Invoice Item",
+        "parentfield": "items",
+        "parenttype": "Sales Invoice",
+        "docstatus": 0,
+        "__islocal": 1,
+        "__unsaved": 1,
+        "idx": 1
+    })
+}
+
+fn invoice_with_items(items: Value) -> Value {
+    json!({
+        "doctype": "Sales Invoice",
+        "docstatus": 0,
+        "__islocal": 1,
+        "items": items
+    })
+}
+
+fn install_sales_invoice_fixture(fixture: &DeskFixture, document: Value) {
+    let mut state = fixture.state.borrow_mut();
+    state.frappe_doctypes = vec!["Sales Invoice".into()];
+    state.frappe_active_doctype = 0;
+    state.frappe_metadata.clear();
+    state
+        .frappe_metadata
+        .insert("Sales Invoice".into(), sales_invoice_metadata());
+    state.frappe_boot = Some(json!({"user": {"can_read": ["Sales Invoice"]}}));
+    state.frappe_current_document.clear();
+    state.frappe_current_document_payload = Some(document);
+}
+
+#[test]
+fn get_items_from_drops_only_the_untouched_starter_row_before_map_docs() {
+    run_ui(|events| {
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            MAP_DOCS => DeskReply::json(json!({"message": {
+                "doctype": "Sales Invoice",
+                "docstatus": 0,
+                "items": []
+            }})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(
+            &server.url,
+            Route::NewForm {
+                doctype: "Sales Invoice".into(),
+            },
+        );
+        let app = &fixture.app;
+        install_sales_invoice_fixture(
+            &fixture,
+            invoice_with_items(json!([invoice_starter_row()])),
+        );
+
+        page_head::invoice_source(
+            app,
+            &mut fixture.state.borrow_mut(),
+            &mut fixture.desk.borrow_mut(),
+            "Sales Order",
+            "SO-1",
+        );
+        events.until("starter row map_docs request", || {
+            !app.get_frappe_form_busy()
+                && server
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.route == MAP_DOCS)
+        });
+
+        let mut edited = invoice_starter_row();
+        edited["qty"] = json!(2);
+        install_sales_invoice_fixture(&fixture, invoice_with_items(json!([edited])));
+        page_head::invoice_source(
+            app,
+            &mut fixture.state.borrow_mut(),
+            &mut fixture.desk.borrow_mut(),
+            "Sales Order",
+            "SO-1",
+        );
+        events.until("edited row map_docs request", || {
+            !app.get_frappe_form_busy()
+                && server
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|request| request.route == MAP_DOCS)
+                    .count()
+                    == 2
+        });
+
+        let requests = server.requests.lock().unwrap();
+        let target_docs: Vec<Value> = requests
+            .iter()
+            .filter(|request| request.route == MAP_DOCS)
+            .map(|request| {
+                let body: Value = serde_json::from_str(&request.body).unwrap();
+                serde_json::from_str(body["target_doc"].as_str().unwrap()).unwrap()
+            })
+            .collect();
+        assert_eq!(target_docs.len(), 2);
+        assert_eq!(target_docs[0]["items"], json!([]));
+        assert_eq!(target_docs[1]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(target_docs[1]["items"][0]["qty"], json!(2));
     });
 }

@@ -216,6 +216,14 @@ pub(super) fn form_action(
     }
 }
 
+fn target_doc_for_map_docs(state: &PilotState, draft: &Value) -> Value {
+    let mut target = draft.clone();
+    if let Some((_, child)) = desk_writes::grid_fields(state, "items") {
+        desk_writes::drop_untouched_starter_row(&mut target, "items", frappe_fields(&child));
+    }
+    target
+}
+
 pub(super) fn invoice_source(
     app: &AppWindow,
     state: &mut PilotState,
@@ -242,13 +250,14 @@ pub(super) fn invoice_source(
         .frappe_current_document_payload
         .as_ref()
         .unwrap_or(&Value::Null);
+    let target_doc = target_doc_for_map_docs(state, draft);
     fetch_draft(
         app,
         state,
         desk,
         "Sales Invoice",
         "frappe.model.mapper.map_docs",
-        json!({"method": method, "source_names": json!([name.trim()]).to_string(), "target_doc": draft.to_string()}),
+        json!({"method": method, "source_names": json!([name.trim()]).to_string(), "target_doc": target_doc.to_string()}),
     );
 }
 
@@ -306,4 +315,93 @@ fn fetch_draft(
             });
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn sales_invoice_state() -> PilotState {
+        let mut state = PilotState::default();
+        state.frappe_doctypes = vec!["Sales Invoice".into()];
+        state.frappe_metadata.insert(
+            "Sales Invoice".into(),
+            json!({"docs": [
+                {"name": "Sales Invoice", "doctype": "DocType", "fields": [
+                    {"fieldname": "items", "fieldtype": "Table", "options": "Sales Invoice Item", "reqd": 1}
+                ]},
+                {"name": "Sales Invoice Item", "doctype": "DocType", "fields": [
+                    {"fieldname": "item_code", "fieldtype": "Link", "options": "Item", "reqd": 1, "in_list_view": 1},
+                    {"fieldname": "qty", "fieldtype": "Float", "reqd": 1, "in_list_view": 1},
+                    {"fieldname": "rate", "fieldtype": "Currency", "in_list_view": 1},
+                    {"fieldname": "amount", "fieldtype": "Currency", "in_list_view": 1, "read_only": 1}
+                ]}
+            ]}),
+        );
+        state
+    }
+
+    fn starter_row() -> Value {
+        json!({
+            "doctype": "Sales Invoice Item",
+            "parentfield": "items",
+            "parenttype": "Sales Invoice",
+            "docstatus": 0,
+            "__islocal": 1,
+            "__unsaved": 1,
+            "idx": 1
+        })
+    }
+
+    fn invoice_with_items(items: Value) -> Value {
+        json!({
+            "doctype": "Sales Invoice",
+            "docstatus": 0,
+            "__islocal": 1,
+            "items": items
+        })
+    }
+
+    #[test]
+    fn map_docs_target_drops_lone_untouched_items_starter() {
+        let state = sales_invoice_state();
+        let draft = invoice_with_items(json!([starter_row()]));
+
+        let target = target_doc_for_map_docs(&state, &draft);
+
+        assert_eq!(target["items"], json!([]));
+        assert_eq!(draft["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn map_docs_target_keeps_partially_edited_items_row() {
+        let state = sales_invoice_state();
+        let mut row = starter_row();
+        row["qty"] = json!(2);
+        let draft = invoice_with_items(json!([row]));
+
+        let target = target_doc_for_map_docs(&state, &draft);
+
+        assert_eq!(target["items"].as_array().unwrap().len(), 1);
+        assert_eq!(target["items"][0]["qty"], json!(2));
+    }
+
+    #[test]
+    fn map_docs_target_keeps_saved_or_multiple_items_rows() {
+        let state = sales_invoice_state();
+        let mut saved = starter_row();
+        saved.as_object_mut().unwrap().remove("__islocal");
+        let saved_draft = invoice_with_items(json!([saved]));
+        assert_eq!(
+            target_doc_for_map_docs(&state, &saved_draft)["items"].as_array().unwrap().len(),
+            1
+        );
+
+        let multiple_draft = invoice_with_items(json!([starter_row(), starter_row()]));
+        assert_eq!(
+            target_doc_for_map_docs(&state, &multiple_draft)["items"].as_array().unwrap().len(),
+            2
+        );
+    }
 }
