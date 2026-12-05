@@ -227,9 +227,9 @@ impl ErpClient {
                     || script.contains("fieldtype: 'Break'")
                     || script.contains("\"fieldtype\": \"Break\"");
                 let mut boot = None;
-                meta.filters = parse_script_report_filters(script, |key| {
+                meta.filters = parse_script_report_filters(script, |pointer| {
                     let boot = boot.get_or_insert_with(|| self.desk_boot().ok());
-                    boot.as_ref().map(|boot| js_truthy(&boot["sysdefaults"][key]))
+                    boot.as_ref().and_then(|boot| boot.pointer(pointer).cloned())
                 });
             }
         }
@@ -595,9 +595,11 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
 }
 
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
+/// `boot` looks up a JSON pointer in `frappe.boot`; it is only called for
+/// defaults that Desk evaluates from boot data (sysdefaults, fiscal year).
 fn parse_script_report_filters(
     script: &str,
-    mut system_default: impl FnMut(&str) -> Option<bool>,
+    mut boot: impl FnMut(&str) -> Option<Value>,
 ) -> Vec<ReportFilterDef> {
     let Some(array_slice) = script.match_indices("filters").find_map(|(start, key)| {
         let before = &script[..start];
@@ -623,7 +625,7 @@ fn parse_script_report_filters(
     while i < bytes.len() {
         if bytes[i] == b'{' {
             if let Some(obj_block) = extract_balanced_block(&array_block[i..], '{', '}') {
-                if let Some(def) = parse_js_filter_object(obj_block, &mut system_default) {
+                if let Some(def) = parse_js_filter_object(obj_block, &mut boot) {
                     defs.push(def);
                 }
                 i += obj_block.len();
@@ -670,7 +672,7 @@ fn extract_balanced_block(text: &str, open: char, close: char) -> Option<&str> {
 
 fn parse_js_filter_object(
     obj: &str,
-    system_default: &mut impl FnMut(&str) -> Option<bool>,
+    boot: &mut impl FnMut(&str) -> Option<Value>,
 ) -> Option<ReportFilterDef> {
     let fieldname = extract_js_prop(obj, "fieldname")?;
     if fieldname.is_empty() {
@@ -691,38 +693,7 @@ fn parse_js_filter_object(
     }).unwrap_or_default();
     let default_value = extract_js_prop(obj, "default")
         .or_else(|| extract_js_scalar_prop(obj, "default"))
-        .or_else(|| {
-            let expression = extract_js_prop_value(obj, "default")?;
-            if fieldtype != "Date" {
-                return None;
-            }
-            if expression.starts_with("frappe.datetime.get_today()") {
-                return Some("frappe.datetime.get_today()".to_owned());
-            }
-            let offset = expression
-                .strip_prefix("frappe.datetime.add_months(frappe.datetime.get_today(),")?
-                .split_once(')')?.0.trim().parse::<i32>().ok()?;
-            Some(format!("frappe.datetime.add_months({offset})"))
-        })
-        .or_else(|| {
-            if fieldtype != "Check" {
-                return None;
-            }
-            let expression = extract_js_prop_value(obj, "default")?
-                .strip_prefix("frappe.boot.sysdefaults.")?;
-            let (key, branches) = expression.split_once('?')?;
-            let key = key.trim();
-            if key.is_empty() || !key.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_') {
-                return None;
-            }
-            let (enabled, disabled) = branches.split_once(':')?;
-            let disabled = disabled.split([',', '}']).next()?.trim();
-            let enabled = enabled.trim();
-            if !matches!(enabled, "0" | "1") || !matches!(disabled, "0" | "1") {
-                return None;
-            }
-            Some(if system_default(key)? { enabled } else { disabled }.to_owned())
-        })
+        .or_else(|| default_expression(extract_js_prop_value(obj, "default")?, &fieldtype, boot))
         .unwrap_or_default();
     let mandatory = extract_js_bool_prop(obj, "reqd") || extract_js_bool_prop(obj, "mandatory");
     let wildcard_filter = extract_js_bool_prop(obj, "wildcard_filter");
@@ -736,6 +707,67 @@ fn parse_js_filter_object(
         wildcard_filter,
         hidden,
     })
+}
+
+/// Evaluates the few `default:` JS expressions Desk report filters commonly use.
+fn default_expression(
+    expression: &str,
+    fieldtype: &str,
+    boot: &mut impl FnMut(&str) -> Option<Value>,
+) -> Option<String> {
+    if fieldtype == "Date" {
+        if expression.starts_with("frappe.datetime.get_today()") {
+            return Some("frappe.datetime.get_today()".to_owned());
+        }
+        // erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[1|2]:
+        // Desk reads today's fiscal year; boot carries it as [name, start, end].
+        if let Some(rest) = expression.strip_prefix("erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[") {
+            let index = rest.split_once(']')?.0.trim().parse::<usize>().ok().filter(|index| *index <= 2)?;
+            return boot(&format!("/current_fiscal_year/{index}"))
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .filter(|value| !value.is_empty());
+        }
+        if let Some(rest) = expression.strip_prefix("frappe.datetime.add_months(frappe.datetime.get_today(),") {
+            let offset = rest.split_once(')')?.0.trim().parse::<i32>().ok()?;
+            return Some(format!("frappe.datetime.add_months({offset})"));
+        }
+    }
+    if fieldtype == "Check" {
+        if let Some(expression) = expression.strip_prefix("frappe.boot.sysdefaults.") {
+            let (key, branches) = expression.split_once('?')?;
+            let key = key.trim();
+            if key.is_empty() || !key.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_') {
+                return None;
+            }
+            let (enabled, disabled) = branches.split_once(':')?;
+            let disabled = disabled.split([',', '}']).next()?.trim();
+            let enabled = enabled.trim();
+            if !matches!(enabled, "0" | "1") || !matches!(disabled, "0" | "1") {
+                return None;
+            }
+            let on = js_truthy(&boot(&format!("/sysdefaults/{key}"))?);
+            return Some(if on { enabled } else { disabled }.to_owned());
+        }
+    }
+    // frappe.defaults.get_user_default("Company") and friends.
+    boot_string_default(boot, user_default_key(expression)?)
+}
+
+/// The key of a `frappe.defaults.get_user_default("key")` expression.
+fn user_default_key(expression: &str) -> Option<&str> {
+    let rest = expression.strip_prefix("frappe.defaults.get_user_default(")?.trim_start();
+    let quote = rest.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+    let (key, _) = rest[1..].split_once(quote)?;
+    (!key.is_empty() && key.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b' ')).then_some(key)
+}
+
+/// Desk resolves user defaults from `frappe.boot.user.defaults`, then sysdefaults
+/// (keys are lower-cased with underscores there, e.g. "Company" -> "company").
+fn boot_string_default(boot: &mut impl FnMut(&str) -> Option<Value>, key: &str) -> Option<String> {
+    let lowered = key.to_ascii_lowercase().replace(' ', "_");
+    [format!("/user/defaults/{key}"), format!("/user/defaults/{lowered}"), format!("/sysdefaults/{lowered}")]
+        .iter()
+        .find_map(|pointer| boot(pointer).and_then(|value| value.as_str().map(str::to_owned)).filter(|value| !value.is_empty()))
 }
 
 fn extract_js_prop(obj: &str, key: &str) -> Option<String> {
@@ -1596,9 +1628,9 @@ frappe.query_reports["General Ledger"] = {
     ]
 };
 "#;
-        let filters = parse_script_report_filters(js, |key| {
-            assert_eq!(key, "disable_include_dimensions");
-            Some(false)
+        // Company reads the (empty) user default; the Check reads its sysdefault.
+        let filters = parse_script_report_filters(js, |pointer| {
+            (pointer == "/sysdefaults/disable_include_dimensions").then(|| json!(0))
         });
         assert_eq!(filters.len(), 5);
         assert_eq!(filters[0].default_value, "");
@@ -1609,7 +1641,37 @@ frappe.query_reports["General Ledger"] = {
         assert_eq!(filters[2].default_value, "1");
         assert_eq!(filters[3].default_value, "true");
         assert_eq!(filters[4].default_value, "1");
-        assert_eq!(parse_script_report_filters(js, |_| Some(true))[4].default_value, "0");
+        assert_eq!(
+            parse_script_report_filters(js, |pointer| pointer.starts_with("/sysdefaults/disable").then(|| json!(1)))[4].default_value,
+            "0"
+        );
+    }
+
+    #[test]
+    fn fiscal_year_and_user_default_filters_read_boot() {
+        let js = r#"
+frappe.query_reports["Gross Profit"] = {
+    filters: [
+        { fieldname: "company", label: __("Company"), fieldtype: "Link", options: "Company",
+          default: frappe.defaults.get_user_default("Company"), reqd: 1 },
+        { fieldname: "from_date", label: __("From Date"), fieldtype: "Date",
+          default: erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[1], reqd: 1 },
+        { fieldname: "to_date", label: __("To Date"), fieldtype: "Date",
+          default: erpnext.utils.get_fiscal_year(frappe.datetime.get_today(), true)[2], reqd: 1 },
+    ]
+};
+"#;
+        let boot = json!({
+            "current_fiscal_year": ["2026", "2026-01-01", "2026-12-31"],
+            "sysdefaults": {"company": "Khit Me Distribution"},
+            "user": {"defaults": {}},
+        });
+        let filters = parse_script_report_filters(js, |pointer| boot.pointer(pointer).cloned());
+        let defaults: Vec<_> = filters.iter().map(|filter| filter.default_value.as_str()).collect();
+        assert_eq!(defaults, ["Khit Me Distribution", "2026-01-01", "2026-12-31"]);
+        // No boot data: defaults stay empty instead of leaking the JS expression.
+        let filters = parse_script_report_filters(js, |_| None);
+        assert!(filters.iter().all(|filter| filter.default_value.is_empty()));
     }
 
     #[test]

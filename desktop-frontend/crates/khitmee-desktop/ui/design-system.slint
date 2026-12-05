@@ -1,5 +1,5 @@
 import { DatePickerPopup, Date } from "std-widgets.slint";
-import { Design, Theme } from "theme.slint";
+import { DateText, Design, Theme } from "theme.slint";
 import { DeskAlertToast, DeskIndicatorPill } from "generated/desk_chrome.slint";
 
 export { Date }
@@ -1483,6 +1483,7 @@ component DSDateInput inherits Rectangle {
     callback edited(string);
     callback accepted(string);
     callback date-selected(Date);
+    property <[int]> date-parts;
 
     width: 180px;
     height: Theme.control-height-md;
@@ -1510,7 +1511,14 @@ component DSDateInput inherits Rectangle {
         icon: @image-url("icons/calendar.svg");
         accessible-name: "Choose date";
         enabled: root.enabled;
-        clicked => { picker.show(); }
+        clicked => {
+            // Open on the typed date, or today, instead of an empty (year 0) date.
+            root.date-parts = DateText.parts(root.text);
+            if (root.date-parts.length >= 3) {
+                root.date = { year: root.date-parts[0], month: root.date-parts[1], day: root.date-parts[2] };
+            }
+            picker.show();
+        }
     }
 
     picker := DatePickerPopup {

@@ -1,7 +1,7 @@
-import { ActionHitTarget, DateInput, IconButton, Select } from "design-system.slint";
+import { ActionHitTarget, Checkbox, DeskFormFieldPaint, IconButton, Select } from "design-system.slint";
+import { DatePickerPopup, Date, ScrollView } from "std-widgets.slint";
 import { DeskCheck, DeskField } from "generated/desk_controls.slint";
-import { ScrollView } from "std-widgets.slint";
-import { Design, Theme } from "theme.slint";
+import { DateText, Design, Theme } from "theme.slint";
 import { FrappeTokens, FrappeShell, FrappeNavItem, FrappeDockItem } from "frappe.slint";
 
 // Native Slint 1.19.1 Query Report, Script Report, and Report Builder primitives.
@@ -58,6 +58,110 @@ export struct ReportTotalCell {
     column-index: int,
     text: string,
     numeric: bool,
+}
+
+// Frappe 16 report filter control: a flat grey field with a muted placeholder.
+// Link filters open the panel's inline suggestion list (see FrappeReportPanel);
+// arrow keys and Escape bubble here from the focused TextInput.
+component ReportFilterInput inherits FocusScope {
+    in property <string> label;
+    in property <string> fieldname;
+    in property <bool> required: false;
+    in property <bool> date: false;
+    in-out property <string> text <=> input.text;
+    out property <bool> input-focused: input.has-focus;
+    property <[int]> date-parts;
+    property <Date> picked;
+    callback edited(string);
+    callback accepted(string);
+    callback focused();
+    callback navigate(int);
+    callback escape();
+    callback date-chosen(string);
+
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-label: root.label;
+    accessible-description: root.fieldname;
+    accessible-value: root.text;
+    key-pressed(event) => {
+        if (event.text == Key.DownArrow) { root.navigate(1); return accept; }
+        if (event.text == Key.UpArrow) { root.navigate(-1); return accept; }
+        if (event.text == Key.Escape) { root.escape(); return accept; }
+        reject
+    }
+
+    DeskFormFieldPaint {
+        width: parent.width;
+        height: parent.height;
+        focused: input.has-focus;
+        required-empty: root.required && root.text == "";
+    }
+    input := TextInput {
+        x: 8px;
+        width: parent.width - 16px - (root.date ? 22px : 0px);
+        height: parent.height;
+        single-line: true;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: 13px;
+        font-weight: Theme.font-weight-medium;
+        vertical-alignment: center;
+        accessible-role: none;
+        changed has-focus => { if (self.has-focus) { root.focused(); } }
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "": Text {
+        x: 8px;
+        width: input.width;
+        height: parent.height;
+        text: root.label;
+        color: FrappeTokens.placeholder;
+        font-family: Theme.font-family;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.date: Rectangle {
+        x: parent.width - 26px;
+        width: 22px;
+        height: parent.height;
+        accessible-role: button;
+        accessible-label: "Choose " + root.label;
+        accessible-action-default => { root.open-picker(); }
+        Image {
+            width: 14px;
+            height: 14px;
+            source: @image-url("icons/calendar.svg");
+            colorize: FrappeTokens.placeholder;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open-picker(); }
+        }
+    }
+    function open-picker() {
+        // Open on the field's date, or today; Slint strings cannot be sliced, so Rust parses.
+        root.date-parts = DateText.parts(root.text);
+        if (root.date-parts.length >= 3) {
+            root.picked = { year: root.date-parts[0], month: root.date-parts[1], day: root.date-parts[2] };
+        }
+        picker.show();
+    }
+    picker := DatePickerPopup {
+        x: 0px;
+        y: root.height + 4px;
+        title: root.label;
+        date: root.picked;
+        close-policy: close-on-click-outside;
+        accepted(value) => {
+            picker.close();
+            root.date-chosen("\{value.year}-\{value.month < 10 ? "0" : ""}\{value.month}-\{value.day < 10 ? "0" : ""}\{value.day}");
+        }
+        canceled => { picker.close(); }
+    }
 }
 
 component ReportActionButton inherits Rectangle {
@@ -145,6 +249,27 @@ export component FrappeReportPanel inherits Rectangle {
     callback filter-select-clicked(string);
     callback filter-link-chosen(string, string);
     callback sort-column(int);
+
+    // Inline link suggestions, drawn above the grid like Desk's awesomplete list.
+    property <string> link-key;
+    property <bool> link-open: false;
+    property <int> link-index: 0;
+    property <length> link-x;
+    property <length> link-y;
+    property <length> link-width;
+    function open-link(key: string, x: length, y: length, width: length) {
+        root.link-key = key;
+        root.link-x = x;
+        root.link-y = y;
+        root.link-width = width;
+        root.link-index = 0;
+        root.link-open = true;
+        root.filter-select-clicked(key);
+    }
+    function choose-link(value: string) {
+        root.link-open = false;
+        root.filter-link-chosen(root.link-key, value);
+    }
     callback builder-page-changed(int);
     callback builder-load-more();
     callback cell-link-clicked(string, string);
@@ -354,94 +479,72 @@ export component FrappeReportPanel inherits Rectangle {
                 y: (root.builder ? 13px : 15px) + floor(index / parent.per-row) * parent.row-step;
                 width: parent.pitch - parent.gap - (parent.collapsible && index == parent.per-row - 1 ? 25px : 0px);
                 height: 28px;
-                    if filter.fieldtype == "Select" && filter.options.length > 0: Select {
-                        x: 0px;
-                        width: parent.width;
-                        height: 28px;
-                        model: filter.options;
-                        selected-index: filter.selected-index;
-                        placeholder-text: filter.label;
-                        accessible-name: filter.label;
-                        accessible-description: filter.fieldname;
-                        selected(value) => { root.filter-accepted(filter.fieldname, value); }
-                    }
-                    if filter.fieldtype == "Date": DateInput {
-                        x: 0px;
-                        width: parent.width;
-                        height: 28px;
-                        text: filter.value;
-                        placeholder-text: filter.label;
-                        accessible-name: filter.label;
-                        accessible-description: filter.fieldname;
-                        edited(value) => { root.filter-edited(filter.fieldname, value); }
-                        accepted(value) => { root.filter-accepted(filter.fieldname, value); }
-                        date-selected(value) => { root.filter-accepted(filter.fieldname, self.text); }
-                    }
-                    if filter.fieldtype != "Date" && filter.fieldtype != "Check"
-                        && (filter.fieldtype != "Select" || filter.options.length == 0): Rectangle {
-                        height: 28px;
-                        DeskField {
-                            width: parent.width;
-                            height: parent.height;
-                            required: filter.mandatory && self.text == "";
-                            dark: Theme.dark;
-                            kind: filter.link-picker ? "link" : "data";
-                            text: filter.value;
-                            placeholder-text: filter.label;
-                            accessible-name: filter.label;
-                            accessible-description: filter.fieldname;
-                            edited(value) => { root.filter-edited(filter.fieldname, value); }
-                            accepted(value) => { root.filter-accepted(filter.fieldname, value); }
-                        }
-                        if filter.link-picker: ReportActionButton {
-                            x: parent.width - self.width;
-                            width: 26px;
-                            text: "⌄";
-                            accessible-name: "Choose " + filter.label;
-                            clicked => {
-                                root.filter-select-clicked(filter.fieldname);
-                                choices.show();
-                            }
-                            choices := PopupWindow {
-                                x: parent.width - self.width;
-                                y: parent.height;
-                                width: 236px;
-                                height: max(1, min(root.filter-choices.length, 7)) * 28px;
-                                close-policy: close-on-click-outside;
-                                Rectangle {
-                                    background: FrappeTokens.surface;
-                                    if root.filter-choice-key == filter.fieldname: Flickable {
-                                        content-height: max(1, root.filter-choices.length) * 28px;
-                                        if root.filter-choices.length == 0: Text {
-                                            text: "No matching options";
-                                            color: FrappeTokens.text;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                        for value[index] in root.filter-choices: ReportActionButton {
-                                            y: index * 28px;
-                                            width: parent.width;
-                                            text: value;
-                                            clicked => {
-                                                choices.close();
-                                                root.filter-link-chosen(filter.fieldname, value);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                if filter.fieldtype == "Check": DeskCheck {
-                    y: 0px;
+                if filter.fieldtype == "Select" && filter.options.length > 0: Select {
                     width: parent.width;
-                    height: 29px;
-                    dark: Theme.dark;
+                    height: 28px;
+                    desk-field: true;
+                    model: filter.options;
+                    selected-index: filter.selected-index;
+                    placeholder-text: filter.label;
+                    accessible-name: filter.label;
+                    accessible-description: filter.fieldname;
+                    selected(value) => {
+                        root.link-open = false;
+                        root.filter-accepted(filter.fieldname, value);
+                    }
+                }
+                if filter.fieldtype == "Check": Checkbox {
+                    width: parent.width;
+                    height: 28px;
+                    desk-field: true;
                     text: filter.label;
+                    accessible-name: filter.label;
                     accessible-description: filter.fieldname;
                     checked: filter.checked;
-                    toggled(value) => { root.filter-toggled(filter.fieldname, value); }
+                    toggled(value) => {
+                        root.link-open = false;
+                        root.filter-toggled(filter.fieldname, value);
+                    }
+                }
+                if filter.fieldtype != "Check" && (filter.fieldtype != "Select" || filter.options.length == 0): ReportFilterInput {
+                    width: parent.width;
+                    height: 28px;
+                    label: filter.label;
+                    fieldname: filter.fieldname;
+                    required: filter.mandatory;
+                    date: filter.fieldtype == "Date";
+                    text: filter.value;
+                    focused => {
+                        if (filter.link-picker) {
+                            root.open-link(filter.fieldname, self.absolute-position.x - root.absolute-position.x,
+                                self.absolute-position.y - root.absolute-position.y, self.width);
+                        } else {
+                            root.link-open = false;
+                        }
+                    }
+                    edited(value) => {
+                        root.filter-edited(filter.fieldname, value);
+                        if (filter.link-picker) {
+                            root.open-link(filter.fieldname, self.absolute-position.x - root.absolute-position.x,
+                                self.absolute-position.y - root.absolute-position.y, self.width);
+                        }
+                    }
+                    accepted(value) => {
+                        if (root.link-open && root.link-key == filter.fieldname && root.filter-choice-key == filter.fieldname
+                            && root.link-index < root.filter-choices.length) {
+                            root.choose-link(root.filter-choices[root.link-index]);
+                        } else {
+                            root.link-open = false;
+                            root.filter-accepted(filter.fieldname, value);
+                        }
+                    }
+                    navigate(step) => {
+                        if (root.link-open && root.filter-choices.length > 0) {
+                            root.link-index = clamp(root.link-index + step, 0, root.filter-choices.length - 1);
+                        }
+                    }
+                    escape => { root.link-open = false; }
+                    date-chosen(value) => { root.filter-accepted(filter.fieldname, value); }
                 }
             }
             if root.grouped-filters && root.filters.length > 6: IconButton {
@@ -1107,6 +1210,59 @@ export component FrappeReportPanel inherits Rectangle {
             }
         }
 
+    }
+    property <bool> link-list-visible: root.link-open && root.filter-choice-key == root.link-key && root.filter-choices.length > 0;
+    if root.link-list-visible: TouchArea {
+        y: root.link-y + 32px;
+        height: parent.height - self.y;
+        clicked => { root.link-open = false; }
+    }
+    if root.link-list-visible: Rectangle {
+        x: clamp(root.link-x, 8px, max(8px, parent.width - self.width - 8px));
+        y: root.link-y + 32px;
+        width: max(root.link-width, 220px);
+        height: min(root.filter-choices.length, 8) * 32px + 8px;
+        background: FrappeTokens.surface;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: FrappeTokens.border;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Design.text.with-alpha(0.12);
+        accessible-role: list;
+        Flickable {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            content-height: root.filter-choices.length * 32px;
+            for value[index] in root.filter-choices: Rectangle {
+                y: index * 32px;
+                width: parent.width;
+                height: 32px;
+                border-radius: 6px;
+                background: index == root.link-index || option-touch.has-hover ? FrappeTokens.control-bg : transparent;
+                accessible-role: list-item;
+                accessible-label: value;
+                accessible-item-selected: index == root.link-index;
+                accessible-action-default => { root.choose-link(value); }
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    text: value;
+                    color: FrappeTokens.text-strong;
+                    font-family: Design.font-family;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                option-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.choose-link(value); }
+                }
+            }
+        }
     }
 }
 
