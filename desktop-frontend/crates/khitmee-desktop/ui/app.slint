@@ -10,7 +10,7 @@ import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
 import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
-import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceLinkEntry, WorkspaceChartCard, WorkspaceBlock, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
+import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
@@ -49,6 +49,8 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-form-source-actions;
     in property <bool> frappe-form-create-primary;
     in property <bool> frappe-form-new;
+    in property <bool> frappe-form-single;
+    in property <bool> frappe-form-save-failed;
     in property <[string]> frappe-add-options;
     in property <[string]> frappe-tree-related-views;
     in property <[string]> frappe-tree-menu-items;
@@ -262,9 +264,8 @@ export component AppWindow inherits Window {
     in property <[WorkspaceShortcutTile]> workspace-shortcuts: [];
     in property <[WorkspaceNumberCardItem]> workspace-number-cards: [];
     in property <[WorkspaceLinkCardGroup]> workspace-link-groups: [];
-    in property <[WorkspaceLinkEntry]> workspace-links: [];
     in property <[WorkspaceChartCard]> workspace-charts: [];
-    in property <[WorkspaceBlock]> workspace-blocks: [];
+    in property <[WorkspaceRow]> workspace-rows: [];
     in-out property <bool> awesomebar-open: false;
     in-out property <string> awesomebar-query: "";
     in property <bool> awesomebar-searching: false;
@@ -372,6 +373,7 @@ export component AppWindow inherits Window {
     in property <[string]> print-formats: [];
     in property <string> print-paper-size;
     in property <string> print-orientation;
+    in property <bool> print-show-item-options;
     in property <bool> print-compact-items;
     in property <bool> print-uom-after-quantity;
     in property <bool> print-show-zero-taxes;
@@ -384,6 +386,7 @@ export component AppWindow inherits Window {
     in property <[string]> print-letterheads: [];
     in property <string> print-active-letterhead: "";
     in property <string> print-title;
+    in property <string> print-breadcrumb-prefix;
     in property <[string]> print-languages: [];
     in property <string> print-active-language;
     in property <image> print-page-image;
@@ -600,12 +603,10 @@ export component AppWindow inherits Window {
     out property <bool> shell-visible: root.current-screen != 8 && !(root.counter-screen && root.counter-focus-mode);
     out property <length> content-left: root.shell-visible ? shell-chrome.content-x : 0px;
     out property <length> content-top: root.shell-visible ? shell-chrome.content-y : 0px;
-    // Pages own the top row only beside the Frappe 16 sidebar, which carries search and the
-    // bell; without it the shell bar stays so those utilities remain reachable.
-    // Lists, forms, trees, kanban and calendar always own the top row. Keeping this independent
-    // of the sidebar load avoids a startup state where neither head names the page.
+    // Desk routes with a dedicated page head keep it through sidebar loading.
     property <bool> page-owns-head: (root.current-screen == 5 || root.current-screen == 6
-        || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13);
+        || root.current-screen == 7 || root.current-screen == 9 || root.current-screen == 12
+        || root.current-screen == 13);
     // Report and print views draw their own head row under the shell's empty bar.
     property <bool> report-or-print: root.current-screen == 10 || root.current-screen == 14;
     // Shell router callbacks
@@ -882,6 +883,8 @@ export component AppWindow inherits Window {
         source-actions: root.frappe-form-source-actions;
         create-primary: root.frappe-form-create-primary;
         new-document: root.frappe-form-new;
+        single-doctype: root.frappe-form-single;
+        save-failed: root.frappe-form-save-failed;
         source-picked(doctype, name) => { root.frappe-form-source-picked(doctype, name); }
         x: root.content-left;
         y: root.content-top;
@@ -1034,32 +1037,26 @@ export component AppWindow inherits Window {
         remember-toggled(v) => { root.login-remember-toggled(v); }
     }
 
-    if current-screen == 9 && !root.startup-connecting: FrappeWorkspaceView {
+    if current-screen == 9: FrappeWorkspaceView {
         x: root.content-left;
-        y: 48px;
+        y: root.content-top;
         width: parent.width - root.content-left;
-        height: parent.height - 48px;
+        height: parent.height - root.content-top;
         clip: true;
-        workspace-title: root.workspace-title;
-        user-display: root.workspace-user-display;
-        server-display: root.workspace-server-display;
+        workspace-title: root.shell-breadcrumb != "" ? root.shell-breadcrumb : root.workspace-title;
+        desk-path: root.shell-desk-path;
         loading: root.workspace-loading;
         error-message: root.workspace-error-message;
-        sidebar-items: root.workspace-sidebar-items;
         shortcuts: root.workspace-shortcuts;
         number-cards: root.workspace-number-cards;
         link-groups: root.workspace-link-groups;
-        links: root.workspace-links;
         charts: root.workspace-charts;
-        blocks: root.workspace-blocks;
-        workspace-selected(name) => { root.workspace-selected(name); }
+        rows: root.workspace-rows;
         shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
         link-clicked(t, to, options) => { root.workspace-link-clicked(t, to, options); }
         chart-clicked(name) => { root.workspace-chart-clicked(name); }
-        open-awesomebar => { root.awesomebar-open-requested(); }
         refresh-clicked => { root.workspace-refresh-clicked(); }
-        logout-clicked => { root.workspace-logout-clicked(); }
     }
 
     if current-screen == 10: FrappeReportView {
@@ -1229,6 +1226,7 @@ export component AppWindow inherits Window {
         active-print-format: root.print-active-format;
         paper-size: root.print-paper-size;
         orientation: root.print-orientation;
+        show-item-options: root.print-show-item-options;
         compact-items: root.print-compact-items;
         uom-after-quantity: root.print-uom-after-quantity;
         show-zero-taxes: root.print-show-zero-taxes;
@@ -1240,6 +1238,7 @@ export component AppWindow inherits Window {
         letterheads: root.print-letterheads;
         active-letterhead: root.print-active-letterhead;
         title: root.print-title;
+        breadcrumb-prefix: root.print-breadcrumb-prefix;
         languages: root.print-languages;
         active-language: root.print-active-language;
         page-image: root.print-page-image;

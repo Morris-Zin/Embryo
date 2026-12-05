@@ -1826,6 +1826,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.write.state.link_popup.dismiss();
     desk.write.state.child_row_modal.close();
     app.set_frappe_form_busy(false);
+    app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
@@ -2083,7 +2084,9 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_workspace_user_display(snap.user_display.into());
     app.set_workspace_server_display(snap.server_display.into());
     app.set_workspace_loading(snap.loading);
-    app.set_workspace_blocks(slint_model(snap.blocks));
+    app.set_workspace_rows(slint_model(
+        snap.rows.into_iter().map(|blocks| WorkspaceRow { blocks: slint_model(blocks) }).collect(),
+    ));
     app.set_workspace_error_message(snap.error_message.into());
     let sidebar_items: Vec<_> = snap.sidebar_items
             .into_iter()
@@ -2132,22 +2135,12 @@ pub fn sync_workspace_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
             .into_iter()
             .map(|group| WorkspaceLinkCardGroup {
                 title: group.title.into(),
-                item_count: group.item_count,
-            })
-            .collect(),
-    ));
-    app.set_workspace_links(slint_model(
-        snap.links
-            .into_iter()
-            .map(|link| WorkspaceLinkEntry {
-                report_filters: link.report_filters.into(),
-                group_index: link.group_index,
-                row_y: link.row_y,
-                row_height: link.row_height,
-                label: link.label.into(),
-                link_to: link.link_to.into(),
-                link_type: link.link_type.into(),
-                description: link.description.into(),
+                links: slint_model(group.links.into_iter().map(|link| WorkspaceLinkEntry {
+                    report_filters: link.report_filters.into(),
+                    label: link.label.into(),
+                    link_to: link.link_to.into(),
+                    link_type: link.link_type.into(),
+                }).collect()),
             })
             .collect(),
     ));

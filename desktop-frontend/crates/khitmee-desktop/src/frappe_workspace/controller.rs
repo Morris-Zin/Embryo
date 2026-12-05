@@ -52,19 +52,15 @@ pub struct WorkspaceNumberCardViewModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkCardGroupViewModel {
     pub title: String,
-    pub item_count: i32,
+    pub links: Vec<WorkspaceLinkEntryViewModel>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkEntryViewModel {
     pub report_filters: String,
-    pub group_index: i32,
-    pub row_y: f32,
-    pub row_height: f32,
     pub label: String,
     pub link_to: String,
     pub link_type: String,
-    pub description: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,9 +104,8 @@ pub struct WorkspaceViewSnapshot {
     pub shortcuts: Vec<WorkspaceShortcutViewModel>,
     pub number_cards: Vec<WorkspaceNumberCardViewModel>,
     pub link_groups: Vec<WorkspaceLinkCardGroupViewModel>,
-    pub links: Vec<WorkspaceLinkEntryViewModel>,
     pub charts: Vec<WorkspaceChartCardViewModel>,
-    pub blocks: Vec<crate::WorkspaceBlock>,
+    pub rows: Vec<Vec<crate::WorkspaceBlock>>,
 }
 
 pub struct WorkspaceController {
@@ -689,7 +684,7 @@ impl WorkspaceController {
             })
             .collect();
 
-        let (shortcuts, number_cards, link_groups, links, charts) =
+        let (shortcuts, number_cards, link_groups, charts) =
             if let Some(page) = self.workspace.current_page.as_ref() {
                 let shortcuts = page
                     .shortcuts
@@ -728,30 +723,15 @@ impl WorkspaceController {
                     })
                     .collect();
 
-            let mut link_groups = Vec::with_capacity(page.link_cards.len());
-            let mut links = Vec::new();
-            for (group_idx, card) in page.link_cards.iter().enumerate() {
-                link_groups.push(WorkspaceLinkCardGroupViewModel {
+                let link_groups = page.link_cards.iter().map(|card| WorkspaceLinkCardGroupViewModel {
                     title: card.label.clone(),
-                    item_count: card.links.len() as i32,
-                });
-                let span = link_card_span(page, &card.label);
-                let mut row_y = 0.0;
-                for link in &card.links {
-                    let row_height = workspace_link_row_height(&link.label, span);
-                    links.push(WorkspaceLinkEntryViewModel {
+                    links: card.links.iter().map(|link| WorkspaceLinkEntryViewModel {
                         report_filters: link.report_filters.clone(),
-                        group_index: group_idx as i32,
-                        row_y,
-                        row_height,
                         label: link.label.clone(),
                         link_to: link.link_to.clone(),
                         link_type: link.link_type.clone(),
-                        description: link.description.clone(),
-                    });
-                    row_y += row_height;
-                }
-            }
+                    }).collect(),
+                }).collect();
 
                 let charts = page
                     .charts
@@ -767,9 +747,9 @@ impl WorkspaceController {
                     })
                     .collect();
 
-                (shortcuts, number_cards, link_groups, links, charts)
+                (shortcuts, number_cards, link_groups, charts)
             } else {
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new())
             };
 
         WorkspaceViewSnapshot {
@@ -782,69 +762,34 @@ impl WorkspaceController {
             shortcuts,
             number_cards,
             link_groups,
-            links,
             charts,
-            blocks: self.workspace.current_page.as_ref().map(workspace_blocks).unwrap_or_default(),
+            rows: self.workspace.current_page.as_ref().map(workspace_rows).unwrap_or_default(),
         }
     }
 }
 
 
 
-fn link_card_span(page: &WorkspacePage, label: &str) -> i32 {
-    page.content.iter()
-        .find(|block| block.kind == "card" && block.data["card_name"] == label)
-        .and_then(|block| block.data["col"].as_i64())
-        .unwrap_or(4).clamp(1, 12) as i32
-}
-
-fn workspace_link_row_height(label: &str, span: i32) -> f32 {
-    let width = span as f32 * (864.0 + 14.0) / 12.0 - 30.0;
-    let measure = |word: &str| word.chars().map(|character| match character {
-        'i' | 'l' | 'I' | '.' | ':' => 3.2,
-        'M' | 'W' | 'm' | 'w' => 10.0,
-        character if character.is_ascii_uppercase() => 8.5,
-        character if character.is_ascii() => 6.7,
-        _ => 12.0,
-    }).sum::<f32>();
-    let mut lines = 1;
-    let mut line_width = 0.0;
-    for word in label.split_whitespace() {
-        let word_width = measure(word);
-        if line_width > 0.0 && line_width + 3.5 + word_width > width {
-            lines += 1;
-            line_width = word_width;
-        } else {
-            line_width += if line_width > 0.0 { 3.5 + word_width } else { word_width };
-        }
-    }
-    25.5 + 19.5 * (lines - 1) as f32
-}
-
-fn workspace_blocks(page: &WorkspacePage) -> Vec<crate::WorkspaceBlock> {
-    let mut blocks = Vec::new();
+fn workspace_rows(page: &WorkspacePage) -> Vec<Vec<crate::WorkspaceBlock>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
     let mut column = 0;
-    let mut row_y = 0.0;
-    let mut row_height = 0.0f32;
     let mut push = |kind: &str, index: usize, span: i32, height: f32, text: &str| {
         if column + span > 12 {
-            row_y += row_height + 14.0;
-            row_height = 0.0;
+            rows.push(std::mem::take(&mut row));
             column = 0;
         }
-        blocks.push(crate::WorkspaceBlock {
-            kind: kind.into(), index: index as i32, column, span, y: row_y, height,
+        row.push(crate::WorkspaceBlock {
+            kind: kind.into(),
+            index: index as i32,
+            span,
+            height,
             text: text.into(),
-            ..Default::default()
         });
-        row_height = row_height.max(height);
         column += span;
     };
     let chart_height = |chart: &khitmee_erp::workspace::WorkspaceChart| {
         if chart.series_values.is_empty() { 299.0 } else { 312.0 }
-    };
-    let link_height = |group: &khitmee_erp::workspace::WorkspaceLinkCard, span| {
-        37.0 + group.links.iter().map(|link| workspace_link_row_height(&link.label, span)).sum::<f32>()
     };
     let number_height = if page.number_cards.iter().any(|card| !card.comparison.is_empty()) { 105.0 } else { 82.0 };
     for block in &page.content {
@@ -868,7 +813,7 @@ fn workspace_blocks(page: &WorkspacePage) -> Vec<crate::WorkspaceBlock> {
             }
             "card" => {
                 if let Some(index) = page.link_cards.iter().position(|item| item.label == name("card_name")) {
-                    push("card", index, span, link_height(&page.link_cards[index], span), "");
+                    push("card", index, span, 0.0, "");
                 }
             }
             "header" | "paragraph" => {
@@ -885,13 +830,12 @@ fn workspace_blocks(page: &WorkspacePage) -> Vec<crate::WorkspaceBlock> {
         for (index, _) in page.shortcuts.iter().enumerate() { push("shortcut", index, 4, 32.0, ""); }
         for (index, chart) in page.charts.iter().enumerate() { push("chart", index, 12, chart_height(chart), ""); }
         for (index, _) in page.number_cards.iter().enumerate() { push("number_card", index, 4, number_height, ""); }
-        for (index, group) in page.link_cards.iter().enumerate() { push("card", index, 4, link_height(group, 4), ""); }
+        for (index, _) in page.link_cards.iter().enumerate() { push("card", index, 4, 0.0, ""); }
     }
-    blocks.push(crate::WorkspaceBlock {
-        y: row_y + row_height,
-        ..Default::default()
-    });
-    blocks
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
 }
 
 pub fn workspace_icon_key(icon: &str, label: &str, module: &str) -> String {

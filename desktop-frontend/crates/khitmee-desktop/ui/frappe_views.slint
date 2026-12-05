@@ -29,8 +29,8 @@ export global ViewTokens {
     }
     out property <color> calendar-today-bg: Theme.text;
     out property <color> calendar-weekend-bg: Theme.surface-muted;
-    out property <color> print-canvas-bg: Theme.surface-muted;
-    out property <color> print-paper-border: Theme.border-strong;
+    out property <color> print-canvas-bg: Theme.dark ? Theme.surface-muted : #ececec;
+    out property <color> print-paper-border: Theme.border;
 }
 
 export struct FrappeNumberCard {
@@ -181,6 +181,8 @@ component MenuButton inherits Rectangle {
     in property <string> accessible-name;
     in property <string> selected;
     in property <bool> enabled: true;
+    in property <bool> desk-field: false;
+    in property <image> control-icon: @image-url("icons/chevron-down.svg");
     // Minimum menu width; the menu never gets narrower than its button.
     in property <length> menu-width: 260px;
     callback picked(int, string);
@@ -190,7 +192,8 @@ component MenuButton inherits Rectangle {
     preferred-width: row.preferred-width;
     horizontal-stretch: 0;
     border-radius: Theme.radius-lg;
-    background: touch.has-hover || focus.has-focus ? Theme.surface-hover : Theme.surface-muted;
+    background: touch.has-hover || focus.has-focus ? Theme.surface-hover
+        : root.desk-field ? Theme.input-surface : Theme.surface-muted;
     border-width: focus.has-focus ? Theme.focus-width : 0px;
     border-color: Theme.focus-ring;
     accessible-role: combobox;
@@ -213,19 +216,20 @@ component MenuButton inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { popup.show(); }
+        clicked => { focus.focus(); popup.show(); }
     }
     row := HorizontalLayout {
-        padding-left: Theme.spacing-3;
+        padding-left: root.desk-field ? Theme.spacing-2 : Theme.spacing-3;
         padding-right: Theme.spacing-2;
         spacing: Theme.spacing-2;
         ViewLabel {
             text: root.text;
+            font-size: root.desk-field ? Theme.font-size-14 : Theme.font-size-13;
             horizontal-stretch: 1;
         }
-        Image {
+        if root.control-icon.width > 0: Image {
             width: 12px;
-            source: @image-url("icons/chevron-down.svg");
+            source: root.control-icon;
             colorize: Theme.text-muted;
             image-fit: contain;
         }
@@ -1776,6 +1780,37 @@ export component FrappeCalendarView inherits Rectangle {
 
 // -------------------------------------------------------------------- print
 
+component PrintSelect inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <[string]> items;
+    in property <bool> enabled: true;
+    in property <bool> show-arrows;
+    callback picked(int, string);
+
+    spacing: 6px;
+    padding-bottom: 16px;
+    ViewLabel {
+        text: root.label;
+        height: 21px;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-14;
+    }
+    MenuButton {
+        height: 28px;
+        horizontal-stretch: 1;
+        desk-field: true;
+        text: root.value;
+        selected: root.value;
+        items: root.items;
+        enabled: root.enabled && self.items.length > 0;
+        menu-width: 0px;
+        accessible-name: root.label;
+        control-icon: root.show-arrows ? @image-url("icons/chevrons-up-down.svg") : @image-url("");
+        picked(index, value) => { root.picked(index, value); }
+    }
+}
+
 export component FrappePrintPreviewView inherits Rectangle {
     in property <bool> embedded: false;
     in property <string> desk-path;
@@ -1788,6 +1823,7 @@ export component FrappePrintPreviewView inherits Rectangle {
     in property <string> active-print-format: "Standard";
     in property <string> paper-size;
     in property <string> orientation;
+    in property <bool> show-item-options;
     in property <bool> compact-items;
     in property <bool> uom-after-quantity;
     in property <bool> show-zero-taxes;
@@ -1799,6 +1835,7 @@ export component FrappePrintPreviewView inherits Rectangle {
     in property <[string]> letterheads;
     in property <string> active-letterhead: "";
     in property <string> title;
+    in property <string> breadcrumb-prefix;
     in property <[string]> languages;
     in property <string> active-language;
     in property <image> page-image;
@@ -1826,42 +1863,65 @@ export component FrappePrintPreviewView inherits Rectangle {
 
     VerticalLayout {
         padding-left: ViewTokens.chrome-inset;
-        print-heading := PageHead {
-            title: root.title == "" ? "Print" : root.title;
-            accessible-role: text;
-            accessible-label: self.title;
-            accessible-value: root.desk-path;
-            IconButton {
-                icon: @image-url("icons/download.svg");
-                accessible-name: "Download PDF";
-                variant: "secondary";
-                enabled: root.has-pdf && !root.loading;
-                clicked => { root.save-pdf-clicked(); }
+        Rectangle {
+            height: 49px;
+            HorizontalLayout {
+                x: 16px;
+                y: 10px;
+                width: parent.width - 41px;
+                height: 28px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 0px;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: root.title == "" ? "Print" : root.title;
+                    accessible-value: root.desk-path;
+                    PageTitle {
+                        text: root.breadcrumb-prefix;
+                        color: Theme.text-muted;
+                        horizontal-stretch: 0;
+                        accessible-role: none;
+                    }
+                    PageTitle {
+                        text: "Print";
+                        horizontal-stretch: 0;
+                        accessible-role: none;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                PageHeadButton {
+                    icon: @image-url("icons/download.svg");
+                    accessible-name: "Download PDF";
+                    enabled: root.has-pdf && !root.loading;
+                    clicked => { root.save-pdf-clicked(); }
+                }
+                PageHeadButton {
+                    icon: @image-url("icons/file-text.svg");
+                    accessible-name: "Form";
+                    clicked => { root.close-clicked(); }
+                }
+                PageHeadMenu {
+                    icon: @image-url("icons/more-horizontal.svg");
+                    accessible-name: "Menu";
+                    items: ["Refresh preview", "Print Settings"];
+                    picked(index, name) => {
+                        if index == 0 { root.refresh-clicked(); }
+                        else { root.settings-clicked(); }
+                    }
+                }
+                PageHeadButton {
+                    icon: @image-url("icons/printer.svg");
+                    text: "Print";
+                    primary: true;
+                    enabled: root.has-pdf && !root.loading;
+                    clicked => { root.print-clicked(); }
+                }
             }
-            IconButton {
-                icon: @image-url("icons/file-text.svg");
-                accessible-name: "Form";
-                variant: "secondary";
-                clicked => { root.close-clicked(); }
-            }
-            IconButton {
-                icon: @image-url("icons/refresh-cw.svg");
-                accessible-name: "Refresh preview";
-                variant: "secondary";
-                loading: root.loading;
-                clicked => { root.refresh-clicked(); }
-            }
-            IconButton {
-                icon: @image-url("icons/more-horizontal.svg");
-                accessible-name: "Print Settings";
-                variant: "secondary";
-                clicked => { root.settings-clicked(); }
-            }
-            Button {
-                text: "Print";
-                width: 80px;
-                enabled: root.has-pdf && !root.loading;
-                clicked => { root.print-clicked(); }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
             }
         }
         if root.status-message != "": ErrorBanner {
@@ -1871,112 +1931,101 @@ export component FrappePrintPreviewView inherits Rectangle {
         }
         HorizontalLayout {
             vertical-stretch: 1;
-            Rectangle {
+            padding-right: 10px;
+            Flickable {
                 width: 288px;
-                VerticalLayout {
-                    padding: Theme.spacing-4;
-                    spacing: Theme.spacing-2;
+                content-width: self.width;
+                content-height: max(self.height, sidebar.preferred-height);
+                sidebar := VerticalLayout {
+                    width: parent.width;
+                    padding-left: 15px;
+                    padding-right: 15px;
+                    padding-top: 20px;
+                    padding-bottom: 15px;
                     alignment: start;
-                    ViewLabel { text: "Format"; color: Theme.text-muted; }
                     ViewLabel {
-                        text: "Print Format";
-                        color: Theme.text-muted;
+                        text: "Format"; color: Theme.text-muted;
+                        height: 25px;
                     }
-                    MenuButton {
-                        text: root.active-print-format;
-                        selected: root.active-print-format;
+                    Rectangle { height: 10px; }
+                    PrintSelect {
+                        label: "Print Format";
+                        value: root.active-print-format;
                         items: root.print-formats;
-                        enabled: !root.loading && self.items.length > 0;
-                        menu-width: 0px;
-                        accessible-name: "Print Format";
+                        enabled: !root.loading;
                         picked(index, name) => { root.print-format-selected(name); }
                     }
-                    ViewLabel {
-                        text: "Language";
-                        color: Theme.text-muted;
-                    }
-                    MenuButton {
-                        text: root.active-language;
-                        selected: root.active-language;
+                    PrintSelect {
+                        label: "Language";
+                        value: root.active-language;
                         items: root.languages;
-                        enabled: !root.loading && self.items.length > 0;
-                        menu-width: 0px;
-                        accessible-name: "Language";
+                        enabled: !root.loading;
                         picked(index, name) => { root.language-selected(index); }
                     }
-                    ViewLabel {
-                        text: "Letter Head";
-                        color: Theme.text-muted;
-                    }
-                    MenuButton {
-                        text: root.active-letterhead == "" ? "No Letterhead" : root.active-letterhead;
-                        selected: self.text;
+                    PrintSelect {
+                        label: "Letter Head";
+                        value: root.active-letterhead == "" ? "No Letterhead" : root.active-letterhead;
                         items: root.letterheads;
-                        enabled: !root.loading && self.items.length > 0;
-                        menu-width: 0px;
-                        accessible-name: "Letter Head";
+                        enabled: !root.loading;
                         picked(index, name) => { root.letterhead-selected(name); }
                     }
-                    if root.active-print-format == "Standard": ViewLabel {
-                        text: "Font";
-                        color: Theme.text-muted;
-                    }
-                    if root.active-print-format == "Standard": MenuButton {
-                        text: root.print-font == "" ? "Default" : root.print-font;
-                        selected: self.text;
-                        accessible-name: "Font";
-                        menu-width: 0px;
+                    if root.active-print-format == "Standard": PrintSelect {
+                        label: "Font";
+                        value: root.print-font == "" ? "Default" : root.print-font;
+                        show-arrows: true;
+                        enabled: !root.loading;
                         items: ["Default", "Inter", "Roboto", "Open Sans", "Lato", "Noto Sans",
                             "IBM Plex Sans", "Lora", "Merriweather"];
                         picked(index, name) => { root.print-font-selected(index == 0 ? "" : name); }
                     }
-                    ViewLabel { text: "Page"; color: Theme.text-muted; }
-                    ViewLabel {
-                        text: "Paper Size";
-                        color: Theme.text-muted;
-                    }
-                    MenuButton {
-                        text: root.paper-size == "" ? "Default" : root.paper-size;
-                        selected: self.text;
-                        accessible-name: "Paper Size";
-                        menu-width: 0px;
+                    Rectangle { height: 1px; background: Theme.border; }
+                    Rectangle { height: 12px; }
+                    ViewLabel { text: "Page"; color: Theme.text-muted; height: 25px; }
+                    Rectangle { height: 10px; }
+                    PrintSelect {
+                        label: "Paper Size";
+                        value: root.paper-size == "" ? "Default" : root.paper-size;
+                        show-arrows: true;
+                        enabled: !root.loading;
                         items: ["Default", "A4", "A5", "A3", "Letter", "Legal", "Tabloid"];
                         picked(index, name) => { root.paper-size-selected(index == 0 ? "" : name); }
                     }
-                    ViewLabel { text: "Orientation"; color: Theme.text-muted; }
-                    MenuButton {
-                        text: root.orientation == "" ? "Default" : root.orientation;
-                        selected: self.text;
-                        accessible-name: "Orientation";
-                        menu-width: 0px;
+                    PrintSelect {
+                        label: "Orientation";
+                        value: root.orientation == "" ? "Default" : root.orientation;
+                        show-arrows: true;
+                        enabled: !root.loading;
                         items: ["Default", "Portrait", "Landscape"];
                         picked(index, name) => { root.orientation-selected(index == 0 ? "" : name); }
                     }
-                    DeskCheck {
-                        text: "Compact Item Print"; dark: Theme.dark;
-                        checked: root.compact-items; height: 26px;
-                        toggled(checked) => { root.option-toggled("compact_item_print", checked); }
+                    if root.show-item-options: VerticalLayout {
+                        spacing: 14px;
+                        DeskCheck {
+                            text: "Compact Item Print"; dark: Theme.dark;
+                            checked: root.compact-items; height: 26px;
+                            enabled: !root.loading;
+                            toggled(checked) => { root.option-toggled("compact_item_print", checked); }
+                        }
+                        DeskCheck {
+                            text: "Print UOM after Quantity"; dark: Theme.dark;
+                            checked: root.uom-after-quantity; height: 26px;
+                            enabled: !root.loading;
+                            toggled(checked) => { root.option-toggled("print_uom_after_quantity", checked); }
+                        }
+                        DeskCheck {
+                            text: "Print taxes with zero amount"; dark: Theme.dark;
+                            checked: root.show-zero-taxes; height: 26px;
+                            enabled: !root.loading;
+                            toggled(checked) => { root.option-toggled("print_taxes_with_zero_amount", checked); }
+                        }
                     }
-                    DeskCheck {
-                        text: "Print UOM after Quantity"; dark: Theme.dark;
-                        checked: root.uom-after-quantity; height: 26px;
-                        toggled(checked) => { root.option-toggled("print_uom_after_quantity", checked); }
-                    }
-                    DeskCheck {
-                        text: "Print taxes with zero amount"; dark: Theme.dark;
-                        checked: root.show-zero-taxes; height: 26px;
-                        toggled(checked) => { root.option-toggled("print_taxes_with_zero_amount", checked); }
-                    }
-                }
-                Rectangle {
-                    x: parent.width - 1px;
-                    width: 1px;
-                    background: Theme.border;
                 }
             }
             canvas := Rectangle {
                 horizontal-stretch: 1;
                 background: ViewTokens.print-canvas-bg;
+                border-top-left-radius: 8px;
+                border-top-right-radius: 8px;
                 clip: true;
                 property <bool> has-page: root.page-count > 0;
                 property <length> page-width: root.page-image.width * 1px;
@@ -2002,11 +2051,14 @@ export component FrappePrintPreviewView inherits Rectangle {
 
                     paper := Rectangle {
                         x: max(Theme.spacing-4, (pages.width - self.width) / 2);
-                        y: Theme.spacing-4;
+                        y: 26px;
                         width: canvas.page-width;
                         height: canvas.page-height;
                         border-width: 1px;
                         border-color: ViewTokens.print-paper-border;
+                        background: white;
+                        drop-shadow-blur: 8px;
+                        drop-shadow-color: #0000001a;
                         accessible-role: groupbox;
                         accessible-label: "Print preview page " + (root.page-index + 1);
                         Image {
@@ -2021,40 +2073,43 @@ export component FrappePrintPreviewView inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: parent.height - self.height - Theme.spacing-3;
                     width: zoom-row.preferred-width;
-                    height: 40px;
+                    height: 38px;
                     border-radius: Theme.radius-lg;
                     border-width: 1px;
                     border-color: Theme.border;
                     background: Theme.surface;
+                    drop-shadow-blur: 5px;
+                    drop-shadow-offset-y: 2px;
+                    drop-shadow-color: #00000020;
                     zoom-row := HorizontalLayout {
                         padding: Theme.spacing-1;
                         spacing: Theme.spacing-1;
-                        Button {
-                            text: "‹";
+                        PageHeadButton {
+                            icon: @image-url("icons/chevron-up.svg");
                             accessible-name: "Previous page";
-                            variant: "secondary";
-                            width: 36px;
+                            plain: true;
+                            width: 28px;
                             enabled: !root.loading && root.page-index > 0;
                             clicked => { root.page-changed(-1); }
                         }
                         ViewLabel {
-                            text: (root.page-index + 1) + " / " + root.page-count;
+                            text: "Page " + (root.page-index + 1) + " of " + root.page-count;
                             horizontal-alignment: center;
-                            min-width: 60px;
+                            min-width: 82px;
                         }
-                        Button {
-                            text: "›";
+                        PageHeadButton {
+                            icon: @image-url("icons/chevron-down.svg");
                             accessible-name: "Next page";
-                            variant: "secondary";
-                            width: 36px;
+                            plain: true;
+                            width: 28px;
                             enabled: !root.loading && root.page-index + 1 < root.page-count;
                             clicked => { root.page-changed(1); }
                         }
-                        Button {
+                        PageHeadButton {
                             text: "−";
                             accessible-name: "Zoom out";
-                            variant: "secondary";
-                            width: 36px;
+                            plain: true;
+                            width: 28px;
                             enabled: !root.loading && root.zoom > 50;
                             clicked => { root.zoom-changed(max(50, root.zoom - 10)); }
                         }
@@ -2063,18 +2118,18 @@ export component FrappePrintPreviewView inherits Rectangle {
                             horizontal-alignment: center;
                             width: 56px;
                         }
-                        Button {
+                        PageHeadButton {
                             text: "+";
                             accessible-name: "Zoom in";
-                            variant: "secondary";
-                            width: 36px;
+                            plain: true;
+                            width: 28px;
                             enabled: !root.loading && root.zoom < 200;
                             clicked => { root.zoom-changed(min(200, root.zoom + 10)); }
                         }
-                        Button {
+                        PageHeadButton {
                             text: "Fit";
-                            variant: "secondary";
-                            width: 48px;
+                            plain: true;
+                            width: 40px;
                             enabled: !root.loading;
                             clicked => { root.zoom-changed(canvas.fit-zoom); }
                         }

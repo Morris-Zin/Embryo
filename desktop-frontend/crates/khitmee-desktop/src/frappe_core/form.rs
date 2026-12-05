@@ -1701,6 +1701,7 @@ pub(crate) fn save_frappe_form(
         move |app, state, desk, result| match result {
             Ok((doctype, name, saved)) => {
                 if name.is_empty() {
+                    app.set_frappe_form_save_failed(true);
                     let message = "The server did not return the saved document.";
                     set_form_feedback(app, state, &format!("{action} failed: {message}"));
                     show_alert(message, "red");
@@ -1709,6 +1710,7 @@ pub(crate) fn save_frappe_form(
                 state.frappe_form_dirty = false;
                 state.frappe_current_document_payload = None;
                 app.set_frappe_form_dirty(false);
+                app.set_frappe_form_save_failed(false);
                 if new_document {
                     navigate_route(app, state, desk, Route::Form {
                         doctype: doctype.clone(),
@@ -1722,6 +1724,7 @@ pub(crate) fn save_frappe_form(
                 show_alert(confirmation, "green");
             }
             Err(message) => {
+                app.set_frappe_form_save_failed(true);
                 set_form_feedback(app, state, &format!("{action} failed: {message}"));
                 show_alert(message, "red");
             }
@@ -2560,6 +2563,7 @@ fn apply_frappe_form(
     app.set_frappe_form_source_actions(strings(source_actions));
     app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
     app.set_frappe_form_new(is_unsaved_new);
+    app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
     actions.push("Copy to Clipboard".into());
     if !is_unsaved_new && docstatus != 1 && !frappe_boolish(meta.get("issingle")) && can("can_delete") {
         actions.push("Delete".into());
@@ -3476,6 +3480,8 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_grouped_actions(Default::default());
     app.set_frappe_form_source_actions(Default::default());
     app.set_frappe_form_new(false);
+    app.set_frappe_form_single(false);
+    app.set_frappe_form_save_failed(false);
     app.set_frappe_form_actions(slint_model(Vec::<SharedString>::new()));
     app.set_frappe_banner_text("Open a document from the list, or create a new one.".into());
     app.set_frappe_show_submit_banner(false);
