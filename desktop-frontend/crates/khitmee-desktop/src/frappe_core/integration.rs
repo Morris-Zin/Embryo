@@ -3567,12 +3567,12 @@ pub fn bind_full_desk_callbacks(
             let desk = desk.borrow();
             app.set_report_filter_choice_key(key.clone());
             app.set_report_filter_choices(slint_model(Vec::new()));
-            let Some((target, query)) = desk.report.filter_link_search(key.as_str()) else { return };
+            let Some((target, query, filters)) = desk.report.filter_link_search(key.as_str()) else { return };
             let Some(client) = state.erp_client.clone() else { return };
             let reference = desk.report.state().ref_doctype.clone();
             spawn_desk_background(
                 &app, &state.desk_loads.report_filter_search,
-                move || client.search_link(&target, &query, Some(&reference), None, 20).unwrap_or_default(),
+                move || client.search_link(&target, &query, Some(&reference), filters.as_ref(), 20).unwrap_or_default(),
                 move |app, _, _, options| {
                     if app.get_report_filter_choice_key() == key {
                         app.set_report_filter_choices(slint_model(options.into_iter().map(|option| option.value.into()).collect()));

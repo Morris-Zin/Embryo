@@ -1,5 +1,6 @@
 use super::*;
 use crate::frappe_core::router::frappe_shell_slug;
+use crate::frappe_core::state::replace_model_if_changed;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -386,8 +387,14 @@ impl DeskSidebar {
         app.set_desk_sidebar_icon_name(header.as_str().into());
         app.set_desk_sidebar_icon(data.image(&header));
         app.set_desk_sidebar_logo(data.app_logo(data.dock_app(shell)));
-        app.set_desk_sidebar_dock(slint_model(data.dock_rows(shell)));
-        app.set_desk_sidebar_apps(slint_model(data.apps()));
+        // List and form routes for the same DocType usually have the same
+        // navigation. Keep Slint's repeater instances when the rows match.
+        replace_model_if_changed(app.get_desk_sidebar_dock(), data.dock_rows(shell), |model| {
+            app.set_desk_sidebar_dock(model);
+        });
+        replace_model_if_changed(app.get_desk_sidebar_apps(), data.apps(), |model| {
+            app.set_desk_sidebar_apps(model);
+        });
         let entity = match route {
             Route::Home { workspace } if workspace.is_empty() => Some((
                 "Workspace",
@@ -399,7 +406,9 @@ impl DeskSidebar {
             .zip(module)
             .map(|(shell, module)| self.rows(data, shell, module, entity))
             .unwrap_or_default();
-        app.set_desk_sidebar_rows(slint_model(rows));
+        replace_model_if_changed(app.get_desk_sidebar_rows(), rows, |model| {
+            app.set_desk_sidebar_rows(model);
+        });
     }
 
     pub(super) fn active_section(&self, desk: &FullDeskControllers) -> Option<String> {
@@ -670,5 +679,42 @@ mod tests {
         let rows = sidebar.rows(&data, "Accounts", module, Some(("Workspace", "Accounting")));
         assert!(rows[1].expanded);
         assert!(!rows[2].active);
+    }
+
+    #[test]
+    fn list_and_form_reuse_the_same_sidebar_rows() {
+        use super::super::desktop_test_support::{run_ui, DeskFixture};
+
+        run_ui(|_| {
+            let url = "http://127.0.0.1:1";
+            let list = Route::List { doctype: "Sales Invoice".into() };
+            let store =
+                crate::app_state::session_store(std::path::Path::new("fixture-state.json"), true);
+            let fixture = DeskFixture::new(url, store, list.clone());
+            let app = &fixture.app;
+            let mut desk = fixture.desk.borrow_mut();
+            desk.sidebar.install(Some(&boot()), &SidebarAssets::default());
+            desk.router.navigate_in_shell(list, Some("Selling".into()));
+            desk.sidebar.project(app, &desk);
+            let list_rows = app.get_desk_sidebar_rows();
+            assert_eq!(list_rows.row_count(), 1);
+            assert!(list_rows.row_data(0).unwrap().active);
+
+            desk.router.navigate(Route::Form {
+                doctype: "Sales Invoice".into(),
+                name: "INV-1".into(),
+            });
+            desk.sidebar.project(app, &desk);
+            assert!(std::ptr::eq(
+                list_rows.as_any(),
+                app.get_desk_sidebar_rows().as_any()
+            ));
+
+            desk.router.navigate(Route::Home { workspace: "Accounting".into() });
+            desk.sidebar.project(app, &desk);
+            let workspace_rows = app.get_desk_sidebar_rows();
+            assert!(!std::ptr::eq(list_rows.as_any(), workspace_rows.as_any()));
+            assert_eq!(workspace_rows.row_data(0).unwrap().label.as_str(), "Home");
+        });
     }
 }

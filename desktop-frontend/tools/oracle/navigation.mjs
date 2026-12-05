@@ -9,7 +9,11 @@ const hasId = (element, component, id) => element.typeNamesAndIds?.some((entry) 
   entry.id === `${component}::${id}` || (entry.typeName === component && entry.id === id));
 export const isShellSearch = (element) => element.accessibleRole === 'Button' &&
   ['Search', 'Search or jump to'].includes(element.accessibleLabel) &&
-  (element.absolutePosition?.y ?? 48) < 48;
+  ((element.absolutePosition?.y ?? 48) < 48 ||
+    element.typeNamesAndIds?.some((entry) => entry.typeName === 'SidebarFocusTarget'));
+const isWorkspaceContent = (element) =>
+  ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters'].includes(element.accessibleLabel) ||
+  ['shortcut-hit', 'number-hit'].some((id) => hasId(element, 'FrappeWorkspaceView', id));
 
 function visibleInvoiceRows(elements) {
   const viewport = elements.find((element) => hasId(element, 'FrappeListView', 'list-scroll'));
@@ -78,18 +82,21 @@ export async function nativeObservation(slint) {
 }
 
 export async function openNativeHome(slint) {
-  const ready = async () => {
-    const observation = await nativeObservation(slint).catch(() => null);
-    if (observation?.route !== '/app/home' || observation.title !== 'Home') return false;
-    const elements = await slint.elements();
-    const hasWorkspaceContent = elements.some((element) =>
-      ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters'].includes(element.accessibleLabel) ||
-      (element.accessibleRole === 'Button' && element.typeNamesAndIds?.some(({ typeName }) =>
-        typeName === 'DeskShortcutCard' || typeName === 'DeskNumberCard')));
-    return hasWorkspaceContent && !elements.some(labelIs('Guest'));
+  const readWorkspace = async () => {
+    const [heading] = await slint.elementsById('FrappeWorkspaceView::workspace-heading', { shallow: true });
+    return heading?.accessibleValue === '/app/home' && heading.accessibleLabel === 'Home';
   };
-  const active = await eventually(async () => nativeObservation(slint).catch(() => null), 'authenticated native workspace', 18000);
-  if (active.route !== '/app/home') {
+  const ready = async () => {
+    if (!await readWorkspace()) return false;
+    const elements = await slint.elements();
+    return elements.some(isWorkspaceContent) && !elements.some(labelIs('Guest'));
+  };
+  const onHome = await eventually(async () => {
+    if (await readWorkspace()) return { value: true };
+    const observation = await nativeObservation(slint).catch(() => null);
+    return observation && { value: observation.route === '/app/home' };
+  }, 'authenticated native workspace', 18000);
+  if (!onHome.value) {
     await eventually(async () => (await slint.elements()).find((element) =>
       element.accessibleRole === 'Button' && element.accessibleLabel === 'Home' &&
       (element.absolutePosition?.y ?? 0) >= 48), 'native Home sidebar item', 8000);
@@ -144,8 +151,7 @@ export async function nativeAction(slint, action) {
       (element.absolutePosition?.y ?? 0) >= 48);
     let target;
     if (action.op === 'link') {
-      await eventually(async () => (await slint.elements()).some((element) =>
-        ['Your Shortcuts', 'Key Metrics', 'Charts', 'Reports & Masters'].includes(element.accessibleLabel)),
+      await eventually(async () => (await slint.elements()).some(isWorkspaceContent),
       'native workspace content', 8000);
       const { width, height } = slint.properties.size;
       const position = { x: Math.floor(width / 2), y: Math.floor(height / 2) };
@@ -211,9 +217,10 @@ export async function matchingInvoices(page, slint) {
   await links.first().waitFor({ timeout: 10000 });
   const webNames = await links.evaluateAll((elements) =>
     elements.map((element) => decodeURIComponent(new URL(element.href).pathname.split('/').at(-1))));
-  const nativeNames = new Set(visibleInvoiceRows(await slint.elements()).map(listRowDocument));
-  const shared = [...new Set(webNames)].filter((name) => nativeNames.has(name));
-  if (!shared.length) throw new Error('Edge and native lists have no common rendered Sales Invoice');
+  const nativeRows = new Map(visibleInvoiceRows(await slint.elements()).map((row) => [listRowDocument(row), row]));
+  const shared = new Map([...new Set(webNames)].filter((name) => nativeRows.has(name))
+    .map((name) => [name, nativeRows.get(name).accessibleLabel]));
+  if (!shared.size) throw new Error('Edge and native lists have no common rendered Sales Invoice');
   return shared;
 }
 
