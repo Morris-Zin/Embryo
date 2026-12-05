@@ -1955,10 +1955,12 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let overrides = if transaction { None } else { seed.as_ref() };
                         let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
                         if transaction {
-                            super::transaction_defaults::initialize(
+                            if let Err(error) = super::transaction_defaults::initialize(
                                 &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
                                 seed.as_ref(), &mut doc,
-                            )?;
+                            ) {
+                                eprintln!("transaction defaults for {target} are incomplete: {error}");
+                            }
                         }
                         for table in frappe_fields(&meta).iter().filter(|field| {
                             field["fieldtype"] == "Table" && frappe_boolish(field.get("reqd"))
