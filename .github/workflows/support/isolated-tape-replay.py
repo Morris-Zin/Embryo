@@ -213,12 +213,12 @@ class Launcher:
         for index in range(len(protected)):
             checks.extend((
                 f"if not defined TAPE_PROTECTED_{index} exit /b 1",
-                f'type nul>>"%TAPE_PROTECTED_{index}%" && exit /b 1',
+                f'>>"%TAPE_PROTECTED_{index}%" type nul && exit /b 1',
             ))
         script = "\r\n".join((
             "@echo off",
             "if not defined KHITMEE_STATE_DIR exit /b 1",
-            'echo probe>"%KHITMEE_STATE_DIR%\\probe.txt" || exit /b 1',
+            '>"%KHITMEE_STATE_DIR%\\probe.txt" echo probe || exit /b 1',
             *checks,
             "exit /b 0",
             "",

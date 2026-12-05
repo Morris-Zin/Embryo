@@ -1184,10 +1184,10 @@ class ReplayWorkflowTests(unittest.TestCase):
         probe.wait.assert_called_once_with(timeout=30)
         script = (root / "verify-permissions.cmd").read_bytes().decode("ascii")
         self.assertTrue(script.startswith("@echo off\r\n"))
-        self.assertIn('echo probe>"%KHITMEE_STATE_DIR%\\probe.txt" || exit /b 1', script)
+        self.assertIn('>"%KHITMEE_STATE_DIR%\\probe.txt" echo probe || exit /b 1', script)
         for index in range(len(protected)):
             self.assertIn(f"if not defined TAPE_PROTECTED_{index} exit /b 1", script)
-            self.assertIn(f'type nul>>"%TAPE_PROTECTED_{index}%" && exit /b 1', script)
+            self.assertIn(f'>>"%TAPE_PROTECTED_{index}%" type nul && exit /b 1', script)
         self.assertTrue(script.endswith("exit /b 0\r\n"))
         self.assertNotIn("powershell", script.lower())
         self.assertNotIn("icacls", script.lower())
