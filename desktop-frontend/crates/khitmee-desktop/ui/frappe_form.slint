@@ -2,76 +2,14 @@ import { PageTitle, PageHeadButton, PageHeadMenu } from "page_head.slint";
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
-import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
+import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, FormLineInput, Select } from "design-system.slint";
 import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskInputAccessibility } from "generated/desk_controls.slint";
-import { DeskLineInputPaint, DeskSectionRule } from "generated/desk_live.slint";
+import { DeskSectionRule } from "generated/desk_live.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
-
-component FormLineInput inherits DeskInputAccessibility {
-    in-out property <string> text <=> input.text;
-    in property <bool> numeric: false;
-    in property <bool> form-control: false;
-    in property <bool> required: false;
-    in property <bool> bold: false;
-    in property <bool> reserve-end: false;
-    in property <bool> read-only: false;
-    in property <string> placeholder-text: "";
-    callback edited(string);
-    callback accepted(string);
-    out property <bool> has-focus: input.has-focus;
-    height: Theme.control-height-sm;
-    forward-focus: input;
-    accessible-text: root.text;
-    accessible-editable: !root.read-only;
-    test-keyboard-focused: input.has-focus;
-    if !root.form-control: DeskLineInputPaint {
-        width: parent.width;
-        height: parent.height;
-        dark: Theme.dark;
-        state: root.read-only ? "disabled" : "default";
-    }
-    if !root.form-control: DeskFieldBoundary {
-        enabled: !root.read-only;
-        focused: input.has-focus;
-    }
-    if root.form-control: DeskFormFieldPaint {
-        focused: input.has-focus;
-        required-empty: root.required && root.text == "" && !root.read-only;
-        read-only: root.read-only;
-    }
-    input := TextInput {
-        x: root.form-control ? 8px : Theme.spacing-3;
-        width: parent.width - (root.form-control ? 16px : Theme.spacing-4) - (root.reserve-end ? 24px : 0px);
-        height: parent.height;
-        read-only: root.read-only;
-        color: Theme.text;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-14;
-        font-weight: root.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
-        // Frappe 16 form inputs left-align numbers; only grid cell editors right-align them.
-        horizontal-alignment: root.numeric && !root.form-control ? right : left;
-        vertical-alignment: center;
-        accessible-role: none;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
-    }
-    if root.text == "" && root.placeholder-text != "": Text {
-        x: root.form-control ? 8px : Theme.spacing-3;
-        width: parent.width - Theme.spacing-6;
-        height: parent.height;
-        text: root.placeholder-text;
-        color: Theme.text-subtle;
-        font-family: Theme.font-family;
-        font-size: Theme.font-size-14;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: none;
-    }
-}
 
 component FormTextArea inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;

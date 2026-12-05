@@ -1,6 +1,8 @@
 import { DatePickerPopup, Date } from "std-widgets.slint";
 import { Design, Theme } from "theme.slint";
 import { DeskAlertToast, DeskIndicatorPill } from "generated/desk_chrome.slint";
+import { DeskInputAccessibility } from "generated/desk_controls.slint";
+import { DeskLineInputPaint } from "generated/desk_live.slint";
 
 export { Date }
 export { DeskNotificationBell, DeskNotificationsDropdown } from "notifications.slint";
@@ -527,7 +529,7 @@ export component DeskFormFieldPaint inherits Rectangle {
 
 export component Select inherits FocusScope {
     in property <[string]> model;
-    in property <bool> desk-field: false;
+    @testable in property <bool> desk-field: false;
     in property <bool> required-empty: false;
     in property <bool> bold: false;
     in property <string> placeholder-text: "Select…";
@@ -765,6 +767,136 @@ export component DeskFieldBoundary inherits Rectangle {
         border-radius: Theme.radius-lg + 3px;
         border-width: Theme.focus-width;
         border-color: Theme.focus-ring;
+    }
+}
+
+export component FormLineInput inherits DeskInputAccessibility {
+    in-out property <string> text <=> input.text;
+    in property <bool> numeric: false;
+    in property <bool> form-control: false;
+    in property <bool> required: false;
+    in property <bool> bold: false;
+    in property <bool> reserve-end: false;
+    in property <bool> read-only: false;
+    in property <bool> enabled: true;
+    in property <string> placeholder-text: "";
+    callback edited(string);
+    callback accepted(string);
+    out property <bool> has-focus: input.has-focus;
+    height: Theme.control-height-sm;
+    forward-focus: input;
+    accessible-text: root.text;
+    accessible-editable: !root.read-only && root.enabled;
+    test-keyboard-focused: input.has-focus;
+    @testable property <color> test-background: form-paint.background;
+    @testable property <length> test-border-width: form-paint.border-width;
+    opacity: root.enabled ? 1.0 : 0.62;
+    if !root.form-control: DeskLineInputPaint {
+        width: parent.width;
+        height: parent.height;
+        dark: Theme.dark;
+        state: root.read-only ? "disabled" : "default";
+    }
+    if !root.form-control: DeskFieldBoundary {
+        enabled: !root.read-only;
+        focused: input.has-focus;
+    }
+    form-paint := DeskFormFieldPaint {
+        visible: root.form-control;
+        focused: input.has-focus;
+        required-empty: root.required && root.text == "" && !root.read-only;
+        read-only: root.read-only;
+    }
+    input := TextInput {
+        x: root.form-control ? 8px : Theme.spacing-3;
+        width: parent.width - (root.form-control ? 16px : Theme.spacing-4) - (root.reserve-end ? 24px : 0px);
+        height: parent.height;
+        enabled: root.enabled;
+        read-only: root.read-only;
+        color: Theme.text;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-14;
+        font-weight: root.bold ? Theme.font-weight-semibold : Theme.font-weight-regular;
+        // Frappe 16 form inputs left-align numbers; only grid cell editors right-align them.
+        horizontal-alignment: root.numeric && !root.form-control ? right : left;
+        vertical-alignment: center;
+        accessible-role: none;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "" && root.placeholder-text != "": Text {
+        x: root.form-control ? 8px : Theme.spacing-3;
+        width: parent.width - Theme.spacing-6;
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.text-subtle;
+        font-family: Theme.font-family;
+        font-size: Theme.font-size-14;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+export component DeskDateInput inherits Rectangle {
+    in-out property <string> text;
+    in-out property <Date> date;
+    in property <string> placeholder-text: "YYYY-MM-DD";
+    in property <string> accessible-name: "Date";
+    in property <string> description-text: "";
+    in property <bool> enabled: true;
+    in property <bool> required: false;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback date-selected(Date);
+
+    width: 180px;
+    height: Theme.control-height-sm;
+    accessible-role: none;
+
+    function format-date(value: Date) -> string {
+        "\{value.year}-\{value.month < 10 ? "0" : ""}\{value.month}-\{value.day < 10 ? "0" : ""}\{value.day}"
+    }
+
+    input := FormLineInput {
+        width: parent.width;
+        height: parent.height;
+        text <=> root.text;
+        placeholder-text: root.placeholder-text;
+        accessible-name: root.accessible-name;
+        accessible-description: root.description-text;
+        enabled: root.enabled;
+        form-control: true;
+        required: root.required;
+        edited(value) => { root.edited(value); }
+        accepted(value) => { root.accepted(value); }
+    }
+
+    TouchArea {
+        x: parent.width - 28px;
+        width: 28px;
+        height: parent.height;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : not-allowed;
+        clicked => { picker.show(); }
+    }
+
+    picker := DatePickerPopup {
+        x: 0px;
+        y: root.height + Theme.spacing-1;
+        title: root.accessible-name;
+        date: root.date;
+        close-policy: close-on-click-outside;
+        accepted(value) => {
+            root.date = value;
+            root.text = root.format-date(value);
+            root.date-selected(value);
+            picker.close();
+        }
+        canceled => {
+            picker.close();
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-import { ActionHitTarget, DateInput, IconButton, Select } from "design-system.slint";
+import { ActionHitTarget, DeskDateInput, FormLineInput, IconButton, Select } from "design-system.slint";
 import { DeskCheck, DeskField } from "generated/desk_controls.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Design, Theme } from "theme.slint";
@@ -358,6 +358,8 @@ export component FrappeReportPanel inherits Rectangle {
                         x: 0px;
                         width: parent.width;
                         height: 28px;
+                        desk-field: true;
+                        required-empty: filter.mandatory && self.current-value == "";
                         model: filter.options;
                         selected-index: filter.selected-index;
                         placeholder-text: filter.label;
@@ -365,14 +367,15 @@ export component FrappeReportPanel inherits Rectangle {
                         accessible-description: filter.fieldname;
                         selected(value) => { root.filter-accepted(filter.fieldname, value); }
                     }
-                    if filter.fieldtype == "Date": DateInput {
+                    if filter.fieldtype == "Date": DeskDateInput {
                         x: 0px;
                         width: parent.width;
                         height: 28px;
                         text: filter.value;
                         placeholder-text: filter.label;
                         accessible-name: filter.label;
-                        accessible-description: filter.fieldname;
+                        description-text: filter.fieldname;
+                        required: filter.mandatory;
                         edited(value) => { root.filter-edited(filter.fieldname, value); }
                         accepted(value) => { root.filter-accepted(filter.fieldname, value); }
                         date-selected(value) => { root.filter-accepted(filter.fieldname, self.text); }
@@ -380,52 +383,47 @@ export component FrappeReportPanel inherits Rectangle {
                     if filter.fieldtype != "Date" && filter.fieldtype != "Check"
                         && (filter.fieldtype != "Select" || filter.options.length == 0): Rectangle {
                         height: 28px;
-                        DeskField {
+                        FormLineInput {
                             width: parent.width;
                             height: parent.height;
-                            required: filter.mandatory && self.text == "";
-                            dark: Theme.dark;
-                            kind: filter.link-picker ? "link" : "data";
+                            form-control: true;
+                            required: filter.mandatory;
                             text: filter.value;
                             placeholder-text: filter.label;
                             accessible-name: filter.label;
                             accessible-description: filter.fieldname;
-                            edited(value) => { root.filter-edited(filter.fieldname, value); }
+                            edited(value) => {
+                                root.filter-edited(filter.fieldname, value);
+                                if filter.link-picker {
+                                    root.filter-select-clicked(filter.fieldname);
+                                    choices.show();
+                                }
+                            }
                             accepted(value) => { root.filter-accepted(filter.fieldname, value); }
                         }
-                        if filter.link-picker: ReportActionButton {
+                        choices := PopupWindow {
                             x: parent.width - self.width;
-                            width: 26px;
-                            text: "⌄";
-                            accessible-name: "Choose " + filter.label;
-                            clicked => {
-                                root.filter-select-clicked(filter.fieldname);
-                                choices.show();
-                            }
-                            choices := PopupWindow {
-                                x: parent.width - self.width;
-                                y: parent.height;
-                                width: 236px;
-                                height: max(1, min(root.filter-choices.length, 7)) * 28px;
-                                close-policy: close-on-click-outside;
-                                Rectangle {
-                                    background: FrappeTokens.surface;
-                                    if root.filter-choice-key == filter.fieldname: Flickable {
-                                        content-height: max(1, root.filter-choices.length) * 28px;
-                                        if root.filter-choices.length == 0: Text {
-                                            text: "No matching options";
-                                            color: FrappeTokens.text;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                        for value[index] in root.filter-choices: ReportActionButton {
-                                            y: index * 28px;
-                                            width: parent.width;
-                                            text: value;
-                                            clicked => {
-                                                choices.close();
-                                                root.filter-link-chosen(filter.fieldname, value);
-                                            }
+                            y: parent.height;
+                            width: 236px;
+                            height: max(1, min(root.filter-choices.length, 7)) * 28px;
+                            close-policy: close-on-click-outside;
+                            Rectangle {
+                                background: FrappeTokens.surface;
+                                if filter.link-picker && root.filter-choice-key == filter.fieldname: Flickable {
+                                    content-height: max(1, root.filter-choices.length) * 28px;
+                                    if root.filter-choices.length == 0: Text {
+                                        text: "No matching options";
+                                        color: FrappeTokens.text;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    for value[index] in root.filter-choices: ReportActionButton {
+                                        y: index * 28px;
+                                        width: parent.width;
+                                        text: value;
+                                        clicked => {
+                                            choices.close();
+                                            root.filter-link-chosen(filter.fieldname, value);
                                         }
                                     }
                                 }

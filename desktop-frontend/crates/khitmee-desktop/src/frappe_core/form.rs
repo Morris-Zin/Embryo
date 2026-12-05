@@ -3574,6 +3574,33 @@ mod form_write_tests {
     }
 
     #[test]
+    fn fresh_child_grid_float_zero_uses_web_integer_format() {
+        let parent = json!({
+            "items": [
+                {"__islocal": 1, "qty": 0, "rate": 0.5},
+                {"__islocal": 1}
+            ]
+        });
+        let meta = json!({"docs": [{"name": "Sales Invoice Item", "fields": [
+            {"fieldname": "qty", "fieldtype": "Float", "precision": 3, "in_list_view": 1},
+            {"fieldname": "rate", "fieldtype": "Float", "precision": 3, "in_list_view": 1}
+        ]}]});
+        let mut cells = Vec::new();
+        append_frappe_child_table(
+            &json!({"fieldname": "items", "options": "Sales Invoice Item"}),
+            0.0, 0.0, 700.0, &meta, &parent,
+            &mut Vec::new(), &mut Vec::new(), &mut cells, &mut Vec::new(),
+            &crate::SysDefaults::default(),
+            |_, _| (String::new(), String::new()),
+            true,
+        );
+        let cell = |row, key| cells.iter().find(|cell| cell.row_index == row && cell.field_key.as_str() == key).unwrap();
+        assert_eq!(cell(0, "qty").text.as_str(), "0");
+        assert_eq!(cell(0, "rate").text.as_str(), "0.500");
+        assert_eq!(cell(1, "qty").text.as_str(), "0");
+    }
+
+    #[test]
     fn form_edits_only_change_values_that_differ() {
         let mut doc = json!({"description":"Before","qty":2,"disabled":false});
         assert!(!set_edited_field(&mut doc, "description", "Text Editor", "Before"));

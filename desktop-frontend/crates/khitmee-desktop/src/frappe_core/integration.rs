@@ -4574,6 +4574,9 @@ mod form_actions_tests;
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
 #[cfg(test)]
+#[path = "report_filter_tests.rs"]
+mod report_filter_tests;
+#[cfg(test)]
 #[path = "../app_state/session_tests.rs"]
 mod session_tests;
 #[cfg(test)]
