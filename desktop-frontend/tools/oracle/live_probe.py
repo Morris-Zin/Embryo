@@ -20,6 +20,7 @@ from idle_gateway import observe_erp_requests
 
 
 DRIVER_BUDGETS = {"navigation": 110, "perf": 170, "settings": 95, "a11y": 70}
+COLD_NATIVE_TIMEOUT = 80
 
 
 @contextmanager
@@ -83,6 +84,8 @@ def run_probe(args) -> int:
 			elif not restore["restored_exactly"]:
 				print(f"settings restoration incomplete: {restore!r}", file=sys.stderr)
 
+	# The isolated repeat can use time left in the existing startup and perf window.
+	perf_deadline = time.monotonic() + COLD_NATIVE_TIMEOUT + DRIVER_BUDGETS["perf"]
 	startup = measure_native_startup(args) if args.mode == "perf" else {}
 	if args.mode in {"idle", "perf"}:
 		observer = observe_erp_requests(args.base_url, time_documents=args.mode == "perf")
@@ -100,7 +103,8 @@ def run_probe(args) -> int:
 				output["native"].update(startup)
 				targets = output.pop("native_repeat_targets", None)
 				if targets:
-					output["native"].update(measure_native_repeat(args, native_url, targets))
+					repeat = measure_native_repeat(args, native_url, targets, perf_deadline)
+					output["native"].update(repeat)
 				requested = output.pop("native_uncached_documents", [])
 				timings = observed()
 				matched = [(name, elapsed) for name, elapsed in timings if name in requested]
@@ -274,20 +278,22 @@ def measure_native_startup(args):
 		"mode": "cold-native", "output": str(output),
 		"nativeExe": str(executable()), "baseUrl": args.base_url,
 	}
-	status = run_driver(config, timeout=80, env=native_environment())
+	status = run_driver(config, timeout=COLD_NATIVE_TIMEOUT, env=native_environment())
 	evidence = {"first_execution": first_execution} if first_execution else {}
 	if status:
 		return evidence | {"startup_error": "native cold startup driver failed"}
 	return evidence | json.loads(output.read_text(encoding="utf-8"))
 
 
-def measure_native_repeat(args, native_url, targets):
+def measure_native_repeat(args, native_url, targets, deadline):
 	# Match the introspected process's list and viewport in a fresh profile.
 	# No MCP driver runs in this process, including during warm-up.
 	trace = args.out.with_suffix(".journey-trace.jsonl")
 	trace.unlink(missing_ok=True)
 	output = args.out.with_suffix(".journey.json")
 	pace_native_login()
+	if time.monotonic() >= deadline:
+		return {"journey_error": "no time left for the native repeat journey"}
 	with tempfile.TemporaryDirectory(prefix="journey-profile-", dir=args.out.parent, ignore_cleanup_errors=True) as profile:
 		env = native_environment() | {
 			"APPDATA": profile,
@@ -310,7 +316,8 @@ def measure_native_repeat(args, native_url, targets):
 					"mode": "native-repeat", "pid": process.pid, "python": sys.executable,
 					"nativeTrace": str(trace), "targets": targets, "output": str(output),
 				}
-				if run_driver(config, timeout=80):
+				timeout = min(80, max(0, deadline - time.monotonic()))
+				if run_driver(config, timeout=timeout):
 					return {"journey_error": "native repeat journey driver failed"}
 				return json.loads(output.read_text(encoding="utf-8"))
 			finally:
