@@ -95,10 +95,13 @@ keeps the MCP element arena and tree inspection out of the sampled process.
 
 Home starts loading once the authenticated boot data identifies the workspace.
 Sidebar initialization and workspace loading run concurrently. The workspace
-response identifies the number cards to fetch, and hydration uses bounded
-parallel requests. The native app can reuse a disk snapshot after authentication,
-keyed by site and user, while the server refreshes it. The cold law always
-creates a new profile, so its startup comparison includes the fresh Home load.
+response supplies the layout and identifies the widgets to fetch. On fresh
+Home, the app paints that layout immediately, then fills the widgets as each
+finishes. Number-card actions become available once their filters are loaded.
+The cold probe records this first layout frame as `home_layout_visible_ms`
+and the completed Home frame as `data_visible_ms`. The native app can reuse a
+disk snapshot after authentication, keyed by site and user, while the server
+refreshes it. The cold law always creates a new profile.
 
 
 ## Data and Home coverage

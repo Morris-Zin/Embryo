@@ -289,6 +289,8 @@ async function coldNative(config, result) {
       if (shell) result.first_paint_ms = shell.ms;
       const applied = events.find((entry) => entry.event === 'data_applied' && entry.route === home);
       if (applied) result.home_data_applied_ms = applied.ms;
+      const layout = events.find((entry) => entry.event === 'home_layout_frame' && entry.route === home);
+      if (layout) result.home_layout_visible_ms = layout.ms;
       const data = events.find((entry) => entry.event === 'data_frame' && entry.route === home);
       return shell && data ? { data_visible_ms: data.ms } : null;
     }, 'native cold Home data frame', 30000);
