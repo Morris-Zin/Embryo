@@ -36,8 +36,11 @@ fn user_default(value: &Value) -> Option<&str> {
     )
 }
 
-fn party_price_list<'a>(doc: &'a Value, boot: &'a Value, field: &str) -> Option<&'a str> {
-    string(&doc[field]).or_else(|| user_default(&boot["user"]["defaults"][field]))
+// Desk's erpnext.utils.get_party_details sends the user's default price list, not the
+// document's, then sets every returned field. Picking a party therefore replaces an
+// earlier price-list pick with the party's default (else the user default), as on web.
+fn party_price_list<'a>(boot: &'a Value, field: &str) -> Option<&'a str> {
+    user_default(&boot["user"]["defaults"][field])
 }
 
 fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
@@ -316,7 +319,7 @@ pub(crate) fn apply_trigger(
                 json!({
                     "party": party, "party_type": party_type, "company": company,
                     "posting_date": date, "bill_date": doc["bill_date"],
-                    "price_list": party_price_list(doc, boot, list),
+                    "price_list": party_price_list(boot, list),
                     "currency": doc["currency"],
                     "fetch_payment_terms_template": !value_is_truthy(doc.get("ignore_default_payment_terms_template")),
                     "company_address": if selling { &doc["company_address"] } else { &doc["billing_address"] },
@@ -485,25 +488,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn party_details_prefer_the_document_price_list() {
+    fn party_details_send_the_user_default_price_list_like_desk() {
         let boot = json!({"user": {"defaults": {
             "selling_price_list": "Standard Selling",
             "buying_price_list": ["Standard Buying"]
         }}});
 
-        for (field, default) in [
-            ("selling_price_list", "Standard Selling"),
-            ("buying_price_list", "Standard Buying"),
-        ] {
-            let mut doc = json!({});
-            assert_eq!(party_price_list(&doc, &boot, field), Some(default));
-            doc[field] = json!("");
-            assert_eq!(party_price_list(&doc, &boot, field), Some(default));
-            doc[field] = json!("Contract Pricing");
-            assert_eq!(
-                party_price_list(&doc, &boot, field),
-                Some("Contract Pricing")
-            );
-        }
+        assert_eq!(party_price_list(&boot, "selling_price_list"), Some("Standard Selling"));
+        assert_eq!(party_price_list(&boot, "buying_price_list"), Some("Standard Buying"));
+        assert_eq!(party_price_list(&json!({}), "selling_price_list"), None);
     }
 }
