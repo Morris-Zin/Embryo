@@ -805,9 +805,8 @@ class NativeDriver:
                 return
             raise ActionError(f"No accessible control for field {field!r}")
 
-        back = self.find("Back to list", "Button")
-        cursor = {"x": back["absolutePosition"]["x"] + 200, "y": self.viewport[1] // 2}
         header = self.find("Form header", "GroupBox")
+        cursor = {"x": header["absolutePosition"]["x"] + 217, "y": self.viewport[1] // 2}
         field_top = header["absolutePosition"].get("y", 0) + header["size"]["height"] + 49
         tabs = [label(e) for e in elements if e.get("accessibleRole") == "Tab" and label(e)]
         for tab in [None, *tabs]:
@@ -977,6 +976,9 @@ class NativeDriver:
                 return f"/app/{desk_slug(doctype)}/{document}"
             return f"{doctype} form (title not visible)"
 
+        if (header := self.form_header(tree)) and (name := header.get("accessibleValue")):
+            return f"/app/{desk_slug(name)}"
+
         if "FrappeReportView" in types:
             reports_index = next((index for index, crumb in enumerate(crumbs) if crumb == "Reports"), None)
             if reports_index is not None and len(crumbs) > reports_index + 1:
@@ -1028,7 +1030,7 @@ class NativeDriver:
 
     def title(self):
         tree = self.tree()
-        if any(label(element) == "Back to list" for element in tree):
+        if self.form_header(tree):
             return self.form_title(tree)
         heading = self.tree_header(tree) or self.report_header(tree) or self.print_header(tree) or self.page_header(tree)
         if heading:
@@ -1054,7 +1056,8 @@ class NativeDriver:
     @staticmethod
     def print_header(tree):
         return next((element for element in tree
-                     if "FrappePrintPreviewView::print-heading" in element_types(element)), None)
+                     if element.get("accessibleRole") == "Text"
+                     and (element.get("accessibleValue") or "").startswith("/app/print/")), None)
 
     @staticmethod
     def form_header(tree):
