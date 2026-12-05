@@ -1042,7 +1042,8 @@ class NativeDriver:
 
     @staticmethod
     def page_header(tree):
-        titles = {"FrappeListView::list-heading", "ViewPageHead::view-heading"}
+        titles = {"FrappeListView::list-heading", "ViewPageHead::view-heading",
+                  "FrappeWorkspaceView::workspace-heading"}
         return next((element for element in tree
                      if titles & element_types(element) and element.get("accessibleValue")), None)
 
