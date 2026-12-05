@@ -56,7 +56,7 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-tree-menu-items;
     in property <[string]> frappe-calendar-options;
     callback frappe-head-action(string);
-    callback frappe-form-source-picked(string, string);
+    callback frappe-form-source-picked(string, string, string);
     public function copy-form-to-clipboard(value: string) {
         clipboard-input.text = value;
         clipboard-input.select-all();
@@ -885,7 +885,7 @@ export component AppWindow inherits Window {
         new-document: root.frappe-form-new;
         single-doctype: root.frappe-form-single;
         save-failed: root.frappe-form-save-failed;
-        source-picked(doctype, name) => { root.frappe-form-source-picked(doctype, name); }
+        source-picked(doctype, name, quantity) => { root.frappe-form-source-picked(doctype, name, quantity); }
         x: root.content-left;
         y: root.content-top;
         width: parent.width - root.content-left;

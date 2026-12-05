@@ -36,6 +36,10 @@ fn user_default(value: &Value) -> Option<&str> {
     )
 }
 
+fn party_price_list<'a>(doc: &'a Value, boot: &'a Value, field: &str) -> Option<&'a str> {
+    string(&doc[field]).or_else(|| user_default(&boot["user"]["defaults"][field]))
+}
+
 fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
     boot["docs"]
         .as_array()?
@@ -312,7 +316,7 @@ pub(crate) fn apply_trigger(
                 json!({
                     "party": party, "party_type": party_type, "company": company,
                     "posting_date": date, "bill_date": doc["bill_date"],
-                    "price_list": user_default(&boot["user"]["defaults"][list]),
+                    "price_list": party_price_list(doc, boot, list),
                     "currency": doc["currency"],
                     "fetch_payment_terms_template": !value_is_truthy(doc.get("ignore_default_payment_terms_template")),
                     "company_address": if selling { &doc["company_address"] } else { &doc["billing_address"] },
@@ -474,4 +478,32 @@ fn payment_defaults(client: &ErpClient, boot: &Value, doc: &mut Value) -> Result
     doc["references"] = json!([]);
     doc["tax_withholding_entries"] = json!([]);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn party_details_prefer_the_document_price_list() {
+        let boot = json!({"user": {"defaults": {
+            "selling_price_list": "Standard Selling",
+            "buying_price_list": ["Standard Buying"]
+        }}});
+
+        for (field, default) in [
+            ("selling_price_list", "Standard Selling"),
+            ("buying_price_list", "Standard Buying"),
+        ] {
+            let mut doc = json!({});
+            assert_eq!(party_price_list(&doc, &boot, field), Some(default));
+            doc[field] = json!("");
+            assert_eq!(party_price_list(&doc, &boot, field), Some(default));
+            doc[field] = json!("Contract Pricing");
+            assert_eq!(
+                party_price_list(&doc, &boot, field),
+                Some("Contract Pricing")
+            );
+        }
+    }
 }
