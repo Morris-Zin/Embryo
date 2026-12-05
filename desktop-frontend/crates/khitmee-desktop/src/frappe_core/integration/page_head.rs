@@ -2,6 +2,8 @@ use super::*;
 use crate::frappe_write::child_table::add_child_row;
 use serde_json::{Value, json};
 
+const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
+
 const ACCOUNT_VIEWS: &[&str] = &[
     "Chart of Cost Centers",
     "Opening Invoice Creation Tool",
@@ -267,10 +269,11 @@ pub(super) fn create_from_transaction(
             let Some(method) = item_source_method(target, source) else {
                 return false;
             };
-            (
-                "frappe.model.mapper.make_mapped_doc",
-                json!({"method": method, "source_name": name}),
-            )
+            let mut args = json!({"method": method, "source_name": name});
+            if (source, target) == ("Sales Order", "Delivery Note") {
+                args["args"] = DELIVERY_NOTE_RESERVATION_ARGS.into();
+            }
+            ("frappe.model.mapper.make_mapped_doc", args)
         }
         _ => return false,
     };
@@ -376,7 +379,7 @@ pub(super) fn item_source(
         "method": method, "source_names": json!([name]).to_string(), "target_doc": draft.to_string(),
     });
     match (target.as_str(), source) {
-        ("Delivery Note", "Sales Order") => args["args"] = json!({"for_reserved_stock": 1}).to_string().into(),
+        ("Delivery Note", "Sales Order") => args["args"] = DELIVERY_NOTE_RESERVATION_ARGS.into(),
         ("Delivery Note", "Pick List") => args["args"] = json!({"customer": draft["customer"]}).to_string().into(),
         _ => {}
     }
