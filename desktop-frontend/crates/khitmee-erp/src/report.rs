@@ -38,6 +38,16 @@ pub struct ReportFilterDef {
     /// only the filter bar skips them (Frappe keeps them in `query_report.filters`).
     #[serde(default)]
     pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub link_search_filters: Vec<ReportLinkFilter>,
+}
+
+/// An equality condition whose value comes from another report filter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportLinkFilter {
+    pub field: String,
+    pub source: String,
+    pub omit_if_empty: bool,
 }
 
 /// Inclusive ERPNext fiscal-year date range used to prefill accounting report filters.
@@ -551,6 +561,7 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
                         mandatory,
                         wildcard_filter,
                         hidden,
+                        link_search_filters: Vec::new(),
                     })
                 })
                 .collect()
@@ -697,6 +708,11 @@ fn parse_js_filter_object(
         .unwrap_or_default();
     let mandatory = extract_js_bool_prop(obj, "reqd") || extract_js_bool_prop(obj, "mandatory");
     let wildcard_filter = extract_js_bool_prop(obj, "wildcard_filter");
+    let link_search_filters = match fieldtype.as_str() {
+        "Link" | "Dynamic Link" => parse_link_get_query(obj, &options).unwrap_or_default(),
+        "MultiSelectList" => parse_link_get_data(obj).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     Some(ReportFilterDef {
         fieldname,
         label,
@@ -706,7 +722,139 @@ fn parse_js_filter_object(
         mandatory,
         wildcard_filter,
         hidden,
+        link_search_filters,
     })
+}
+
+fn report_filter_reference(expression: &str) -> Option<&str> {
+    let argument = expression.trim()
+        .strip_prefix("frappe.query_report.get_filter_value(")?
+        .strip_suffix(')')?
+        .trim();
+    js_identifier(argument.trim_matches(['\'', '"']))
+}
+
+fn js_identifier(value: &str) -> Option<&str> {
+    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+        .then_some(value)
+}
+
+// Resolve a direct get_filter_value call or a local variable initialized by one.
+fn link_filter_source<'a>(body: &'a str, expression: &'a str) -> Option<&'a str> {
+    report_filter_reference(expression).or_else(|| {
+        let variable = js_identifier(expression.trim())?;
+        body.split(';').find_map(|statement| {
+            let (binding, value) = statement.trim().split_once('=')?;
+            let mut binding = binding.split_whitespace();
+            if matches!(binding.next()?, "const" | "let" | "var")
+                && binding.next() == Some(variable)
+                && binding.next().is_none()
+            {
+                return report_filter_reference(value);
+            }
+            None
+        })
+    })
+}
+
+fn link_filter_callback<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let callback = extract_js_prop_value(obj, key)?.trim_start_matches("function").trim_start();
+    if !callback.starts_with('(') {
+        return None;
+    }
+    let arguments = extract_balanced_block(callback, '(', ')')?;
+    let rest = callback.get(arguments.len()..)?.trim_start();
+    let body = rest.strip_prefix("=>").unwrap_or(rest).trim_start();
+    if !body.starts_with('{') {
+        return None;
+    }
+    let block = extract_balanced_block(body, '{', '}')?;
+    block.get(1..block.len() - 1)
+}
+
+// Desk Link callbacks commonly return a filters object or an array of equality
+// conditions. Restrict this parser to those declarative forms.
+fn parse_link_get_query(obj: &str, target: &str) -> Option<Vec<ReportLinkFilter>> {
+    let body = link_filter_callback(obj, "get_query")?;
+    let result = body.split_once("return")?.1.trim_start();
+    if !result.starts_with('{') {
+        return None;
+    }
+    let result = extract_balanced_block(result, '{', '}')?;
+    let filters = extract_js_prop_value(result, "filters")?;
+    let definitions = if filters.starts_with('[') {
+        let array = extract_balanced_block(filters, '[', ']')?;
+        let mut rows = array[1..array.len() - 1].trim();
+        let mut definitions = Vec::new();
+        while !rows.is_empty() {
+            let row = extract_balanced_block(rows, '[', ']')?;
+            let mut parts = row[1..row.len() - 1].splitn(4, ',').map(str::trim);
+            if parts.next()?.trim_matches(['\'', '"']) != target {
+                return None;
+            }
+            let field = js_identifier(parts.next()?.trim_matches(['\'', '"']))?;
+            if parts.next()?.trim_matches(['\'', '"']) != "=" {
+                return None;
+            }
+            let source = link_filter_source(body, parts.next()?.trim_end_matches(','))?;
+            definitions.push(ReportLinkFilter {
+                field: field.into(),
+                source: source.into(),
+                omit_if_empty: false,
+            });
+            rows = rows[row.len()..].trim_start().trim_start_matches(',').trim_start();
+        }
+        definitions
+    } else if filters.starts_with('{') {
+        let map = extract_balanced_block(filters, '{', '}')?;
+        map[1..map.len() - 1].split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let (field, expression) = part.split_once(':').unwrap_or((part, part));
+                let field = js_identifier(field.trim().trim_matches(['\'', '"']))?;
+                let source = link_filter_source(body, expression)?;
+                Some(ReportLinkFilter {
+                    field: field.into(),
+                    source: source.into(),
+                    omit_if_empty: false,
+                })
+            })
+            .collect::<Option<_>>()?
+    } else {
+        return None;
+    };
+    Some(definitions)
+}
+
+// Stock Balance uses a MultiSelectList get_data callback with conditional
+// spreads, so an unset company or warehouse type contributes no condition.
+fn parse_link_get_data(obj: &str) -> Option<Vec<ReportLinkFilter>> {
+    let body = link_filter_callback(obj, "get_data")?;
+    let (bindings, call) = body.split_once("return frappe.db.get_link_options(")?;
+    if call.split_once(')')?.0.rsplit_once(',')?.1.trim() != "filters" {
+        return None;
+    }
+    let map = bindings.split_once("let filters")?.1.trim_start().strip_prefix('=')?.trim_start();
+    let map = extract_balanced_block(map, '{', '}')?;
+    map[1..map.len() - 1].split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let spread = part.strip_prefix("...(")?.strip_suffix(')')?;
+            let (variable, object) = spread.split_once("&&")?;
+            let field = js_identifier(variable.trim())?;
+            if object.trim().strip_prefix('{')?.strip_suffix('}')?.trim() != field {
+                return None;
+            }
+            let source = link_filter_source(bindings, field)?;
+            Some(ReportLinkFilter {
+                field: field.into(),
+                source: source.into(),
+                omit_if_empty: true,
+            })
+        })
+        .collect()
 }
 
 /// Evaluates the few `default:` JS expressions Desk report filters commonly use.
@@ -1546,6 +1694,54 @@ mod tests {
         assert_eq!(result.rows.len(), 3);
         assert!(!result.rows[0].is_total_row);
         assert!(result.rows[2].is_total_row);
+    }
+
+    #[test]
+    fn parses_link_search_dependencies_from_report_callbacks() {
+        let filters = parse_script_report_filters(r#"
+            filters: [
+                {
+                    fieldname: "warehouse",
+                    fieldtype: "Link",
+                    options: "Warehouse",
+                    get_query: function () {
+                        var company = frappe.query_report.get_filter_value("company");
+                        return { filters: [["Warehouse", "company", "=", company]] };
+                    },
+                },
+                {
+                    fieldname: "warehouse_list",
+                    fieldtype: "MultiSelectList",
+                    options: "Warehouse",
+                    get_data: (txt) => {
+                        let warehouse_type = frappe.query_report.get_filter_value("warehouse_type");
+                        let company = frappe.query_report.get_filter_value("company");
+                        let filters = {
+                            ...(warehouse_type && { warehouse_type }),
+                            ...(company && { company }),
+                        };
+                        return frappe.db.get_link_options("Warehouse", txt, filters);
+                    },
+                },
+                {
+                    fieldname: "account",
+                    fieldtype: "Link",
+                    options: "Account",
+                    get_query: () => {
+                        return { filters: { company: frappe.query_report.get_filter_value("company") } };
+                    },
+                },
+            ]
+        "#, |_| None);
+        let dependencies = |index: usize| filters[index].link_search_filters.iter()
+            .map(|filter| (filter.field.as_str(), filter.source.as_str(), filter.omit_if_empty))
+            .collect::<Vec<_>>();
+        assert_eq!(dependencies(0), [("company", "company", false)]);
+        assert_eq!(dependencies(1), [
+            ("warehouse_type", "warehouse_type", true),
+            ("company", "company", true),
+        ]);
+        assert_eq!(dependencies(2), [("company", "company", false)]);
     }
 
     #[test]
