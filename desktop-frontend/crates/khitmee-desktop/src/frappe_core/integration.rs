@@ -930,9 +930,10 @@ fn load_view_route(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
         }
         Route::Print { doctype, name, format } => {
             desk_print::prepare(state, desk, doctype, name, format);
-            // Desk shows its startup filter error here too (no default company); the oracle
-            // tapes record it, so keep parity.
-            desk_print::load_startup_warning(app, state, desk);
+            // The startup filter warning belongs to a print route opened at launch.
+            if !desk.router.can_go_back() {
+                desk_print::load_startup_warning(app, state, desk);
+            }
             (doctype, FrappeViewMode::PrintPreview)
         }
         _ => return,
