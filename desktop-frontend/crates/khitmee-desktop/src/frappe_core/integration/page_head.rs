@@ -1,4 +1,5 @@
 use super::*;
+use crate::frappe_write::child_table::add_child_row;
 use serde_json::{Value, json};
 
 const ACCOUNT_VIEWS: &[&str] = &[
@@ -159,6 +160,9 @@ pub(super) fn form_action(
 ) {
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if create_from_transaction(app, state, desk, action) {
+        return;
+    }
     let Some(document) = state.frappe_current_document_payload.as_ref() else {
         return;
     };
@@ -196,59 +200,190 @@ pub(super) fn form_action(
             }
             desk_writes::open_new_form(app, state, desk, action.into(), Some(draft));
         }
-        "Payment" | "Return / Credit Note" if doctype == "Sales Invoice" => {
-            let (target, endpoint, args) = if action == "Payment" {
-                (
-                    "Payment Entry",
-                    "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
-                    json!({"dt": doctype, "dn": docname}),
-                )
-            } else {
-                (
-                    "Sales Invoice",
-                    "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
-                    json!({"source_name": docname}),
-                )
-            };
-            fetch_draft(app, state, desk, target, endpoint, args);
-        }
+        "Return / Credit Note" if doctype == "Sales Invoice" => fetch_draft(
+            app,
+            state,
+            desk,
+            "Sales Invoice",
+            "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
+            json!({"source_name": docname}),
+        ),
         _ => show_alert(format!("{action} is available in web Desk"), "orange"),
     }
 }
 
-pub(super) fn invoice_source(
+pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static str, &'static str)] {
+    match target {
+        "Sales Order" => &[
+            ("Quotation", "erpnext.selling.doctype.quotation.quotation.make_sales_order"),
+        ],
+        "Delivery Note" => &[
+            ("Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_delivery_note"),
+            ("Pick List", "erpnext.stock.doctype.pick_list.pick_list.create_dn_for_pick_lists"),
+        ],
+        "Sales Invoice" => &[
+            ("Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice"),
+            ("Quotation", "erpnext.selling.doctype.quotation.quotation.make_sales_invoice"),
+            ("Timesheet", "erpnext.projects.doctype.timesheet.timesheet.make_sales_invoice"),
+            ("Delivery Note", "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice"),
+        ],
+        "Purchase Order" => &[
+            ("Product Bundle", "erpnext.stock.doctype.packed_item.packed_item.get_items_from_product_bundle"),
+            ("Material Request", "erpnext.stock.doctype.material_request.material_request.make_purchase_order"),
+            ("Supplier Quotation", "erpnext.buying.doctype.supplier_quotation.supplier_quotation.make_purchase_order"),
+        ],
+        "Purchase Receipt" => &[
+            ("Purchase Invoice", "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_purchase_receipt"),
+            ("Purchase Order", "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_receipt"),
+        ],
+        "Purchase Invoice" => &[
+            ("Purchase Order", "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice"),
+            ("Purchase Receipt", "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice"),
+        ],
+        _ => &[],
+    }
+}
+
+/// The Create menu and Connections use the same server-side transaction mappers.
+pub(super) fn create_from_transaction(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
-    doctype: &str,
-    name: &str,
-) {
-    if desk.router.current()
-        != &(Route::NewForm {
-            doctype: "Sales Invoice".into(),
-        })
-        || name.trim().is_empty()
+    action: &str,
+) -> bool {
+    let source = active_frappe_doctype(state);
+    let name = state.frappe_current_document.clone();
+    let target = if action == "Payment" { "Payment Entry" } else { action };
+    let (endpoint, args) = match (source, target) {
+        ("Sales Invoice" | "Purchase Invoice", "Payment Entry") => (
+            "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
+            json!({"dt": source, "dn": name}),
+        ),
+        ("Quotation", "Sales Order")
+        | ("Sales Order", "Delivery Note" | "Sales Invoice")
+        | ("Delivery Note", "Sales Invoice")
+        | ("Purchase Order", "Purchase Receipt" | "Purchase Invoice")
+        | ("Purchase Receipt", "Purchase Invoice") => {
+            let Some(method) = item_source_method(target, source) else {
+                return false;
+            };
+            (
+                "frappe.model.mapper.make_mapped_doc",
+                json!({"method": method, "source_name": name}),
+            )
+        }
+        _ => return false,
+    };
+    if name.is_empty() || !state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| doc["docstatus"] == 1)
     {
+        show_alert(format!("Submit the {source} before creating a {target}."), "orange");
+        return true;
+    }
+    fetch_draft(app, state, desk, target, endpoint, args);
+    true
+}
+
+fn item_source_method(target: &str, source: &str) -> Option<&'static str> {
+    item_sources(target).iter().find_map(|&(label, method)| (label == source).then_some(method))
+}
+
+pub(super) fn item_source(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    source: &str,
+    name: &str,
+    quantity: &str,
+) {
+    let Route::NewForm { doctype } = desk.router.current() else {
+        return;
+    };
+    let name = name.trim();
+    if name.is_empty() {
         return;
     }
-    let method = match doctype {
-        "Sales Order" => "erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice",
-        "Quotation" => "erpnext.selling.doctype.quotation.quotation.make_sales_invoice",
-        "Timesheet" => "erpnext.projects.doctype.timesheet.timesheet.make_sales_invoice",
-        "Delivery Note" => "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice",
-        _ => return,
+    let Some(method) = item_source_method(doctype, source) else {
+        return;
     };
-    let draft = state
-        .frappe_current_document_payload
-        .as_ref()
-        .unwrap_or(&Value::Null);
+    let Some(mut draft) = state.frappe_current_document_payload.clone() else {
+        return;
+    };
+    let target = doctype.clone();
+    let items_meta = desk_writes::grid_fields(state, "items");
+    if let Some((_, child)) = &items_meta {
+        desk_writes::remove_untouched_starter_row(&mut draft, "items", child);
+    }
+    if source == "Product Bundle" {
+        let Ok(quantity) = quantity.trim().parse::<f64>() else {
+            show_alert("Enter a valid quantity.", "red");
+            return;
+        };
+        if !quantity.is_finite() || quantity <= 0.0 {
+            show_alert("Enter a quantity greater than zero.", "red");
+            return;
+        }
+        let Some((table, child)) = items_meta else {
+            return;
+        };
+        let row = json!({
+            "item_code": name, "quantity": quantity, "parenttype": target,
+            "parent": draft["name"], "supplier": draft["supplier"], "currency": draft["currency"],
+            "conversion_rate": draft["conversion_rate"], "price_list": draft["buying_price_list"],
+            "price_list_currency": draft["price_list_currency"], "plc_conversion_rate": draft["plc_conversion_rate"],
+            "company": draft["company"], "is_subcontracted": draft["is_subcontracted"],
+            "transaction_date": draft["transaction_date"], "ignore_pricing_rule": draft["ignore_pricing_rule"],
+            "doctype": target,
+        });
+        load_draft(app, state, desk, target, move |client| {
+            let items = khitmee_erp::views::retry_when_busy(|| {
+                client.get_method(method, &[("row", &row.to_string())])
+            }).map_err(|error| friendly_message(error.as_ref()))?;
+            let items = items.as_array().filter(|items| !items.is_empty())
+                .ok_or_else(|| "ERPNext did not return any bundle items.".to_owned())?;
+            for item in items.iter().filter_map(Value::as_object) {
+                let index = add_child_row(
+                    &mut draft, "items", table["options"].as_str().unwrap_or_default(), Some(&child),
+                );
+                for (key, value) in item {
+                    if !matches!(key.as_str(), "doctype" | "name" | "parent" | "parenttype" | "parentfield" | "idx")
+                        && !value.is_null()
+                    {
+                        draft["items"][index][key] = value.clone();
+                    }
+                }
+                if draft["items"][index]["rate"].is_null() {
+                    draft["items"][index]["rate"] = draft["items"][index]["price_list_rate"].clone();
+                }
+            }
+            let last = crate::frappe_write::child_row_count(&draft, "items");
+            let mut preview = khitmee_erp::views::retry_when_busy(|| {
+                client.preview_transaction_item_edit(&draft, last, "rate")
+            }).map_err(|error| friendly_message(error.as_ref()))?;
+            for key in ["__islocal", "__onload"] {
+                if let Some(value) = draft.get(key) {
+                    preview[key] = value.clone();
+                }
+            }
+            Ok(preview)
+        });
+        return;
+    }
+    let mut args = json!({
+        "method": method, "source_names": json!([name]).to_string(), "target_doc": draft.to_string(),
+    });
+    match (target.as_str(), source) {
+        ("Delivery Note", "Sales Order") => args["args"] = json!({"for_reserved_stock": 1}).to_string().into(),
+        ("Delivery Note", "Pick List") => args["args"] = json!({"customer": draft["customer"]}).to_string().into(),
+        _ => {}
+    }
     fetch_draft(
         app,
         state,
         desk,
-        "Sales Invoice",
+        &target,
         "frappe.model.mapper.map_docs",
-        json!({"method": method, "source_names": json!([name.trim()]).to_string(), "target_doc": draft.to_string()}),
+        args,
     );
 }
 
@@ -256,9 +391,23 @@ fn fetch_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
-    target: &'static str,
+    target: &str,
     endpoint: &'static str,
     args: Value,
+) {
+    load_draft(app, state, desk, target.to_owned(), move |client| {
+        client
+            .post_method(endpoint, &args)
+            .map_err(|error| friendly_message(error.as_ref()))
+    });
+}
+
+fn load_draft(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    target: String,
+    load: impl FnOnce(khitmee_erp::ErpClient) -> Result<Value, String> + Send + 'static,
 ) {
     let Some(client) = state.erp_client.clone() else {
         return;
@@ -271,11 +420,7 @@ fn fetch_draft(
     let current_document = state.frappe_current_document_payload.clone();
     spawn_erp(
         app.as_weak(),
-        move || {
-            client
-                .post_method(endpoint, &args)
-                .map_err(|error| friendly_message(error.as_ref()))
-        },
+        move || load(client),
         move |app, result| {
             with_desk_state(|state, desk| {
                 if !view.is_current(desk, app.get_current_screen()) {
@@ -291,12 +436,21 @@ fn fetch_draft(
                     return;
                 }
                 match result {
-                    Ok(response) if response["doctype"] == target => {
+                    Ok(mut response) if response["doctype"] == target
+                        && response["docstatus"].as_i64().unwrap_or(0) == 0 =>
+                    {
+                        // Server mappers can return a document without a client-side local name.
+                        // Give it a draft identity so form loading preserves the mapped values.
+                        response["__islocal"] = json!(1);
+                        response["__unsaved"] = json!(1);
+                        if response["name"].as_str().is_none_or(str::is_empty) {
+                            response["name"] = khitmee_erp::write_path::local_doc_name(&target, 1).into();
+                        }
                         desk_writes::open_new_form(
                             &app,
                             state,
                             desk,
-                            target.into(),
+                            target,
                             Some(response),
                         );
                     }
@@ -306,4 +460,33 @@ fn fetch_draft(
             });
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapping_drops_only_an_untouched_local_starter_row() {
+        let child = json!({"fields": [
+            {"fieldname": "item_code", "reqd": 1},
+            {"fieldname": "qty", "in_list_view": 1},
+            {"fieldname": "amount", "in_list_view": 1, "read_only": 1}
+        ]});
+        let empty = json!({"__islocal": 1, "item_code": "", "qty": 0, "amount": 100});
+        let mut doc = json!({"items": [empty.clone()]});
+        desk_writes::remove_untouched_starter_row(&mut doc, "items", &child);
+        assert_eq!(doc["items"], json!([]));
+
+        for rows in [
+            json!([{"item_code": ""}]),
+            json!([{"__islocal": 1, "qty": 2}]),
+            json!([{"__islocal": 1, "item_code": "SKU"}]),
+            json!([empty.clone(), empty]),
+        ] {
+            let mut doc = json!({"items": rows});
+            desk_writes::remove_untouched_starter_row(&mut doc, "items", &child);
+            assert_eq!(doc["items"], rows);
+        }
+    }
 }

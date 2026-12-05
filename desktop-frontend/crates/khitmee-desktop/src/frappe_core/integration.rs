@@ -3073,8 +3073,8 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |doctype, name| page_head::invoice_source(
-            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), doctype.as_str(), name.as_str(),
+        move |doctype, name, quantity| page_head::item_source(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), doctype.as_str(), name.as_str(), quantity.as_str(),
         )
     });
     app.on_frappe_action_selected({
