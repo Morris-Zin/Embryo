@@ -47,6 +47,7 @@ pub struct PrintPreviewState {
     pub compact_items: Option<bool>,
     pub uom_after_quantity: Option<bool>,
     pub show_zero_taxes: Option<bool>,
+    boot_print_settings: Option<Value>,
     #[cfg(windows)]
     default_paper_size: Option<String>,
     pub print_font: String,
@@ -205,16 +206,28 @@ impl PrintPreviewState {
     }
 
     fn load_item_options(&mut self, client: &ErpClient) {
-        if let Ok(settings) = retry_when_busy(|| {
+        let settings = retry_when_busy(|| {
             client.get_method("frappe.client.get", &[("doctype", "Print Settings")])
-        }) {
-            self.compact_items = Some(setting_enabled(&settings, "compact_item_print"));
-            self.uom_after_quantity = Some(setting_enabled(&settings, "print_uom_after_quantity"));
-            self.show_zero_taxes = Some(setting_enabled(&settings, "print_taxes_with_zero_amount"));
-            #[cfg(windows)]
-            {
-                self.default_paper_size = settings["pdf_page_size"].as_str().map(str::to_owned);
-            }
+        }).ok();
+        self.apply_site_print_settings(settings.as_ref());
+    }
+
+    pub(crate) fn set_boot_print_settings(&mut self, boot: &Value) {
+        // Desk includes this singleton in boot even for users who cannot read
+        // the Print Settings form directly.
+        self.boot_print_settings = boot["docs"].as_array()
+            .and_then(|docs| docs.iter().find(|doc| doc["doctype"] == ":Print Settings"))
+            .cloned();
+    }
+
+    fn apply_site_print_settings(&mut self, settings: Option<&Value>) {
+        let Some(settings) = settings.or(self.boot_print_settings.as_ref()) else { return };
+        self.compact_items = Some(setting_enabled(settings, "compact_item_print"));
+        self.uom_after_quantity = Some(setting_enabled(settings, "print_uom_after_quantity"));
+        self.show_zero_taxes = Some(setting_enabled(settings, "print_taxes_with_zero_amount"));
+        #[cfg(windows)]
+        {
+            self.default_paper_size = settings["pdf_page_size"].as_str().map(str::to_owned);
         }
     }
 
@@ -511,11 +524,29 @@ mod tests {
     fn item_print_options_override_site_defaults_with_zero() {
         let mut state = PrintPreviewState::new("Sales Invoice", "SI-1");
         assert_eq!(state.print_settings(STANDARD), json!({}));
-        state.compact_items = Some(true);
+        state.set_boot_print_settings(&json!({
+            "docs": [
+                { "doctype": "System Settings", "compact_item_print": 0 },
+                {
+                    "doctype": ":Print Settings",
+                    "name": "Print Settings",
+                    "compact_item_print": 1,
+                    "print_uom_after_quantity": true,
+                    "print_taxes_with_zero_amount": "1",
+                },
+            ],
+        }));
+        state.apply_site_print_settings(None);
+        assert_eq!(state.print_settings(STANDARD), json!({
+            "compact_item_print": 1,
+            "print_uom_after_quantity": 1,
+            "print_taxes_with_zero_amount": 1,
+        }));
+        state.compact_items = Some(false);
         state.uom_after_quantity = Some(false);
         state.show_zero_taxes = Some(false);
         assert_eq!(state.print_settings(STANDARD), json!({
-            "compact_item_print": 1,
+            "compact_item_print": 0,
             "print_uom_after_quantity": 0,
             "print_taxes_with_zero_amount": 0,
         }));
