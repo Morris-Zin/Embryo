@@ -163,6 +163,39 @@ async function measureJourneys(probe, document) {
   };
 }
 
+async function clientCenter(slint, element) {
+  const { absolutePosition, size } = await slint.elementProperties(element);
+  const scale = slint.properties.scaleFactor;
+  return [
+    Math.round((absolutePosition.x + size.width / 2) * scale),
+    Math.round((absolutePosition.y + size.height / 2) * scale),
+  ];
+}
+
+async function nativeJourneyTargets(slint, probe, document) {
+  await probe.prepareList();
+  const row = await probe.target(true, document);
+  const open = await clientCenter(slint, row);
+  await timedRoute(probe, row, `${list}/${encodeURIComponent(document)}`);
+  const back = await probe.target(false);
+  const close = await clientCenter(slint, back);
+  await timedRoute(probe, back, list);
+  return { document, open, close };
+}
+
+async function nativeJourneys(config) {
+  await eventually(async () => (await readNativeTrace(config.nativeTrace))
+    .some((entry) => entry.event === 'data_frame' && entry.route === list), 'native journey list data frame', 30000);
+  await exec(config.python, [counterScript, '--resize', String(config.pid), '1366', '768'], { timeout: 8000 });
+  const { document, open, close } = config.targets;
+  return measureJourneys({
+    timing: nativeRouteTiming(config.nativeTrace),
+    target: (opening) => opening ? open : close,
+    click: (position) => exec(config.python, [counterScript, '--click', String(config.pid), ...position.map(String)], { timeout: 8000 }),
+    sample: () => counters(config.python, ['--tree', config.pid]),
+  }, document);
+}
+
 async function nativeInput(config, slint) {
   await slint.click(requireElement(await slint.elements(), 'shell search', isShellSearch));
   const input = await eventually(() => slint.find('Awesomebar search', 'TextInput'), 'native Awesomebar search input');
@@ -361,7 +394,15 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
     await collectMetrics(result.web, 'network', () => uncachedJourneys(web, documents));
   }
   result.native_uncached_documents = result.native.uncached_samples ? documents : [];
-  Object.assign(result.native, await performanceProbe(native, document));
+  try {
+    result.native_repeat_targets = await nativeJourneyTargets(slint, native, document);
+  } catch (error) {
+    result.native.journey_error = error.message.split('\n')[0];
+  }
+  await collectMetrics(result.native, 'input', async () => {
+    const samples = await native.input();
+    return { input_samples: samples, input_latency_p95_ms: p95(samples) };
+  });
   Object.assign(result.web, await performanceProbe(web, document));
   // A failed cold Home can leave widget requests running on the bench after
   // its Edge context closes. Keep this separate from the route journeys.
@@ -374,6 +415,12 @@ async function main() {
   if (config.mode === 'cold-native') {
     const result = {};
     await collectMetrics(result, 'startup', () => coldNative(config, result));
+    await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
+    return;
+  }
+  if (config.mode === 'native-repeat') {
+    const result = {};
+    await collectMetrics(result, 'journey', () => nativeJourneys(config));
     await fs.writeFile(config.output, JSON.stringify(result, null, 2) + '\n');
     return;
   }

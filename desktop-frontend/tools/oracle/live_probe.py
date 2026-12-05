@@ -98,6 +98,9 @@ def run_probe(args) -> int:
 				output["native"].update(frame_evidence(*output.pop("native_frame_counts")))
 			else:
 				output["native"].update(startup)
+				targets = output.pop("native_repeat_targets", None)
+				if targets:
+					output["native"].update(measure_native_repeat(args, native_url, targets))
 				requested = output.pop("native_uncached_documents", [])
 				timings = observed()
 				matched = [(name, elapsed) for name, elapsed in timings if name in requested]
@@ -276,6 +279,43 @@ def measure_native_startup(args):
 	if status:
 		return evidence | {"startup_error": "native cold startup driver failed"}
 	return evidence | json.loads(output.read_text(encoding="utf-8"))
+
+
+def measure_native_repeat(args, native_url, targets):
+	# Match the introspected process's list and viewport in a fresh profile.
+	# No MCP driver runs in this process, including during warm-up.
+	trace = args.out.with_suffix(".journey-trace.jsonl")
+	trace.unlink(missing_ok=True)
+	output = args.out.with_suffix(".journey.json")
+	pace_native_login()
+	with tempfile.TemporaryDirectory(prefix="journey-profile-", dir=args.out.parent, ignore_cleanup_errors=True) as profile:
+		env = native_environment() | {
+			"APPDATA": profile,
+			"KHITMEE_STATE_DIR": profile,
+			"KHITMEE_NATIVE_DATA_DIR": str(Path(profile) / "data"),
+			"KHITMEE_ALLOW_MULTIPLE_INSTANCES": "1",
+			"KHITMEE_INITIAL_SCREEN": "5",
+			"KHITMEE_FRAPPE_DOCTYPE": "Sales Invoice",
+			"KHITMEE_ERP_URL": native_url,
+			"KHITMEE_PERF_TRACE": str(trace),
+		}
+		env.pop("SLINT_MCP_PORT", None)
+		env.pop("SLINT_EMIT_DEBUG_INFO", None)
+		with subprocess.Popen(
+			[str(executable())], cwd=ROOT / "desktop-frontend", env=env,
+			stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+		) as process:
+			try:
+				config = {
+					"mode": "native-repeat", "pid": process.pid, "python": sys.executable,
+					"nativeTrace": str(trace), "targets": targets, "output": str(output),
+				}
+				if run_driver(config, timeout=80):
+					return {"journey_error": "native repeat journey driver failed"}
+				return json.loads(output.read_text(encoding="utf-8"))
+			finally:
+				if process.poll() is None:
+					process.kill()
 
 
 def run(args, native_url, *, list_trace=None):

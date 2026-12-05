@@ -86,6 +86,13 @@ accessibility polling, and transport are outside the measured intervals. The
 16 ms input budget, startup and route budgets, and required coverage are
 unchanged.
 
+The repeat-journey probe locates the invoice row and Back to list button in
+the automated window, then runs both measured journeys in one fresh native
+process with Slint MCP disabled. It uses the same viewport and posts Windows
+pointer events to the corresponding client positions. The native renderer
+trace must confirm the document and data frame after every transition. This
+keeps the MCP element arena and tree inspection out of the sampled process.
+
 Home starts loading once the authenticated boot data identifies the workspace.
 Sidebar initialization and workspace loading run concurrently. The workspace
 response identifies the number cards to fetch, and hydration uses bounded
