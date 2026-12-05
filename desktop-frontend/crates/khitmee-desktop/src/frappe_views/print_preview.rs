@@ -43,15 +43,25 @@ pub struct PrintPreviewState {
     pub status_is_error: bool,
     pub paper_size: String,
     pub orientation: String,
-    pub compact_items: bool,
-    pub uom_after_quantity: bool,
-    pub show_zero_taxes: bool,
+    pub show_item_options: bool,
+    pub compact_items: Option<bool>,
+    pub uom_after_quantity: Option<bool>,
+    pub show_zero_taxes: Option<bool>,
+    #[cfg(windows)]
+    default_paper_size: Option<String>,
     pub print_font: String,
     pub loading: bool,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn setting_enabled(settings: &Value, key: &str) -> bool {
+    let value = &settings[key];
+    value.as_bool() == Some(true)
+        || value.as_i64() == Some(1)
+        || value.as_str() == Some("1")
 }
 
 /// Most recently modified submitted document, else the most recent of any state.
@@ -118,7 +128,11 @@ impl PrintPreviewState {
             doctype: doctype.to_owned(),
             document_name: document_name.to_owned(),
             zoom: DEFAULT_ZOOM,
-            breadcrumb: format!("{doctype} / Print"),
+            breadcrumb: if document_name.is_empty() {
+                format!("{doctype} / Print")
+            } else {
+                format!("{doctype} / {document_name} / Print")
+            },
             ..Self::default()
         }
     }
@@ -182,8 +196,26 @@ impl PrintPreviewState {
         self.languages = retry_when_busy(|| client.list_print_languages())
             .unwrap_or_default();
         self.set_default_language();
+        self.show_item_options = document["items"].is_array();
+        if self.show_item_options {
+            self.load_item_options(client);
+        }
         self.initialized = true;
         self.refresh_preview(client)
+    }
+
+    fn load_item_options(&mut self, client: &ErpClient) {
+        if let Ok(settings) = retry_when_busy(|| {
+            client.get_method("frappe.client.get", &[("doctype", "Print Settings")])
+        }) {
+            self.compact_items = Some(setting_enabled(&settings, "compact_item_print"));
+            self.uom_after_quantity = Some(setting_enabled(&settings, "print_uom_after_quantity"));
+            self.show_zero_taxes = Some(setting_enabled(&settings, "print_taxes_with_zero_amount"));
+            #[cfg(windows)]
+            {
+                self.default_paper_size = settings["pdf_page_size"].as_str().map(str::to_owned);
+            }
+        }
     }
 
     fn set_default_language(&mut self) {
@@ -234,12 +266,7 @@ impl PrintPreviewState {
             .filter(|name| !name.is_empty() && *name != NO_LETTERHEAD)
     }
 
-    fn fetch_pdf(&self, client: &ErpClient) -> Result<Arc<Vec<u8>>, String> {
-        let format = if self.active_print_format.is_empty() {
-            STANDARD
-        } else {
-            &self.active_print_format
-        };
+    fn print_settings(&self, format: &str) -> Value {
         let mut settings = serde_json::Map::new();
         if !self.paper_size.is_empty() {
             settings.insert("pdf_page_size".into(), self.paper_size.as_str().into());
@@ -255,12 +282,21 @@ impl PrintPreviewState {
             ("print_uom_after_quantity", self.uom_after_quantity),
             ("print_taxes_with_zero_amount", self.show_zero_taxes),
         ] {
-            if enabled {
-                settings.insert(key.into(), json!(1));
+            if let Some(enabled) = enabled {
+                settings.insert(key.into(), json!(u8::from(enabled)));
             }
         }
-        let has_settings = !settings.is_empty();
-        let settings = Value::Object(settings);
+        Value::Object(settings)
+    }
+
+    fn fetch_pdf(&self, client: &ErpClient) -> Result<Arc<Vec<u8>>, String> {
+        let format = if self.active_print_format.is_empty() {
+            STANDARD
+        } else {
+            &self.active_print_format
+        };
+        let settings = self.print_settings(format);
+        let has_settings = settings.as_object().is_some_and(|settings| !settings.is_empty());
         #[cfg(windows)]
         let html_error = {
             // Desk renders HTML directly. Start with the same representation so
@@ -322,14 +358,16 @@ impl PrintPreviewState {
             return Err("ERPNext returned an empty print format".into());
         }
         // "Default" means the site's Print Settings page size, not Edge's locale default.
-        let default_paper = client
-            .get_method(
-                "frappe.client.get_single_value",
-                &[("doctype", "Print Settings"), ("field", "pdf_page_size")],
-            )
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_default();
+        let default_paper = self.default_paper_size.clone().unwrap_or_else(|| {
+            client
+                .get_method(
+                    "frappe.client.get_single_value",
+                    &[("doctype", "Print Settings"), ("field", "pdf_page_size")],
+                )
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        });
         let pdf = super::print_html::to_pdf(
             client.base_url(),
             &preview,
@@ -467,6 +505,20 @@ mod tests {
         assert_eq!(first_name(&rows).as_deref(), Some("SI-9"));
         assert_eq!(first_name(&json!([])), None);
         assert_eq!(first_name(&json!({"keys": ["name"], "values": []})), None);
+    }
+
+    #[test]
+    fn item_print_options_override_site_defaults_with_zero() {
+        let mut state = PrintPreviewState::new("Sales Invoice", "SI-1");
+        assert_eq!(state.print_settings(STANDARD), json!({}));
+        state.compact_items = Some(true);
+        state.uom_after_quantity = Some(false);
+        state.show_zero_taxes = Some(false);
+        assert_eq!(state.print_settings(STANDARD), json!({
+            "compact_item_print": 1,
+            "print_uom_after_quantity": 0,
+            "print_taxes_with_zero_amount": 0,
+        }));
     }
 
     #[test]

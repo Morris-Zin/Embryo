@@ -59,6 +59,7 @@ pub(super) fn sync(app: &AppWindow, desk: &FullDeskControllers) {
         app.set_shell_breadcrumb(breadcrumb.into());
     }
     app.set_print_title(preview.breadcrumb.as_str().into());
+    app.set_print_breadcrumb_prefix(preview.breadcrumb.strip_suffix("Print").unwrap_or_default().into());
     app.set_print_formats(slint_model(
         preview
             .print_formats
@@ -69,9 +70,10 @@ pub(super) fn sync(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_print_active_format(preview.active_print_format.as_str().into());
     app.set_print_paper_size(preview.paper_size.as_str().into());
     app.set_print_orientation(preview.orientation.as_str().into());
-    app.set_print_compact_items(preview.compact_items);
-    app.set_print_uom_after_quantity(preview.uom_after_quantity);
-    app.set_print_show_zero_taxes(preview.show_zero_taxes);
+    app.set_print_show_item_options(preview.show_item_options);
+    app.set_print_compact_items(preview.compact_items.unwrap_or_default());
+    app.set_print_uom_after_quantity(preview.uom_after_quantity.unwrap_or_default());
+    app.set_print_show_zero_taxes(preview.show_zero_taxes.unwrap_or_default());
     app.set_print_font(preview.print_font.as_str().into());
     app.set_print_letterheads(slint_model(
         preview
@@ -237,9 +239,9 @@ pub(super) fn bind(
             let (app, state, desk) = context();
             update_preview(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), move |preview, client| {
                 match option.as_str() {
-                    "compact_item_print" => preview.compact_items = checked,
-                    "print_uom_after_quantity" => preview.uom_after_quantity = checked,
-                    "print_taxes_with_zero_amount" => preview.show_zero_taxes = checked,
+                    "compact_item_print" => preview.compact_items = Some(checked),
+                    "print_uom_after_quantity" => preview.uom_after_quantity = Some(checked),
+                    "print_taxes_with_zero_amount" => preview.show_zero_taxes = Some(checked),
                     _ => return,
                 }
                 let _ = preview.refresh_preview(client);

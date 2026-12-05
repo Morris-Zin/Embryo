@@ -374,6 +374,7 @@ export component AppWindow inherits Window {
     in property <[string]> print-formats: [];
     in property <string> print-paper-size;
     in property <string> print-orientation;
+    in property <bool> print-show-item-options;
     in property <bool> print-compact-items;
     in property <bool> print-uom-after-quantity;
     in property <bool> print-show-zero-taxes;
@@ -386,6 +387,7 @@ export component AppWindow inherits Window {
     in property <[string]> print-letterheads: [];
     in property <string> print-active-letterhead: "";
     in property <string> print-title;
+    in property <string> print-breadcrumb-prefix;
     in property <[string]> print-languages: [];
     in property <string> print-active-language;
     in property <image> print-page-image;
@@ -1233,6 +1235,7 @@ export component AppWindow inherits Window {
         active-print-format: root.print-active-format;
         paper-size: root.print-paper-size;
         orientation: root.print-orientation;
+        show-item-options: root.print-show-item-options;
         compact-items: root.print-compact-items;
         uom-after-quantity: root.print-uom-after-quantity;
         show-zero-taxes: root.print-show-zero-taxes;
@@ -1244,6 +1247,7 @@ export component AppWindow inherits Window {
         letterheads: root.print-letterheads;
         active-letterhead: root.print-active-letterhead;
         title: root.print-title;
+        breadcrumb-prefix: root.print-breadcrumb-prefix;
         languages: root.print-languages;
         active-language: root.print-active-language;
         page-image: root.print-page-image;
