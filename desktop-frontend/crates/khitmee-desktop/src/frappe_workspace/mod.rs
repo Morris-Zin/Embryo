@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(snap.number_cards[0].full_value_text, "9,876");
         assert_eq!(snap.number_cards[0].icon, "clipboard-list");
         assert_eq!(snap.link_groups.len(), 1);
-        assert_eq!(snap.links.len(), 1);
+        assert_eq!(snap.link_groups[0].links.len(), 1);
         assert_eq!(snap.charts.len(), 1);
         assert_eq!(snap.charts[0].points.len(), 3);
         assert!((snap.charts[0].points[2].ratio - 1.0).abs() < 0.001);

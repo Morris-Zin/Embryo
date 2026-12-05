@@ -1,8 +1,9 @@
+import { PageTitle, PageHeadMenu } from "page_head.slint";
 import "fonts/Inter-VariableFont.ttf";
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ActionHitTarget, EmptyState, IconButton, Skeleton, TextInput as DSTextInput, Button as DSButton } from "design-system.slint";
-import { DeskIndicatorPill, DeskShortcutCard, DeskSidebarItem } from "generated/desk_chrome.slint";
+import { DeskIndicatorPill, DeskShortcutCard, DeskPageHead } from "generated/desk_chrome.slint";
 
 // Native Frappe Login, Desk Workspace Home, and Ctrl+K Awesomebar Overlay.
 // Strictly uses centralized Design / FrappeTokens tokens (zero raw hex literals
@@ -12,11 +13,13 @@ import { DeskIndicatorPill, DeskShortcutCard, DeskSidebarItem } from "generated/
 export struct WorkspaceBlock {
     kind: string,
     index: int,
-    column: int,
     span: int,
-    y: length,
     height: length,
     text: string,
+}
+
+export struct WorkspaceRow {
+    blocks: [WorkspaceBlock],
 }
 
 export struct WorkspaceSidebarEntry {
@@ -49,20 +52,16 @@ export struct WorkspaceNumberCardItem {
     icon: string,
 }
 
-export struct WorkspaceLinkCardGroup {
-    title: string,
-    item-count: int,
-}
-
 export struct WorkspaceLinkEntry {
     report-filters: string,
-    group-index: int,
-    row-y: length,
-    row-height: length,
     label: string,
     link-to: string,
     link-type: string,
-    description: string,
+}
+
+export struct WorkspaceLinkCardGroup {
+    title: string,
+    links: [WorkspaceLinkEntry],
 }
 
 export struct WorkspaceChartPoint {
@@ -424,326 +423,113 @@ component WorkspaceChartWidget inherits Rectangle {
     }
 }
 
+component WorkspaceLinkCard inherits VerticalLayout {
+    in property <WorkspaceLinkCardGroup> group;
+    callback opened(string, string, string);
+    padding-top: 15px;
+    padding-bottom: 2px;
+
+    Rectangle {
+        height: 20px;
+        Text {
+            x: 4px;
+            width: max(0px, parent.width - 8px);
+            text: root.group.title;
+            color: Theme.text;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            font-weight: Theme.font-weight-medium;
+            overflow: elide;
+        }
+    }
+    for link in root.group.links: Rectangle {
+        height: max(25.5px, label.preferred-height + 6px);
+        border-radius: 5px;
+        background: hit.has-hover ? Theme.surface-hover : transparent;
+        hit := ActionHitTarget {
+            width: parent.width;
+            height: parent.height;
+            label: link.label;
+            activated => { root.opened(link.link-type, link.link-to, link.report-filters); }
+        }
+        label := Text {
+            x: 4px;
+            width: max(0px, parent.width - 8px);
+            height: parent.height;
+            text: link.label;
+            color: Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size-13;
+            font-weight: 420;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component FrappeWorkspaceView inherits Rectangle {
     in property <string> workspace-title: "Home";
-    in property <string> user-display: "Administrator";
-    in property <string> server-display: "";
+    in property <string> desk-path;
     in property <bool> loading: false;
     in property <string> error-message: "";
-    in property <[WorkspaceSidebarEntry]> sidebar-items;
     in property <[WorkspaceShortcutTile]> shortcuts;
     in property <[WorkspaceNumberCardItem]> number-cards;
     in property <[WorkspaceLinkCardGroup]> link-groups;
-    in property <[WorkspaceLinkEntry]> links;
     in property <[WorkspaceChartCard]> charts;
-    in property <[WorkspaceBlock]> blocks;
+    in property <[WorkspaceRow]> rows;
 
-    callback workspace-selected(string);
     callback shortcut-clicked(int, string, string, string);
     callback number-card-clicked(string, string);
     callback link-clicked(string, string, string);
     callback chart-clicked(string);
-    callback open-awesomebar();
     callback refresh-clicked();
-    callback logout-clicked();
 
-    property <length> sidebar-width: 0px;
-    property <length> header-height: 0px;
+    property <length> header-height: 49px;
     property <length> canvas-width: min(864px, max(1px, root.width - 36px));
 
     background: Theme.surface;
 
-    // Legacy embedded sidebar suppressed in the persistent shell.
-    Rectangle {
-        visible: false;
+    DeskPageHead {
         x: 0px;
         y: 0px;
-        width: root.sidebar-width;
-        height: root.height;
-        background: Theme.surface-muted;
-
-        Rectangle {
-            x: parent.width - 1px;
-            y: 0px;
-            width: 1px;
-            height: parent.height;
-            background: Theme.border;
-        }
-
-        // Brand bar
-        Rectangle {
-            x: 16px;
-            y: 12px;
-            width: 28px;
-            height: 28px;
-            border-radius: 7px;
-            background: Theme.primary;
-            Text {
-                text: "E";
-                color: Theme.surface;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-16;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-        Text {
-            x: 52px;
-            y: 12px;
-            width: parent.width - 68px;
-            height: 28px;
-            text: "Workspaces";
-            color: Theme.text;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-14;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-
-        sidebar-scroll := Flickable {
-            x: 8px;
-            y: 52px;
-            width: parent.width - 17px;
-            height: parent.height - 116px;
-            content-width: self.width;
-            content-height: max(self.height, root.sidebar-items.length * 34px + 12px);
-
-            for item[idx] in root.sidebar-items: DeskSidebarItem {
-                x: item.indent * 12px;
-                y: idx * 34px;
-                width: parent.width - item.indent * 12px;
-                height: 30px;
-                dark: Theme.dark;
-                visual-state: item.active ? "checked" : item-touch.has-hover ? "hover" : "default";
-                accessible-role: button;
-                accessible-label: item.label;
-                accessible-enabled: true;
-
-                item-touch := TouchArea { clicked => { root.workspace-selected(item.name); } }
-
-                WorkspaceIcon {
-                    x: 10px;
-                    y: 7px;
-                    width: 16px;
-                    height: 16px;
-                    icon: item.icon;
-                    foreground: item.active ? Theme.primary : Theme.text-muted;
-                }
-
-                Text {
-                    x: 34px;
-                    width: parent.width - 42px;
-                    height: parent.height;
-                    text: item.label;
-                    color: item.active ? Theme.text : Theme.text-muted;
-                    font-family: Theme.font-family;
-                    font-size: Theme.font-size-13;
-                    font-weight: item.active ? 600 : 450;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-
-        // Bottom user/server footer
-        Rectangle {
-            x: 0px;
-            y: parent.height - 58px;
-            width: parent.width - 1px;
-            height: 58px;
-            background: Theme.surface-muted;
-
-            Rectangle {
-                x: 12px;
-                y: 0px;
-                width: parent.width - 24px;
-                height: 1px;
-                background: Theme.border;
-            }
-
-            Rectangle {
-                x: 14px;
-                y: 14px;
-                width: 30px;
-                height: 30px;
-                border-radius: 15px;
-                background: Theme.success-soft;
-                Text {
-                    text: "U";
-                    color: Theme.text;
-                    font-family: Theme.font-family;
-                    font-size: Theme.font-size-12;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            Text {
-                x: 52px;
-                y: 12px;
-                width: parent.width - 120px;
-                height: 18px;
-                text: root.user-display;
-                color: Theme.text;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-12;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
-                x: 52px;
-                y: 30px;
-                width: parent.width - 120px;
-                height: 16px;
-                text: root.server-display;
-                color: Theme.text-muted;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-11;
-                overflow: elide;
-            }
-
-            Rectangle {
-                x: parent.width - 64px;
-                y: 15px;
-                width: 54px;
-                height: 26px;
-                border-radius: 6px;
-                background: Theme.surface-muted;
-                accessible-role: button;
-                accessible-label: "Logout";
-                accessible-enabled: true;
-                TouchArea { clicked => { root.logout-clicked(); } }
-                Text {
-                    text: "Logout";
-                    color: Theme.text-muted;
-                    font-family: Theme.font-family;
-                    font-size: Theme.font-size-11;
-                    font-weight: 500;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-        }
-    }
-
-    // Legacy embedded header suppressed in the persistent shell.
-    Rectangle {
-        visible: false;
-        x: root.sidebar-width;
-        y: 0px;
-        width: root.width - root.sidebar-width;
+        width: root.width;
         height: root.header-height;
-        background: Theme.surface;
+        dark: Theme.dark;
+    }
+    HorizontalLayout {
+        x: 16px;
+        y: 10px;
+        width: root.width - 41px;
+        height: 28px;
+        spacing: 10px;
 
-        Rectangle {
-            x: 0px;
-            y: parent.height - 1px;
-            width: parent.width;
-            height: 1px;
-            background: Theme.border;
-        }
-
-        Text {
-            x: 24px;
-            y: 0px;
-            width: 240px;
-            height: parent.height;
+        workspace-heading := PageTitle {
             text: root.workspace-title;
-            color: Theme.text;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size-16;
-            font-weight: 600;
-            vertical-alignment: center;
-            overflow: elide;
+            accessible-value: root.desk-path;
         }
-
-        // Awesomebar trigger button
-        awesomebar-trigger := Rectangle {
-            x: max(272px, parent.width - 420px);
-            y: 10px;
-            width: 310px;
-            height: 32px;
-            border-radius: 8px;
-            background: Theme.surface-muted;
-            border-width: 1px;
-            border-color: Theme.border;
-            accessible-role: button;
-            accessible-label: "Open Awesomebar search";
-            accessible-enabled: true;
-
-            TouchArea { clicked => { root.open-awesomebar(); } }
-
-            Text {
-                x: 12px;
-                width: parent.width - 76px;
-                height: parent.height;
-                text: "Search or type a command...";
-                color: Theme.text-subtle;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-13;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            Rectangle {
-                x: parent.width - 58px;
-                y: 6px;
-                width: 48px;
-                height: 20px;
-                border-radius: 5px;
-                background: Theme.surface-muted;
-                border-width: 1px;
-                border-color: Theme.border;
-                Text {
-                    text: "Ctrl K";
-                    color: Theme.text-muted;
-                    font-family: Theme.font-family;
-                    font-size: Theme.font-size-11;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-        }
-
-        Rectangle {
-            x: parent.width - 96px;
-            y: 10px;
-            width: 72px;
-            height: 32px;
-            border-radius: 8px;
-            background: Theme.surface-muted;
-            accessible-role: button;
-            accessible-label: "Refresh workspace";
-            accessible-enabled: true;
-            TouchArea { clicked => { root.refresh-clicked(); } }
-            Text {
-                text: root.loading ? "..." : "↻ Reload";
-                color: Theme.text-muted;
-                font-family: Theme.font-family;
-                font-size: Theme.font-size-12;
-                font-weight: 500;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        PageHeadMenu {
+            icon: @image-url("icons/more-horizontal.svg");
+            plain: true;
+            accessible-name: "Workspace Menu";
+            items: ["Reload"];
+            picked(index, item) => { root.refresh-clicked(); }
         }
     }
 
     // Main Scrollable Workspace Content
     workspace-scroll := Flickable {
-        x: root.sidebar-width;
+        x: 0px;
         y: root.header-height;
-        width: root.width - root.sidebar-width;
+        width: root.width;
         height: root.height - root.header-height;
         content-width: self.width;
         content-height: max(self.height, workspace-body.preferred-height + 48px);
 
         workspace-body := VerticalLayout {
-            x: (root.width - root.sidebar-width - self.width - 10px) / 2;
+            x: (root.width - self.width - 10px) / 2;
             y: 25px;
             width: root.canvas-width;
+            height: self.preferred-height;
             spacing: 14px;
 
             if root.error-message != "": Rectangle {
@@ -784,93 +570,80 @@ export component FrappeWorkspaceView inherits Rectangle {
                 description: "This workspace does not have shortcuts, number cards, charts, or links yet.";
             }
 
-            if !root.loading && root.blocks.length > 0: Rectangle {
-                height: root.blocks[root.blocks.length - 1].y;
-                for block in root.blocks: Rectangle {
-                    x: block.column * (parent.width + 14px) / 12;
-                    y: block.y;
-                    width: block.span * (parent.width + 14px) / 12 - 14px;
-                    height: block.height;
-                    if block.kind == "chart": WorkspaceChartWidget {
-                        width: parent.width; height: parent.height;
-                        chart: root.charts[block.index];
-                        opened => { root.chart-clicked(root.charts[block.index].chart-name); }
-                    }
-                    if block.kind == "shortcut": DeskShortcutCard {
-                        property <WorkspaceShortcutTile> tile: root.shortcuts[block.index];
-                        width: parent.width; height: parent.height;
-                        dark: Theme.dark; visual-state: shortcut-hit.has-hover ? "hover" : "default";
-                        shortcut-hit := ActionHitTarget {
-                            width: parent.width; height: parent.height;
-                            label: parent.tile.label;
-                            activated => { root.shortcut-clicked(block.index, parent.tile.shortcut-type, parent.tile.link-to, parent.tile.doc-view); }
+            if !root.loading: VerticalLayout {
+                spacing: 14px;
+                for row in root.rows: HorizontalLayout {
+                    alignment: start;
+                    spacing: 14px;
+                    for block in row.blocks: Rectangle {
+                        width: max(0px, block.span * (workspace-body.width + 14px) / 12 - 14px);
+                        min-height: block.kind == "card" ? card.preferred-height : block.height;
+                        if block.kind == "chart": WorkspaceChartWidget {
+                            y: 0px; width: parent.width; height: block.height;
+                            chart: root.charts[block.index];
+                            opened => { root.chart-clicked(root.charts[block.index].chart-name); }
                         }
-                        Text {
-                            x: 10px; width: parent.width - 30px; height: parent.height;
-                            text: parent.tile.label + (parent.tile.count-text == "" ? "" : " · " + parent.tile.count-text);
-                            color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13;
-                            vertical-alignment: center; overflow: elide;
-                        }
-                        Text {
-                            x: parent.width - 22px; width: 14px; height: parent.height;
-                            text: "↗"; color: Theme.text-muted; vertical-alignment: center;
-                        }
-                    }
-                    if block.kind == "number_card": Rectangle {
-                        property <WorkspaceNumberCardItem> card: root.number-cards[block.index];
-                        width: parent.width; height: parent.height;
-                        border-radius: 12px; border-width: 1px; border-color: Theme.border;
-                        background: number-hit.has-hover ? Theme.surface-hover : Theme.surface;
-                        number-hit := ActionHitTarget {
-                            width: parent.width; height: parent.height; label: parent.card.label;
-                            activated => { root.number-card-clicked(parent.card.name, parent.card.document-type); }
-                        }
-                        Text {
-                            x: 16px; y: 12px; width: parent.width - 32px; height: 18px;
-                            text: parent.card.label; color: Theme.text-muted;
-                            font-family: Theme.font-family; font-size: Theme.font-size-13; overflow: elide;
-                        }
-                        Text {
-                            x: 16px; y: 34px; width: parent.width - 32px; height: 26px;
-                            text: parent.card.value-text; color: Theme.text;
-                            font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: 600; overflow: elide;
-                        }
-                        if root.number-cards[block.index].subtitle != "": Text {
-                            x: 16px; y: 68px; width: parent.width - 32px; height: 18px;
-                            text: parent.card.subtitle; color: Theme.text-muted;
-                            font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide;
-                        }
-                        Tooltip { text: @markdown("\{parent.card.full-value-text}"); }
-                    }
-                    if block.kind == "card": Rectangle {
-                        width: parent.width; height: parent.height;
-                        Text {
-                            x: 8px; y: 15px; width: parent.width - 16px; height: 20px;
-                            text: root.link-groups[block.index].title; color: Theme.text;
-                            font-family: Theme.font-family; font-size: Theme.font-size-13;
-                            font-weight: 600; overflow: elide;
-                        }
-                        for link in root.links: Rectangle {
-                            visible: link.group-index == block.index;
-                            x: 4px; y: 35px + link.row-y; width: parent.width - 8px; height: link.row-height;
-                            border-radius: 5px; background: link-hit.has-hover ? Theme.surface-hover : transparent;
-                            link-hit := ActionHitTarget {
-                                width: parent.width; height: parent.height; label: link.label; enabled: link.group-index == block.index;
-                                activated => { root.link-clicked(link.link-type, link.link-to, link.report-filters); }
+                        if block.kind == "shortcut": DeskShortcutCard {
+                            property <WorkspaceShortcutTile> tile: root.shortcuts[block.index];
+                            y: 0px; width: parent.width; height: block.height;
+                            dark: Theme.dark; visual-state: shortcut-hit.has-hover ? "hover" : "default";
+                            shortcut-hit := ActionHitTarget {
+                                width: parent.width; height: parent.height;
+                                label: parent.tile.label;
+                                activated => { root.shortcut-clicked(block.index, parent.tile.shortcut-type, parent.tile.link-to, parent.tile.doc-view); }
                             }
                             Text {
-                                x: 4px; width: parent.width - 8px; height: parent.height;
-                                text: link.label; color: Theme.text-muted;
-                                font-family: Theme.font-family; font-size: Theme.font-size-13;
-                                vertical-alignment: center; wrap: word-wrap; overflow: elide;
+                                x: 10px; width: parent.width - 30px; height: parent.height;
+                                text: parent.tile.label + (parent.tile.count-text == "" ? "" : " · " + parent.tile.count-text);
+                                color: Theme.text; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                                vertical-alignment: center; overflow: elide;
+                            }
+                            Text {
+                                x: parent.width - 22px; width: 14px; height: parent.height;
+                                text: "↗"; color: Theme.text-muted; vertical-alignment: center;
                             }
                         }
-                    }
-                    if block.text != "": Text {
-                        width: parent.width; height: parent.height;
-                        text: block.text; color: Theme.text; font-family: Theme.font-family;
-                        font-size: Theme.font-size-14; font-weight: block.kind == "header" ? 600 : 400;
-                        overflow: elide; vertical-alignment: center;
+                        if block.kind == "number_card": Rectangle {
+                            property <WorkspaceNumberCardItem> card: root.number-cards[block.index];
+                            y: 0px; width: parent.width; height: block.height;
+                            border-radius: 12px; border-width: 1px; border-color: Theme.border;
+                            background: number-hit.has-hover ? Theme.surface-hover : Theme.surface;
+                            number-hit := ActionHitTarget {
+                                width: parent.width; height: parent.height; label: parent.card.label;
+                                activated => { root.number-card-clicked(parent.card.name, parent.card.document-type); }
+                            }
+                            Text {
+                                x: 16px; y: 12px; width: parent.width - 32px; height: 18px;
+                                text: parent.card.label; color: Theme.text-muted;
+                                font-family: Theme.font-family; font-size: Theme.font-size-13; overflow: elide;
+                            }
+                            Text {
+                                x: 16px; y: 34px; width: parent.width - 32px; height: 26px;
+                                text: parent.card.value-text; color: Theme.text;
+                                font-family: Theme.font-family; font-size: Theme.font-size-20; font-weight: 600; overflow: elide;
+                            }
+                            if root.number-cards[block.index].subtitle != "": Text {
+                                x: 16px; y: 68px; width: parent.width - 32px; height: 18px;
+                                text: parent.card.subtitle; color: Theme.text-muted;
+                                font-family: Theme.font-family; font-size: Theme.font-size-12; overflow: elide;
+                            }
+                            Tooltip { text: @markdown("\{parent.card.full-value-text}"); }
+                        }
+                        card := WorkspaceLinkCard {
+                            x: 4px;
+                            y: 0px;
+                            width: max(0px, parent.width - 8px);
+                            height: self.preferred-height;
+                            visible: block.kind == "card";
+                            group: block.kind == "card" ? root.link-groups[block.index] : { title: "", links: [] };
+                            opened(kind, target, filters) => { root.link-clicked(kind, target, filters); }
+                        }
+                        if block.text != "": Text {
+                            width: parent.width; height: parent.height;
+                            text: block.text; color: Theme.text; font-family: Theme.font-family;
+                            font-size: Theme.font-size-14; font-weight: block.kind == "header" ? 600 : 400;
+                            overflow: elide; vertical-alignment: center;
+                        }
                     }
                 }
             }
