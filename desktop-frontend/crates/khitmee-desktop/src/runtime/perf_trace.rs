@@ -17,6 +17,8 @@ struct Trace {
     first_frame: bool,
     data_applied: bool,
     data_frame: bool,
+    layout_applied: bool,
+    layout_frame: bool,
     software_frame: bool,
     all_frames: bool,
     first_presented: bool,
@@ -37,6 +39,7 @@ pub(crate) struct Frame {
     id: u64,
     first: bool,
     data: bool,
+    layout: bool,
     shell: bool,
     input: Option<Input>,
 }
@@ -107,6 +110,7 @@ pub(crate) fn install(window: &slint::Window, origin: Instant, process_age_at_ma
         let mut installed = Trace {
             file, origin, process_age_at_main, route: String::new(), id: 0,
             first_frame: false, data_applied: false, data_frame: false, software_frame,
+            layout_applied: false, layout_frame: false,
             all_frames: std::env::var_os("KHITMEE_PERF_TRACE_FRAMES").is_some(),
             first_presented: false, shell_ready: false, shell_frame: false, input: None,
         };
@@ -156,6 +160,8 @@ pub(crate) fn start(route: &str) {
         trace.first_frame = false;
         trace.data_applied = false;
         trace.data_frame = false;
+        trace.layout_applied = false;
+        trace.layout_frame = false;
         trace.write("start", Instant::now());
     });
 }
@@ -172,15 +178,25 @@ pub(crate) fn data_applied(window: &slint::Window) {
     });
 }
 
+pub(crate) fn home_layout_applied() {
+    TRACE.with_borrow_mut(|trace| {
+        let Some(trace) = trace.as_mut() else { return };
+        // The workspace model changes already request a frame.
+        trace.layout_applied = true;
+        trace.write("home_layout_applied", Instant::now());
+    });
+}
+
 fn pending_frame() -> Option<Frame> {
     TRACE.with_borrow(|trace| {
         let trace = trace.as_ref()?;
         let first = trace.id != 0 && !trace.first_frame;
         let data = trace.data_applied && !trace.data_frame;
+        let layout = trace.layout_applied && !trace.layout_frame;
         let shell = trace.shell_ready && !trace.shell_frame;
         let input = trace.input.filter(|input| input.edited);
-        (trace.all_frames || first || data || shell || input.is_some() || !trace.first_presented)
-            .then_some(Frame { id: trace.id, first, data, shell, input })
+        (trace.all_frames || first || data || layout || shell || input.is_some() || !trace.first_presented)
+            .then_some(Frame { id: trace.id, first, data, layout, shell, input })
     })
 }
 
@@ -221,6 +237,10 @@ fn frame_rendered(frame: Frame) {
         if frame.first && !trace.first_frame {
             trace.first_frame = true;
             trace.write("first_frame", time);
+        }
+        if frame.layout && !trace.layout_frame {
+            trace.layout_frame = true;
+            trace.write("home_layout_frame", time);
         }
         if frame.data && !trace.data_frame {
             trace.data_frame = true;

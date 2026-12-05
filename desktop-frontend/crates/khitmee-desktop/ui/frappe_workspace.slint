@@ -50,6 +50,7 @@ export struct WorkspaceNumberCardItem {
     accent-theme: string,
     document-type: string,
     icon: string,
+    action-enabled: bool,
 }
 
 export struct WorkspaceLinkEntry {
@@ -610,6 +611,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                             background: number-hit.has-hover ? Theme.surface-hover : Theme.surface;
                             number-hit := ActionHitTarget {
                                 width: parent.width; height: parent.height; label: parent.card.label;
+                                enabled: parent.card.action-enabled;
                                 activated => { root.number-card-clicked(parent.card.name, parent.card.document-type); }
                             }
                             Text {
