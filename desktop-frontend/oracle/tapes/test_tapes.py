@@ -1127,6 +1127,9 @@ class ReplayWorkflowTests(unittest.TestCase):
         self.assertEqual(selection["expected"], sorted(load_scenarios(SCENARIO_DIRS)))
         self.assertFalse(selection["no_impact"])
 
+    def test_isolated_replay_preserves_the_transaction_clock(self):
+        self.assertIn("KHITMEE_TAPE_TRANSACTION_CLOCK", self.isolation.Launcher.replay_environment)
+
     def test_isolated_launcher_forwards_replay_settings_without_runner_environment(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         executable = root / "khitmee-desktop.exe"
