@@ -381,6 +381,16 @@ pub(crate) fn slint_model<T: 'static + Clone>(rows: Vec<T>) -> ModelRc<T> {
     Rc::new(VecModel::from(rows)).into()
 }
 
+pub(super) fn replace_model_if_changed<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+    replace: impl FnOnce(ModelRc<T>),
+) {
+    if !current.iter().eq(rows.iter().cloned()) {
+        replace(slint_model(rows));
+    }
+}
+
 
 pub(crate) static FRAPPE_SESSION_USER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
