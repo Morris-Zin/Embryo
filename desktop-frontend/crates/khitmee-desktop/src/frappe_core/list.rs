@@ -1216,9 +1216,8 @@ impl ListPreferences {
             .map(serde_json::Value::Object)
             .or_else(|| frappe_user_settings(metadata));
         let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
-        let page_size = settings.and_then(|list| list["page_length"].as_u64())
-            .filter(|size| (20..=2500).contains(size))
-            .map_or(page_size, |size| size as usize);
+        // Frappe starts each new list view at the screen-size default.
+        // In-view page size changes still live in ListPreferences and route history.
         let layout = if has_route_filters {
             None
         } else {
