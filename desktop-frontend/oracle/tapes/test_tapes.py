@@ -1171,7 +1171,7 @@ class ReplayWorkflowTests(unittest.TestCase):
             with redirect_stdout(StringIO()):
                 launcher.verify_permissions(protected)
         argv, env, scratch, account, password = process.call_args.args
-        self.assertEqual(argv, ["C:/Windows/System32/cmd.exe", "/d", "/e:on", "/v:off", "/c",
+        self.assertEqual(argv, [str(launcher.system_root / "System32/cmd.exe"), "/d", "/e:on", "/v:off", "/c",
                                 str(root / "verify-permissions.cmd")])
         self.assertEqual((account, password), ("TapeUser", "test-credential"))
         self.assertEqual(Path(env["KHITMEE_STATE_DIR"]), scratch)
