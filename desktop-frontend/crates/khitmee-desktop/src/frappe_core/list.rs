@@ -1443,10 +1443,7 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
         show_browser_error(app, "ERP login failed while loading list data.");
         return;
     };
-    let metadata = state.frappe_metadata.get(&doctype).cloned();
-    let boot = state.frappe_boot.clone();
-    let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
-    let expanded = (!expand_all).then(|| state.frappe_tree_expanded.clone());
+    let metadata = state.frappe_metadata.get(&doctype);
     let height = app.window().size().to_logical(app.window().scale_factor()).height;
     let include_disabled = app.get_frappe_tree_include_disabled();
     let request = ListRequest {
@@ -1476,8 +1473,10 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
         .map(|page| (page.page.clone(), page.loaded));
     let mut shown = None;
     if let Some((page, loaded)) = cached {
-        if let Some(meta) = metadata.as_ref().and_then(|payload| frappe_root_meta(payload, &doctype)) {
+        if let Some(meta) = metadata.and_then(|payload| super::boot::frappe_root_meta_ref(payload, &doctype)) {
             if !state.desk_loads.rendered_list.as_ref().is_some_and(|rendered| rendered == &request) {
+                let meta = meta.clone();
+                let boot = state.frappe_boot.clone();
                 apply_browser_chrome(app, state, &doctype, &meta, boot.as_ref());
                 apply_frappe_list(app, state, &doctype, &meta, boot.as_ref(), page.clone());
             }
@@ -1492,6 +1491,12 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
             shown = Some(page);
         }
     }
+    // A warm return to an already-rendered list needs neither a boot nor a
+    // metadata copy. Take owned snapshots only for the worker that uses them.
+    let metadata = state.frappe_metadata.get(&doctype).cloned();
+    let boot = state.frappe_boot.clone();
+    let known_paths = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
+    let expanded = (!expand_all).then(|| state.frappe_tree_expanded.clone());
     if shown.is_none() {
         state.desk_loads.rendered_list = None;
         state.frappe_list_fields.clear();

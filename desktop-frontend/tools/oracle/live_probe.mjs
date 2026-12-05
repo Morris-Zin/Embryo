@@ -49,7 +49,7 @@ async function navigation(config, slint, page) {
   }, `${side} navigation observation`, 25000);
   const [web, native] = await Promise.all([read(readWeb, 'Edge'), read(readNative, 'native')]);
   const initial = { web, native };
-  const [document] = await matchingInvoices(page, slint);
+  const [document] = (await matchingInvoices(page, slint)).keys();
   const steps = [];
   for (const input of config.actions) {
     const action = { ...input, document };
@@ -164,9 +164,8 @@ async function measureJourneys(probe, document) {
 }
 
 async function nativeInput(config, slint) {
-  const field = (element) => element.accessibleRole === 'TextInput' && element.accessibleLabel === 'Awesomebar search';
   await slint.click(requireElement(await slint.elements(), 'shell search', isShellSearch));
-  const input = await eventually(async () => (await slint.elements()).find(field), 'native Awesomebar search input');
+  const input = await eventually(() => slint.find('Awesomebar search', 'TextInput'), 'native Awesomebar search input');
   await slint.click(input);
   const values = [];
   try {
@@ -303,7 +302,8 @@ async function uncachedJourneys(probe, documents) {
 }
 
 async function perf(config, slint, page, edge, nativeSample, edgeSample) {
-  const [document, ...otherInvoices] = await matchingInvoices(page, slint);
+  const invoiceLabels = await matchingInvoices(page, slint);
+  const [document, ...otherInvoices] = invoiceLabels.keys();
   const native = {
     name: 'native', sample: nativeSample,
     timing: nativeRouteTiming(config.nativeTrace),
@@ -315,10 +315,14 @@ async function perf(config, slint, page, edge, nativeSample, edgeSample) {
       }
     },
     target(opening, name = document) {
-      return eventually(async () => opening
-        ? (await slint.elements()).find((element) => listRowDocument(element) === name)
-        : slint.find('Back to list', 'Button'),
-      opening ? 'native matching invoice row' : 'native Back to list', 8000);
+      return eventually(async () => {
+        if (!opening) return slint.find('Back to list', 'Button');
+        const label = invoiceLabels.get(name);
+        const row = label && await slint.find(label, 'Button');
+        if (row && listRowDocument(await slint.elementProperties(row)) === name) return row;
+        // Invoice titles can repeat. Resolve those by the exact document name.
+        return (await slint.elements()).find((element) => listRowDocument(element) === name);
+      }, opening ? 'native matching invoice row' : 'native Back to list', 8000);
     },
   };
   const web = {
