@@ -761,13 +761,19 @@ fn user_default_key(expression: &str) -> Option<&str> {
     (!key.is_empty() && key.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b' ')).then_some(key)
 }
 
-/// Desk resolves user defaults from `frappe.boot.user.defaults`, then sysdefaults
-/// (keys are lower-cased with underscores there, e.g. "Company" -> "company").
+/// Mirrors `frappe.defaults.get_user_default`: `boot.user.defaults[key]`, then the
+/// scrubbed key ("Company" -> "company"); list values use their first entry. Desk
+/// does not fall back to sysdefaults, so an empty user default stays empty.
 fn boot_string_default(boot: &mut impl FnMut(&str) -> Option<Value>, key: &str) -> Option<String> {
-    let lowered = key.to_ascii_lowercase().replace(' ', "_");
-    [format!("/user/defaults/{key}"), format!("/user/defaults/{lowered}"), format!("/sysdefaults/{lowered}")]
+    let scrubbed = key.to_ascii_lowercase().replace(' ', "_");
+    [format!("/user/defaults/{key}"), format!("/user/defaults/{scrubbed}")]
         .iter()
-        .find_map(|pointer| boot(pointer).and_then(|value| value.as_str().map(str::to_owned)).filter(|value| !value.is_empty()))
+        .filter_map(|pointer| boot(pointer))
+        .map(|value| match value {
+            Value::Array(values) => values.into_iter().next().unwrap_or(Value::Null),
+            value => value,
+        })
+        .find_map(|value| value.as_str().map(str::to_owned).filter(|value| !value.is_empty()))
 }
 
 fn extract_js_prop(obj: &str, key: &str) -> Option<String> {
@@ -1663,12 +1669,16 @@ frappe.query_reports["Gross Profit"] = {
 "#;
         let boot = json!({
             "current_fiscal_year": ["2026", "2026-01-01", "2026-12-31"],
-            "sysdefaults": {"company": "Khit Me Distribution"},
-            "user": {"defaults": {}},
+            "sysdefaults": {"company": "Ignored Co"},
+            "user": {"defaults": {"company": ["Khit Me Distribution", "Other Co"]}},
         });
         let filters = parse_script_report_filters(js, |pointer| boot.pointer(pointer).cloned());
         let defaults: Vec<_> = filters.iter().map(|filter| filter.default_value.as_str()).collect();
         assert_eq!(defaults, ["Khit Me Distribution", "2026-01-01", "2026-12-31"]);
+        // Like Desk, an empty user default stays empty: no sysdefaults fallback.
+        let boot = json!({"sysdefaults": {"company": "Ignored Co"}, "user": {"defaults": {"company": ""}}});
+        let filters = parse_script_report_filters(js, |pointer| boot.pointer(pointer).cloned());
+        assert_eq!(filters[0].default_value, "");
         // No boot data: defaults stay empty instead of leaking the JS expression.
         let filters = parse_script_report_filters(js, |_| None);
         assert!(filters.iter().all(|filter| filter.default_value.is_empty()));
