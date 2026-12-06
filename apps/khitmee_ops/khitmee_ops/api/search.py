@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover - offline unit tests exercise the pure-P
 	def fold_text(text):
 		return str(text or "").casefold()
 
+from khitmee_ops.api import edge_bridge
 from khitmee_ops.api.payloads import public_item_row
 
 # Strict allowlist of public searchable Item fields. Supplier, valuation, purchase-rate
@@ -747,6 +748,19 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 	purchase-rate and supplier fields are never selected or returned.
 	"""
 	_require_counter_user()
+	if edge_bridge.edge_enabled_for("search"):
+		edge_payload = edge_bridge.dispatch_search_items(
+			frappe,
+			q=q,
+			warehouse=warehouse,
+			price_list=price_list,
+			limit=limit,
+			customer=customer,
+			uom=uom,
+			include_rates=_search_include_rates(include_rates),
+		)
+		if edge_payload is not None:
+			return edge_payload
 	_validate_warehouse(warehouse)
 
 	term = str(q or "").strip()

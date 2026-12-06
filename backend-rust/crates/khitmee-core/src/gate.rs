@@ -1,0 +1,1204 @@
+//! Strict Fail-Closed Set A Precondition Gate.
+//!
+//! Every single check in `khitmee-edge-contract.md` §3.1 and `verifier` audit #22 §1 is
+//! evaluated purely over the locked transaction snapshot. If ANY precondition fails,
+//! `DirectLedgerEngine` rolls back the MariaDB transaction (0 writes, 0 `tabSeries` burn)
+//! and returns `EngineOutcome::Fallback(reason)` so `khitmee-edge` transparently proxies
+//! the exact original HTTP request to the unmodified ERPNext Oracle.
+
+use chrono::NaiveDate;
+use khitmee_proto::{
+    AuthContext, EngineError, FallbackReason, RoundingMethod, TransferMode, ValuationMethod,
+    wire::{SubmitSaleRequest, SubmitTransferRequest, VoucherItemInput},
+};
+use rust_decimal::Decimal;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Global & Company settings loaded inside the locked transaction.
+#[derive(Debug, Clone)]
+pub struct GlobalAndCompanySnapshot {
+    pub company: String,
+    pub company_currency: String,
+    pub company_valuation_method: Option<String>,
+    pub enable_perpetual_inventory: bool,
+    pub default_receivable_account: Option<String>,
+    pub default_income_account: Option<String>,
+    pub default_expense_account: Option<String>,
+    pub default_inventory_account: Option<String>,
+    pub stock_adjustment_account: Option<String>,
+    pub round_off_account: Option<String>,
+    pub round_off_cost_center: Option<String>,
+    pub cost_center: Option<String>,
+    pub default_letter_head: Option<String>,
+    pub allow_negative_stock: bool,
+    pub auto_insert_price_list_rate_if_missing: bool,
+    pub disable_rounded_total: bool,
+    pub smallest_currency_fraction_value: Decimal,
+    pub currency_precision: i32,
+    pub float_precision: i32,
+    pub profit_day_currency_precision: i32,
+    pub profit_day_float_precision: i32,
+    pub rounding_method: RoundingMethod,
+    pub acc_frozen_upto: Option<NaiveDate>,
+    pub stock_frozen_upto: Option<NaiveDate>,
+    pub fiscal_year: Option<String>,
+    pub active_pricing_rules_exist: bool,
+    pub active_accounting_dimensions_exist: bool,
+    pub default_sales_tax_template_exists: bool,
+    /// True if `tabProperty Setter` (naming_series default) or an active `tabDocument Naming Rule`
+    /// customizes the target DocType's naming series (#53 finding #4).
+    pub naming_series_customized: bool,
+}
+
+/// Customer master + Set A exclusion flags loaded inside the transaction.
+#[derive(Debug, Clone)]
+pub struct CustomerSnapshot {
+    pub name: String,
+    pub customer_name: String,
+    pub customer_group: Option<String>,
+    pub territory: Option<String>,
+    pub default_currency: Option<String>,
+    pub disabled: bool,
+    pub is_frozen: bool,
+    pub is_internal_customer: bool,
+    pub represents_company: Option<String>,
+    pub loyalty_program: Option<String>,
+    pub payment_terms: Option<String>,
+    pub default_sales_partner: Option<String>,
+    pub tax_category: Option<String>,
+    pub has_credit_limit: bool,
+    pub has_party_account_override: bool,
+}
+
+/// Warehouse master loaded inside the transaction.
+#[derive(Debug, Clone)]
+pub struct WarehouseSnapshot {
+    pub name: String,
+    pub company: String,
+    pub is_group: bool,
+    pub disabled: bool,
+    pub account: Option<String>,
+    pub warehouse_type: Option<String>,
+}
+
+/// Price List master loaded inside the transaction.
+#[derive(Debug, Clone)]
+pub struct PriceListSnapshot {
+    pub name: String,
+    pub selling: bool,
+    pub enabled: bool,
+    pub currency: Option<String>,
+}
+
+/// Mode of Payment + Company account loaded inside the transaction.
+#[derive(Debug, Clone)]
+pub struct ModeOfPaymentSnapshot {
+    pub name: String,
+    pub enabled: bool,
+    pub payment_type: Option<String>,
+    pub default_account: Option<String>,
+    pub account_currency: Option<String>,
+}
+
+/// Item master + per-item Set A exclusion flags loaded inside the transaction.
+#[derive(Debug, Clone)]
+pub struct ItemSnapshot {
+    pub name: String,
+    pub item_code: String,
+    pub item_name: String,
+    pub description: Option<String>,
+    pub item_group: Option<String>,
+    pub brand: Option<String>,
+    pub stock_uom: String,
+    pub disabled: bool,
+    pub has_variants: bool,
+    pub is_stock_item: bool,
+    pub is_sales_item: bool,
+    pub is_fixed_asset: bool,
+    pub has_serial_no: bool,
+    pub has_batch_no: bool,
+    pub allow_negative_stock: bool,
+    pub enable_deferred_revenue: bool,
+    pub valuation_method: Option<String>,
+    pub grant_commission: bool,
+    pub barcode: Option<String>,
+    pub income_account_override: Option<String>,
+    pub expense_account_override: Option<String>,
+    pub selling_cost_center_override: Option<String>,
+    pub has_group_or_brand_default_override: bool,
+    pub has_item_tax_template: bool,
+    pub is_product_bundle: bool,
+}
+
+/// Candidate `tabItem Price` row for price resolution.
+#[derive(Debug, Clone)]
+pub struct ItemPriceCandidate {
+    pub item_code: String,
+    pub uom: Option<String>,
+    pub customer: Option<String>,
+    pub packing_unit: i32,
+    pub price_list_rate: Decimal,
+}
+
+/// Pre-transaction Bin + prior SLE state for a locked `(item_code, warehouse)`.
+#[derive(Debug, Clone)]
+pub struct BinAndSleSnapshot {
+    pub bin_name: String,
+    pub actual_qty: Decimal,
+    pub ordered_qty: Decimal,
+    pub indented_qty: Decimal,
+    pub planned_qty: Decimal,
+    pub reserved_qty: Decimal,
+    pub reserved_qty_for_production: Decimal,
+    pub reserved_qty_for_sub_contract: Decimal,
+    pub reserved_qty_for_production_plan: Decimal,
+    pub valuation_rate: Decimal,
+    pub stock_value: Decimal,
+    pub prev_sle_qty: Option<Decimal>,
+    pub prev_sle_valuation_rate: Option<Decimal>,
+    pub prev_sle_stock_value: Option<Decimal>,
+    pub prev_sle_stock_queue: Option<String>,
+    pub has_future_sle: bool,
+    pub has_active_stock_reservation: bool,
+    pub has_adjustment_sle: bool,
+}
+
+/// Complete locked snapshot for `submit_sale` Set A gate validation.
+#[derive(Debug, Clone)]
+pub struct SaleGateSnapshot {
+    pub posting_date: NaiveDate,
+    pub global: GlobalAndCompanySnapshot,
+    pub warehouse: Option<WarehouseSnapshot>,
+    pub customer: Option<CustomerSnapshot>,
+    pub price_list: Option<PriceListSnapshot>,
+    pub payment_mode: Option<ModeOfPaymentSnapshot>,
+    pub items: BTreeMap<String, ItemSnapshot>,
+    /// Keyed by `(item_code, uom) -> conversion_factor`.
+    pub uom_conversions: BTreeMap<(String, String), Decimal>,
+    /// Keyed by `uom -> must_be_whole_number`.
+    pub uom_whole_number: BTreeMap<String, bool>,
+    /// Ordered by `modified DESC` matching ERPNext `Item Price` lookup.
+    pub item_prices: Vec<ItemPriceCandidate>,
+    /// Keyed by `(item_code, warehouse)`.
+    pub bins: BTreeMap<(String, String), BinAndSleSnapshot>,
+}
+
+/// Complete locked snapshot for `submit_transfer` Set A gate validation.
+#[derive(Debug, Clone)]
+pub struct TransferGateSnapshot {
+    pub posting_date: NaiveDate,
+    pub global: GlobalAndCompanySnapshot,
+    pub source_warehouse: Option<WarehouseSnapshot>,
+    pub target_warehouse: Option<WarehouseSnapshot>,
+    pub items: BTreeMap<String, ItemSnapshot>,
+    pub uom_conversions: BTreeMap<(String, String), Decimal>,
+    pub uom_whole_number: BTreeMap<String, bool>,
+    pub bins: BTreeMap<(String, String), BinAndSleSnapshot>,
+}
+
+/// Validated, resolved per-line sale data produced by `validate_sale_set_a`.
+#[derive(Debug, Clone)]
+pub struct ValidatedSaleLine {
+    pub idx: i32,
+    pub item_code: String,
+    pub item_name: String,
+    pub description: String,
+    pub item_group: Option<String>,
+    pub brand: Option<String>,
+    pub barcode: Option<String>,
+    pub qty: Decimal,
+    pub uom: String,
+    pub stock_uom: String,
+    pub conversion_factor: Decimal,
+    pub stock_qty: Decimal,
+    pub price_list_rate: Decimal,
+    pub rate: Decimal,
+    pub valuation_method: ValuationMethod,
+    pub income_account: String,
+    pub expense_account: String,
+    pub warehouse_account: String,
+    pub cost_center: String,
+    pub grant_commission: bool,
+}
+
+/// Validated, resolved per-line transfer data produced by `validate_transfer_set_a`.
+#[derive(Debug, Clone)]
+pub struct ValidatedTransferLine {
+    pub idx: i32,
+    pub item_code: String,
+    pub item_name: String,
+    pub description: String,
+    pub item_group: Option<String>,
+    pub barcode: Option<String>,
+    pub qty: Decimal,
+    pub uom: String,
+    pub stock_uom: String,
+    pub conversion_factor: Decimal,
+    pub transfer_qty: Decimal,
+    pub valuation_method: ValuationMethod,
+}
+
+/// Quick auth & basic request sanity gate (pre-transaction).
+///
+/// Returns:
+/// - `Err(EngineError::Permission)` for Guest/disabled user
+/// - `Err(EngineError::Validation)` for invalid basic inputs (empty items, non-positive qty)
+/// - `Ok(Some(FallbackReason))` if user has restricted permissions/hooks -> fail closed to Oracle
+/// - `Ok(None)` if eligible to proceed into Set A transaction.
+pub fn precheck_auth_and_items(
+    auth: &AuthContext,
+    items: &[VoucherItemInput],
+    required_doctypes: &[&str],
+) -> Result<Option<FallbackReason>, EngineError> {
+    if auth.is_guest() || !auth.enabled {
+        return Err(EngineError::Permission(
+            "Please log in to use the counter.".to_string(),
+        ));
+    }
+
+    if items.is_empty() {
+        return Err(EngineError::Validation(
+            "At least one item is required".to_string(),
+        ));
+    }
+    for row in items {
+        let code = row.item_code.trim();
+        if code.is_empty() {
+            return Err(EngineError::Validation(
+                "Item Code is required in every row".to_string(),
+            ));
+        }
+        if row.qty <= Decimal::ZERO {
+            return Err(EngineError::Validation(format!(
+                "Qty must be positive for item {code}"
+            )));
+        }
+    }
+
+    // Strict fail-closed permission check: any user permissions, `if_owner`, custom hooks,
+    // or non-Administrator restricted metadata delegates directly to ERPNext Oracle.
+    if !auth.is_administrator() {
+        if auth.is_restricted || auth.has_item_permission_restrictions() {
+            return Ok(Some(FallbackReason::RestrictedUserPermissions));
+        }
+        for dt in required_doctypes {
+            if auth.has_user_permissions_for(dt) {
+                return Ok(Some(FallbackReason::RestrictedUserPermissions));
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+/// Validate EVERY Set A precondition for `submit_sale` against the locked snapshot.
+///
+/// On ANY violation, returns `Err(FallbackReason)` so caller rolls back cleanly with 0 writes.
+pub fn validate_sale_set_a(
+    req: &SubmitSaleRequest,
+    snap: &SaleGateSnapshot,
+) -> Result<Vec<ValidatedSaleLine>, FallbackReason> {
+    let g = &snap.global;
+
+    // 1. Perpetual inventory & accounting environment checks
+    if !g.enable_perpetual_inventory {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "perpetual_inventory_disabled".to_string(),
+        ));
+    }
+    if g.allow_negative_stock {
+        return Err(FallbackReason::NegativeStockOrZeroBalance);
+    }
+    if g.active_accounting_dimensions_exist || g.naming_series_customized {
+        return Err(FallbackReason::CustomDocTypeHooks);
+    }
+    if g.default_sales_tax_template_exists {
+        return Err(FallbackReason::TaxesOrDiscountsPresent);
+    }
+    if g.active_pricing_rules_exist && !req.override_rate {
+        return Err(FallbackReason::PricingRulesActive);
+    }
+    if g.acc_frozen_upto.is_some_and(|d| snap.posting_date <= d)
+        || g.stock_frozen_upto.is_some_and(|d| snap.posting_date <= d)
+    {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
+    if g.fiscal_year.as_deref().unwrap_or("").is_empty() {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
+    let _debit_to = non_empty(g.default_receivable_account.as_deref())
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let default_income = non_empty(g.default_income_account.as_deref())
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let default_expense = non_empty(g.default_expense_account.as_deref())
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let default_cc = non_empty(g.cost_center.as_deref())
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+
+    // 2. Warehouse checks
+    let wh = snap
+        .warehouse
+        .as_ref()
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if wh.disabled || wh.is_group || wh.company != g.company {
+        return Err(FallbackReason::MissingBinOrMasterData);
+    }
+    let wh_account = non_empty(wh.account.as_deref())
+        .or_else(|| non_empty(g.default_inventory_account.as_deref()))
+        .ok_or(FallbackReason::MissingBinOrMasterData)?
+        .to_string();
+
+    // 3. Customer checks (#22 §1)
+    let cust = snap
+        .customer
+        .as_ref()
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if cust.disabled || cust.is_frozen {
+        return Err(FallbackReason::MissingBinOrMasterData);
+    }
+    if cust.is_internal_customer || non_empty(cust.represents_company.as_deref()).is_some() {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "internal_customer".to_string(),
+        ));
+    }
+    if non_empty(cust.loyalty_program.as_deref()).is_some()
+        || non_empty(cust.payment_terms.as_deref()).is_some()
+        || non_empty(cust.default_sales_partner.as_deref()).is_some()
+        || non_empty(cust.tax_category.as_deref()).is_some()
+    {
+        return Err(FallbackReason::TaxesOrDiscountsPresent);
+    }
+    if cust.has_party_account_override {
+        return Err(FallbackReason::CustomDocTypeHooks);
+    }
+    if req.payment_mode.as_deref().map(str::trim).unwrap_or("").is_empty() && cust.has_credit_limit {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "customer_credit_limit".to_string(),
+        ));
+    }
+    if let Some(cust_ccy) = non_empty(cust.default_currency.as_deref())
+        && cust_ccy != g.company_currency
+    {
+        return Err(FallbackReason::MultiCurrency);
+    }
+
+    // 4. Price List checks
+    let pl = snap
+        .price_list
+        .as_ref()
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if !pl.enabled || !pl.selling {
+        return Err(FallbackReason::MissingBinOrMasterData);
+    }
+    if let Some(pl_ccy) = non_empty(pl.currency.as_deref())
+        && pl_ccy != g.company_currency
+    {
+        return Err(FallbackReason::MultiCurrency);
+    }
+
+    // 5. Mode of Payment checks (#22 §1)
+    let is_pos = req
+        .payment_mode
+        .as_deref()
+        .is_some_and(|m| !m.trim().is_empty());
+    if is_pos {
+        let mop = snap
+            .payment_mode
+            .as_ref()
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+        if !mop.enabled || non_empty(mop.default_account.as_deref()).is_none() {
+            return Err(FallbackReason::MissingBinOrMasterData);
+        }
+        if let Some(acct_ccy) = non_empty(mop.account_currency.as_deref())
+            && acct_ccy != g.company_currency
+        {
+            return Err(FallbackReason::MultiCurrency);
+        }
+    }
+
+    // 6. Per-item validation, UOM conversion, price resolution, and stock balance checks
+    let mut cumulative_stock_qty: BTreeMap<(&str, &str), Decimal> = BTreeMap::new();
+    let mut validated = Vec::with_capacity(req.items.len());
+
+    for (i, row) in req.items.iter().enumerate() {
+        let code = row.item_code.trim();
+        let item = snap
+            .items
+            .get(code)
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+
+        if item.disabled || item.has_variants || !item.is_sales_item {
+            return Err(FallbackReason::MissingBinOrMasterData);
+        }
+        if !item.is_stock_item || item.is_fixed_asset {
+            return Err(FallbackReason::NonStockItem);
+        }
+        if item.has_serial_no || item.has_batch_no {
+            return Err(FallbackReason::TrackedStockItem);
+        }
+        if item.allow_negative_stock {
+            return Err(FallbackReason::NegativeStockOrZeroBalance);
+        }
+        if item.is_product_bundle {
+            return Err(FallbackReason::ProductBundle);
+        }
+        if item.has_item_tax_template || item.enable_deferred_revenue {
+            return Err(FallbackReason::TaxesOrDiscountsPresent);
+        }
+        if item.has_group_or_brand_default_override {
+            return Err(FallbackReason::CustomDocTypeHooks);
+        }
+
+        let val_method_str = non_empty(item.valuation_method.as_deref())
+            .or_else(|| non_empty(g.company_valuation_method.as_deref()));
+        let valuation_method = ValuationMethod::from_erpnext_str(val_method_str)
+            .ok_or(FallbackReason::UnsupportedValuationMethod)?;
+
+        // UOM & conversion factor (#22 §1)
+        let uom = row
+            .uom
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&item.stock_uom)
+            .to_string();
+        let conversion_factor = if uom == item.stock_uom {
+            Decimal::ONE
+        } else {
+            *snap
+                .uom_conversions
+                .get(&(code.to_string(), uom.clone()))
+                .filter(|cf| **cf > Decimal::ZERO)
+                .ok_or(FallbackReason::MissingBinOrMasterData)?
+        };
+        // Enforce `tabUOM.must_be_whole_number` for both transaction UOM and stock UOM
+        if snap.uom_whole_number.get(&uom).copied().unwrap_or(false) && !row.qty.fract().is_zero() {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "uom_must_be_whole_number".to_string(),
+            ));
+        }
+        let stock_qty = crate::valuation::compute_stock_qty(
+            row.qty,
+            conversion_factor,
+            g.float_precision,
+            g.rounding_method,
+        );
+        if stock_qty <= Decimal::ZERO {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "non_positive_stock_qty".to_string(),
+            ));
+        }
+        if snap
+            .uom_whole_number
+            .get(&item.stock_uom)
+            .copied()
+            .unwrap_or(false)
+            && !stock_qty.fract().is_zero()
+        {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "stock_uom_must_be_whole_number".to_string(),
+            ));
+        }
+
+        // Resolve Item Price (and check packing_unit == 0)
+        let resolved_pl_rate = resolve_item_price(
+            &snap.item_prices,
+            code,
+            &uom,
+            &item.stock_uom,
+            &cust.name,
+            conversion_factor,
+        )?;
+
+        let (price_list_rate, rate) = if req.override_rate
+            && let Some(override_r) = row.rate
+        {
+            if resolved_pl_rate.is_none() && g.auto_insert_price_list_rate_if_missing {
+                // Delegate to Oracle so `Stock Settings.auto_insert_price_list_rate_if_missing`
+                // inserts the missing `tabItem Price` row (#53 finding #5a).
+                return Err(FallbackReason::MissingBinOrMasterData);
+            }
+            let rounded_override =
+                crate::rounding::flt(override_r, Some(g.currency_precision), g.rounding_method);
+            let pl_rate = resolved_pl_rate.unwrap_or(rounded_override);
+            (pl_rate, rounded_override)
+        } else {
+            let pl_rate = resolved_pl_rate.ok_or(FallbackReason::MissingBinOrMasterData)?;
+            let rounded_rate =
+                crate::rounding::flt(pl_rate, Some(g.currency_precision), g.rounding_method);
+            (pl_rate, rounded_rate)
+        };
+
+        // Fail closed if rate <= 0 (#22 §1)
+        if rate <= Decimal::ZERO {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "non_positive_rate".to_string(),
+            ));
+        }
+
+        // Bin + future SLE + reservation + adjustment SLE + Bin/SLE drift checks
+        let bin_key = (code.to_string(), wh.name.clone());
+        let bin = snap
+            .bins
+            .get(&bin_key)
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+        if bin.has_future_sle {
+            return Err(FallbackReason::FutureSlePresent);
+        }
+        if bin.has_active_stock_reservation {
+            return Err(FallbackReason::StockReservationActive);
+        }
+        if bin.has_adjustment_sle {
+            return Err(FallbackReason::ActiveStockReconciliationAdjustment);
+        }
+        if has_bin_sle_drift(bin) {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "bin_sle_qty_drift".to_string(),
+            ));
+        }
+
+        let total_needed = cumulative_stock_qty
+            .entry((code, wh.name.as_str()))
+            .or_insert(Decimal::ZERO);
+        *total_needed += stock_qty;
+        if *total_needed > bin.actual_qty {
+            return Err(FallbackReason::NegativeStockOrZeroBalance);
+        }
+
+        let income_account = non_empty(item.income_account_override.as_deref())
+            .unwrap_or(default_income)
+            .to_string();
+        let expense_account = non_empty(item.expense_account_override.as_deref())
+            .unwrap_or(default_expense)
+            .to_string();
+        let cost_center = non_empty(item.selling_cost_center_override.as_deref())
+            .unwrap_or(default_cc)
+            .to_string();
+
+        validated.push(ValidatedSaleLine {
+            idx: (i + 1) as i32,
+            item_code: item.item_code.clone(),
+            item_name: item.item_name.clone(),
+            description: item
+                .description
+                .clone()
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| item.item_name.clone()),
+            item_group: item.item_group.clone(),
+            brand: item.brand.clone(),
+            barcode: item.barcode.clone(),
+            qty: row.qty,
+            uom,
+            stock_uom: item.stock_uom.clone(),
+            conversion_factor,
+            stock_qty,
+            price_list_rate,
+            rate,
+            valuation_method,
+            income_account,
+            expense_account,
+            warehouse_account: wh_account.clone(),
+            cost_center,
+            grant_commission: item.grant_commission,
+        });
+    }
+
+    Ok(validated)
+}
+
+/// Validate EVERY Set A precondition for `submit_transfer` against the locked snapshot.
+pub fn validate_transfer_set_a(
+    req: &SubmitTransferRequest,
+    snap: &TransferGateSnapshot,
+) -> Result<Vec<ValidatedTransferLine>, FallbackReason> {
+    // Only `direct` transfers run on Set A fast path; `dispatch` & `receive` delegate to Oracle (#22 §1).
+    if req.transfer_mode != TransferMode::Direct {
+        return Err(FallbackReason::UnsupportedTransferMode);
+    }
+
+    let g = &snap.global;
+    if !g.enable_perpetual_inventory {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "perpetual_inventory_disabled".to_string(),
+        ));
+    }
+    if g.allow_negative_stock {
+        return Err(FallbackReason::NegativeStockOrZeroBalance);
+    }
+    if g.active_accounting_dimensions_exist || g.naming_series_customized {
+        return Err(FallbackReason::CustomDocTypeHooks);
+    }
+    if g.acc_frozen_upto.is_some_and(|d| snap.posting_date <= d)
+        || g.stock_frozen_upto.is_some_and(|d| snap.posting_date <= d)
+    {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
+    if g.fiscal_year.as_deref().unwrap_or("").is_empty() {
+        return Err(FallbackReason::PeriodOrStockFrozen);
+    }
+    let _stock_adj = non_empty(g.stock_adjustment_account.as_deref())
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let _cc = non_empty(g.cost_center.as_deref())
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+
+    let src = snap
+        .source_warehouse
+        .as_ref()
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let dst = snap
+        .target_warehouse
+        .as_ref()
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    if src.disabled || src.is_group || dst.disabled || dst.is_group {
+        return Err(FallbackReason::MissingBinOrMasterData);
+    }
+    if src.name == dst.name || src.company != dst.company || src.company != g.company {
+        return Err(FallbackReason::UnsupportedTransferMode);
+    }
+    let _src_acct = non_empty(src.account.as_deref())
+        .or_else(|| non_empty(g.default_inventory_account.as_deref()))
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let _dst_acct = non_empty(dst.account.as_deref())
+        .or_else(|| non_empty(g.default_inventory_account.as_deref()))
+        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+
+    let mut cumulative_source_qty: BTreeMap<&str, Decimal> = BTreeMap::new();
+    let mut validated = Vec::with_capacity(req.items.len());
+
+    for (i, row) in req.items.iter().enumerate() {
+        let code = row.item_code.trim();
+        let item = snap
+            .items
+            .get(code)
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+
+        if item.disabled || item.has_variants {
+            return Err(FallbackReason::MissingBinOrMasterData);
+        }
+        if !item.is_stock_item || item.is_fixed_asset {
+            return Err(FallbackReason::NonStockItem);
+        }
+        if item.has_serial_no || item.has_batch_no {
+            return Err(FallbackReason::TrackedStockItem);
+        }
+        if item.allow_negative_stock {
+            return Err(FallbackReason::NegativeStockOrZeroBalance);
+        }
+
+        let val_method_str = non_empty(item.valuation_method.as_deref())
+            .or_else(|| non_empty(g.company_valuation_method.as_deref()));
+        let valuation_method = ValuationMethod::from_erpnext_str(val_method_str)
+            .ok_or(FallbackReason::UnsupportedValuationMethod)?;
+
+        let uom = row
+            .uom
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&item.stock_uom)
+            .to_string();
+        let conversion_factor = if uom == item.stock_uom {
+            Decimal::ONE
+        } else {
+            *snap
+                .uom_conversions
+                .get(&(code.to_string(), uom.clone()))
+                .filter(|cf| **cf > Decimal::ZERO)
+                .ok_or(FallbackReason::MissingBinOrMasterData)?
+        };
+        if snap.uom_whole_number.get(&uom).copied().unwrap_or(false) && !row.qty.fract().is_zero() {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "uom_must_be_whole_number".to_string(),
+            ));
+        }
+        let transfer_qty = crate::valuation::compute_stock_qty(
+            row.qty,
+            conversion_factor,
+            g.float_precision,
+            g.rounding_method,
+        );
+        if transfer_qty <= Decimal::ZERO {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "non_positive_transfer_qty".to_string(),
+            ));
+        }
+        if snap
+            .uom_whole_number
+            .get(&item.stock_uom)
+            .copied()
+            .unwrap_or(false)
+            && !transfer_qty.fract().is_zero()
+        {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "stock_uom_must_be_whole_number".to_string(),
+            ));
+        }
+
+        // Both source and target Bins must exist and be free of future SLEs / reservations / adjustments.
+        let src_bin = snap
+            .bins
+            .get(&(code.to_string(), src.name.clone()))
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+        let dst_bin = snap
+            .bins
+            .get(&(code.to_string(), dst.name.clone()))
+            .ok_or(FallbackReason::MissingBinOrMasterData)?;
+        if src_bin.has_future_sle || dst_bin.has_future_sle {
+            return Err(FallbackReason::FutureSlePresent);
+        }
+        if src_bin.has_active_stock_reservation || dst_bin.has_active_stock_reservation {
+            return Err(FallbackReason::StockReservationActive);
+        }
+        if src_bin.has_adjustment_sle || dst_bin.has_adjustment_sle {
+            return Err(FallbackReason::ActiveStockReconciliationAdjustment);
+        }
+        if has_bin_sle_drift(src_bin) || has_bin_sle_drift(dst_bin) {
+            return Err(FallbackReason::UnknownEdgeCase(
+                "bin_sle_qty_drift".to_string(),
+            ));
+        }
+
+        let needed = cumulative_source_qty
+            .entry(code)
+            .or_insert(Decimal::ZERO);
+        *needed += transfer_qty;
+        if *needed > src_bin.actual_qty {
+            return Err(FallbackReason::NegativeStockOrZeroBalance);
+        }
+
+        validated.push(ValidatedTransferLine {
+            idx: (i + 1) as i32,
+            item_code: item.item_code.clone(),
+            item_name: item.item_name.clone(),
+            description: item
+                .description
+                .clone()
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| item.item_name.clone()),
+            item_group: item.item_group.clone(),
+            barcode: item.barcode.clone(),
+            qty: row.qty,
+            uom,
+            stock_uom: item.stock_uom.clone(),
+            conversion_factor,
+            transfer_qty,
+            valuation_method,
+        });
+    }
+
+    Ok(validated)
+}
+
+/// Resolve selling `Item Price` matching ERPNext's exact precedence (`customer` > general,
+/// `uom` > `stock_uom` > blank UOM). Rejects `packing_unit > 0` by returning `Err(FallbackReason)`!
+fn resolve_item_price(
+    candidates: &[ItemPriceCandidate],
+    item_code: &str,
+    requested_uom: &str,
+    stock_uom: &str,
+    customer: &str,
+    conversion_factor: Decimal,
+) -> Result<Option<Decimal>, FallbackReason> {
+    let matching: Vec<&ItemPriceCandidate> = candidates
+        .iter()
+        .filter(|p| p.item_code == item_code)
+        .collect();
+    if matching.is_empty() {
+        return Ok(None);
+    }
+
+    // Fail closed if any candidate uses `packing_unit > 0` (#22 §1).
+    if matching.iter().any(|p| p.packing_unit > 0) {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "packing_unit_price".to_string(),
+        ));
+    }
+
+    // Prefer customer-specific prices if any exist, else general (customer IS NULL / "").
+    let cust_specific: Vec<&ItemPriceCandidate> = matching
+        .iter()
+        .copied()
+        .filter(|p| p.customer.as_deref().map(str::trim) == Some(customer))
+        .collect();
+    let pool = if !cust_specific.is_empty() {
+        cust_specific
+    } else {
+        matching
+            .into_iter()
+            .filter(|p| p.customer.as_deref().map(str::trim).unwrap_or("").is_empty())
+            .collect()
+    };
+
+    // 1. Exact UOM match
+    if let Some(p) = pool
+        .iter()
+        .find(|p| p.uom.as_deref().map(str::trim) == Some(requested_uom))
+    {
+        return Ok(Some(p.price_list_rate));
+    }
+    // 2. Stock UOM or blank UOM match (scaled by conversion_factor when requested_uom != stock_uom)
+    if let Some(p) = pool.iter().find(|p| {
+        let u = p.uom.as_deref().map(str::trim).unwrap_or("");
+        u == stock_uom || u.is_empty()
+    }) {
+        if requested_uom == stock_uom {
+            return Ok(Some(p.price_list_rate));
+        }
+        return Ok(Some(p.price_list_rate * conversion_factor));
+    }
+
+    Ok(None)
+}
+
+/// Canonical deduplicated sorted item codes (for Item-before-Bin locking).
+pub fn ordered_item_codes<'a>(items: impl IntoIterator<Item = &'a VoucherItemInput>) -> Vec<String> {
+    let set: BTreeSet<String> = items
+        .into_iter()
+        .map(|i| i.item_code.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    set.into_iter().collect()
+}
+
+/// Canonical deduplicated sorted `(item_code, warehouse)` pairs (for Item-before-Bin locking).
+pub fn ordered_bin_pairs(
+    item_codes: &[String],
+    warehouses: &[&str],
+) -> Vec<(String, String)> {
+    let mut set: BTreeSet<(String, String)> = BTreeSet::new();
+    for code in item_codes {
+        for wh in warehouses {
+            let w = wh.trim();
+            if !code.is_empty() && !w.is_empty() {
+                set.insert((code.clone(), w.to_string()));
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+#[inline]
+fn non_empty(opt: Option<&str>) -> Option<&str> {
+    opt.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Fail-closed check for Bin vs latest SLE drift (#53 finding #5b):
+/// - If a prior SLE exists, its `qty_after_transaction` must equal `tabBin.actual_qty`.
+/// - If no prior SLE exists, `tabBin.actual_qty` must be zero.
+#[inline]
+fn has_bin_sle_drift(bin: &BinAndSleSnapshot) -> bool {
+    match bin.prev_sle_qty {
+        Some(prev_q) => prev_q != bin.actual_qty,
+        None => !bin.actual_qty.is_zero(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use khitmee_proto::PrinterType;
+    use std::str::FromStr;
+
+    fn dec(s: &str) -> Decimal {
+        Decimal::from_str(s).unwrap()
+    }
+
+    fn sample_global() -> GlobalAndCompanySnapshot {
+        GlobalAndCompanySnapshot {
+            company: "Khit Me Distribution".to_string(),
+            company_currency: "USD".to_string(),
+            company_valuation_method: Some("FIFO".to_string()),
+            enable_perpetual_inventory: true,
+            default_receivable_account: Some("Debtors - KMD".to_string()),
+            default_income_account: Some("Sales - KMD".to_string()),
+            default_expense_account: Some("Cost of Goods Sold - KMD".to_string()),
+            default_inventory_account: Some("Stock In Hand - KMD".to_string()),
+            stock_adjustment_account: Some("Stock Adjustment - KMD".to_string()),
+            round_off_account: Some("Round Off - KMD".to_string()),
+            round_off_cost_center: Some("Main - KMD".to_string()),
+            cost_center: Some("Main - KMD".to_string()),
+            default_letter_head: None,
+            allow_negative_stock: false,
+            auto_insert_price_list_rate_if_missing: false,
+            disable_rounded_total: false,
+            smallest_currency_fraction_value: dec("0.01"),
+            currency_precision: 2,
+            float_precision: 3,
+            profit_day_currency_precision: 3,
+            profit_day_float_precision: 2,
+            rounding_method: RoundingMethod::BankersLegacy,
+            acc_frozen_upto: None,
+            stock_frozen_upto: None,
+            fiscal_year: Some("2026".to_string()),
+            active_pricing_rules_exist: false,
+            active_accounting_dimensions_exist: false,
+            default_sales_tax_template_exists: false,
+            naming_series_customized: false,
+        }
+    }
+
+    fn sample_sale_snap() -> (SubmitSaleRequest, SaleGateSnapshot) {
+        let req = SubmitSaleRequest {
+            client_voucher_id: "cv-1".to_string(),
+            warehouse: "Shop 1 - KMD".to_string(),
+            customer: "KM-CUST-0030".to_string(),
+            price_list: "Standard Selling".to_string(),
+            items: vec![VoucherItemInput {
+                item_code: "KM-00001".to_string(),
+                qty: dec("2"),
+                uom: Some("Nos".to_string()),
+                rate: None,
+            }],
+            payment_mode: Some("Cash".to_string()),
+            printer_type: PrinterType::Voucher,
+            override_rate: false,
+            displayed_terms: None,
+            corrects_client_voucher_id: None,
+        };
+        let mut items = BTreeMap::new();
+        items.insert(
+            "KM-00001".to_string(),
+            ItemSnapshot {
+                name: "KM-00001".to_string(),
+                item_code: "KM-00001".to_string(),
+                item_name: "Test Item".to_string(),
+                description: Some("Test Item".to_string()),
+                item_group: Some("Products".to_string()),
+                brand: None,
+                stock_uom: "Nos".to_string(),
+                disabled: false,
+                has_variants: false,
+                is_stock_item: true,
+                is_sales_item: true,
+                is_fixed_asset: false,
+                has_serial_no: false,
+                has_batch_no: false,
+                allow_negative_stock: false,
+                enable_deferred_revenue: false,
+                valuation_method: None,
+                grant_commission: true,
+                barcode: None,
+                income_account_override: None,
+                expense_account_override: None,
+                selling_cost_center_override: None,
+                has_group_or_brand_default_override: false,
+                has_item_tax_template: false,
+                is_product_bundle: false,
+            },
+        );
+        let mut bins = BTreeMap::new();
+        bins.insert(
+            ("KM-00001".to_string(), "Shop 1 - KMD".to_string()),
+            BinAndSleSnapshot {
+                bin_name: "bin1234567".to_string(),
+                actual_qty: dec("10"),
+                ordered_qty: Decimal::ZERO,
+                indented_qty: Decimal::ZERO,
+                planned_qty: Decimal::ZERO,
+                reserved_qty: Decimal::ZERO,
+                reserved_qty_for_production: Decimal::ZERO,
+                reserved_qty_for_sub_contract: Decimal::ZERO,
+                reserved_qty_for_production_plan: Decimal::ZERO,
+                valuation_rate: dec("25"),
+                stock_value: dec("250"),
+                prev_sle_qty: Some(dec("10")),
+                prev_sle_valuation_rate: Some(dec("25")),
+                prev_sle_stock_value: Some(dec("250")),
+                prev_sle_stock_queue: Some("[[10.0, 25.0]]".to_string()),
+                has_future_sle: false,
+                has_active_stock_reservation: false,
+                has_adjustment_sle: false,
+            },
+        );
+        let snap = SaleGateSnapshot {
+            posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            global: sample_global(),
+            warehouse: Some(WarehouseSnapshot {
+                name: "Shop 1 - KMD".to_string(),
+                company: "Khit Me Distribution".to_string(),
+                is_group: false,
+                disabled: false,
+                account: Some("Stock - Shop 1 - KMD".to_string()),
+                warehouse_type: None,
+            }),
+            customer: Some(CustomerSnapshot {
+                name: "KM-CUST-0030".to_string(),
+                customer_name: "Customer 30".to_string(),
+                customer_group: Some("Commercial".to_string()),
+                territory: Some("All Territories".to_string()),
+                default_currency: Some("USD".to_string()),
+                disabled: false,
+                is_frozen: false,
+                is_internal_customer: false,
+                represents_company: None,
+                loyalty_program: None,
+                payment_terms: None,
+                default_sales_partner: None,
+                tax_category: None,
+                has_credit_limit: false,
+                has_party_account_override: false,
+            }),
+            price_list: Some(PriceListSnapshot {
+                name: "Standard Selling".to_string(),
+                selling: true,
+                enabled: true,
+                currency: Some("USD".to_string()),
+            }),
+            payment_mode: Some(ModeOfPaymentSnapshot {
+                name: "Cash".to_string(),
+                enabled: true,
+                payment_type: Some("Cash".to_string()),
+                default_account: Some("Cash - KMD".to_string()),
+                account_currency: Some("USD".to_string()),
+            }),
+            items,
+            uom_conversions: BTreeMap::new(),
+            uom_whole_number: BTreeMap::new(),
+            item_prices: vec![ItemPriceCandidate {
+                item_code: "KM-00001".to_string(),
+                uom: Some("Nos".to_string()),
+                customer: None,
+                packing_unit: 0,
+                price_list_rate: dec("38.09"),
+            }],
+            bins,
+        };
+        (req, snap)
+    }
+
+    #[test]
+    fn clean_set_a_sale_passes_gate() {
+        let (req, snap) = sample_sale_snap();
+        let lines = validate_sale_set_a(&req, &snap).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].rate, dec("38.09"));
+        assert_eq!(lines[0].stock_qty, dec("2"));
+        assert_eq!(lines[0].warehouse_account, "Stock - Shop 1 - KMD");
+    }
+
+    #[test]
+    fn set_a_gate_fails_closed_on_every_exclusion() {
+        // Tracked item
+        let (req, mut snap) = sample_sale_snap();
+        snap.items.get_mut("KM-00001").unwrap().has_batch_no = true;
+        assert_eq!(validate_sale_set_a(&req, &snap).unwrap_err(), FallbackReason::TrackedStockItem);
+
+        // Product bundle
+        let (req, mut snap) = sample_sale_snap();
+        snap.items.get_mut("KM-00001").unwrap().is_product_bundle = true;
+        assert_eq!(validate_sale_set_a(&req, &snap).unwrap_err(), FallbackReason::ProductBundle);
+
+        // Future SLE
+        let (req, mut snap) = sample_sale_snap();
+        snap.bins
+            .get_mut(&("KM-00001".to_string(), "Shop 1 - KMD".to_string()))
+            .unwrap()
+            .has_future_sle = true;
+        assert_eq!(validate_sale_set_a(&req, &snap).unwrap_err(), FallbackReason::FutureSlePresent);
+
+        // Negative stock
+        let (mut req, snap) = sample_sale_snap();
+        req.items[0].qty = dec("11");
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::NegativeStockOrZeroBalance
+        );
+
+        // Pricing rule active (non-override fails closed, override_rate passes!)
+        let (mut req, mut snap) = sample_sale_snap();
+        snap.global.active_pricing_rules_exist = true;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::PricingRulesActive
+        );
+        req.override_rate = true;
+        req.items[0].rate = Some(dec("35.00"));
+        assert!(validate_sale_set_a(&req, &snap).is_ok());
+
+        // Customer credit limit on credit sale fails closed
+        let (mut req, mut snap) = sample_sale_snap();
+        req.payment_mode = None;
+        snap.customer.as_mut().unwrap().has_credit_limit = true;
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(_)
+        ));
+
+        // Packing unit > 0 fails closed
+        let (req, mut snap) = sample_sale_snap();
+        snap.item_prices[0].packing_unit = 12;
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(_)
+        ));
+
+        // Alternate UOM with must_be_whole_number rejects fractional qty
+        let (mut req, mut snap) = sample_sale_snap();
+        req.items[0].uom = Some("Box".to_string());
+        req.items[0].qty = dec("1.5");
+        snap.uom_conversions
+            .insert(("KM-00001".to_string(), "Box".to_string()), dec("12"));
+        snap.uom_whole_number.insert("Box".to_string(), true);
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(_)
+        ));
+
+        // Customized naming series fails closed (#53 finding #4)
+        let (req, mut snap) = sample_sale_snap();
+        snap.global.naming_series_customized = true;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::CustomDocTypeHooks
+        );
+
+        // override_rate with missing Item Price & auto_insert_price_list_rate_if_missing=1 fails closed (#53 finding #5a)
+        let (mut req, mut snap) = sample_sale_snap();
+        req.override_rate = true;
+        req.items[0].rate = Some(dec("40.00"));
+        snap.item_prices.clear();
+        snap.global.auto_insert_price_list_rate_if_missing = true;
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::MissingBinOrMasterData
+        );
+
+        // Bin vs SLE qty drift fails closed (#53 finding #5b)
+        let (req, mut snap) = sample_sale_snap();
+        snap.bins
+            .get_mut(&("KM-00001".to_string(), "Shop 1 - KMD".to_string()))
+            .unwrap()
+            .prev_sle_qty = Some(dec("9"));
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(ref s) if s == "bin_sle_qty_drift"
+        ));
+    }
+
+    #[test]
+    fn transfer_gate_rejects_dispatch_and_receive() {
+        let req = SubmitTransferRequest {
+            client_voucher_id: "tr-1".to_string(),
+            source_warehouse: "Dist Hub 1 - KMD".to_string(),
+            target_warehouse: "Shop 1 - KMD".to_string(),
+            transfer_mode: TransferMode::Dispatch,
+            outgoing_stock_entry: None,
+            items: vec![],
+            printer_type: PrinterType::Voucher,
+        };
+        let snap = TransferGateSnapshot {
+            posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            global: sample_global(),
+            source_warehouse: None,
+            target_warehouse: None,
+            items: BTreeMap::new(),
+            uom_conversions: BTreeMap::new(),
+            uom_whole_number: BTreeMap::new(),
+            bins: BTreeMap::new(),
+        };
+        assert_eq!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnsupportedTransferMode
+        );
+    }
+}
