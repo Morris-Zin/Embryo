@@ -430,6 +430,27 @@ jobs:
           SHARD_CHECKS_RESULT: ${{ needs.autoloop-shard-checks.result }}
         run: |
           set -euo pipefail
+          CLI=(python -I -B -m autoloop.cli --repo trusted-repo)
+          PUBLISH_STATUS_ARGS=()
+          PROBE_HELP="$(mktemp)"
+          PROBE_ERROR="$(mktemp)"
+          if "${CLI[@]}" verify-pr-integrity --help >"${PROBE_HELP}" 2>"${PROBE_ERROR}"; then
+            GREP_STATUS=0
+            grep -F -q -- "--publish-status-context" "${PROBE_HELP}" || GREP_STATUS=$?
+            if [ "${GREP_STATUS}" -eq 0 ]; then
+              PUBLISH_STATUS_ARGS=(--publish-status-context autoloop-integrity)
+            elif [ "${GREP_STATUS}" -ne 1 ]; then
+              echo "ERROR: trusted CLI publish-status probe could not be read; failing closed." >&2
+              rm -f "${PROBE_HELP}" "${PROBE_ERROR}"
+              exit 3
+            fi
+          else
+            echo "ERROR: trusted CLI verify-pr-integrity help probe failed; failing closed." >&2
+            cat "${PROBE_ERROR}" >&2
+            rm -f "${PROBE_HELP}" "${PROBE_ERROR}"
+            exit 3
+          fi
+          rm -f "${PROBE_HELP}" "${PROBE_ERROR}"
           EXTRA_ARGS=()
           if [ "${ENROLLED}" = "true" ]; then
             if [ "${SHARD_CHECKS_RESULT}" != "success" ]; then
@@ -460,11 +481,11 @@ jobs:
             EXTRA_ARGS+=(--trusted-shard-results-b64 "${TRUSTED_SHARD_RESULTS_B64}")
           fi
           AUTOLOOP_LEGACY_INTEGRATED_OUTPUT="${GITHUB_OUTPUT:-}" \
-          python -I -B -m autoloop.cli --repo trusted-repo verify-pr-integrity \
+          "${CLI[@]}" verify-pr-integrity \
             --mode finalize \
             --candidate-checks-result "${CANDIDATE_CHECKS_RESULT}" \
             "${EXTRA_ARGS[@]}" \
             --event-path "${GITHUB_EVENT_PATH}" \
             --repo-slug "${REPOSITORY}" \
             --main-ref "origin/${DEFAULT_BRANCH}" \
-            --publish-status-context autoloop-integrity
+            "${PUBLISH_STATUS_ARGS[@]}"

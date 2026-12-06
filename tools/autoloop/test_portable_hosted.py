@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from itertools import takewhile
@@ -18,6 +22,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 from _test_bash import find_bash, run_script
+from autoloop.test_autoloop import _create_temp_repo, _git, _write_lf
 
 BASH_BIN = find_bash()
 TEMPLATE_PATH = ROOT / "tools/autoloop/portable/github/autoloop-gate.yml"
@@ -103,9 +108,103 @@ class PortableHostedWorkflowTests(unittest.TestCase):
                        self.original, flags=re.MULTILINE | re.DOTALL)
         )
         integrity = jobs["autoloop-integrity"]
-        self.assertIn("--publish-status-context autoloop-integrity", integrity)
+        self.assertIn("verify-pr-integrity --help", integrity)
+        self.assertIn('grep -F -q -- "--publish-status-context"', integrity)
+        self.assertIn("PUBLISH_STATUS_ARGS=(--publish-status-context autoloop-integrity)", integrity)
+        self.assertIn('"${PUBLISH_STATUS_ARGS[@]}"', integrity)
+        self.assertNotIn("            --publish-status-context autoloop-integrity\n", integrity)
         self.assertNotIn("Report Phase 2 shadow verification", integrity)
         self.assertIn("autoloop-shadow-verification", jobs)
+
+    @unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
+    def test_finalize_probe_adapts_publish_flag_to_checked_out_cli(self) -> None:
+        if shutil.which("python3") is None:
+            self.skipTest("requires a python3 command for the workflow python shim")
+
+        script = step_script(self.original, "Finalize trusted integrity verification")
+        script = script.replace("${{ github.repository }}", "${REPOSITORY}")
+        legacy_revision = "4c958ed"  # Pre-publish-flag CLI oracle used by the integration suite.
+
+        for cli_kind in ("legacy", "current"):
+            with self.subTest(cli_kind=cli_kind), tempfile.TemporaryDirectory(prefix="autoloop-probe-") as temporary:
+                root = Path(temporary)
+                repo = _create_temp_repo(root)
+                shutil.rmtree(repo / "tools/autoloop")
+                if cli_kind == "legacy":
+                    archive = subprocess.check_output(
+                        ["git", "archive", legacy_revision, "tools/autoloop"], cwd=ROOT,
+                    )
+                    with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
+                        tree.extractall(repo, filter="data")
+                else:
+                    shutil.copytree(
+                        ROOT / "tools/autoloop",
+                        repo / "tools/autoloop",
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                    )
+
+                base_sha = _git(repo, "rev-parse", "HEAD")
+                _git(repo, "switch", "-c", "candidate")
+                _write_lf(repo / "docs/guide.md", "probe rollout fixture\n")
+                _git(repo, "add", "docs/guide.md")
+                _git(repo, "commit", "-m", "candidate docs")
+                head_sha = _git(repo, "rev-parse", "HEAD")
+
+                event_path = root / "event.json"
+                event_path.write_text(json.dumps({
+                    "pull_request": {
+                        "number": 9,
+                        "user": {"login": "contributor"},
+                        "base": {"sha": base_sha, "ref": "main"},
+                        "head": {"sha": head_sha},
+                        "labels": [],
+                    },
+                }), encoding="utf-8")
+                output_path = root / "github-output.txt"
+                output_path.touch()
+                log_path = root / "python-argv.log"
+                fakebin = root / "fakebin"
+                fakebin.mkdir()
+                shim = fakebin / "python"
+                shim.write_text(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${AUTOLOOP_PYTHON_LOG}\"\nexec python3 \"$@\"\n",
+                    encoding="utf-8",
+                )
+                shim.chmod(0o755)
+
+                result = run_script(
+                    BASH_BIN,
+                    script,
+                    cwd=repo,
+                    env={
+                        **os.environ,
+                        "PATH": f"{fakebin}{os.pathsep}{os.environ.get('PATH', '')}",
+                        "AUTOLOOP_PYTHON_LOG": str(log_path),
+                        "ENROLLED": "false",
+                        "CANDIDATE_CHECKS_RESULT": "success",
+                        "SHARD_CHECKS_RESULT": "skipped",
+                        "GITHUB_EVENT_PATH": str(event_path),
+                        "GITHUB_OUTPUT": str(output_path),
+                        "DEFAULT_BRANCH": "main",
+                        "REPOSITORY": "",
+                        "GH_TOKEN": "",
+                        "GITHUB_TOKEN": "",
+                    },
+                )
+                argv_log = log_path.read_text(encoding="utf-8")
+                self.assertIn("verify-pr-integrity --mode finalize", argv_log)
+
+                if cli_kind == "legacy":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn("unrecognized arguments", result.stderr)
+                    self.assertNotIn("--publish-status-context", argv_log)
+                    self.assertIn('"verdict": "non-enrolled-pass"', result.stdout)
+                else:
+                    self.assertIn("--publish-status-context autoloop-integrity", argv_log)
+                    # The hermetic fixture has no live GitHub client, so receipt of the flag is
+                    # proven by the current CLI reaching this post-parse validation error.
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("--publish-status-context requires a live GitHub client", result.stderr)
 
     def test_token_permissions_and_artifacts_are_scoped(self) -> None:
         jobs = dict(
