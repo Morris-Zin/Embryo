@@ -1141,8 +1141,7 @@ pub(crate) fn append_frappe_child_table(
         let in_list = frappe_fields(child_meta)
             .iter()
             .filter(|field| {
-                frappe_boolish(field.get("in_list_view"))
-                    && !frappe_boolish(field.get("hidden"))
+                !frappe_boolish(field.get("hidden"))
                     && field
                         .get("fieldname")
                         .and_then(|value| value.as_str())
@@ -1151,7 +1150,7 @@ pub(crate) fn append_frappe_child_table(
                                 .get(table_fieldname)
                                 .and_then(|fields| fields.get(fieldname))
                                 .copied()
-                                .unwrap_or(true)
+                                .unwrap_or_else(|| frappe_boolish(field.get("in_list_view")))
                         })
             })
             .filter_map(|field| {
@@ -3621,6 +3620,47 @@ mod form_write_tests {
         assert_eq!(cell(1, "amount").text.as_str(), "€ 10.00");
         assert_eq!(cell(2, "rate").text.as_str(), "$ 7.00");
         assert!(cell(2, "amount").text.is_empty());
+    }
+
+    #[test]
+    fn child_grid_script_in_list_view_overrides_replace_metadata_defaults() {
+        let meta = json!({
+            "__js": r#"
+frappe.ui.form.on("Test Doc", {
+    refresh: function(frm) {
+        frm.fields_dict["items"].grid.update_docfield_property("revealed_column", "in_list_view", true);
+        frm.fields_dict["items"].grid.update_docfield_property("hidden_by_script", "in_list_view", false);
+        frm.fields_dict["items"].grid.update_docfield_property("hidden_field", "in_list_view", true);
+    },
+});
+"#,
+            "docs": [{"name": "Test Child", "fields": [
+                {"fieldname": "revealed_column", "label": "Revealed Column", "fieldtype": "Data"},
+                {"fieldname": "hidden_by_script", "label": "Hidden By Script", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "metadata_column", "label": "Metadata Column", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "omitted_column", "label": "Omitted Column", "fieldtype": "Data"},
+                {"fieldname": "hidden_field", "label": "Hidden Field", "fieldtype": "Data", "in_list_view": 1, "hidden": 1}
+            ]}]
+        });
+        let document = json!({"items": [{"revealed_column": "shown"}]});
+        let overrides = frappe_child_grid_in_list_view_overrides(&meta, None, &document);
+        let mut columns = Vec::new();
+        append_frappe_child_table(
+            &json!({"fieldname": "items", "options": "Test Child"}),
+            0.0, 0.0, 700.0, &meta, &document,
+            &mut Vec::new(), &mut columns, &mut Vec::new(), &mut Vec::new(),
+            &overrides,
+            &crate::SysDefaults::default(),
+            |_, _| ("USD".into(), "$".into()),
+            true,
+        );
+        let labels = columns.iter().map(|column| column.label.to_string()).collect::<Vec<_>>();
+
+        assert!(labels.iter().any(|label| label == "Revealed Column"));
+        assert!(!labels.iter().any(|label| label == "Hidden By Script"));
+        assert!(labels.iter().any(|label| label == "Metadata Column"));
+        assert!(!labels.iter().any(|label| label == "Omitted Column"));
+        assert!(!labels.iter().any(|label| label == "Hidden Field"));
     }
 
     #[test]
