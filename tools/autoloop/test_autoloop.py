@@ -175,6 +175,8 @@ class FakeGitHubClient:
         check_runs: dict[str, list[dict]] | None = None,
         contract_issue_numbers: list[int] | None = None,
         forbid_check_runs: bool = False,
+        live_head_sha: str | None = None,
+        live_labels: list[str] | None = None,
     ) -> None:
         self._events = list(pr_events or [])
         self._pushed_at = pushed_at
@@ -186,9 +188,32 @@ class FakeGitHubClient:
         self._check_runs = dict(check_runs or {})
         self._contract_issue_numbers = list(contract_issue_numbers or [])
         self._forbid_check_runs = bool(forbid_check_runs)
+        self._live_head_sha = live_head_sha
+        self._live_labels = list(live_labels) if live_labels is not None else None
+        self._last_push_checked_head: str | None = None
 
     def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        self._last_push_checked_head = head_sha
         return self._pushed_at
+
+    def get_pull_request(self, pr_number: int) -> dict:
+        labels = self._live_labels
+        if labels is None:
+            present: set[str] = set()
+            for event in self._events:
+                label = event.get("label")
+                if not label:
+                    continue
+                if event.get("event") == "labeled":
+                    present.add(label)
+                elif event.get("event") == "unlabeled":
+                    present.discard(label)
+            labels = sorted(present)
+        return {
+            "number": int(pr_number),
+            "head": {"sha": self._live_head_sha or self._last_push_checked_head},
+            "labels": [{"name": label} for label in labels],
+        }
 
     def get_pr_events(self, pr_number: int) -> list[dict]:
         return list(self._events)
@@ -609,6 +634,154 @@ class TestScenario2MultiShardCodeTreeAndStickiness(unittest.TestCase):
                 pr_labels=["autoloop"],
                 github_client=gh_client,
             )
+
+
+class TestPublishTimeLabelRecheck(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.lock_dir = Path(self._tmp.name) / "locks"
+        self.repo = _create_temp_repo(Path(self._tmp.name))
+        self.main_sha = _template_main_sha()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _label_event(self, label: str, created_at: str, event: str = "labeled") -> dict:
+        return {"event": event, "label": label, "actor": "Morris-Zin", "created_at": created_at}
+
+    def _fresh_events(self) -> list[dict]:
+        return [
+            {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+            self._label_event("owner-approved", "2026-11-29T13:00:00Z"),
+            self._label_event("allow-auto-merge", "2026-11-29T13:01:00Z"),
+        ]
+
+    def _prepare_auto_contract_pr(self, client: FakeGitHubClient) -> dict:
+        run_id = "label-race"
+        _git(self.repo, "checkout", "-b", "feat/label-race")
+        init_run(
+            self.repo,
+            run_id,
+            "Publish label race fixture",
+            merge_mode="auto",
+            issue_number=10,
+            pr_number=55,
+            base_branch="main",
+            base_sha=self.main_sha,
+            lock_dir=self.lock_dir,
+        )
+        complete_grill(
+            self.repo,
+            run_id,
+            summary="One code shard",
+            shards={"code": ["src/a.py"]},
+            lock_dir=self.lock_dir,
+        )
+        lock_run(self.repo, run_id, base_sha=self.main_sha, pr_number=55, lock_dir=self.lock_dir)
+        published = publish_contract(self.repo, run_id, lock_dir=self.lock_dir)
+        start_shard(self.repo, run_id, "code", lock_dir=self.lock_dir)
+        _write_lf(self.repo / "src/a.py", "def a():\n    return 42\n")
+        _git(self.repo, "add", "src/a.py")
+        _git(self.repo, "commit", "-m", "implement label race fixture")
+        implementation_head = _git(self.repo, "rev-parse", "HEAD")
+        code_hash = compute_code_tree_sha256(self.repo, implementation_head, run_id=run_id)
+        record_shard_pass(
+            self.repo,
+            run_id,
+            "code",
+            code_tree_sha256=code_hash,
+            head_sha=implementation_head,
+            lock_dir=self.lock_dir,
+        )
+        submit_for_review(self.repo, run_id, lock_dir=self.lock_dir)
+        record_review(
+            self.repo, run_id, stage="cloud", verdict="pass", reviewer="cloud-reviewer",
+            code_tree_sha256=code_hash, lock_dir=self.lock_dir,
+        )
+        record_review(
+            self.repo, run_id, stage="deep", verdict="pass", reviewer="deep-reviewer",
+            code_tree_sha256=code_hash, lock_dir=self.lock_dir,
+        )
+        _git(self.repo, "add", f".autoloop/runs/{run_id}.json")
+        _git(self.repo, "commit", "-m", "checkpoint label race fixture")
+        final_head = _git(self.repo, "rev-parse", "HEAD")
+        client._comments[10] = [{
+            "author": "Morris-Zin",
+            "editor": None,
+            "lastEditedAt": None,
+            "body": published["comment_markdown"],
+        }]
+        return dict(
+            base_sha=self.main_sha,
+            head_sha=final_head,
+            pr_number=55,
+            pr_author="worker",
+            pr_labels=["autoloop", "owner-approved", "allow-auto-merge"],
+            base_branch="main",
+            github_client=client,
+            mode="finalize",
+            candidate_checks_result="success",
+            trusted_shard_results={"code": code_hash},
+        )
+
+    def _client(self, events: list[dict], **kwargs) -> FakeGitHubClient:
+        return FakeGitHubClient(
+            pr_events=events,
+            pushed_at="2026-11-29T12:00:00Z",
+            **kwargs,
+        )
+
+    def test_publish_recheck_fails_when_owner_label_is_retracted_after_scan(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("owner-approved", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(retracted)
+                return list(self._events)
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "owner-approved.*re-apply"):
+            verify_pr_integrity(self.repo, **kwargs)
+        self.assertGreaterEqual(client.event_reads, 2)
+
+    def test_publish_recheck_fails_when_auto_merge_label_is_retracted_after_scan(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("allow-auto-merge", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(retracted)
+                return list(self._events)
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "allow-auto-merge.*re-apply"):
+            verify_pr_integrity(self.repo, **kwargs)
+
+    def test_publish_recheck_fails_when_live_head_changed(self) -> None:
+        client = self._client(self._fresh_events(), live_head_sha="0" * 40)
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "live PR head.*differs"):
+            verify_pr_integrity(self.repo, **kwargs)
+
+    def test_publish_recheck_passes_when_labels_remain_present_and_fresh(self) -> None:
+        client = self._client(self._fresh_events())
+        kwargs = self._prepare_auto_contract_pr(client)
+        self.assertEqual(verify_pr_integrity(self.repo, **kwargs)["verdict"], "enrolled-pass")
 
 
 class TestScenario3FindingsSafeguardsAndZeroReviewer(unittest.TestCase):

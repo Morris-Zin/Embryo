@@ -390,6 +390,7 @@ jobs:
       contents: read # Fetch the current default branch and PR Git refs.
       pull-requests: read # Inspect PR activity and owner reviews.
       issues: read # Read owner-authenticated contract comments and label events.
+      statuses: write # Publish/retract the same-name commit status used as a revocation latch.
     steps:
       - name: Require preflight success
         env:
@@ -465,4 +466,5 @@ jobs:
             "${EXTRA_ARGS[@]}" \
             --event-path "${GITHUB_EVENT_PATH}" \
             --repo-slug "${REPOSITORY}" \
-            --main-ref "origin/${DEFAULT_BRANCH}"
+            --main-ref "origin/${DEFAULT_BRANCH}" \
+            --publish-status-context autoloop-integrity

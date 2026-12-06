@@ -1362,6 +1362,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_vpi.add_argument("--trusted-shard-results-b64", default=None)
     p_vpi.add_argument("--github-output", type=Path, default=None)
     p_vpi.add_argument("--offline", action="store_true")
+    p_vpi.add_argument(
+        "--publish-status-context",
+        default=None,
+        help="Publish a same-name commit status after the finalize-time live PR recheck",
+    )
     p_vpi.add_argument("--shadow-verification", action="store_true", help="Print the advisory Phase 2 decision")
     p_vpi.add_argument("--verification-evidence", type=Path, help="Offline signed coordinator evidence JSON")
     for gate in ("integrated", "finalize"):
@@ -1811,6 +1816,38 @@ def main(argv: list[str] | None = None) -> int:
                 assert client is not None
                 return _collect_parent_landing(client, repo, stack_contract, target_sha=target_sha)
 
+            publish_status_reporter = None
+            if args.publish_status_context:
+                if args.mode != "finalize":
+                    raise GuardError("--publish-status-context is only valid in finalize mode")
+                if client is None:
+                    raise GuardError("--publish-status-context requires a live GitHub client")
+
+                class _CommitStatusReporter:
+                    def report_success(self) -> None:
+                        assert client is not None
+                        context = str(args.publish_status_context)
+                        latest = client.get_latest_commit_status(str(head_sha), context)
+                        if not isinstance(latest, dict) or latest.get("state") == "success":
+                            return
+                        client.create_commit_status(
+                            str(head_sha),
+                            state="success",
+                            context=context,
+                            description="Autoloop integrity verified on the live PR head",
+                        )
+
+                    def report_failure(self) -> None:
+                        assert client is not None
+                        client.create_commit_status(
+                            str(head_sha),
+                            state="failure",
+                            context=str(args.publish_status_context),
+                            description="Autoloop integrity no longer matches the live PR head or labels",
+                        )
+
+                publish_status_reporter = _CommitStatusReporter()
+
             result = verify_pr_integrity(
                 repo,
                 base_sha=base_sha,
@@ -1830,6 +1867,7 @@ def main(argv: list[str] | None = None) -> int:
                 shadow_evidence_path=args.verification_evidence,
                 shadow_legacy_outcomes=legacy_outcomes,
                 report_legacy_integration=report_legacy_integration if integrated_output else None,
+                publish_status_reporter=publish_status_reporter,
                 parent_landing_collector=collect_verify_parent_landing if client is not None else None,
             )
             if args.github_output is not None:

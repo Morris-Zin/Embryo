@@ -535,6 +535,7 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
+      statuses: write
     steps:
       - name: Require preflight success
         env:
@@ -639,7 +640,8 @@ jobs:
             "${EXTRA_ARGS[@]}" \
             --event-path "${GITHUB_EVENT_PATH}" \
             --repo-slug "${{ github.repository }}" \
-            --main-ref "origin/${DEFAULT_BRANCH}"
+            --main-ref "origin/${DEFAULT_BRANCH}" \
+            --publish-status-context autoloop-integrity
 
       - name: Report Phase 2 shadow verification
         if: ${{ !cancelled() && needs.autoloop-preflight.outputs.enrolled == 'true' }}
