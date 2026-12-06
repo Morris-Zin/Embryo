@@ -218,6 +218,7 @@ def _parse_github_timestamp(value: Any, field: str) -> datetime:
 
 AUTOLOOP_GATE_WORKFLOW_PATH = ".github/workflows/autoloop-gate.yml"
 AUTOLOOP_GATE_WORKFLOW_NAME = "Autoloop Gate"
+AUTOLOOP_GATE_RUN_TITLE_RE = re.compile(r"Autoloop Gate PR #([1-9][0-9]*)")
 
 
 def recover_integrity_status(
@@ -358,9 +359,30 @@ def recover_integrity_status(
         if run_head_identity(workflow_run, "workflow recovery event") != (live_head_repo_name, live_head_branch):
             raise GuardError("workflow recovery event head identity does not match the live workflow run")
 
+    title_numbers: list[int] = []
+    title_metadata_invalid = False
+
+    def collect_title_pr_number(run: dict[str, Any]) -> None:
+        nonlocal title_metadata_invalid
+        raw_title = run.get("display_title")
+        if raw_title is None:
+            return
+        match = AUTOLOOP_GATE_RUN_TITLE_RE.fullmatch(raw_title) if isinstance(raw_title, str) else None
+        if match is None:
+            title_metadata_invalid = True
+            return
+        number = int(match.group(1))
+        if number not in title_numbers:
+            title_numbers.append(number)
+
+    collect_title_pr_number(live_run)
+    if workflow_run:
+        collect_title_pr_number(workflow_run)
+    title_verified_pr_number = (
+        title_numbers[0] if len(title_numbers) == 1 and not title_metadata_invalid else None
+    )
+
     candidate_numbers: list[int] = []
-    branch_all_numbers: set[int] = set()
-    branch_open_numbers: set[int] = set()
     candidate_prs: dict[int, dict[str, Any]] = {}
 
     def add_candidate(value: Any) -> None:
@@ -373,13 +395,13 @@ def recover_integrity_status(
 
     for number in sorted(verified_pr_numbers):
         add_candidate(number)
+    if not verified_pr_numbers and title_verified_pr_number is not None:
+        add_candidate(title_verified_pr_number)
 
     owner = live_head_repo_name.split("/", 1)[0]
     for item in github_client.get_pulls_for_head(owner, live_head_branch, state="all"):
         number = positive_int(item.get("number"), "head-branch pull request number")
-        branch_all_numbers.add(number)
         if item.get("state") == "open":
-            branch_open_numbers.add(number)
             add_candidate(number)
 
     for item in github_client.get_commit_pulls(head_sha):
@@ -414,8 +436,19 @@ def recover_integrity_status(
     if verified_pr_numbers:
         if len(verified_pr_numbers) != 1 or pr_number not in verified_pr_numbers:
             return skipped("live-pr-not-verified", pr_number)
-    elif pr_number not in branch_open_numbers or len(branch_all_numbers) != 1:
-        return skipped("verified-pr-not-established", pr_number)
+    else:
+        verified_head = verified_pr.get("head")
+        verified_head_repo = verified_head.get("repo") if isinstance(verified_head, dict) else None
+        verified_pr_matches_run = (
+            verified_pr.get("number") == pr_number
+            and isinstance(verified_head, dict)
+            and verified_head.get("sha") == head_sha
+            and verified_head.get("ref") == live_head_branch
+            and isinstance(verified_head_repo, dict)
+            and verified_head_repo.get("full_name") == live_head_repo_name
+        )
+        if title_verified_pr_number != pr_number or not verified_pr_matches_run:
+            return skipped("verified-pr-not-established", pr_number)
 
     run_started = _parse_github_timestamp(
         live_run.get("run_started_at") or live_run.get("created_at"),
