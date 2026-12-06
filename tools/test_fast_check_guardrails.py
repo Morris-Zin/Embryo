@@ -411,6 +411,71 @@ class TestOracleRegistryGuardrail(unittest.TestCase):
 		self.assertIn("profit_summary/query.py", violations[0].path)
 
 
+class TestDesktopStarterRowBoundary(unittest.TestCase):
+	def test_inline_starter_row_classification_from_past_bulk_add_mistake_is_rejected(self):
+		historical_sources = [
+			"let untouched: Vec<usize> = draft[key.as_str()].as_array().into_iter().flatten().enumerate()\n"
+			"    .filter(|(_, row)| value_is_truthy(row.get(\"__islocal\")) && !required.is_empty()\n"
+			"        && required.iter().all(|field| !js_truthy(row.get(*field))))\n"
+			"    .map(|(index, _)| index)\n"
+			"    .collect();\n",
+			"let starter_untouched = match draft[key.as_str()].as_array().map(Vec::as_slice) {\n"
+			"    Some([row]) => value_is_truthy(row.get(\"__islocal\")) && !checked.is_empty()\n"
+			"        && checked.iter().all(|field| !js_truthy(row.get(*field))),\n"
+			"    _ => false,\n"
+			"};\n",
+		]
+
+		for source in historical_sources:
+			with self.subTest(source=source):
+				violations = fc.scan_desktop_starter_row_source(
+					source,
+					"desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/page_head.rs",
+				)
+
+				self.assertEqual(len(violations), 1)
+				self.assertEqual(violations[0].rule, "desktop-starter-row-boundary")
+				self.assertIn("desk_writes::remove_untouched_starter_row", violations[0].message)
+
+	def test_canonical_helper_is_the_only_allowed_manual_classification(self):
+		source = (
+			"pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &Value) {\n"
+			"    let starter_untouched = match doc[key].as_array().map(Vec::as_slice) {\n"
+			"        Some([row]) => value_is_truthy(row.get(\"__islocal\"))\n"
+			"            && checked.iter().all(|field| !frappe_js_truthy(row.get(*field))),\n"
+			"        _ => false,\n"
+			"    };\n"
+			"    if starter_untouched {\n"
+			"        delete_child_row(doc, key, 0);\n"
+			"    }\n"
+			"}\n"
+		)
+
+		self.assertEqual(
+			fc.scan_desktop_starter_row_source(source, fc.DESKTOP_STARTER_ROW_HELPER_PATH),
+			[],
+		)
+
+	def test_test_modules_and_ordinary_row_deletion_are_not_starter_classification(self):
+		source = (
+			"fn delete_selected() {\n"
+			"    delete_child_row(doc, key.as_str(), index);\n"
+			"    for key in [\"__islocal\", \"__onload\"] {}\n"
+			"}\n"
+			"#[cfg(test)]\n"
+			"mod tests {\n"
+			"    fn fixture() {\n"
+			"        value_is_truthy(row.get(\"__islocal\"));\n"
+			"    }\n"
+			"}\n"
+		)
+
+		self.assertEqual(fc.scan_desktop_starter_row_source(source, "example.rs"), [])
+
+	def test_current_desktop_tree_has_no_inline_starter_row_classification(self):
+		self.assertEqual(fc.scan_desktop_starter_row_boundary(TOOLS_DIR.parent), [])
+
+
 class TestDevToolGate(unittest.TestCase):
 	def test_missing_dev_tools_are_reported_together(self):
 		def failing_runner(*args, **kwargs):

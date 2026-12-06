@@ -159,6 +159,13 @@ MONKEY_PATCH_ALLOWLIST = {
 SELECT_STAR_RE = re.compile(r"\bselect\s+\*\s+from\b", re.IGNORECASE)
 FORMAT_DYNAMIC_IN_RE = re.compile(r"\bin\s*\(\s*\{[a-zA-Z0-9_]*\}\s*\)", re.IGNORECASE)
 FSTRING_BEFORE_IN_RE = re.compile(r"\bin\s*\(\s*$", re.IGNORECASE)
+DESKTOP_STARTER_ROW_HELPER_PATH = (
+	"desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/desk_writes.rs"
+)
+DESKTOP_STARTER_ROW_HELPER = "remove_untouched_starter_row"
+DESKTOP_STARTER_ROW_MANUAL_RE = re.compile(
+	r"\b(?:value_is_truthy|frappe_boolish)\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\.get\(\s*\"__islocal\"\s*\)\s*\)"
+)
 
 
 @dataclass(frozen=True)
@@ -1088,6 +1095,82 @@ def scan_oracle_registry(root):
 	return violations
 
 
+def _rust_production_lines(text):
+	lines = text.splitlines()
+	for index, line in enumerate(lines):
+		if line.strip() == "#[cfg(test)]":
+			return lines[:index]
+	return lines
+
+
+def _rust_function_lines(lines, function_name):
+	start = next(
+		(index for index, line in enumerate(lines) if f"fn {function_name}" in line),
+		None,
+	)
+	if start is None:
+		return set()
+	span = set()
+	depth = 0
+	opened = False
+	for index in range(start, len(lines)):
+		span.add(index)
+		depth += lines[index].count("{") - lines[index].count("}")
+		opened = opened or "{" in lines[index]
+		if opened and depth <= 0:
+			break
+	return span
+
+
+def scan_desktop_starter_row_source(text, display_path):
+	lines = _rust_production_lines(text)
+	helper_lines = set()
+	if display_path == DESKTOP_STARTER_ROW_HELPER_PATH:
+		helper_lines = _rust_function_lines(lines, DESKTOP_STARTER_ROW_HELPER)
+	violations = []
+	for index, line in enumerate(lines):
+		if index in helper_lines:
+			continue
+		nearby = "\n".join(lines[index:index + 6])
+		if DESKTOP_STARTER_ROW_MANUAL_RE.search(line) and re.search(
+			r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:js_truthy|frappe_js_truthy)\s*\(",
+			nearby,
+		):
+			violations.append(GuardrailViolation(
+				display_path,
+				index + 1,
+				"desktop-starter-row-boundary",
+				"manual starter-row classification is forbidden; use "
+				"desk_writes::remove_untouched_starter_row so lone-row, editable-field, "
+				"and ERPNext-default semantics stay consistent",
+			))
+	if display_path == DESKTOP_STARTER_ROW_HELPER_PATH and not helper_lines:
+		violations.append(GuardrailViolation(
+			display_path,
+			0,
+			"desktop-starter-row-boundary",
+			"canonical starter-row helper is missing; keep cleanup centralized in "
+			"desk_writes::remove_untouched_starter_row",
+		))
+	return violations
+
+
+def scan_desktop_starter_row_boundary(root):
+	base = root / "desktop-frontend/crates/khitmee-desktop/src"
+	if not base.exists():
+		return []
+	violations = []
+	for path in sorted(base.rglob("*.rs")):
+		if "__pycache__" in path.parts:
+			continue
+		rel = _rel_to_root(path, root)
+		violations.extend(scan_desktop_starter_row_source(
+			path.read_text(encoding="utf-8"),
+			rel,
+		))
+	return violations
+
+
 def run_guardrails(root):
 	violations = []
 	read_app_tree = cache(parse_python)
@@ -1098,6 +1181,7 @@ def run_guardrails(root):
 	violations.extend(scan_sql_footguns(root, read_tree=read_app_tree))
 	violations.extend(scan_oracle_registry(root))
 	violations.extend(scan_verify_kernel_import_boundaries(root))
+	violations.extend(scan_desktop_starter_row_boundary(root))
 	if violations:
 		formatted = [violation.format() for violation in violations]
 		bounded = formatted[:30]
