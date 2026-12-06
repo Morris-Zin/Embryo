@@ -3629,8 +3629,10 @@ mod form_write_tests {
             "__js": r#"
 frappe.ui.form.on("Stock Entry", {
     refresh: function(frm) {
+        frm.trigger("get_items_from_transit_entry");
         frm.trigger("toggle_warehouse_fields");
     },
+    get_items_from_transit_entry: function(frm) {},
     toggle_warehouse_fields(frm) {
         frm.fields_dict["items"].grid.update_docfield_property(
             "s_warehouse",
@@ -3644,6 +3646,12 @@ frappe.ui.form.on("Stock Entry", {
         );
     },
 });
+
+class StockEntryController {
+    refresh() {
+        erpnext.toggle_naming_series();
+    }
+}
 "#,
             "docs": [{"name": "Stock Entry Detail", "fields": [
                 {"fieldname": "s_warehouse", "label": "Source Warehouse", "fieldtype": "Link", "options": "Warehouse", "in_list_view": 1},
@@ -3654,9 +3662,10 @@ frappe.ui.form.on("Stock Entry", {
             ]}]
         });
         let table = json!({"fieldname": "items", "options": "Stock Entry Detail"});
-        let visible_labels = |purpose: &str| {
+        let grid_shape = |purpose: &str| {
             let document = json!({
                 "purpose": purpose,
+                "docstatus": 1,
                 "items": [{"item_code": "ITEM-LONG-CODE", "qty": 2, "t_warehouse": "Stores", "basic_rate": 20}]
             });
             let overrides = frappe_child_grid_in_list_view_overrides(&meta, None, &document);
@@ -3673,30 +3682,28 @@ frappe.ui.form.on("Stock Entry", {
             (
                 columns.iter().map(|column| column.label.to_string()).collect::<Vec<_>>(),
                 cells.iter().map(|cell| cell.label.to_string()).collect::<Vec<_>>(),
+                columns.iter().find(|column| column.label == "Item Code").map(|column| column.width).unwrap_or_default(),
             )
         };
 
-        let (receipt_columns, receipt_cells) = visible_labels("Material Receipt");
+        let (receipt_columns, receipt_cells, receipt_item_width) = grid_shape("Material Receipt");
         assert!(!receipt_columns.iter().any(|label| label == "Source Warehouse"));
         assert!(!receipt_cells.iter().any(|label| label == "Source Warehouse"));
         assert!(receipt_columns.iter().any(|label| label == "Target Warehouse"));
         assert!(receipt_columns.iter().any(|label| label == "Item Code"));
 
-        let (issue_columns, _) = visible_labels("Material Issue");
+        let (receive_columns, _, _) = grid_shape("Receive from Customer");
+        assert!(!receive_columns.iter().any(|label| label == "Source Warehouse"));
+        assert!(receive_columns.iter().any(|label| label == "Target Warehouse"));
+
+        let (issue_columns, _, _) = grid_shape("Material Issue");
         assert!(issue_columns.iter().any(|label| label == "Source Warehouse"));
         assert!(!issue_columns.iter().any(|label| label == "Target Warehouse"));
 
-        let (transfer_columns, _) = visible_labels("Material Transfer");
+        let (transfer_columns, _, transfer_item_width) = grid_shape("Material Transfer");
         assert!(transfer_columns.iter().any(|label| label == "Source Warehouse"));
         assert!(transfer_columns.iter().any(|label| label == "Target Warehouse"));
-    }
-
-    #[test]
-    fn submit_clears_stale_saved_feedback() {
-        let mut state = PilotState::default();
-        state.desk_loads.form_feedback = Some("Saved".to_owned());
-        clear_form_feedback(&mut state);
-        assert!(state.desk_loads.form_feedback.is_none());
+        assert!(receipt_item_width > transfer_item_width);
     }
 
     #[test]

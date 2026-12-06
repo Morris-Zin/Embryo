@@ -29,18 +29,7 @@ pub(super) fn to_pdf(
     let html = dir.path().join("preview.html");
     let pdf = dir.path().join("preview.pdf");
     let size = page_size_rule(paper_size, orientation, default_paper, &preview.style);
-    let style = inline_private_resources(&preview.style, &origin, &fetch_private);
-    let with_styles = inline_public_stylesheets(&preview.html, &origin, &fetch_private);
-    let body = inline_private_resources(&with_styles, &origin, &fetch_private);
-    let page = format!(
-        r#"<!DOCTYPE html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' {origin}; img-src data: {origin}; font-src data: {origin}; base-uri {origin}">
-<base href="{origin}/"><style>{style}
-@page {{ {size}margin: 12mm; }}
-html,body {{ margin: 0; background: white; }}
-.print-format {{ padding: 0 !important; margin: 0 !important; max-width: none !important; }}
-</style>{body}"#,
-    );
+    let page = preview_page_html(preview, &origin, &size, &fetch_private);
     std::fs::write(&html, page).map_err(|err| err.to_string())?;
     let url = reqwest::Url::from_file_path(&html).map_err(|_| "Invalid preview path")?;
     let mut worker = Command::new(edge)
@@ -104,17 +93,44 @@ fn style_sets_page_size(style: &str) -> bool {
     })
 }
 
+fn escape_style_end_tags(css: &str) -> String {
+    let style_end_re = regex::Regex::new(r"(?i)</style").expect("static style end pattern");
+    style_end_re
+        .replace_all(css, |captures: &regex::Captures| format!("<\\{}", &captures[0][1..]))
+        .into_owned()
+}
+
+/// The exact HTML document written for the isolated Edge print preview.
+fn preview_page_html(
+    preview: &khitmee_erp::views::PrintHtmlAndStyle,
+    origin: &str,
+    size: &str,
+    fetch: &impl Fn(&str) -> Option<Vec<u8>>,
+) -> String {
+    let style = escape_style_end_tags(&inline_private_resources(&preview.style, origin, fetch));
+    let with_styles = inline_public_stylesheets(&preview.html, origin, fetch);
+    let body = inline_private_resources(&with_styles, origin, fetch);
+    format!(
+        r#"<!DOCTYPE html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' {origin}; img-src data: {origin}; font-src data: {origin}; base-uri {origin}">
+<base href="{origin}/"><style>{style}
+@page {{ {size}margin: 12mm; }}
+html,body {{ margin: 0; background: white; }}
+.print-format {{ padding: 0 !important; margin: 0 !important; max-width: none !important; }}
+</style>{body}"#,
+    )
+}
+
 /// Desk's print-format HTML links the public print bundle for its row/column layout and
 /// theme variables. Edge loads this file from an isolated profile, so embed those same-origin
 /// stylesheets with the authenticated client instead of depending on a second network render.
 fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> Option<Vec<u8>>) -> String {
     const MAX_STYLESHEETS: usize = 12;
     const MAX_BYTES: usize = 2 * 1024 * 1024;
-    let link_re = regex::Regex::new(r"(?is)<link\b[^>]*\brel\s*=\s*[\"']stylesheet[\"'][^>]*>")
+    let link_re = regex::Regex::new(r#"(?is)<link\b[^>]*\brel\s*=\s*["']stylesheet["'][^>]*>"#)
         .expect("static stylesheet link pattern");
-    let href_re = regex::Regex::new(r#"(?is)\bhref\s*=\s*[\"']([^\"']+)[\"']"#)
+    let href_re = regex::Regex::new(r#"(?is)\bhref\s*=\s*["']([^"']+)["']"#)
         .expect("static stylesheet href pattern");
-    let style_end_re = regex::Regex::new(r"(?i)</style").expect("static style end pattern");
     let mut cache: Vec<(String, Option<String>)> = Vec::new();
     link_re
         .replace_all(html, |captures: &regex::Captures| {
@@ -142,7 +158,7 @@ fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> 
                 .filter(|bytes| bytes.len() <= MAX_BYTES)
                 .map(|bytes| {
                     let css = String::from_utf8_lossy(&bytes);
-                    let css = style_end_re.replace_all(&css, "<\\/style");
+                    let css = escape_style_end_tags(&css);
                     format!("<style data-inlined-print-stylesheet=\"{path}\">{css}</style>")
                 });
             cache.push((path, replacement.clone()));
@@ -225,27 +241,68 @@ mod tests {
 
     #[test]
     fn sales_invoice_classic_print_loads_desk_layout_and_border_styles() {
-        let html = r#"
-<link rel="stylesheet" href="/assets/css/print_format.bundle.css">
+        let embedded = ".print-format-doc .child-table--bordered .table th,.print-format-doc .child-table--bordered .table td{border-right:1px solid var(--gray-300)!important}";
+        let html = format!(r#"
+<!DOCTYPE html><html><head>
+<link type="text/css" rel="stylesheet" href="/assets/frappe/dist/css/print_format.bundle.abc123.css">
+<style>{embedded}</style>
+</head><body class="print-format-doc">
 <div class="section-columns row" style="gap:20px">
   <div class="column col" style="flex: 53 1 0%"><div>Billed To</div></div>
   <div class="column col" style="flex: 44 1 0%">
-    <div class="field left-right justify-space-between"><span class="label">Posting Date</span><span class="value">2026-12-01</span></div>
-    <div class="field left-right justify-space-between"><span class="label">Payment Due Date</span><span class="value">2026-12-31</span></div>
+    <div class="field left-right field-justify-space-between"><div class="label">Posting Date</div><div class="value">2026-12-01</div></div>
+    <div class="field left-right field-justify-space-between"><div class="label">Payment Due Date</div><div class="value">2026-12-31</div></div>
   </div>
 </div>
 <div class="child-table child-table--bordered"><table class="table"><thead><tr><th>Item</th><th>Qty</th></tr></thead></table></div>
-"#;
-        let bundle = br#":root{--gray-300:#d1d8dd}.row{display:flex}.col{min-width:0}.child-table--bordered .table th,.child-table--bordered .table td{border-right:1px solid var(--gray-300)!important}"#;
-        let output = inline_public_stylesheets(html, "http://erp.test", &|path| {
-            (path == "/assets/css/print_format.bundle.css").then(|| bundle.to_vec())
+</body></html>
+"#);
+        let bundle = br#":root{--gray-300:#d1d8dd}.row{display:flex;flex-wrap:wrap}.col{flex-basis:0;flex-grow:1;max-width:100%}"#;
+        let preview = khitmee_erp::views::PrintHtmlAndStyle { html, style: String::new() };
+        let output = preview_page_html(&preview, "http://erp.test", "size: A4; ", &|path| {
+            (path == "/assets/frappe/dist/css/print_format.bundle.abc123.css").then(|| bundle.to_vec())
         });
-        assert!(!output.contains("<link rel=\"stylesheet\""));
-        assert!(output.contains("data-inlined-print-stylesheet=\"/assets/css/print_format.bundle.css\""));
+        assert!(!output.contains("<link type=\"text/css\" rel=\"stylesheet\""));
+        assert!(output.contains("data-inlined-print-stylesheet=\"/assets/frappe/dist/css/print_format.bundle.abc123.css\""));
         assert!(output.contains("style=\"flex: 44 1 0%\""));
-        assert!(output.contains(".row{display:flex}"));
+        assert!(output.contains("field-justify-space-between"));
+        assert!(output.contains(".row{display:flex"));
         assert!(output.contains("--gray-300"));
-        assert!(output.contains("border-right:1px solid var(--gray-300)!important"));
+        assert!(output.contains(embedded));
+        assert!(output.contains("style-src 'unsafe-inline' http://erp.test"));
+    }
+
+    #[test]
+    fn print_css_cannot_close_its_style_tag_or_fetch_another_origin() {
+        let html = r##"
+<link rel="stylesheet" href="/assets/frappe/dist/css/print_format.bundle.abc123.css">
+<link rel="stylesheet" href="http://erp.test/files/custom-print.css">
+<link rel="stylesheet" href="https://evil.example/assets/frappe/dist/css/print_format.bundle.abc123.css">
+<link rel="stylesheet" href="/not-allowed/custom.css">
+"##;
+        let fetched = std::cell::RefCell::new(Vec::new());
+        let preview = khitmee_erp::views::PrintHtmlAndStyle {
+            html: html.into(),
+            style: r#".x::after{content:"</STYLE><script>alert(1)</script>"}"#.into(),
+        };
+        let output = preview_page_html(&preview, "http://erp.test", "", &|path| {
+            fetched.borrow_mut().push(path.to_owned());
+            Some(br#".x{content:"</style><script>alert(2)</script>"}"#.to_vec())
+        });
+
+        assert_eq!(
+            fetched.borrow().as_slice(),
+            [
+                "/assets/frappe/dist/css/print_format.bundle.abc123.css",
+                "/files/custom-print.css",
+            ]
+        );
+        assert!(output.contains("href=\"https://evil.example/assets/frappe/dist/css/print_format.bundle.abc123.css\""));
+        assert!(output.contains("href=\"/not-allowed/custom.css\""));
+        assert!(!output.contains("</STYLE><script>"));
+        assert!(!output.contains("</style><script>"));
+        assert!(output.contains("<\\/STYLE><script>"));
+        assert!(output.contains("<\\/style><script>"));
     }
 
     #[test]

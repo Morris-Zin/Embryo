@@ -214,3 +214,68 @@ fn save_reports_missing_payload_server_failure_and_success() {
         }
     });
 }
+
+#[test]
+fn save_then_submit_clears_the_saved_strip() {
+    run_ui(|events| {
+        let mut submitted = document();
+        submitted["docstatus"] = json!(1);
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            SAVE if request.body.contains("action=Submit") => {
+                DeskReply::json(json!({"docs": [submitted.clone()]}))
+            }
+            SAVE => DeskReply::json(json!({"docs": [document()]})),
+            DOCINFO => DeskReply::json(json!({"docs": [document()], "docinfo": {}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_metadata.insert(
+                DOCTYPE.into(),
+                json!({"docs": [{"name": DOCTYPE, "doctype": "DocType", "is_submittable": 1, "fields": []}]}),
+            );
+            let user = &mut state.frappe_boot.as_mut().unwrap()["user"];
+            user["can_write"] = json!([DOCTYPE]);
+            user["can_submit"] = json!([DOCTYPE]);
+            state.frappe_form_dirty = true;
+            state.frappe_current_document_payload = Some(document());
+        }
+        app.set_frappe_primary_action_text("Save".into());
+        let save = || {
+            super::super::form::save_frappe_form(
+                app,
+                &mut fixture.state.borrow_mut(),
+                &mut fixture.desk.borrow_mut(),
+            )
+        };
+
+        save();
+        events.until("draft save feedback", || app.get_frappe_banner_text() == "Saved");
+        events.until("submit action after save", || {
+            app.get_frappe_primary_action_text() == "Submit"
+        });
+
+        save();
+        assert!(app.get_confirm_dialog_open());
+        app.invoke_confirm_dialog_confirmed("submit".into());
+        events.until("submitted document refresh", || {
+            fixture
+                .state
+                .borrow()
+                .frappe_current_document_payload
+                .as_ref()
+                .is_some_and(|doc| doc["docstatus"] == 1)
+        });
+
+        assert_ne!(app.get_frappe_banner_text(), "Saved");
+        assert!(app.get_frappe_banner_text().is_empty());
+        assert!(server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.route == SAVE && request.body.contains("action=Submit")));
+    });
+}

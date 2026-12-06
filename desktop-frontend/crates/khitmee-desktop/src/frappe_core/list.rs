@@ -417,8 +417,8 @@ pub(crate) fn frappe_js_balanced_block(text: &str, start: usize, open: char, clo
 }
 
 
-pub(crate) fn frappe_js_function_bodies(js: &str) -> std::collections::HashMap<String, String> {
-    let mut functions = std::collections::HashMap::new();
+pub(crate) fn frappe_js_function_bodies(js: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let mut functions: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     if let Ok(function_re) = regex::Regex::new(r#"([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*(?:async\s+)?function\s*)?\([^(){}\n]*\)\s*\{"#) {
         for capture in function_re.captures_iter(js) {
             let Some(matched) = capture.get(0) else { continue };
@@ -426,7 +426,7 @@ pub(crate) fn frappe_js_function_bodies(js: &str) -> std::collections::HashMap<S
                 continue;
             }
             if let Some((body, _)) = frappe_js_balanced_block(js, matched.end().saturating_sub(1), '{', '}') {
-                functions.insert(capture[1].to_owned(), body);
+                functions.entry(capture[1].to_owned()).or_default().push(body);
             }
         }
     }
@@ -499,7 +499,7 @@ pub(crate) fn frappe_js_short_circuited(region: &str, position: usize, doc: &ser
 
 pub(crate) fn frappe_scan_custom_actions(
     region: &str,
-    functions: &std::collections::HashMap<String, String>,
+    functions: &std::collections::HashMap<String, Vec<String>>,
     doc: &serde_json::Value,
     depth: usize,
     output: &mut Vec<String>,
@@ -587,7 +587,7 @@ fn frappe_grid_docfield_update_call(text: &str, position: usize) -> Option<(Stri
 
 fn frappe_scan_form_script(
     region: &str,
-    functions: &std::collections::HashMap<String, String>,
+    functions: &std::collections::HashMap<String, Vec<String>>,
     doc: &serde_json::Value,
     depth: usize,
     output: &mut Vec<String>,
@@ -710,8 +710,10 @@ fn frappe_scan_form_script(
                     let name = arguments
                         .trim()
                         .trim_matches(|character| character == '\'' || character == '"');
-                    if let Some(body) = functions.get(name) {
-                        frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                    if let Some(bodies) = functions.get(name) {
+                        for body in bodies {
+                            frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                        }
                     }
                     position = end;
                     continue;
@@ -724,8 +726,10 @@ fn frappe_scan_form_script(
                 .map(|offset| start + offset)
                 .unwrap_or(start);
             if end > start {
-                if let Some(body) = functions.get(&region[start..end]) {
-                    frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                if let Some(bodies) = functions.get(&region[start..end]) {
+                    for body in bodies {
+                        frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                    }
                 }
             }
         } else if region[position..].starts_with("frm.disable_save") {
@@ -792,8 +796,10 @@ pub(crate) fn frappe_form_script_calls(js: &str, document: &serde_json::Value) -
     let functions = frappe_js_function_bodies(js);
     let mut calls = Vec::new();
     for handler in ["setup", "onload", "refresh", "onload_post_render"] {
-        if let Some(body) = functions.get(handler) {
-            frappe_scan_form_script(body, &functions, document, 0, &mut Vec::new(), &mut Vec::new(), Some(&mut calls));
+        if let Some(bodies) = functions.get(handler) {
+            for body in bodies {
+                frappe_scan_form_script(body, &functions, document, 0, &mut Vec::new(), &mut Vec::new(), Some(&mut calls));
+            }
         }
     }
     calls
@@ -807,7 +813,9 @@ pub(crate) fn frappe_custom_action_labels(meta: &serde_json::Value, document: &s
     let functions = frappe_js_function_bodies(js);
     let mut labels = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut labels, &mut Vec::new());
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut labels, &mut Vec::new());
+        }
     }
     labels.retain(|label| !label.starts_with("__"));
     labels
@@ -821,7 +829,9 @@ pub(crate) fn frappe_form_js_global_read_only(meta: &serde_json::Value, document
     let functions = frappe_js_function_bodies(js);
     let mut markers = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut markers, &mut Vec::new());
+        }
     }
     markers.iter().any(|marker| marker == "__set_read_only__")
 }
@@ -834,7 +844,9 @@ pub(crate) fn frappe_form_js_save_disabled(meta: &serde_json::Value, document: &
     let functions = frappe_js_function_bodies(js);
     let mut markers = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut markers, &mut Vec::new());
+        }
     }
     markers.iter().any(|marker| marker == "__disable_save__")
 }
@@ -847,7 +859,9 @@ pub(crate) fn frappe_form_intro_text(meta: &serde_json::Value, document: &serde_
     let functions = frappe_js_function_bodies(js);
     let mut intros = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut Vec::new(), &mut intros);
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut Vec::new(), &mut intros);
+        }
     }
     intros.into_iter().next()
 }
