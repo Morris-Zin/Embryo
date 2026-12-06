@@ -67,6 +67,16 @@ class PortableHostedWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(step_script(self.workflow, finalize_step), expected_finalize)
 
+    def test_embryo_finalize_is_the_terminal_integrity_step(self) -> None:
+        jobs = dict(
+            re.findall(r"^  (autoloop-[\w-]+):\n(.*?)(?=^  autoloop-[\w-]+:\n|\Z)",
+                       self.original, flags=re.MULTILINE | re.DOTALL)
+        )
+        integrity = jobs["autoloop-integrity"]
+        self.assertIn("--publish-status-context autoloop-integrity", integrity)
+        self.assertNotIn("Report Phase 2 shadow verification", integrity)
+        self.assertIn("autoloop-shadow-verification", jobs)
+
     def test_token_permissions_and_artifacts_are_scoped(self) -> None:
         jobs = dict(
             re.findall(r"^  (autoloop-[\w-]+):\n(.*?)(?=^  autoloop-[\w-]+:\n|\Z)",

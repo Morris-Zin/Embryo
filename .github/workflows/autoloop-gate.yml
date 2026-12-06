@@ -536,6 +536,8 @@ jobs:
       pull-requests: read
       issues: read
       statuses: write
+    outputs:
+      legacy_integrated_result: ${{ steps.trusted_finalize.outputs.legacy_integrated_result }}
     steps:
       - name: Require preflight success
         env:
@@ -643,8 +645,53 @@ jobs:
             --main-ref "origin/${DEFAULT_BRANCH}" \
             --publish-status-context autoloop-integrity
 
+  autoloop-shadow-verification:
+    name: autoloop-shadow-verification
+    needs:
+      - autoloop-preflight
+      - autoloop-integrity
+    if: ${{ always() && !cancelled() && needs.autoloop-preflight.outputs.enrolled == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Checkout trusted default branch for shadow report
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python for shadow report
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Fetch shadow verification PR refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" fetch --no-tags origin \
+            "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" \
+            "${BASE_SHA}" \
+            "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-${PR_NUMBER}-head"
+          ACTUAL_HEAD="$(git rev-parse "refs/remotes/origin/pr-${PR_NUMBER}-head")"
+          if [ "${ACTUAL_HEAD}" != "${HEAD_SHA}" ]; then
+            echo "ERROR: refs/pull/${PR_NUMBER}/head (${ACTUAL_HEAD}) != event head.sha (${HEAD_SHA})" >&2
+            exit 3
+          fi
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
       - name: Report Phase 2 shadow verification
-        if: ${{ !cancelled() && needs.autoloop-preflight.outputs.enrolled == 'true' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -652,8 +699,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPO_SLUG: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          LEGACY_INTEGRATED_RESULT: ${{ steps.trusted_finalize.outputs.legacy_integrated_result }}
-          LEGACY_FINALIZE_RESULT: ${{ steps.trusted_finalize.outcome }}
+          LEGACY_INTEGRATED_RESULT: ${{ needs.autoloop-integrity.outputs.legacy_integrated_result }}
+          LEGACY_FINALIZE_RESULT: ${{ needs.autoloop-integrity.result }}
         run: |
           python -B tools/autoloop/cli.py verify-pr-integrity \
             --mode preflight --shadow-verification \
