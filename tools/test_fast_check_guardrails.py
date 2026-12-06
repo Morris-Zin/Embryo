@@ -463,6 +463,80 @@ class TestDesktopStarterRowBoundary(unittest.TestCase):
 			[],
 		)
 
+	def test_cfg_test_item_before_helper_copy_does_not_hide_production_code(self):
+		helper_copy = self.CURRENT_HELPER.replace(
+			"fn remove_untouched_starter_row",
+			"fn cleanup_starter",
+			1,
+		)
+		source = (
+			"#[cfg(test)]\n"
+			"thread_local! {\n"
+			"    static BINDINGS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };\n"
+			"}\n"
+			"\n"
+			+ helper_copy
+			+ "\n"
+			"fn main() -> Result<(), slint::PlatformError> {\n"
+			"    #[cfg(test)]\n"
+			"    let test_only = install_bindings();\n"
+			"    run_app();\n"
+			"    Ok(())\n"
+			"}\n"
+			"\n"
+			"#[cfg(test)]\n"
+			"mod bindings_tests {\n"
+			"    #[test]\n"
+			"    fn fixture() {\n"
+			"        value_is_truthy(row.get(\"__islocal\"));\n"
+			"    }\n"
+			"}\n"
+		)
+
+		violations = fc.scan_desktop_starter_row_source(
+			source,
+			"desktop-frontend/crates/khitmee-desktop/src/main.rs",
+		)
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-starter-row-boundary")
+		self.assertIn("desk_writes::remove_untouched_starter_row", violations[0].message)
+
+	def test_cfg_not_test_items_remain_in_scope(self):
+		source = (
+			"#[cfg(not(test))]\n"
+			"fn cleanup_starter(doc: &mut Value, key: &str, child: &Value) {\n"
+			"    if value_is_truthy(row.get(\"__islocal\")) && checked.iter().all(|field| !frappe_js_truthy(row.get(*field))) {\n"
+			"        delete_child_row(doc, key, 0);\n"
+			"    }\n"
+			"}\n"
+		)
+
+		violations = fc.scan_desktop_starter_row_source(source, "example.rs")
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-starter-row-boundary")
+
+	def test_cfg_test_exclusion_preserves_later_line_numbers(self):
+		helper_copy = self.CURRENT_HELPER.replace(
+			"fn remove_untouched_starter_row",
+			"fn cleanup_starter",
+			1,
+		)
+		prefix = "#[cfg(test)]\nmod early_tests {\n    fn fixture() {}\n}\n\n"
+		helper_start_line = prefix.count("\n") + 1
+		source = prefix + helper_copy
+
+		violations = fc.scan_desktop_starter_row_source(source, "example.rs")
+
+		self.assertEqual(len(violations), 1)
+		islocal_line = helper_start_line + next(
+			index
+			for index, line in enumerate(helper_copy.splitlines())
+			if "value_is_truthy(row.get(\"__islocal\"))" in line
+		)
+		self.assertEqual(violations[0].line, islocal_line)
+
 	def test_inline_starter_row_classification_from_past_bulk_add_mistake_is_rejected(self):
 		historical_sources = [
 			"let untouched: Vec<usize> = draft[key.as_str()].as_array().into_iter().flatten().enumerate()\n"

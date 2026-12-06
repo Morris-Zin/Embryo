@@ -1098,11 +1098,36 @@ def scan_oracle_registry(root):
 	return violations
 
 
+def _rust_item_end(lines, start):
+	depth = 0
+	opened = False
+	for index in range(start, len(lines)):
+		line = lines[index]
+		if not opened and not line.strip():
+			continue
+		if not opened and ";" in line and "{" not in line:
+			return index + 1
+		depth += line.count("{") - line.count("}")
+		opened = opened or "{" in line
+		if opened and depth <= 0:
+			return index + 1
+	return len(lines)
+
+
 def _rust_production_lines(text):
 	lines = text.splitlines()
-	for index, line in enumerate(lines):
-		if line.strip() == "#[cfg(test)]":
-			return lines[:index]
+	index = 0
+	while index < len(lines):
+		if lines[index].strip() != "#[cfg(test)]":
+			index += 1
+			continue
+		cursor = index + 1
+		while cursor < len(lines) and lines[cursor].strip().startswith("#["):
+			cursor += 1
+		end = _rust_item_end(lines, cursor)
+		for blank in range(index, end):
+			lines[blank] = ""
+		index = end
 	return lines
 
 
