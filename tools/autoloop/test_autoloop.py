@@ -962,7 +962,12 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                 return [{"number": 55, "state": "open"}]
 
             def get_pull_request(self, pr_number: int) -> dict:
-                return {"number": pr_number, "state": "open", "head": {"sha": self.live_sha}}
+                return {
+                    "number": pr_number,
+                    "state": "open",
+                    "head": {"sha": self.live_sha},
+                    "labels": [{"name": "owner-approved"}],
+                }
 
             def get_pr_events(self, pr_number: int) -> list[dict]:
                 return []
@@ -998,6 +1003,81 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                 )
                 self.assertFalse(skipped["published"])
                 self.assertEqual(client.writes, [])
+
+    def test_recovery_recheck_retracts_success_when_label_is_removed_during_publish(self) -> None:
+        head_sha = "b" * 40
+
+        class RecoveryClient:
+            def __init__(self, mutation: str) -> None:
+                self.mutation = mutation
+                self.events: list[dict] = []
+                self.labels = ["owner-approved"]
+                self.writes: list[tuple[str, str, str]] = []
+
+            def get_workflow_run(self, run_id: int) -> dict:
+                return {"id": run_id, "head_sha": head_sha}
+
+            def get_workflow_run_jobs(self, run_id: int) -> list[dict]:
+                return [{
+                    "name": "autoloop-integrity",
+                    "conclusion": "success",
+                    "started_at": "2026-01-01T00:09:00Z",
+                    "completed_at": "2026-01-01T00:10:00Z",
+                }]
+
+            def get_open_pulls_for_head(self, owner: str, branch: str) -> list[dict]:
+                return []
+
+            def get_commit_pulls(self, sha: str) -> list[dict]:
+                return [{"number": 55, "state": "open"}]
+
+            def get_pull_request(self, pr_number: int) -> dict:
+                return {
+                    "number": pr_number,
+                    "state": "open",
+                    "head": {"sha": head_sha},
+                    "labels": [{"name": label} for label in self.labels],
+                }
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                return list(self.events)
+
+            def get_latest_commit_status(self, sha: str, context: str) -> dict:
+                return {"context": context, "state": "failure", "created_at": "2026-01-01T00:00:00Z"}
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                del description
+                self.writes.append((sha, state, context))
+                if state != "success":
+                    return
+                self.events.append({
+                    "event": "unlabeled",
+                    "label": "owner-approved",
+                    "created_at": "2026-01-01T00:09:30Z",
+                })
+                if self.mutation == "reapplied":
+                    self.events.append({
+                        "event": "labeled",
+                        "label": "owner-approved",
+                        "created_at": "2026-01-01T00:09:31Z",
+                    })
+                else:
+                    self.labels.remove("owner-approved")
+
+        for mutation in ("reapplied", "missing"):
+            with self.subTest(mutation=mutation):
+                client = RecoveryClient(mutation)
+                with self.assertRaisesRegex(GuardError, "post-recovery recheck failed"):
+                    recover_integrity_status(
+                        client,
+                        run_id=77,
+                        head_sha=head_sha,
+                        context="autoloop-integrity",
+                    )
+                self.assertEqual(
+                    client.writes,
+                    [(head_sha, "success", "autoloop-integrity"), (head_sha, "failure", "autoloop-integrity")],
+                )
 
 
 class TestScenario3FindingsSafeguardsAndZeroReviewer(unittest.TestCase):

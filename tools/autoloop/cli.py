@@ -298,16 +298,28 @@ def recover_integrity_status(
             add_candidate(item.get("number"))
 
     live_matches: list[int] = []
+    candidate_approval_labels: dict[int, set[str]] = {}
+    approval_label_names = {"allow-rule-edit", "allow-auto-merge", "owner-approved"}
     for number in candidate_numbers:
         pr = github_client.get_pull_request(number)
         if not isinstance(pr, dict):
             raise GuardError(f"GitHub API returned malformed pull request {number}")
+        raw_labels = pr.get("labels")
+        if isinstance(raw_labels, list):
+            candidate_approval_labels[number] = {
+                item["name"]
+                for item in raw_labels
+                if isinstance(item, dict)
+                and isinstance(item.get("name"), str)
+                and item["name"] in approval_label_names
+            }
         head = pr.get("head")
         if pr.get("state") == "open" and isinstance(head, dict) and head.get("sha") == head_sha:
             live_matches.append(number)
     if len(live_matches) != 1:
         return skipped("live-head-not-unique" if live_matches else "live-head-not-matching")
     pr_number = live_matches[0]
+    relied_on_approval_labels = candidate_approval_labels.get(pr_number, set())
 
     for event in github_client.get_pr_events(pr_number):
         if not isinstance(event, dict) or event.get("event") != "unlabeled":
@@ -327,12 +339,79 @@ def recover_integrity_status(
         if latch_time >= integrity_started:
             return skipped("failure-latch-not-before-integrity-run", pr_number)
 
+    def recheck_after_publication() -> None:
+        try:
+            live_pr = github_client.get_pull_request(pr_number)
+            live_events = github_client.get_pr_events(pr_number)
+        except GuardError:
+            raise
+        except Exception as exc:
+            raise GuardError(f"post-recovery recheck failed: unable to read live PR state ({exc})") from exc
+
+        if not isinstance(live_pr, dict):
+            raise GuardError("post-recovery recheck failed: live PR response was malformed")
+        live_head = live_pr.get("head")
+        if not isinstance(live_head, dict) or not isinstance(live_head.get("sha"), str):
+            raise GuardError("post-recovery recheck failed: live PR response did not include head.sha")
+        if live_head["sha"] != head_sha:
+            raise GuardError(
+                "post-recovery recheck failed: live PR head "
+                f"{live_head['sha']} differs from evaluated head {head_sha}"
+            )
+
+        raw_live_labels = live_pr.get("labels")
+        if not isinstance(raw_live_labels, list):
+            raise GuardError("post-recovery recheck failed: live PR response did not include a label list")
+        live_labels: set[str] = set()
+        for item in raw_live_labels:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                raise GuardError("post-recovery recheck failed: live PR label data was malformed")
+            live_labels.add(item["name"])
+        missing_labels = sorted(relied_on_approval_labels - live_labels)
+        if missing_labels:
+            raise GuardError(
+                "post-recovery recheck failed: relied-on approval label(s) "
+                f"{', '.join(missing_labels)} are no longer present on the live PR"
+            )
+
+        if not isinstance(live_events, list):
+            raise GuardError("post-recovery recheck failed: live PR event data was malformed")
+        for event in live_events:
+            if not isinstance(event, dict):
+                raise GuardError("post-recovery recheck failed: live PR event data was malformed")
+            if event.get("event") != "unlabeled":
+                continue
+            event_time = _parse_github_timestamp(event.get("created_at"), "label retraction created_at")
+            if event_time >= integrity_started:
+                label = event.get("label")
+                label_text = label if isinstance(label, str) else "unknown"
+                raise GuardError(
+                    "post-recovery recheck failed: label "
+                    f"'{label_text}' was retracted during or after the integrity run"
+                )
+
     github_client.create_commit_status(
         head_sha,
         state="success",
         context=context,
         description="Autoloop integrity verified on the live PR head",
     )
+    try:
+        recheck_after_publication()
+    except Exception:
+        try:
+            github_client.create_commit_status(
+                head_sha,
+                state="failure",
+                context=context,
+                description="Autoloop integrity no longer matches the live PR head or labels",
+            )
+        except Exception as retract_error:
+            raise GuardError(
+                "post-recovery recheck failed after the success status was written, "
+                f"and the failure status could not be written: {retract_error}"
+            ) from retract_error
+        raise
     return {
         "published": True,
         "reason": "recovered",
