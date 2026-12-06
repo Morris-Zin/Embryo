@@ -21,6 +21,12 @@ pub(crate) struct FrappeListJsConfig {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FrappeFormScriptCall {
+    ToggleDisplay(String),
+    GridDocfieldProperty { table: String, arguments: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FrappeJsToken {
     Identifier(String),
     String(String),
@@ -502,6 +508,83 @@ pub(crate) fn frappe_scan_custom_actions(
     frappe_scan_form_script(region, functions, doc, depth, output, intros, None);
 }
 
+fn frappe_js_quoted_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let quote = *text.as_bytes().get(start)?;
+    if quote != b'\'' && quote != b'"' {
+        return None;
+    }
+    let mut end = start + 1;
+    let mut escaped = false;
+    while end < text.len() {
+        let byte = text.as_bytes()[end];
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == quote {
+            return Some((text[start + 1..end].to_owned(), end + 1));
+        }
+        end += 1;
+    }
+    None
+}
+
+fn frappe_grid_docfield_update_call(text: &str, position: usize) -> Option<(String, String, usize)> {
+    let mut cursor = position;
+    for prefix in ["this.frm.", "me.frm.", "frm."] {
+        if text[cursor..].starts_with(prefix) {
+            cursor += prefix.len();
+            break;
+        }
+    }
+    if cursor == position {
+        return None;
+    }
+
+    let mut table = None;
+    if text[cursor..].starts_with("fields_dict[") {
+        cursor += "fields_dict[".len();
+        cursor = frappe_js_skip_space(text, cursor);
+        let (literal, end) = frappe_js_quoted_literal(text, cursor)?;
+        cursor = frappe_js_skip_space(text, end);
+        if text.as_bytes().get(cursor).copied() != Some(b']') {
+            return None;
+        }
+        cursor += 1;
+        table = Some(literal);
+    } else if text[cursor..].starts_with("fields_dict.") {
+        cursor += "fields_dict.".len();
+        let start = cursor;
+        while text.as_bytes().get(cursor).is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'$')) {
+            cursor += 1;
+        }
+        if cursor == start {
+            return None;
+        }
+        table = Some(text[start..cursor].to_owned());
+    } else if text[cursor..].starts_with("get_field(") {
+        cursor += "get_field(".len();
+        cursor = frappe_js_skip_space(text, cursor);
+        let (literal, end) = frappe_js_quoted_literal(text, cursor)?;
+        cursor = frappe_js_skip_space(text, end);
+        if text.as_bytes().get(cursor).copied() != Some(b')') {
+            return None;
+        }
+        cursor += 1;
+        table = Some(literal);
+    }
+    let table = table?;
+
+    const METHOD: &str = ".grid.update_docfield_property";
+    if !text[cursor..].starts_with(METHOD) {
+        return None;
+    }
+    cursor += METHOD.len();
+    cursor = frappe_js_skip_space(text, cursor);
+    let (arguments, end) = frappe_js_balanced_block(text, cursor, '(', ')')?;
+    Some((table, arguments, end))
+}
+
 fn frappe_scan_form_script(
     region: &str,
     functions: &std::collections::HashMap<String, String>,
@@ -509,7 +592,7 @@ fn frappe_scan_form_script(
     depth: usize,
     output: &mut Vec<String>,
     intros: &mut Vec<String>,
-    mut visibility: Option<&mut Vec<String>>,
+    mut visibility: Option<&mut Vec<FrappeFormScriptCall>>,
 ) -> bool {
     if depth > 4 {
         return false;
@@ -609,10 +692,15 @@ fn frappe_scan_form_script(
             if region[position..].starts_with("frm.toggle_display(") {
                 let open = position + "frm.toggle_display".len();
                 if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
-                    calls.push(arguments);
+                    calls.push(FrappeFormScriptCall::ToggleDisplay(arguments));
                     position = end;
                     continue;
                 }
+            }
+            if let Some((table, arguments, end)) = frappe_grid_docfield_update_call(region, position) {
+                calls.push(FrappeFormScriptCall::GridDocfieldProperty { table, arguments });
+                position = end;
+                continue;
             }
         }
         if region[position..].starts_with("frm.trigger") {
@@ -700,7 +788,7 @@ fn frappe_scan_form_script(
     false
 }
 
-pub(crate) fn frappe_form_visibility_calls(js: &str, document: &serde_json::Value) -> Vec<String> {
+pub(crate) fn frappe_form_script_calls(js: &str, document: &serde_json::Value) -> Vec<FrappeFormScriptCall> {
     let functions = frappe_js_function_bodies(js);
     let mut calls = Vec::new();
     for handler in ["setup", "onload", "refresh", "onload_post_render"] {

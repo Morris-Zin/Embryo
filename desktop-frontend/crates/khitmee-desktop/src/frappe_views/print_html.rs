@@ -30,10 +30,11 @@ pub(super) fn to_pdf(
     let pdf = dir.path().join("preview.pdf");
     let size = page_size_rule(paper_size, orientation, default_paper, &preview.style);
     let style = inline_private_resources(&preview.style, &origin, &fetch_private);
-    let body = inline_private_resources(&preview.html, &origin, &fetch_private);
+    let with_styles = inline_public_stylesheets(&preview.html, &origin, &fetch_private);
+    let body = inline_private_resources(&with_styles, &origin, &fetch_private);
     let page = format!(
         r#"<!DOCTYPE html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: {origin}; font-src data: {origin}; base-uri {origin}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' {origin}; img-src data: {origin}; font-src data: {origin}; base-uri {origin}">
 <base href="{origin}/"><style>{style}
 @page {{ {size}margin: 12mm; }}
 html,body {{ margin: 0; background: white; }}
@@ -101,6 +102,53 @@ fn style_sets_page_size(style: &str) -> bool {
     lower.match_indices("@page").any(|(at, _)| {
         lower[at..].split('}').next().is_some_and(|block| block.contains("size"))
     })
+}
+
+/// Desk's print-format HTML links the public print bundle for its row/column layout and
+/// theme variables. Edge loads this file from an isolated profile, so embed those same-origin
+/// stylesheets with the authenticated client instead of depending on a second network render.
+fn inline_public_stylesheets(html: &str, origin: &str, fetch: &impl Fn(&str) -> Option<Vec<u8>>) -> String {
+    const MAX_STYLESHEETS: usize = 12;
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    let link_re = regex::Regex::new(r"(?is)<link\b[^>]*\brel\s*=\s*[\"']stylesheet[\"'][^>]*>")
+        .expect("static stylesheet link pattern");
+    let href_re = regex::Regex::new(r#"(?is)\bhref\s*=\s*[\"']([^\"']+)[\"']"#)
+        .expect("static stylesheet href pattern");
+    let style_end_re = regex::Regex::new(r"(?i)</style").expect("static style end pattern");
+    let mut cache: Vec<(String, Option<String>)> = Vec::new();
+    link_re
+        .replace_all(html, |captures: &regex::Captures| {
+            let tag = captures[0].to_owned();
+            let Some(href) = href_re.captures(&tag).map(|capture| capture[1].replace("&amp;", "&")) else {
+                return tag;
+            };
+            let path = if let Some(path) = href.strip_prefix(origin) {
+                path
+            } else if href.starts_with('/') {
+                href.as_str()
+            } else {
+                return tag;
+            };
+            if !path.starts_with("/assets/") && !path.starts_with("/files/") {
+                return tag;
+            }
+            let path = path.split('#').next().unwrap_or(path).to_owned();
+            if let Some((_, replacement)) = cache.iter().find(|(seen, _)| seen == &path) {
+                return replacement.clone().unwrap_or(tag);
+            }
+            let replacement = (cache.len() < MAX_STYLESHEETS)
+                .then(|| fetch(&path))
+                .flatten()
+                .filter(|bytes| bytes.len() <= MAX_BYTES)
+                .map(|bytes| {
+                    let css = String::from_utf8_lossy(&bytes);
+                    let css = style_end_re.replace_all(&css, "<\\/style");
+                    format!("<style data-inlined-print-stylesheet=\"{path}\">{css}</style>")
+                });
+            cache.push((path, replacement.clone()));
+            replacement.unwrap_or(tag)
+        })
+        .into_owned()
 }
 
 /// The isolated Edge profile has no ERPNext session, so `/private/files/` resources (for
@@ -173,6 +221,31 @@ mod tests {
         assert_eq!(page_size_rule("Default", "Default", "", ""), "size: A4; ");
         assert_eq!(page_size_rule("A3", "", "Letter", "@page { size: A5; }"), "size: A3; ");
         assert_eq!(page_size_rule("", "Landscape", "Letter", ""), "size: Letter landscape; ");
+    }
+
+    #[test]
+    fn sales_invoice_classic_print_loads_desk_layout_and_border_styles() {
+        let html = r#"
+<link rel="stylesheet" href="/assets/css/print_format.bundle.css">
+<div class="section-columns row" style="gap:20px">
+  <div class="column col" style="flex: 53 1 0%"><div>Billed To</div></div>
+  <div class="column col" style="flex: 44 1 0%">
+    <div class="field left-right justify-space-between"><span class="label">Posting Date</span><span class="value">2026-12-01</span></div>
+    <div class="field left-right justify-space-between"><span class="label">Payment Due Date</span><span class="value">2026-12-31</span></div>
+  </div>
+</div>
+<div class="child-table child-table--bordered"><table class="table"><thead><tr><th>Item</th><th>Qty</th></tr></thead></table></div>
+"#;
+        let bundle = br#":root{--gray-300:#d1d8dd}.row{display:flex}.col{min-width:0}.child-table--bordered .table th,.child-table--bordered .table td{border-right:1px solid var(--gray-300)!important}"#;
+        let output = inline_public_stylesheets(html, "http://erp.test", &|path| {
+            (path == "/assets/css/print_format.bundle.css").then(|| bundle.to_vec())
+        });
+        assert!(!output.contains("<link rel=\"stylesheet\""));
+        assert!(output.contains("data-inlined-print-stylesheet=\"/assets/css/print_format.bundle.css\""));
+        assert!(output.contains("style=\"flex: 44 1 0%\""));
+        assert!(output.contains(".row{display:flex}"));
+        assert!(output.contains("--gray-300"));
+        assert!(output.contains("border-right:1px solid var(--gray-300)!important"));
     }
 
     #[test]
