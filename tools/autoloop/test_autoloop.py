@@ -783,6 +783,25 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         kwargs = self._prepare_auto_contract_pr(client)
         self.assertEqual(verify_pr_integrity(self.repo, **kwargs)["verdict"], "enrolled-pass")
 
+    def test_post_publish_recheck_retracts_the_success_latch(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("owner-approved", "2026-11-29T13:30:00Z", "unlabeled")]
+        client = self._client(fresh)
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+                client._events = list(retracted)
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "owner-approved.*re-apply"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, ["success", "failure"])
+
 
 class TestScenario3FindingsSafeguardsAndZeroReviewer(unittest.TestCase):
     def setUp(self) -> None:
