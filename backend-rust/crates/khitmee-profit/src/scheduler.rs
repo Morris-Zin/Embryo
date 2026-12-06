@@ -131,8 +131,9 @@ pub async fn run_scheduler_tick(
     };
 
     if run_dirty_slices {
-        let (expanded, reset, rebuilt) = process_dirty_slices_scheduled(
+        let (expanded, reset, rebuilt) = process_dirty_slices_scheduled_with_config(
             pool,
+            Some(config),
             site_today,
             SCHEDULED_MAX_SLICES,
             StdDuration::from_secs(SCHEDULED_TIME_BUDGET_SECONDS),
@@ -209,6 +210,17 @@ pub async fn process_dirty_slices_scheduled(
     max_slices: usize,
     time_budget: StdDuration,
 ) -> Result<(u64, u64, u64), EngineError> {
+    process_dirty_slices_scheduled_with_config(pool, None, site_today, max_slices, time_budget)
+        .await
+}
+
+pub async fn process_dirty_slices_scheduled_with_config(
+    pool: &Pool<MySql>,
+    config: Option<&ProfitConfig>,
+    site_today: NaiveDate,
+    max_slices: usize,
+    time_budget: StdDuration,
+) -> Result<(u64, u64, u64), EngineError> {
     let mut lock_conn = pool.acquire().await?;
     let locked: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK(?, 0)")
         .bind(SINGLE_FLIGHT_LOCK_NAME)
@@ -236,6 +248,14 @@ pub async fn process_dirty_slices_scheduled(
                     Ok(published) => {
                         if published {
                             rebuilt += 1;
+                            if let Some(cfg) = config {
+                                crate::segment_store::invalidate_day_segments(
+                                    cfg,
+                                    &cfg.site_name,
+                                    &claim.company,
+                                    claim.posting_date,
+                                );
+                            }
                         } else {
                             // Superseded or blocked by repost -> stop hammering if blocked.
                             break;
