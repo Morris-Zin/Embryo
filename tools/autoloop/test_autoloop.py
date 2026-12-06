@@ -1168,14 +1168,15 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             branch_pull_numbers=(55,),
             commit_pull_numbers=(55, 56),
         )
-        skipped = recover_integrity_status(
-            ambiguous_run,
-            run_id=77,
-            head_sha=head_sha,
-            context="autoloop-integrity",
-        )
+        with redirect_stderr(io.StringIO()):
+            skipped = recover_integrity_status(
+                ambiguous_run,
+                run_id=77,
+                head_sha=head_sha,
+                context="autoloop-integrity",
+            )
         self.assertFalse(skipped["published"])
-        self.assertEqual(skipped["reason"], "live-pr-not-verified")
+        self.assertEqual(skipped["reason"], "verified-pr-not-established")
         self.assertEqual(ambiguous_run.writes, [])
 
     def test_recovery_does_not_publish_when_live_pr_match_is_ambiguous(self) -> None:
@@ -1202,7 +1203,7 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         self.assertEqual(skipped["reason"], "live-head-not-unique")
         self.assertEqual(client.writes, [])
 
-    def test_recovery_title_fallback_binds_pr_on_reused_fork_branch(self) -> None:
+    def test_recovery_without_pr_association_fails_closed_on_reused_fork_branch(self) -> None:
         head_sha = "b" * 40
         client = RecoveryGitHubClient(
             head_sha,
@@ -1216,24 +1217,28 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
             head_repo_full_name="contributor/Embryo",
         )
 
-        recovered = recover_integrity_status(
-            client,
-            run_id=77,
-            head_sha=head_sha,
-            context="autoloop-integrity",
-        )
+        with redirect_stderr(io.StringIO()) as stderr:
+            skipped = recover_integrity_status(
+                client,
+                run_id=77,
+                head_sha=head_sha,
+                context="autoloop-integrity",
+            )
 
-        self.assertTrue(recovered["published"])
-        self.assertEqual(recovered["pr_number"], 55)
-        self.assertEqual(client.writes, [(head_sha, "success", "autoloop-integrity")])
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "verified-pr-not-established")
+        self.assertIn("no success status was written", skipped["operator_message"])
+        self.assertIn("re-run the Autoloop Gate or re-apply the required labels", stderr.getvalue())
+        self.assertEqual(client.writes, [])
 
-    def test_recovery_title_fallback_fails_closed_without_exact_matching_identity(self) -> None:
+    def test_recovery_ignores_display_title_without_pr_association(self) -> None:
         head_sha = "b" * 40
         prs = {
             54: {"state": "closed", "sha": "a" * 40},
             55: {"state": "open", "sha": head_sha},
         }
         for label, title in (
+            ("exact", "Autoloop Gate PR #55"),
             ("missing", None),
             ("malformed", "Autoloop Gate PR #55 "),
             ("mismatched", "Autoloop Gate PR #54"),
@@ -1247,86 +1252,55 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
                     commit_pull_numbers=(55,),
                     workflow_run_overrides={"display_title": title},
                 )
-                skipped = recover_integrity_status(
-                    client,
-                    run_id=77,
-                    head_sha=head_sha,
-                    context="autoloop-integrity",
-                )
+                with redirect_stderr(io.StringIO()):
+                    skipped = recover_integrity_status(
+                        client,
+                        run_id=77,
+                        head_sha=head_sha,
+                        context="autoloop-integrity",
+                    )
                 self.assertFalse(skipped["published"])
                 self.assertEqual(skipped["reason"], "verified-pr-not-established")
                 self.assertEqual(client.writes, [])
 
-        conflicting = RecoveryGitHubClient(
+    def test_recovery_can_use_event_pr_association_when_live_run_omits_it(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(
             head_sha,
-            prs=prs,
+            prs={
+                54: {"state": "closed", "sha": "a" * 40},
+                55: {"state": "open", "sha": head_sha},
+            },
             run_pull_numbers=(),
             branch_pull_numbers=(54, 55),
             commit_pull_numbers=(55,),
+            head_repo_full_name="contributor/Embryo",
         )
-        event_run = conflicting.get_workflow_run(77)
-        event_run["display_title"] = "Autoloop Gate PR #54"
-        event_path = Path(self._tmp.name) / "workflow-run-conflicting-title.json"
+        event_run = client.get_workflow_run(77)
+        event_run["pull_requests"] = [{"number": 55}]
+        event_path = Path(self._tmp.name) / "workflow-run-event-associated.json"
         event_path.write_text(json.dumps({
-            "workflow": conflicting.get_workflow(501),
+            "workflow": client.get_workflow(501),
             "workflow_run": event_run,
         }), encoding="utf-8")
-        skipped = recover_integrity_status(
-            conflicting,
+
+        recovered = recover_integrity_status(
+            client,
             run_id=77,
             head_sha=head_sha,
             context="autoloop-integrity",
             event_path=event_path,
         )
-        self.assertFalse(skipped["published"])
-        self.assertEqual(skipped["reason"], "verified-pr-not-established")
-        self.assertEqual(conflicting.writes, [])
 
-        wrong_head_repo = RecoveryGitHubClient(
-            head_sha,
-            prs={55: {"state": "open", "sha": head_sha, "repo_full_name": "other/Embryo"}},
-            run_pull_numbers=(),
-            branch_pull_numbers=(55,),
-            commit_pull_numbers=(55,),
-        )
-        skipped = recover_integrity_status(
-            wrong_head_repo,
-            run_id=77,
-            head_sha=head_sha,
-            context="autoloop-integrity",
-        )
-        self.assertFalse(skipped["published"])
-        self.assertEqual(skipped["reason"], "verified-pr-not-established")
-        self.assertEqual(wrong_head_repo.writes, [])
+        self.assertTrue(recovered["published"])
+        self.assertEqual(recovered["pr_number"], 55)
+        self.assertEqual(client.writes, [(head_sha, "success", "autoloop-integrity")])
 
-        multiple_open = RecoveryGitHubClient(
-            head_sha,
-            prs={
-                55: {"state": "open", "sha": head_sha},
-                56: {"state": "open", "sha": head_sha},
-            },
-            run_pull_numbers=(),
-            branch_pull_numbers=(55, 56),
-            commit_pull_numbers=(55, 56),
-        )
-        skipped = recover_integrity_status(
-            multiple_open,
-            run_id=77,
-            head_sha=head_sha,
-            context="autoloop-integrity",
-        )
-        self.assertFalse(skipped["published"])
-        self.assertEqual(skipped["reason"], "live-head-not-unique")
-        self.assertEqual(multiple_open.writes, [])
-
-    def test_recovery_title_fallback_still_checks_pr_creation_time(self) -> None:
+    def test_recovery_still_checks_pr_creation_time(self) -> None:
         head_sha = "b" * 40
         replacement = RecoveryGitHubClient(
             head_sha,
             prs={55: {"state": "open", "sha": head_sha, "created_at": "2026-01-01T00:06:00Z"}},
-            run_pull_numbers=(),
-            branch_pull_numbers=(55,),
-            commit_pull_numbers=(55,),
         )
         skipped = recover_integrity_status(
             replacement,
