@@ -29,7 +29,15 @@
 To keep `perf/backend-3x-radical` (PR #264) 100% green and compilable when session quota hit 15%, in-flight Phase 4B edits were saved cleanly to `origin/wip/phase4-core-profit-pipeline`:
 1. **`khitmee-core` multi-statement pipelining (`sql_literal.rs`, `sql_batch.rs`, `engine.rs`)**: +1,637 lines of typed text-protocol `append_*` pipelined batch SQL builders already written; only `engine.rs` call sites need to finish switching from old `insert_*` helpers to `append_*` + `SLE_UNION_CHUNK` and `push_sql_opt_str` for `&Option<String>` remarks (`~10 min` to finish compiling & pass `cargo test -p khitmee-core` + `rust_oracle_diff.py` targeting `<5ms` 10L / `<45ms` 200L!).
 2. **`khitmee-profit` batched GP + Clean-Day `lz4_flex` Segment Store (`sql_batch.rs`, `summary.rs`, `invoice_detail.rs`, `authz.rs`, `rounding.rs`)**: Batched SQL collapse already compiles cleanly; finish adding `src/segment_store.rs` using `lz4_flex` (already added to `Cargo.toml`) and wire into `export.rs` + `scheduler.rs` for `<5s` full-year CSV export!
-3. **`apps/khitmee_ops/khitmee_ops/api/internal_scheduler.py` + `test_internal_scheduler_unit.py`**: Token-authenticated internal trigger endpoints for `repost_entries` & `dispatch_pending_sales` (run `ruff`, unit tests, and `fast-check`, then audit with verifier).
+3. **`apps/khitmee_ops/khitmee_ops/api/internal_scheduler.py` + `test_internal_scheduler_unit.py`**: Token-authenticated internal trigger endpoints for `repost_entries` & `dispatch_pending_sales` (`5/5` unit tests PASS, `ruff` 0 errors, `fast-check` **9/9 PASS in 29.48s**; ready to cherry-pick directly onto `perf/backend-3x-radical` after verifier audit).
+
+### Critical Live Microsecond Profile Findings (`#113`, Read Before Editing Phase 4B!)
+- **`khitmee-core` `COM_STMT_PREPARE` Proof (Massive Win Confirmed):**
+  - Round 3 executes `13` uncached `COM_STMT_PREPARE`s on every sale (`+101.9 ms` tax on 13L, `+76.0 ms` on 47L, **`+337.2 ms` on 199L**!).
+  - Direct MariaDB execution for 200 items is only **`~19 ms` total** (`lock_items_200 = 1.49 ms`, `lock_bins_200 = 2.56 ms`, `prior_sle_UNION_L1 = 14.79 ms`; `SELECT 1` TCP RTT = `68 µs`). Finishing `raw_sql` + multi-statement pipelining in `khitmee-core` will decisively hit `<5 / <15 / <45 ms`!
+- **`khitmee-profit` GP & Live 1-Year CSV Export Finding (CRITICAL!):**
+  - `gp_warehouse_30d` / `gp_monthly_30d` run `21` SQL statements with `1–2` on-disk temp tables (`information_schema.TRIGGERS = 0.71 ms` + ~10–12 sequential Set B replay SELECTs) — already being collapsed in `wip/phase4-core-profit-pipeline`.
+  - **1-year CSV export fallback bug found live:** On `bench-loadtest.localhost`, `si_total = 360,035`, `si_returns = 7,140` (~20 unlinked returns/day → **0 return-free days in the entire year!**), `si_linked_returns = 5`, `si_debit_notes = 0`, `day_state_clean = 704/704`. Current `export.rs` rejected any window with `is_return=1` (`fallback reason=return_or_debit_note`), causing 100% of 1d/30d/1y exports to fall back! **Fix in Phase 4B:** Do NOT reject unlinked `is_return=1` (excluded when `include_returned_invoices=0`, straightforward when `=1`), and natively fold the 5 linked returns via `apply_linked_return_fold` inside `export.rs` + `segment_store.rs` so 100% of exports run natively in Rust!
 
 > **Immediate Resume Command (Next Session):**
 > ```powershell
