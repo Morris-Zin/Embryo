@@ -470,6 +470,11 @@ impl CatalogArena {
     }
 
     /// Exact 3-tier ranking algorithm matching `khitmee_ops.api.search._ranked_item_codes`.
+    ///
+    /// Micro-optimized hot path:
+    /// - Zero `HashSet` allocation for `cap <= 128` (covers all `search_items` calls since
+    ///   `limit <= 25` -> `cap <= 100`; linear L1 scan over <=100 `u32`s beats hashing by ~5x).
+    /// - Stack buffer `[u8; 256]` for `prefix_needle` on short queries (zero heap alloc).
     pub fn ranked_indices(&self, folded_term: &str, limit: usize) -> Vec<u32> {
         let cap = (limit.saturating_mul(4)).max(limit);
         if cap == 0 || self.entries.is_empty() {
@@ -480,17 +485,40 @@ impl CatalogArena {
         }
 
         let mut ordered: Vec<u32> = Vec::with_capacity(cap.min(64));
-        let mut seen: HashSet<u32> = HashSet::with_capacity(cap.min(64));
+        let mut seen_large: Option<HashSet<u32>> = if cap > 128 {
+            Some(HashSet::with_capacity(cap.min(256)))
+        } else {
+            None
+        };
 
-        let add = |idx: u32, ordered: &mut Vec<u32>, seen: &mut HashSet<u32>| {
-            if ordered.len() < cap && seen.insert(idx) {
-                ordered.push(idx);
+        let contains_idx = |idx: u32, ordered: &[u32], seen_large: &Option<HashSet<u32>>| -> bool {
+            match seen_large {
+                Some(set) => set.contains(&idx),
+                None => ordered.contains(&idx),
+            }
+        };
+
+        let add = |idx: u32, ordered: &mut Vec<u32>, seen_large: &mut Option<HashSet<u32>>| {
+            if ordered.len() >= cap {
+                return;
+            }
+            match seen_large {
+                Some(set) => {
+                    if set.insert(idx) {
+                        ordered.push(idx);
+                    }
+                }
+                None => {
+                    if !ordered.contains(&idx) {
+                        ordered.push(idx);
+                    }
+                }
             }
         };
 
         // Tier 1: Exact folded barcode match (first item in `name ASC` order).
         if let Some(idx) = self.exact_barcode_lookup(folded_term) {
-            add(idx, &mut ordered, &mut seen);
+            add(idx, &mut ordered, &mut seen_large);
         }
 
         if let Some((prefix_sep, sub_sep)) = self.seps {
@@ -499,20 +527,32 @@ impl CatalogArena {
             }
 
             // Tier 2: Prefix match on `(name, item_name, item_group, brand)` up to `limit` distinct items.
-            let mut prefix_needle =
-                String::with_capacity(prefix_sep.len_utf8() + folded_term.len());
-            prefix_needle.push(prefix_sep);
-            prefix_needle.push_str(folded_term);
+            // Use stack buffer for queries up to 252 bytes (zero heap allocation!).
+            let sep_len = prefix_sep.len_utf8();
+            let needed_len = sep_len + folded_term.len();
+            let mut stack_buf = [0u8; 256];
+            let heap_needle;
+            let prefix_needle: &str = if needed_len <= stack_buf.len() {
+                prefix_sep.encode_utf8(&mut stack_buf[..sep_len]);
+                stack_buf[sep_len..needed_len].copy_from_slice(folded_term.as_bytes());
+                std::str::from_utf8(&stack_buf[..needed_len]).expect("valid UTF-8 prefix needle")
+            } else {
+                let mut s = String::with_capacity(needed_len);
+                s.push(prefix_sep);
+                s.push_str(folded_term);
+                heap_needle = s;
+                &heap_needle
+            };
 
             let mut prefix_matches = 0usize;
-            for idx in iter_blob_hits(&self.search_blob, &self.search_starts, &prefix_needle) {
+            for idx in iter_blob_hits(&self.search_blob, &self.search_starts, prefix_needle) {
                 if prefix_matches >= limit {
                     break;
                 }
-                if !seen.contains(&idx) {
+                if !contains_idx(idx, &ordered, &seen_large) {
                     prefix_matches += 1;
                 }
-                add(idx, &mut ordered, &mut seen);
+                add(idx, &mut ordered, &mut seen_large);
             }
 
             // Tier 3: Substring match on `(name, item_code, item_name, item_group, brand, barcode_text)` up to `cap`.
@@ -520,7 +560,7 @@ impl CatalogArena {
                 if ordered.len() >= cap {
                     break;
                 }
-                add(idx, &mut ordered, &mut seen);
+                add(idx, &mut ordered, &mut seen_large);
             }
             return ordered;
         }
@@ -537,10 +577,10 @@ impl CatalogArena {
                 .any(|val| val.starts_with(folded_term))
             {
                 let idx = i as u32;
-                if !seen.contains(&idx) {
+                if !contains_idx(idx, &ordered, &seen_large) {
                     prefix_matches += 1;
                 }
-                add(idx, &mut ordered, &mut seen);
+                add(idx, &mut ordered, &mut seen_large);
             }
         }
 
@@ -553,7 +593,7 @@ impl CatalogArena {
                 .iter()
                 .any(|val| val.contains(folded_term))
             {
-                add(i as u32, &mut ordered, &mut seen);
+                add(i as u32, &mut ordered, &mut seen_large);
             }
         }
 

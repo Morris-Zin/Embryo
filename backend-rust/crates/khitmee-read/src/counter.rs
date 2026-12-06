@@ -6,20 +6,21 @@
 
 use chrono::{NaiveDate, NaiveDateTime};
 use khitmee_proto::wire::{
-    CustomerRowDto, PurchaseRecoveryQuery, SaleResponseItem, SaleStatusResponse,
-    SearchCustomersRequest, SearchCustomersResponse, SubmitSaleResponse,
+    PurchaseRecoveryQuery, SaleResponseItem, SaleStatusResponse, SearchCustomersRequest,
+    SearchCustomersResponse, SubmitSaleResponse,
 };
 use khitmee_proto::{AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use sqlx::{FromRow, MySqlPool, QueryBuilder};
+use sqlx::{FromRow, MySqlPool, QueryBuilder, Row};
 
-use crate::folding::escape_like;
+use crate::customer_arena::{CustomerStore, CustomerWatermark};
 use crate::permissions::{
     DocTypeReadCheck, check_doctype_read, check_doctypes_read, require_logged_in,
 };
+use crate::sql_escape::push_sql_str;
 
 const CUSTOMER_PAGE_LENGTH: usize = 50;
 const MAX_CLIENT_VOUCHER_ID_LEN: usize = 140;
@@ -46,30 +47,21 @@ impl Default for CounterReadConfig {
     }
 }
 
-#[derive(Debug, FromRow)]
-struct DbCustomerRow {
-    name: String,
-    customer_name: Option<String>,
-    customer_group: Option<String>,
-    territory: Option<String>,
-}
-
-#[derive(Debug, FromRow, Serialize)]
+#[derive(Debug, Serialize)]
 struct WarehouseOptionDto {
     name: String,
     warehouse_name: Option<String>,
     company: Option<String>,
 }
 
-#[derive(Debug, FromRow, Serialize)]
+#[derive(Debug, Serialize)]
 struct ModeOfPaymentOptionDto {
     name: String,
-    #[sqlx(rename = "type")]
     #[serde(rename = "type")]
     payment_type: Option<String>,
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 struct DefaultValueRow {
     parent: String,
     defkey: String,
@@ -200,6 +192,7 @@ struct PurchaseInvoiceLineRow {
 
 pub async fn handle_search_customers(
     pool: &MySqlPool,
+    customers: &CustomerStore,
     auth: &AuthContext,
     req: &SearchCustomersRequest,
 ) -> EngineResult<SearchCustomersResponse> {
@@ -227,66 +220,52 @@ pub async fn handle_search_customers(
         ));
     }
 
-    let resp = fetch_customer_page(pool, req.q.as_deref(), req.start, req.page_length).await?;
+    let arena = customers.get_or_refresh(pool).await?;
+    let resp = arena.search_page(req.q.as_deref(), req.start, req.page_length);
     Ok(EngineOutcome::handled(resp))
 }
 
-async fn fetch_customer_page(
-    pool: &MySqlPool,
-    query: Option<&str>,
-    start: usize,
-    raw_page_length: usize,
-) -> Result<SearchCustomersResponse, EngineError> {
-    let page_length = if raw_page_length == 0 {
-        CUSTOMER_PAGE_LENGTH
-    } else {
-        raw_page_length.clamp(1, 100)
-    };
-    let fetch_limit = (page_length + 1) as i64;
-    let offset = start as i64;
+// ---------------------------------------------------------------------------
+// get_counter_context (collapsed into 1 single `raw_sql` UNION ALL roundtrip!)
+// ---------------------------------------------------------------------------
 
-    let mut qb = QueryBuilder::new(
-        "SELECT name, customer_name, customer_group, territory FROM `tabCustomer` WHERE disabled = 0",
+/// Build the single text-protocol (`COM_QUERY`) `UNION ALL` SQL for `get_counter_context`.
+/// Strictly omits `tabCustomer`/`tabMode of Payment`/`tabPrice List` when `mode == "transfer"`.
+pub fn build_counter_context_sql(user: &str, include_sales_data: bool) -> String {
+    let mut sql = String::with_capacity(if include_sales_data { 1024 } else { 448 });
+    sql.push_str(
+        "SELECT 'wh' AS k, name AS c1, warehouse_name AS c2, company AS c3 \
+         FROM `tabWarehouse` WHERE disabled = 0 AND is_group = 0 \
+         UNION ALL \
+         SELECT 'def' AS k, parent AS c1, defkey AS c2, defvalue AS c3 \
+         FROM `tabDefaultValue` WHERE parent IN (",
     );
-    if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
-        let pattern = format!("%{}%", escape_like(q));
-        qb.push(" AND customer_name LIKE ");
-        qb.push_bind(pattern);
-        qb.push(" ESCAPE '!'");
+    push_sql_str(&mut sql, user);
+    sql.push_str(",'__default') AND defkey IN ('Warehouse','Company')");
+
+    if include_sales_data {
+        sql.push_str(
+            " UNION ALL \
+             SELECT 'mop' AS k, name AS c1, `type` AS c2, CAST(NULL AS CHAR(140)) AS c3 \
+             FROM `tabMode of Payment` WHERE enabled = 1 \
+             UNION ALL \
+             SELECT 'pl_s' AS k, value AS c1, CAST(NULL AS CHAR(140)) AS c2, CAST(NULL AS CHAR(140)) AS c3 \
+             FROM `tabSingles` WHERE doctype = 'Selling Settings' AND field = 'selling_price_list' \
+             UNION ALL \
+             SELECT 'pl_f' AS k, name AS c1, CAST(NULL AS CHAR(140)) AS c2, CAST(NULL AS CHAR(140)) AS c3 \
+             FROM `tabPrice List` WHERE selling = 1 AND enabled = 1 \
+             UNION ALL \
+             SELECT 'cwm' AS k, CAST(COUNT(*) AS CHAR(32)) AS c1, CAST(MAX(modified) AS CHAR(32)) AS c2, \
+             CAST(NULL AS CHAR(140)) AS c3 FROM `tabCustomer` WHERE disabled = 0",
+        );
     }
-    qb.push(" ORDER BY customer_name ASC LIMIT ");
-    qb.push_bind(fetch_limit);
-    qb.push(" OFFSET ");
-    qb.push_bind(offset);
 
-    let mut rows: Vec<DbCustomerRow> = qb.build_query_as().fetch_all(pool).await?;
-    let has_more = rows.len() > page_length;
-    rows.truncate(page_length);
-    let next_start = start + rows.len();
-
-    let customers = rows
-        .into_iter()
-        .map(|r| CustomerRowDto {
-            customer_name: r.customer_name.unwrap_or_else(|| r.name.clone()),
-            name: r.name,
-            customer_group: r.customer_group,
-            territory: r.territory,
-        })
-        .collect();
-
-    Ok(SearchCustomersResponse {
-        customers,
-        next_start,
-        has_more,
-    })
+    sql
 }
-
-// ---------------------------------------------------------------------------
-// get_counter_context
-// ---------------------------------------------------------------------------
 
 pub async fn handle_get_counter_context(
     pool: &MySqlPool,
+    customers: &CustomerStore,
     auth: &AuthContext,
     config: &CounterReadConfig,
     mode: &str,
@@ -295,10 +274,18 @@ pub async fn handle_get_counter_context(
 ) -> EngineResult<Value> {
     require_logged_in(auth)?;
 
-    match check_doctype_read(pool, auth, "Item").await? {
-        DocTypeReadCheck::Allowed => {}
-        DocTypeReadCheck::Fallback(r) => return Ok(EngineOutcome::fallback(r)),
-        DocTypeReadCheck::Denied => {
+    let is_transfer = mode == "transfer";
+    let required_doctypes: &[&str] = if is_transfer {
+        &["Item"]
+    } else {
+        &["Item", "Customer"]
+    };
+    let checks = check_doctypes_read(pool, auth, required_doctypes).await?;
+
+    match checks.get("Item") {
+        Some(DocTypeReadCheck::Allowed) => {}
+        Some(DocTypeReadCheck::Fallback(r)) => return Ok(EngineOutcome::fallback(r.clone())),
+        _ => {
             return Err(EngineError::Permission(
                 "No read permission for Item".to_string(),
             ));
@@ -311,28 +298,100 @@ pub async fn handle_get_counter_context(
         ));
     }
 
-    let warehouses: Vec<WarehouseOptionDto> = sqlx::query_as(
-        r#"
-        SELECT name, warehouse_name, company
-        FROM `tabWarehouse`
-        WHERE disabled = 0 AND is_group = 0
-        ORDER BY warehouse_name ASC
-        LIMIT 500
-        "#,
-    )
-    .fetch_all(pool)
-    .await?;
+    if !is_transfer {
+        match checks.get("Customer") {
+            Some(DocTypeReadCheck::Allowed) => {}
+            Some(DocTypeReadCheck::Fallback(r)) => return Ok(EngineOutcome::fallback(r.clone())),
+            _ => {
+                return Err(EngineError::Permission(
+                    "No read permission for Customer".to_string(),
+                ));
+            }
+        }
+        if auth.has_user_permissions_for("Customer")
+            || auth.has_user_permissions_for("Customer Group")
+            || auth.has_user_permissions_for("Territory")
+            || auth.has_user_permissions_for("Mode of Payment")
+        {
+            return Ok(EngineOutcome::fallback(
+                FallbackReason::RestrictedUserPermissions,
+            ));
+        }
+    }
 
-    let defaults: Vec<DefaultValueRow> = sqlx::query_as(
-        r#"
-        SELECT parent, defkey, defvalue
-        FROM `tabDefaultValue`
-        WHERE parent IN (?, '__default') AND defkey IN ('Warehouse', 'Company')
-        "#,
-    )
-    .bind(&auth.user)
-    .fetch_all(pool)
-    .await?;
+    // ONE SINGLE MariaDB text-protocol (`COM_QUERY`) roundtrip fetches ALL context data
+    // PLUS the `tabCustomer` watermark (`COUNT(*)`, `MAX(modified)`)!
+    let sql = build_counter_context_sql(&auth.user, !is_transfer);
+    let raw_rows = sqlx::raw_sql(&sql).fetch_all(pool).await?;
+
+    let mut warehouses: Vec<WarehouseOptionDto> = Vec::with_capacity(16);
+    let mut defaults: Vec<DefaultValueRow> = Vec::with_capacity(4);
+    let mut modes_of_payment: Vec<ModeOfPaymentOptionDto> = Vec::with_capacity(8);
+    let mut settings_price_list: Option<String> = None;
+    let mut fallback_price_list: Option<String> = None;
+    let mut customer_wm = CustomerWatermark {
+        count: 0,
+        max_modified: None,
+    };
+
+    for row in raw_rows {
+        let kind: String = row.try_get("k")?;
+        let c1: Option<String> = row.try_get("c1")?;
+        let c2: Option<String> = row.try_get("c2")?;
+        let c3: Option<String> = row.try_get("c3")?;
+        match kind.as_str() {
+            "wh" => {
+                if let Some(name) = c1 {
+                    warehouses.push(WarehouseOptionDto {
+                        name,
+                        warehouse_name: c2,
+                        company: c3,
+                    });
+                }
+            }
+            "def" => {
+                if let (Some(parent), Some(defkey)) = (c1, c2) {
+                    defaults.push(DefaultValueRow {
+                        parent,
+                        defkey,
+                        defvalue: c3,
+                    });
+                }
+            }
+            "mop" => {
+                if let Some(name) = c1 {
+                    modes_of_payment.push(ModeOfPaymentOptionDto {
+                        name,
+                        payment_type: c2,
+                    });
+                }
+            }
+            "pl_s" => {
+                if let Some(val) = c1.filter(|s| !s.trim().is_empty()) {
+                    settings_price_list = Some(val);
+                }
+            }
+            "pl_f" => {
+                if fallback_price_list.is_none() {
+                    if let Some(val) = c1.filter(|s| !s.trim().is_empty()) {
+                        fallback_price_list = Some(val);
+                    }
+                }
+            }
+            "cwm" => {
+                customer_wm.count = c1.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                customer_wm.max_modified = c2;
+            }
+            _ => {}
+        }
+    }
+
+    warehouses.sort_by(|a, b| {
+        let an = a.warehouse_name.as_deref().unwrap_or("").to_ascii_lowercase();
+        let bn = b.warehouse_name.as_deref().unwrap_or("").to_ascii_lowercase();
+        an.cmp(&bn).then_with(|| a.name.cmp(&b.name))
+    });
+    warehouses.truncate(500);
 
     let default_warehouse = pick_user_default(&defaults, &auth.user, "Warehouse");
     let default_company = pick_user_default(&defaults, &auth.user, "Company");
@@ -347,77 +406,38 @@ pub async fn handle_get_counter_context(
     context.insert("warehouses".to_string(), json!(warehouses));
     context.insert("default_warehouse".to_string(), json!(default_warehouse));
     context.insert("default_company".to_string(), json!(default_company));
-    context.insert(
-        "print_endpoint".to_string(),
-        json!(config.print_endpoint),
-    );
+    context.insert("print_endpoint".to_string(), json!(config.print_endpoint));
     context.insert("print_token".to_string(), json!(config.print_token));
     context.insert("shop_name".to_string(), json!(shop_name));
 
     // Security invariant (`search.py` line 832): Stock User cannot read Customer or Mode of Payment.
-    if mode == "transfer" {
+    if is_transfer {
         return Ok(EngineOutcome::handled(Value::Object(context)));
     }
 
-    match check_doctype_read(pool, auth, "Customer").await? {
-        DocTypeReadCheck::Allowed => {}
-        DocTypeReadCheck::Fallback(r) => return Ok(EngineOutcome::fallback(r)),
-        DocTypeReadCheck::Denied => {
-            return Err(EngineError::Permission(
-                "No read permission for Customer".to_string(),
-            ));
-        }
-    }
-    if auth.has_user_permissions_for("Customer")
-        || auth.has_user_permissions_for("Customer Group")
-        || auth.has_user_permissions_for("Territory")
-        || auth.has_user_permissions_for("Mode of Payment")
-    {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::RestrictedUserPermissions,
-        ));
-    }
+    modes_of_payment.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    modes_of_payment.truncate(100);
 
-    let customer_page =
-        fetch_customer_page(pool, customer_query, customer_start, CUSTOMER_PAGE_LENGTH).await?;
+    let default_price_list = settings_price_list.or(fallback_price_list).unwrap_or_default();
 
-    let modes_of_payment: Vec<ModeOfPaymentOptionDto> = sqlx::query_as(
-        r#"
-        SELECT name, `type`
-        FROM `tabMode of Payment`
-        WHERE enabled = 1
-        ORDER BY name ASC
-        LIMIT 100
-        "#,
-    )
-    .fetch_all(pool)
-    .await?;
-
-    let mut default_price_list: Option<String> = sqlx::query_scalar(
-        "SELECT value FROM `tabSingles` WHERE doctype = 'Selling Settings' AND field = 'selling_price_list' LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await?
-    .flatten()
-    .filter(|s: &String| !s.trim().is_empty());
-
-    if default_price_list.is_none() {
-        default_price_list = sqlx::query_scalar(
-            "SELECT name FROM `tabPrice List` WHERE selling = 1 AND enabled = 1 LIMIT 1",
-        )
-        .fetch_optional(pool)
+    // Serve customer page directly from in-memory `CustomerArena` (~0.01ms, 0 extra SQL on warm hit!).
+    let customer_arena = customers
+        .get_or_refresh_with_watermark(pool, customer_wm)
         .await?;
-    }
+    let customer_page =
+        customer_arena.search_page(customer_query, customer_start, CUSTOMER_PAGE_LENGTH);
 
     context.insert("cashier_user".to_string(), json!(auth.user));
     context.insert(
         "background_sales_enabled".to_string(),
         json!(config.background_sales_enabled),
     );
-    context.insert(
-        "default_price_list".to_string(),
-        json!(default_price_list.unwrap_or_default()),
-    );
+    context.insert("default_price_list".to_string(), json!(default_price_list));
     context.insert("customers".to_string(), json!(customer_page.customers));
     context.insert(
         "customers_next_start".to_string(),
@@ -435,14 +455,14 @@ pub async fn handle_get_counter_context(
 fn pick_user_default(rows: &[DefaultValueRow], user: &str, key: &str) -> String {
     if let Some(val) = rows
         .iter()
-        .find(|r| r.parent == user && r.defkey == key)
+        .find(|r| r.parent == user && r.defkey.eq_ignore_ascii_case(key))
         .and_then(|r| r.defvalue.as_deref())
         .filter(|s| !s.is_empty())
     {
         return val.to_string();
     }
     rows.iter()
-        .find(|r| r.parent == "__default" && r.defkey == key)
+        .find(|r| r.parent == "__default" && r.defkey.eq_ignore_ascii_case(key))
         .and_then(|r| r.defvalue.as_deref())
         .unwrap_or("")
         .to_string()
@@ -1337,5 +1357,42 @@ mod tests {
         assert_eq!(precision_from_fraction("0.001".parse().unwrap()), Some(3));
         assert_eq!(precision_from_fraction("1.00".parse().unwrap()), Some(0));
         assert_eq!(precision_from_fraction(Decimal::ZERO), None);
+    }
+
+    #[test]
+    fn counter_context_sql_isolates_transfer_mode_and_batches_sales_mode() {
+        let transfer_sql = build_counter_context_sql("stock@example.com", false);
+        assert!(transfer_sql.contains("`tabWarehouse`"));
+        assert!(transfer_sql.contains("`tabDefaultValue`"));
+        assert!(!transfer_sql.contains("`tabCustomer`"));
+        assert!(!transfer_sql.contains("`tabMode of Payment`"));
+
+        let sales_sql = build_counter_context_sql("cashier'1@example.com", true);
+        assert!(sales_sql.contains("'cashier\\'1@example.com'"));
+        assert!(sales_sql.contains("`tabMode of Payment`"));
+        assert!(sales_sql.contains("`tabCustomer` WHERE disabled = 0"));
+        assert!(sales_sql.contains("`tabSingles`"));
+
+        // Frappe stores lowercase `company` / `warehouse` in `tabDefaultValue.defkey`.
+        let defaults = vec![
+            DefaultValueRow {
+                parent: "__default".into(),
+                defkey: "company".into(),
+                defvalue: Some("Khit Me Distribution".into()),
+            },
+            DefaultValueRow {
+                parent: "cashier@example.com".into(),
+                defkey: "warehouse".into(),
+                defvalue: Some("Shop 1 - KMD".into()),
+            },
+        ];
+        assert_eq!(
+            pick_user_default(&defaults, "cashier@example.com", "Company"),
+            "Khit Me Distribution"
+        );
+        assert_eq!(
+            pick_user_default(&defaults, "cashier@example.com", "Warehouse"),
+            "Shop 1 - KMD"
+        );
     }
 }

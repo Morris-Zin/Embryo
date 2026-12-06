@@ -285,11 +285,164 @@ bash "$tmp_k6" micro_30s
     }
 
 
+def run_radical_check(args: argparse.Namespace) -> int:
+    """Fast health, 6-service roster, edge metrics, fleet memory, and optional CSV export probe."""
+    root = repo_root()
+    prefix = in_wsl_prefix(root)
+    edge_url = args.edge_url.rstrip("/")
+    http_url = args.http_url.rstrip("/")
+    if ":18085" in http_url or "khitmee.localhost" in http_url.lower():
+        raise RuntimeError(f"refusing live-stack URL {http_url}")
+
+    probe_script = f"""
+set -euo pipefail
+python3 - <<'PY'
+import json, subprocess, urllib.request
+
+ids = [x for x in subprocess.check_output(
+    ["docker", "ps", "-q", "--filter", "label=com.docker.compose.project=khitmee-perf"], text=True
+).splitlines() if x]
+infos = json.loads(subprocess.check_output(["docker", "inspect", *ids], text=True)) if ids else []
+services = sorted(
+    ((i.get("Config") or {{}}).get("Labels") or {{}}).get("com.docker.compose.service", "")
+    for i in infos
+)
+healthz = json.loads(urllib.request.urlopen({edge_url + '/healthz'!r}, timeout=5).read().decode("utf-8"))
+metrics = json.loads(urllib.request.urlopen({edge_url + '/metrics'!r}, timeout=5).read().decode("utf-8"))
+print(json.dumps({{"services": services, "healthz": healthz, "metrics": metrics}}, sort_keys=True))
+PY
+"""
+    proc = subprocess.run(
+        [*prefix, "bash", "-s"],
+        cwd=str(root),
+        input=probe_script.replace("\r\n", "\n").encode("utf-8"),
+        capture_output=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace")
+        print(f"[radical-check] FAIL health probe: {err[-400:]}")
+        return 1
+    info = json.loads((proc.stdout or b"{}").decode("utf-8"))
+    expected = ["backend", "db", "frontend", "khitmee-edge", "redis-cache", "redis-queue"]
+    roster_ok = info.get("services") == expected
+    db_ok = bool((info.get("healthz") or {}).get("db_ok"))
+    errors_total = int((info.get("metrics") or {}).get("errors_total", 0))
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mem_summary: dict[str, Any] = {}
+    if args.memory_seconds > 0:
+        mem_summary = capture_fleet_memory(
+            root,
+            duration_s=args.memory_seconds,
+            out_json=out_dir / "radical_memory_latest.json",
+            interval_s=1,
+        )
+
+    export_probe: dict[str, Any] | None = None
+    if args.export_probe:
+        export_script = f"""
+set -euo pipefail
+cd {windows_path_to_wsl(root) if os.name == "nt" else str(root)!r}
+ADMIN_PASSWORD="$(python3 -B tools/perf_env.py perf-suite/docker/.env ADMIN_PASSWORD)"
+python3 - "$ADMIN_PASSWORD" {http_url!r} {args.export_from_date!r} {args.export_to_date!r} <<'PY'
+import http.cookiejar, json, subprocess, sys, time, urllib.parse, urllib.request
+
+pwd, base, from_date, to_date = sys.argv[1:5]
+cj = http.cookiejar.CookieJar()
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+headers = {{"Accept": "application/json", "X-Frappe-Site-Name": "bench-loadtest.localhost"}}
+
+def call(method, path, data=None):
+    body = urllib.parse.urlencode(data).encode("utf-8") if data is not None else None
+    h = dict(headers)
+    if body is not None:
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(base + path, data=body, headers=h, method=method)
+    with opener.open(req, timeout=600) as resp:
+        return resp.status, dict(resp.headers), resp.read()
+
+call("POST", "/api/method/login", {{"usr": "Administrator", "pwd": pwd}})
+t0 = time.perf_counter()
+filters = json.dumps({{"company": "Khit Me Distribution", "from_date": from_date, "to_date": to_date, "group_by": "Invoice"}})
+_, hdrs, raw = call("POST", "/api/method/khitmee_ops.profit_summary.export_service.enqueue_profit_csv_export", {{"filters": filters}})
+msg = json.loads(raw.decode("utf-8")).get("message") or {{}}
+job_id = msg.get("job_id") or msg.get("export_id") or msg.get("name")
+dl_qs = urllib.parse.urlencode({{"job_id": job_id}}) if job_id else ""
+status = msg.get("status", "")
+peak_edge_mib = 0.0
+while status in ("queued", "running", "Queued", "Running", "") and (time.perf_counter() - t0) < 300:
+    st_out = subprocess.check_output(["docker", "stats", "--no-stream", "--format", "{{{{.MemUsage}}}}", "khitmee-perf-khitmee-edge-1"], text=True).strip()
+    token = st_out.split("/", 1)[0].strip()
+    if token.endswith("MiB"):
+        peak_edge_mib = max(peak_edge_mib, float(token[:-3]))
+    if not dl_qs:
+        break
+    _, _, poll_raw = call("GET", "/api/method/khitmee_ops.profit_summary.export_service.download_profit_csv_export?" + dl_qs)
+    try:
+        poll_msg = json.loads(poll_raw.decode("utf-8")).get("message") or {{}}
+        status = poll_msg.get("status", "")
+        if status not in ("queued", "running", "Queued", "Running"):
+            break
+    except Exception:
+        elapsed = round(time.perf_counter() - t0, 3)
+        print(json.dumps({{"ok": True, "elapsed_s": elapsed, "bytes": len(poll_raw), "lines": poll_raw.count(b"\\n"), "peak_edge_mib": round(peak_edge_mib, 2), "handler": hdrs.get("X-Khitmee-Edge-Handler")}}))
+        sys.exit(0)
+    time.sleep(0.5)
+elapsed = round(time.perf_counter() - t0, 3)
+print(json.dumps({{"ok": status in ("completed", "Completed", "ready"), "status": status, "elapsed_s": elapsed, "job_id": job_id, "peak_edge_mib": round(peak_edge_mib, 2), "handler": hdrs.get("X-Khitmee-Edge-Handler")}}))
+PY
+"""
+        ep = subprocess.run(
+            [*prefix, "bash", "-s"],
+            cwd=str(root),
+            input=export_script.replace("\r\n", "\n").encode("utf-8"),
+            capture_output=True,
+            timeout=360,
+        )
+        if ep.returncode == 0 and ep.stdout.strip():
+            export_probe = json.loads(ep.stdout.decode("utf-8").strip().splitlines()[-1])
+        else:
+            export_probe = {
+                "ok": False,
+                "returncode": ep.returncode,
+                "tail": (ep.stderr or ep.stdout or b"").decode("utf-8", errors="replace")[-300:],
+            }
+
+    ok = roster_ok and db_ok and errors_total == 0 and (export_probe is None or bool(export_probe.get("ok")))
+    report = {
+        "ok": ok,
+        "roster_ok": roster_ok,
+        "services": info.get("services"),
+        "healthz": info.get("healthz"),
+        "metrics": info.get("metrics"),
+        "fleet_memory": mem_summary.get("fleet", {}),
+        "export_probe": export_probe,
+    }
+    report_path = out_dir / "radical_check_latest.json"
+    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if ok else 1
+
+
 def run_tier1(args: argparse.Namespace) -> int:
     root = repo_root()
     prefix = in_wsl_prefix(root)
     t0 = time.monotonic()
     steps: list[dict[str, Any]] = []
+
+    if getattr(args, "profile", "default") == "radical-2gb":
+        if not args.http_url:
+            args.http_url = "http://127.0.0.1:18086"
+        steps.append(
+            run_step(
+                "radical_edge_healthz",
+                [*prefix, "bash", "-c", "curl -fsS --max-time 5 http://127.0.0.1:18088/healthz | grep -q '\"db_ok\":true'"],
+                root,
+                timeout=15,
+            )
+        )
 
     if args.sync in ("python", "both"):
         steps.append(run_step("sync_python", [*prefix, "bash", "tools/dev_fast_sync.sh", "python"], root))
@@ -417,6 +570,7 @@ def build_parser() -> argparse.ArgumentParser:
     t0.add_argument("--json-out", default=None)
 
     t1 = sub.add_parser("tier1", help="Live targeted parity + micro-bench (<60s)")
+    t1.add_argument("--profile", choices=("default", "radical-2gb"), default="default")
     t1.add_argument("--sync", choices=("none", "python", "rust", "both"), default="none")
     t1.add_argument("--rust-profile", default="dev-fast")
     t1.add_argument("--skip-parity", action="store_true")
@@ -430,6 +584,15 @@ def build_parser() -> argparse.ArgumentParser:
     t1.add_argument("--compare-baseline", default=None, help="path to baseline bench_inner JSON for Markdown delta table")
     t1.add_argument("--out-dir", default="perf-suite/tmp/tier1-latest")
 
+    rc = sub.add_parser("radical-check", help="Fast 6-service radical-2gb health, metrics, memory, and optional CSV export probe")
+    rc.add_argument("--edge-url", default="http://127.0.0.1:18088")
+    rc.add_argument("--http-url", default="http://127.0.0.1:18086")
+    rc.add_argument("--memory-seconds", type=int, default=6)
+    rc.add_argument("--export-probe", action="store_true", help="run timed CSV export enqueue+download probe")
+    rc.add_argument("--export-from-date", default="2026-10-27")
+    rc.add_argument("--export-to-date", default="2026-11-26")
+    rc.add_argument("--out-dir", default="perf-suite/tmp/radical-check")
+
     return parser
 
 
@@ -439,6 +602,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_tier0(args)
     if args.cmd == "tier1":
         return run_tier1(args)
+    if args.cmd == "radical-check":
+        return run_radical_check(args)
     return 2
 
 

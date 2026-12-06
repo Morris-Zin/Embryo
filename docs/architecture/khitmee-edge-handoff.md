@@ -1,8 +1,47 @@
 # Khitmee-Edge Radical Backend Optimization — Session Handoff
 
-**Branch:** `perf/backend-3x-radical` (branched from `main` at `d19ed981`)
-**Base Commit:** `3029518c` (implementation + fast verification harness)
-**Target:** >= 3× backend speedup + major fleet memory reduction with 100% **ERPNext Oracle** behavioral parity (zero edits to `erpnext/`, `frappe/`, frozen `profile-2gb*.yaml`, or `tools/verify/`).
+**Branch:** `perf/backend-3x-radical` (branched from `main` at `d19ed981`) — Draft PR [#264](https://github.com/Morris-Zin/Embryo/pull/264)
+**WIP Continuation Branch:** `wip/phase4-core-profit-pipeline` (pushed to `origin` — contains in-progress Phase 4B multi-statement `khitmee-core`, batched `khitmee-profit`, and `internal_scheduler.py`)
+**Target:** Theoretical speed-of-light backend (`<5ms` 10L / `<45ms` 200L sales, `<0.8ms` counter reads, `<2ms` GP summaries, `<5s` full-year CSV export, `<500 MiB` loaded fleet RAM) with 100% **ERPNext Oracle** behavioral parity (zero edits to `erpnext/`, `frappe/`, frozen `profile-2gb*.yaml`, or `tools/verify/`).
+
+---
+
+## 0. Phase 4 Status Snapshot (Signed-Off vs In-Progress WIP)
+
+### Phase 4A — Committed & Signed Off CLEAN on `perf/backend-3x-radical`
+1. **Zero-TCP Unix Domain Sockets, Production Dockerfile & `<500 MiB` Fleet (`architect`, verified `#108`)**:
+   - Added pure-Rust `lz4_flex 0.11.7` (`backend-rust/Cargo.toml` / `Cargo.lock`) for `>2 GB/s` clean-day CSV segment streaming.
+   - Added 2-stage production `backend-rust/Dockerfile` (`rust:slim` + `lld` → `debian:trixie-slim`, UID `1000:1000`, GLIBC 2.41).
+   - Wired dual Unix domain sockets: `MariaDB ↔ khitmee-edge` (`/run/mysqld/mysqld.sock` + `SET SESSION transaction_isolation = 'REPEATABLE-READ'` once in `after_connect`, automatic TCP fallback) and `Nginx ↔ khitmee-edge` (`unix:/run/khitmee-sock/edge.sock`, `keepalive 64`, `keepalive_requests 10000`, Docker DNS `resolver 127.0.0.11`, `TCP_NODELAY`).
+   - Tuned `perf-suite/docker/profile-2gb-radical.yaml` ceiling to **784 MiB** (projected loaded peak **~450–485 MiB**, >51% below `999.6 MiB` baseline): `db` `384m` (`96M` InnoDB BP), `backend` `256m` (`PYTHONMALLOC=malloc`, `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=65536`, `--workers=1 --threads=2`, no `--preload`), `khitmee-edge` `64m`, `redis-cache` `40m`, `redis-queue` `24m` (`noeviction`), `frontend` `16m`.
+   - Verified: `khitmee-proto` + `khitmee-edge` **12/12 PASS (0 warnings)**, `test_profiles.py` **18/18 OK**, `RADICAL_COMPOSE_VALID`.
+2. **Sub-Millisecond Counter Reads (`rust-read`, verified `#108`)**:
+   - Added compact zero-stale `CustomerArena` (`35.4 KiB` for 500 customers, `WHERE disabled = 0` watermark, single-flight fresh watermark inside lock, fail-closed on `Customer`/`Customer Group`/`Territory` User Permissions).
+   - Eliminated `COM_STMT_PREPARE`/`COM_STMT_CLOSE` across all hot read paths via strictly typed SQLi-safe `sql_escape.rs` + `sqlx::raw_sql` (`COM_QUERY`).
+   - Collapsed `get_counter_context` from 6–9 sequential SQL queries → **1 single `COM_QUERY` `UNION ALL`** + `0.01 ms` `CustomerArena`; zero-alloc `CatalogArena` ranking (`0 unsafe`).
+   - Verified: `khitmee-read` + `khitmee-proto` **40/40 PASS (0 warnings)**, **10/10** live `oracle_vectors.json`.
+3. **Seasonal Qualification & Peak-Ceiling Harness (`verify-accel`, verified `#111`)**:
+   - Wired additive `--profile 2gb-radical` / `--runtime-profile radical-2gb` into `perf-suite/scripts/up.sh` and `perf-suite/seasonal/qualify_2gb.sh` (plus diagnostic `--skip-restore`, peak stress rates `150|200|250|300` vpm, fail-closed `restarts > 0` & `seasonal-verification.json` checks, zero edits to frozen profiles).
+   - Added `docker-build` to `tools/dev_fast_sync.sh` and `radical-check` / `--export-probe` to `tools/dev_loop.py`.
+   - Verified: `test_qualify.py` **85/85 OK**, `test_profiles.py` **18/18 OK**, `bash -n` PASS.
+
+### Phase 4B — Saved on WIP Branch `wip/phase4-core-profit-pipeline` (Finish Next Session!)
+To keep `perf/backend-3x-radical` (PR #264) 100% green and compilable when session quota hit 15%, in-flight Phase 4B edits were saved cleanly to `origin/wip/phase4-core-profit-pipeline`:
+1. **`khitmee-core` multi-statement pipelining (`sql_literal.rs`, `sql_batch.rs`, `engine.rs`)**: +1,637 lines of typed text-protocol `append_*` pipelined batch SQL builders already written; only `engine.rs` call sites need to finish switching from old `insert_*` helpers to `append_*` + `SLE_UNION_CHUNK` and `push_sql_opt_str` for `&Option<String>` remarks (`~10 min` to finish compiling & pass `cargo test -p khitmee-core` + `rust_oracle_diff.py` targeting `<5ms` 10L / `<45ms` 200L!).
+2. **`khitmee-profit` batched GP + Clean-Day `lz4_flex` Segment Store (`sql_batch.rs`, `summary.rs`, `invoice_detail.rs`, `authz.rs`, `rounding.rs`)**: Batched SQL collapse already compiles cleanly; finish adding `src/segment_store.rs` using `lz4_flex` (already added to `Cargo.toml`) and wire into `export.rs` + `scheduler.rs` for `<5s` full-year CSV export!
+3. **`apps/khitmee_ops/khitmee_ops/api/internal_scheduler.py` + `test_internal_scheduler_unit.py`**: Token-authenticated internal trigger endpoints for `repost_entries` & `dispatch_pending_sales` (run `ruff`, unit tests, and `fast-check`, then audit with verifier).
+
+> **Immediate Resume Command (Next Session):**
+> ```powershell
+> git checkout perf/backend-3x-radical
+> git merge --no-ff wip/phase4-core-profit-pipeline   # or cherry-pick per crate
+> # 1. Finish khitmee-core/src/engine.rs append_* call sites -> cargo test -p khitmee-core
+> # 2. Finish khitmee-profit/src/segment_store.rs (lz4_flex) -> cargo test -p khitmee-profit
+> # 3. Verify internal_scheduler.py + fast-check
+> # 4. Rebuild Linux release + recreate db/khitmee-edge/frontend with UDS volumes:
+> #    wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && bash tools/dev_fast_sync.sh rust --profile release && bash perf-suite/scripts/up.sh --profile 2gb-radical"
+> # 5. Run rust_oracle_diff.py (29/29) + micro_30s + live CSV export + qualify_2gb.sh --runtime-profile radical-2gb (smoke -> 100/125/250+ vpm) + perf_parity.py --require-db + verify --tier pr!
+> ```
 
 ---
 

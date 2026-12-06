@@ -44,6 +44,7 @@ pub struct AppState {
     pub profit: Arc<dyn ProfitEngine>,
     pub http_client: reqwest::Client,
     pub metrics: Arc<EdgeMetrics>,
+    pub db_transport: &'static str,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -71,6 +72,8 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
         "service": "khitmee-edge",
         "site": state.config.site_name,
         "db_ok": db_ok,
+        "db_transport": state.db_transport,
+        "edge_socket": state.config.edge_socket,
         "handled_fastpath_total": snap.handled_fastpath_total,
         "fallback_proxy_total": snap.fallback_proxy_total,
         "direct_proxy_total": snap.direct_proxy_total,
@@ -86,7 +89,7 @@ async fn metrics_handler(State(state): State<AppState>) -> Json<Value> {
 // ---------------------------------------------------------------------------
 
 fn ok_frappe_json<T: serde::Serialize>(status: StatusCode, payload: &T, extra_no_store: bool) -> Response {
-    let body = serde_json::to_string(&FrappeEnvelope::new(payload)).unwrap_or_else(|_| "{}".into());
+    let body = serde_json::to_vec(&FrappeEnvelope::new(payload)).unwrap_or_else(|_| b"{}".to_vec());
     let mut builder = Response::builder()
         .status(status)
         .header(http::header::CONTENT_TYPE, "application/json")
@@ -1441,9 +1444,11 @@ mod tests {
             .unwrap();
         let cfg = Arc::new(EdgeConfig {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
             site_name: "bench-loadtest.localhost".to_string(),
             db_name: "db".to_string(),
             db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
@@ -1470,6 +1475,7 @@ mod tests {
                 .build()
                 .unwrap(),
             metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
         };
         let app = build_router(state.clone());
 
@@ -1541,9 +1547,11 @@ mod tests {
             .unwrap();
         let cfg = Arc::new(EdgeConfig {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
             site_name: "bench-loadtest.localhost".to_string(),
             db_name: "db".to_string(),
             db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             oracle_url: format!("http://{addr}"),
             sites_dir: std::path::PathBuf::from("."),
@@ -1570,6 +1578,7 @@ mod tests {
                 .build()
                 .unwrap(),
             metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
         };
 
         // 1. Forbidden live site `khitmee.localhost` -> HTTP 403

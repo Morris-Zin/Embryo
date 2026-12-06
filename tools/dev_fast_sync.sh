@@ -21,6 +21,7 @@ Subcommands:
   rust [--profile dev|dev-fast|release] [--bin NAME] [--no-restart]
                                        Incremental Linux x86_64 cargo build + copy to /srv/khitmee-perf/bin
   rust-test [cargo test args...]       Run cargo test --workspace inside cached Linux Rust builder
+  docker-build [--tag IMAGE:TAG]       Build production multi-stage backend-rust/Dockerfile image
   python [--services "cashier backend"] [--no-reload]
                                        Fast rsync apps/khitmee_ops -> /srv/khitmee-perf + HUP/restart
 EOF
@@ -129,14 +130,21 @@ BUILD
   echo "Built $bin_name ($profile) -> /srv/khitmee-perf/bin/$bin_name in $((t1 - t0))s"
 
   if [[ "$no_restart" == "0" ]]; then
-    local edge_container
+    local edge_container edge_port attempt
+    edge_port="${PERF_EDGE_PORT:-18088}"
     for edge_container in "${PROJECT}-khitmee-edge-1" "${PROJECT}-edge-1"; do
       if verify_perf_container "$edge_container"; then
         docker restart "$edge_container" >/dev/null
         echo "Restarted $edge_container"
+        for ((attempt=1; attempt<=30; attempt++)); do
+          if curl -fsS --max-time 2 "http://127.0.0.1:${edge_port}/healthz" 2>/dev/null | grep -q '"db_ok":true'; then
+            break
+          fi
+          sleep 0.5
+        done
         if verify_perf_container "${PROJECT}-frontend-1"; then
           docker exec "${PROJECT}-frontend-1" nginx -s reload >/dev/null 2>&1 || true
-          echo "Reloaded ${PROJECT}-frontend-1 (nginx upstream DNS refresh)"
+          echo "Reloaded ${PROJECT}-frontend-1 (nginx upstream refresh)"
         fi
         break
       fi
@@ -159,6 +167,28 @@ cmd_rust_test() {
     -e CARGO_INCREMENTAL=1 \
     "$BUILDER_IMAGE" \
     cargo test --workspace "$@"
+}
+
+cmd_docker_build() {
+  local tag="khitmee-edge:local"
+  while (($#)); do
+    case "$1" in
+      --tag) tag="${2:?}"; shift 2 ;;
+      --tag=*) tag="${1#*=}"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "Unknown docker-build option: $1" >&2; exit 2 ;;
+    esac
+  done
+  local dockerfile="$REPO_ROOT/backend-rust/Dockerfile"
+  if [[ ! -f "$dockerfile" ]]; then
+    echo "Missing $dockerfile" >&2
+    exit 2
+  fi
+  local t0 t1
+  t0="$(date +%s)"
+  docker build -t "$tag" -f "$dockerfile" "$REPO_ROOT/backend-rust"
+  t1="$(date +%s)"
+  echo "Built $tag from $dockerfile in $((t1 - t0))s"
 }
 
 cmd_python() {
@@ -230,6 +260,7 @@ case "$sub" in
   setup-rust-builder) cmd_setup_rust_builder "$@" ;;
   rust) cmd_rust "$@" ;;
   rust-test) cmd_rust_test "$@" ;;
+  docker-build) cmd_docker_build "$@" ;;
   python) cmd_python "$@" ;;
   -h|--help) usage ;;
   *) echo "Unknown subcommand: $sub" >&2; usage >&2; exit 2 ;;

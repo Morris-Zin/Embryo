@@ -16,10 +16,12 @@
 pub mod arena;
 pub mod catalog_sync;
 pub mod counter;
+pub mod customer_arena;
 pub mod folding;
 pub mod permissions;
-pub mod pricing;
 pub mod preview;
+pub mod pricing;
+pub mod sql_escape;
 
 use std::sync::Arc;
 
@@ -42,6 +44,7 @@ use crate::counter::{
     CounterReadConfig, handle_get_counter_context, handle_get_sale_status, handle_list_open_sales,
     handle_purchase_recovery, handle_search_customers,
 };
+use crate::customer_arena::CustomerStore;
 use crate::folding::fold_text;
 use crate::permissions::{
     DocTypeReadCheck, ItemPermissionFilter, check_doctypes_read, require_logged_in,
@@ -49,11 +52,13 @@ use crate::permissions::{
 use crate::pricing::fetch_search_items_combined_batch;
 use crate::preview::recalculate_preview;
 
-/// Production `ReadEngine` implementation backed by MariaDB + compact in-memory `CatalogStore`.
+/// Production `ReadEngine` implementation backed by MariaDB + compact in-memory
+/// `CatalogStore` (items) & `CustomerStore` (customers).
 #[derive(Clone)]
 pub struct DirectReadEngine {
     pub pool: MySqlPool,
     pub catalog: Arc<CatalogStore>,
+    pub customers: Arc<CustomerStore>,
     pub config: Arc<CounterReadConfig>,
 }
 
@@ -79,9 +84,11 @@ impl DirectReadEngine {
             config.redis_url.as_deref(),
             config.db_name.as_deref(),
         ));
+        let customers = Arc::new(CustomerStore::new());
         Self {
             pool,
             catalog,
+            customers,
             config: Arc::new(config),
         }
     }
@@ -96,6 +103,7 @@ impl DirectReadEngine {
     ) -> EngineResult<Value> {
         handle_get_counter_context(
             &self.pool,
+            &self.customers,
             auth,
             &self.config,
             mode,
@@ -235,29 +243,31 @@ impl ReadEngine for DirectReadEngine {
             Some(self.catalog.get_or_refresh(&self.pool).await?)
         };
 
-        // At most 2 iterations: iteration 2 only runs if the piggybacked O(1) `MAX(modified)`
-        // on `tabItem` detects a raw-SQL edit bypassing Frappe hooks & Redis!
+        // At most 2 iterations: iteration 2 only runs if Redis is unavailable and the
+        // fallback DB watermark detects a raw-SQL `tabItem` mutation.
         for attempt in 0..2 {
-            let mut rows: Vec<PublicItemRow> = if let Some(ref a) = arena {
+            let selected_indices: Vec<u32> = if let Some(ref a) = arena {
                 Self::select_ranked_candidates(a, &perm_filter, &folded_term, limit)
-                    .into_iter()
-                    .map(|idx| a.public_row_stub(idx))
+            } else {
+                Vec::new()
+            };
+
+            // Zero-clone borrowed `(&str, &str)` slices directly from `CatalogArena`!
+            let lookup_keys: Vec<(&str, &str)> = if let Some(ref a) = arena {
+                selected_indices
+                    .iter()
+                    .map(|&idx| (a.item_code(idx), a.stock_uom(idx)))
                     .collect()
             } else {
                 Vec::new()
             };
 
-            let lookup_keys: Vec<(String, String)> = rows
-                .iter()
-                .map(|r| (r.item_code.clone(), r.stock_uom.clone()))
-                .collect();
-
             let include_db_watermark = arena
                 .as_ref()
                 .is_some_and(|a| !a.has_redis_version());
 
-            // ONE SINGLE MariaDB roundtrip: validates warehouse + price list + live
-            // tabItem Price + live tabBin (plus DB watermark fallback only if Redis is down!).
+            // ONE SINGLE text-protocol (`COM_QUERY`) MariaDB roundtrip: validates warehouse +
+            // price list + live tabItem Price + live tabBin (FORCE INDEX) with 0 PREPARE/CLOSE!
             let batch = fetch_search_items_combined_batch(
                 &self.pool,
                 &lookup_keys,
@@ -326,10 +336,24 @@ impl ReadEngine for DirectReadEngine {
                 }
             }
 
-            for row in &mut rows {
-                row.rate = batch.rates.get(&row.item_code).copied().unwrap_or(0.0);
-                row.actual_qty = batch.quantities.get(&row.item_code).copied().unwrap_or(0.0);
-            }
+            let rows: Vec<PublicItemRow> = if let Some(ref a) = arena {
+                selected_indices
+                    .iter()
+                    .map(|&idx| {
+                        let code = a.item_code(idx);
+                        PublicItemRow {
+                            item_code: code.to_string(),
+                            item_name: a.item_name(idx).to_string(),
+                            stock_uom: a.stock_uom(idx).to_string(),
+                            barcode: a.barcode(idx).to_string(),
+                            rate: batch.rates.get(code).copied().unwrap_or(0.0),
+                            actual_qty: batch.quantities.get(code).copied().unwrap_or(0.0),
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
             return Ok(EngineOutcome::handled(SearchItemsResponse { items: rows }));
         }
@@ -352,7 +376,7 @@ impl ReadEngine for DirectReadEngine {
         auth: &AuthContext,
         req: &SearchCustomersRequest,
     ) -> EngineResult<SearchCustomersResponse> {
-        handle_search_customers(&self.pool, auth, req).await
+        handle_search_customers(&self.pool, &self.customers, auth, req).await
     }
 
     async fn get_counter_context(&self, auth: &AuthContext) -> EngineResult<Value> {
@@ -370,6 +394,7 @@ impl ReadEngine for DirectReadEngine {
 
     async fn invalidate_catalog(&self) {
         self.catalog.invalidate();
+        self.customers.invalidate();
     }
 }
 

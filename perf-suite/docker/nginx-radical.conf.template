@@ -1,13 +1,15 @@
 upstream edge-server {
-	server khitmee-edge:8088 fail_timeout=0;
-	keepalive 32;
-	keepalive_timeout 55s;
+	server unix:/run/khitmee-sock/edge.sock fail_timeout=0;
+	keepalive 64;
+	keepalive_requests 10000;
+	keepalive_timeout 65s;
 }
 
 upstream backend-server {
 	server ${BACKEND} fail_timeout=0;
 	keepalive 16;
-	keepalive_timeout 55s;
+	keepalive_requests 10000;
+	keepalive_timeout 65s;
 }
 
 # Radical admission zones: khitmee-edge handles async Rust I/O with near-zero lock holds,
@@ -29,6 +31,8 @@ map "${TRUST_UPSTREAM_FORWARDED_PROTO}:$http_x_forwarded_proto" $proxy_x_forward
 server {
 	listen ${NGINX_LISTEN_PORT};
 	server_name ${FRAPPE_SITE_NAME_HEADER};
+	resolver 127.0.0.11 valid=10s ipv6=off;
+	tcp_nodelay on;
 	absolute_redirect off;
 	root /home/frappe/frappe-bench/sites;
 
@@ -237,7 +241,8 @@ server {
 	}
 
 	sendfile on;
-	keepalive_timeout 15;
+	keepalive_timeout 65;
+	keepalive_requests 10000;
 	client_max_body_size ${CLIENT_MAX_BODY_SIZE};
 	client_header_buffer_size 1k;
 

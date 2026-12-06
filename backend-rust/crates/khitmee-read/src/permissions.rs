@@ -14,9 +14,10 @@
 use std::collections::{HashMap, HashSet};
 
 use khitmee_proto::{AuthContext, EngineError, FallbackReason, UserPermissionRule};
-use sqlx::{FromRow, MySqlPool, QueryBuilder};
+use sqlx::{FromRow, MySqlPool, QueryBuilder, Row};
 
 use crate::arena::CatalogArena;
+use crate::sql_escape::push_sql_str_list;
 
 /// Result of checking DocType read permission for a non-Administrator user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,15 +31,6 @@ pub enum DocTypeReadCheck {
 
 #[derive(Debug, FromRow)]
 struct PermCheckRow {
-    #[sqlx(rename = "read")]
-    can_read: i8,
-    if_owner: i8,
-}
-
-#[derive(Debug, FromRow)]
-struct BatchedPermRow {
-    src: String,
-    parent: String,
     #[sqlx(rename = "read")]
     can_read: i8,
     if_owner: i8,
@@ -113,73 +105,53 @@ pub async fn check_doctypes_read(
         return Ok(out);
     }
 
-    // Single UNION ALL query:
+    // Single text-protocol (`COM_QUERY`) UNION ALL — 0 `COM_STMT_PREPARE`/`CLOSE` RTTs:
     // - 'has_custom': which doctypes have ANY row in `tabCustom DocPerm`
     // - 'custom': matching role perms from `tabCustom DocPerm`
     // - 'std': matching role perms from `tabDocPerm`
-    let mut qb = QueryBuilder::new(
+    let mut sql = String::with_capacity(512);
+    sql.push_str(
         "SELECT 'has_custom' AS src, parent, CAST(0 AS SIGNED) AS `read`, CAST(0 AS SIGNED) AS if_owner \
          FROM `tabCustom DocPerm` WHERE parent IN (",
     );
-    {
-        let mut sep = qb.separated(", ");
-        for &dt in &need_query {
-            sep.push_bind(dt);
-        }
-    }
-    qb.push(
+    push_sql_str_list(&mut sql, need_query.iter().copied());
+    sql.push_str(
         ") GROUP BY parent \
          UNION ALL \
-         SELECT 'custom' AS src, parent, `read`, if_owner \
+         SELECT 'custom' AS src, parent, CAST(`read` AS SIGNED) AS `read`, CAST(if_owner AS SIGNED) AS if_owner \
          FROM `tabCustom DocPerm` WHERE parent IN (",
     );
-    {
-        let mut sep = qb.separated(", ");
-        for &dt in &need_query {
-            sep.push_bind(dt);
-        }
-    }
-    qb.push(") AND permlevel = 0 AND role IN (");
-    {
-        let mut sep = qb.separated(", ");
-        for role in &auth.roles {
-            sep.push_bind(role.as_str());
-        }
-    }
-    qb.push(
+    push_sql_str_list(&mut sql, need_query.iter().copied());
+    sql.push_str(") AND permlevel = 0 AND role IN (");
+    push_sql_str_list(&mut sql, auth.roles.iter().map(String::as_str));
+    sql.push_str(
         ") UNION ALL \
-         SELECT 'std' AS src, parent, `read`, if_owner \
+         SELECT 'std' AS src, parent, CAST(`read` AS SIGNED) AS `read`, CAST(if_owner AS SIGNED) AS if_owner \
          FROM `tabDocPerm` WHERE parent IN (",
     );
-    {
-        let mut sep = qb.separated(", ");
-        for &dt in &need_query {
-            sep.push_bind(dt);
-        }
-    }
-    qb.push(") AND permlevel = 0 AND role IN (");
-    {
-        let mut sep = qb.separated(", ");
-        for role in &auth.roles {
-            sep.push_bind(role.as_str());
-        }
-    }
-    qb.push(")");
+    push_sql_str_list(&mut sql, need_query.iter().copied());
+    sql.push_str(") AND permlevel = 0 AND role IN (");
+    push_sql_str_list(&mut sql, auth.roles.iter().map(String::as_str));
+    sql.push(')');
 
-    let rows: Vec<BatchedPermRow> = qb.build_query_as().fetch_all(pool).await?;
+    let raw_rows = sqlx::raw_sql(&sql).fetch_all(pool).await?;
     let mut has_custom: HashSet<String> = HashSet::new();
     let mut custom_flags: HashMap<String, (bool, bool)> = HashMap::new();
     let mut std_flags: HashMap<String, (bool, bool)> = HashMap::new();
 
-    for row in rows {
-        match row.src.as_str() {
+    for row in raw_rows {
+        let src: String = row.try_get("src")?;
+        let parent: String = row.try_get("parent")?;
+        let can_read: i64 = row.try_get("read")?;
+        let if_owner: i64 = row.try_get("if_owner")?;
+        match src.as_str() {
             "has_custom" => {
-                has_custom.insert(row.parent);
+                has_custom.insert(parent);
             }
             "custom" => {
-                if row.can_read != 0 {
-                    let entry = custom_flags.entry(row.parent).or_insert((false, false));
-                    if row.if_owner != 0 {
+                if can_read != 0 {
+                    let entry = custom_flags.entry(parent).or_insert((false, false));
+                    if if_owner != 0 {
                         entry.1 = true;
                     } else {
                         entry.0 = true;
@@ -187,9 +159,9 @@ pub async fn check_doctypes_read(
                 }
             }
             "std" => {
-                if row.can_read != 0 {
-                    let entry = std_flags.entry(row.parent).or_insert((false, false));
-                    if row.if_owner != 0 {
+                if can_read != 0 {
+                    let entry = std_flags.entry(parent).or_insert((false, false));
+                    if if_owner != 0 {
                         entry.1 = true;
                     } else {
                         entry.0 = true;

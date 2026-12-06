@@ -14,9 +14,12 @@ use serde_json::Value;
 #[derive(Debug, Clone)]
 pub struct EdgeConfig {
     pub bind_addr: SocketAddr,
+    pub edge_socket: Option<PathBuf>,
     pub site_name: String,
     pub db_name: String,
     pub db_url: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub db_socket: Option<PathBuf>,
     pub redis_cache_url: String,
     pub oracle_url: String,
     pub sites_dir: PathBuf,
@@ -58,6 +61,18 @@ impl EdgeConfig {
             Ok(url) if !url.trim().is_empty() => url,
             _ => build_db_url_from_site_config(&common_cfg, &site_cfg, &db_name),
         };
+
+        let db_socket = std::env::var("KHITMEE_DB_SOCKET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+
+        let edge_socket = std::env::var("KHITMEE_EDGE_SOCKET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
 
         let redis_cache_url = std::env::var("KHITMEE_REDIS_URL")
             .ok()
@@ -104,9 +119,11 @@ impl EdgeConfig {
 
         Ok(Self {
             bind_addr,
+            edge_socket,
             site_name,
             db_name,
             db_url,
+            db_socket,
             redis_cache_url,
             oracle_url,
             sites_dir,
