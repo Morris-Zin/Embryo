@@ -164,7 +164,10 @@ DESKTOP_STARTER_ROW_HELPER_PATH = (
 )
 DESKTOP_STARTER_ROW_HELPER = "remove_untouched_starter_row"
 DESKTOP_STARTER_ROW_MANUAL_RE = re.compile(
-	r"\b(?:value_is_truthy|frappe_boolish)\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\.get\(\s*\"__islocal\"\s*\)\s*\)"
+	r"\b(?:value_is_truthy|frappe_boolish)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.get\(\s*\"__islocal\"\s*\)\s*\)"
+)
+DESKTOP_STARTER_ROW_TRUTHY_RE = re.compile(
+	r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:js_truthy|frappe_js_truthy)\s*\("
 )
 
 
@@ -1122,20 +1125,73 @@ def _rust_function_lines(lines, function_name):
 	return span
 
 
+def _rust_function_spans(lines):
+	spans = []
+	index = 0
+	while index < len(lines):
+		if not re.search(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*", lines[index]):
+			index += 1
+			continue
+		span = set()
+		depth = 0
+		opened = False
+		end = index
+		for end in range(index, len(lines)):
+			if not opened and ";" in lines[end]:
+				break
+			span.add(end)
+			depth += lines[end].count("{") - lines[end].count("}")
+			opened = opened or "{" in lines[end]
+			if opened and depth <= 0:
+				break
+		if opened:
+			spans.append(span)
+			index = end + 1
+		else:
+			index += 1
+	return spans
+
+
+def _starter_row_truthy_call_references_row(scope, row_name):
+	row_re = re.compile(r"\b" + re.escape(row_name) + r"\b")
+	for match in DESKTOP_STARTER_ROW_TRUTHY_RE.finditer(scope):
+		depth = 1
+		end = match.end()
+		while end < len(scope) and depth:
+			if scope[end] == "(":
+				depth += 1
+			elif scope[end] == ")":
+				depth -= 1
+			end += 1
+		arguments = scope[match.end():end - 1] if not depth else scope[match.end():]
+		if row_re.search(arguments):
+			return True
+	return False
+
+
 def scan_desktop_starter_row_source(text, display_path):
 	lines = _rust_production_lines(text)
 	helper_lines = set()
 	if display_path == DESKTOP_STARTER_ROW_HELPER_PATH:
 		helper_lines = _rust_function_lines(lines, DESKTOP_STARTER_ROW_HELPER)
+	scope_by_line = {}
+	for span in _rust_function_spans(lines):
+		for index in span:
+			scope_by_line[index] = span
 	violations = []
 	for index, line in enumerate(lines):
 		if index in helper_lines:
 			continue
-		nearby = "\n".join(lines[index:index + 6])
-		if DESKTOP_STARTER_ROW_MANUAL_RE.search(line) and re.search(
-			r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:js_truthy|frappe_js_truthy)\s*\(",
-			nearby,
-		):
+		manual = DESKTOP_STARTER_ROW_MANUAL_RE.search(line)
+		if not manual:
+			continue
+		scope = scope_by_line.get(index)
+		if scope is None:
+			scope_lines = range(index, min(len(lines), index + 6))
+		else:
+			scope_lines = sorted(scope)
+		scoped = "\n".join(lines[scope_index] for scope_index in scope_lines if scope_index not in helper_lines)
+		if _starter_row_truthy_call_references_row(scoped, manual.group(1)):
 			violations.append(GuardrailViolation(
 				display_path,
 				index + 1,

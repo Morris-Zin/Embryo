@@ -412,6 +412,57 @@ class TestOracleRegistryGuardrail(unittest.TestCase):
 
 
 class TestDesktopStarterRowBoundary(unittest.TestCase):
+	CURRENT_HELPER = (
+		"pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &Value) {\n"
+		"    let Some([row]) = doc[key].as_array().map(Vec::as_slice) else {\n"
+		"        return;\n"
+		"    };\n"
+		"    if !value_is_truthy(row.get(\"__islocal\")) {\n"
+		"        return;\n"
+		"    }\n"
+		"    let mut checked = frappe_fields(child)\n"
+		"        .iter()\n"
+		"        .filter(|field| {\n"
+		"            value_is_truthy(field.get(\"reqd\"))\n"
+		"                || (value_is_truthy(field.get(\"in_list_view\"))\n"
+		"                    && !value_is_truthy(field.get(\"read_only\")))\n"
+		"        })\n"
+		"        .filter_map(|field| Some((field[\"fieldname\"].as_str()?, field)))\n"
+		"        .peekable();\n"
+		"    // A starter row can contain required defaults such as a conversion factor.\n"
+		"    if checked.peek().is_some()\n"
+		"        && checked.all(|(name, field)| {\n"
+		"            !crate::frappe_core::list::frappe_js_truthy(&row[name])\n"
+		"                || default_value_for_field(field).as_ref() == row.get(name)\n"
+		"        })\n"
+		"    {\n"
+		"        delete_child_row(doc, key, 0);\n"
+		"    }\n"
+		"}\n"
+	)
+
+	def test_copy_of_current_helper_body_is_rejected_outside_the_canonical_function(self):
+		source = self.CURRENT_HELPER.replace(
+			"fn remove_untouched_starter_row",
+			"fn cleanup_starter",
+			1,
+		)
+
+		violations = fc.scan_desktop_starter_row_source(
+			source,
+			"desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/page_head.rs",
+		)
+
+		self.assertEqual(len(violations), 1)
+		self.assertEqual(violations[0].rule, "desktop-starter-row-boundary")
+		self.assertIn("desk_writes::remove_untouched_starter_row", violations[0].message)
+
+	def test_current_canonical_helper_body_is_allowed(self):
+		self.assertEqual(
+			fc.scan_desktop_starter_row_source(self.CURRENT_HELPER, fc.DESKTOP_STARTER_ROW_HELPER_PATH),
+			[],
+		)
+
 	def test_inline_starter_row_classification_from_past_bulk_add_mistake_is_rejected(self):
 		historical_sources = [
 			"let untouched: Vec<usize> = draft[key.as_str()].as_array().into_iter().flatten().enumerate()\n"
