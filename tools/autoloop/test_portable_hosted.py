@@ -22,6 +22,8 @@ from _test_bash import find_bash, run_script
 BASH_BIN = find_bash()
 TEMPLATE_PATH = ROOT / "tools/autoloop/portable/github/autoloop-gate.yml"
 EMBRYO_PATH = ROOT / ".github/workflows/autoloop-gate.yml"
+RETRACT_TEMPLATE_PATH = ROOT / "tools/autoloop/portable/github/autoloop-status-retract.yml"
+RETRACT_EMBRYO_PATH = ROOT / ".github/workflows/autoloop-status-retract.yml"
 
 
 def step_script(workflow: str, name: str) -> str:
@@ -66,6 +68,34 @@ class PortableHostedWorkflowTests(unittest.TestCase):
             .replace("${{ github.repository }}", "${REPOSITORY}")
         )
         self.assertEqual(step_script(self.workflow, finalize_step), expected_finalize)
+
+    @unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
+    def test_retract_workflow_run_steps_parse(self) -> None:
+        workflow = RETRACT_TEMPLATE_PATH.read_text(encoding="utf-8")
+        for name in (
+            "Mark autoloop-integrity failing on the live head",
+            "Install portable recovery tooling when needed",
+            "Restore autoloop-integrity only after a successful integrity job",
+        ):
+            with self.subTest(step=name):
+                result = run_script(BASH_BIN, step_script(workflow, name), syntax_only=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_retract_workflow_has_write_capable_recovery_path(self) -> None:
+        template = RETRACT_TEMPLATE_PATH.read_text(encoding="utf-8")
+        embryo = RETRACT_EMBRYO_PATH.read_text(encoding="utf-8")
+        self.assertEqual(template, embryo)
+        self.assertIn("workflow_run:", template)
+        self.assertIn('workflows: ["Autoloop Gate"]', template)
+        self.assertIn("recover-verified-green:", template)
+        self.assertIn("recover-status-latch", template)
+        self.assertIn("actions: read", template)
+        self.assertIn("statuses: write", template)
+        recovery = template.split("recover-verified-green:", 1)[1]
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", recovery)
+        self.assertIn("--run-id", recovery)
+        self.assertIn("--head-sha", recovery)
+        self.assertNotIn("github.event.pull_request.head.sha", recovery)
 
     def test_embryo_finalize_is_the_terminal_integrity_step(self) -> None:
         jobs = dict(

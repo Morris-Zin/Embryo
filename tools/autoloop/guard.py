@@ -1313,15 +1313,21 @@ class GitHubAPIClient:
         return pr
 
     def get_latest_commit_status(self, sha: str, context: str) -> dict[str, Any] | None:
-        data = self._request_json(
-            f"{self.api_url}/repos/{self.repo_slug}/commits/{sha}/statuses?per_page=100"
-        )
-        if not isinstance(data, list):
-            raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
-        for item in data:
-            if isinstance(item, dict) and item.get("context") == context:
-                return item
-        return None
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/commits/{sha}/statuses?per_page=100&page={page}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
+                if item.get("context") == context:
+                    return item
+            if len(data) < 100:
+                return None
+            page += 1
 
     def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
         if state not in {"error", "failure", "pending", "success"}:
@@ -1335,6 +1341,66 @@ class GitHubAPIClient:
                 "description": description[:140],
             },
         )
+
+    def get_workflow_run(self, run_id: int) -> dict[str, Any]:
+        data = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/actions/runs/{int(run_id)}")
+        if not isinstance(data, dict):
+            raise GuardError(f"GitHub API returned malformed workflow run {run_id}")
+        return data
+
+    def get_workflow_run_jobs(self, run_id: int) -> list[dict[str, Any]]:
+        jobs: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/actions/runs/{int(run_id)}/jobs"
+                f"?filter=latest&per_page=100&page={page}"
+            )
+            if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+                raise GuardError(f"GitHub API returned malformed jobs for workflow run {run_id}")
+            batch = data["jobs"]
+            for item in batch:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed jobs for workflow run {run_id}")
+                jobs.append(item)
+            if len(batch) < 100:
+                return jobs
+            page += 1
+
+    def get_commit_pulls(self, sha: str) -> list[dict[str, Any]]:
+        pulls: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/commits/{sha}/pulls?per_page=100&page={page}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed pull requests for commit {sha}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed pull requests for commit {sha}")
+                pulls.append(item)
+            if len(data) < 100:
+                return pulls
+            page += 1
+
+    def get_open_pulls_for_head(self, owner: str, branch: str) -> list[dict[str, Any]]:
+        pulls: list[dict[str, Any]] = []
+        page = 1
+        head_filter = urllib.parse.urlencode({"head": f"{owner}:{branch}"})
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/pulls?state=open&per_page=100&page={page}&{head_filter}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed pull requests for head {owner}:{branch}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed pull requests for head {owner}:{branch}")
+                pulls.append(item)
+            if len(data) < 100:
+                return pulls
+            page += 1
 
     def get_issue_comments_graphql(self, issue_or_pr_number: int) -> list[dict[str, Any]]:
         query = """

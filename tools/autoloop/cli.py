@@ -16,6 +16,7 @@ import sys
 import sysconfig
 import time
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
@@ -175,6 +176,172 @@ def _add_verification_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verification-mode", choices=("shadow", "enforce"), default=None,
                         help="Enforcement is deferred to issue #22")
     parser.add_argument("--verification-evidence", type=Path, help="Signed coordinator evidence JSON")
+
+
+class CommitStatusReporter:
+    def __init__(self, client: Any, *, head_sha: str, context: str) -> None:
+        self.client = client
+        self.head_sha = str(head_sha)
+        self.context = str(context)
+
+    def report_success(self) -> None:
+        latest = self.client.get_latest_commit_status(self.head_sha, self.context)
+        if not isinstance(latest, dict) or latest.get("state") == "success":
+            return
+        self.client.create_commit_status(
+            self.head_sha,
+            state="success",
+            context=self.context,
+            description="Autoloop integrity verified on the live PR head",
+        )
+
+    def report_failure(self) -> None:
+        self.client.create_commit_status(
+            self.head_sha,
+            state="failure",
+            context=self.context,
+            description="Autoloop integrity no longer matches the live PR head or labels",
+        )
+
+
+def _parse_github_timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise GuardError(f"workflow recovery metadata missing {field}")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise GuardError(f"workflow recovery metadata has malformed {field}") from exc
+    if parsed.tzinfo is None:
+        raise GuardError(f"workflow recovery metadata has malformed {field}")
+    return parsed.astimezone(timezone.utc)
+
+
+def recover_integrity_status(
+    github_client: Any,
+    *,
+    run_id: int,
+    head_sha: str,
+    context: str,
+    event_path: Path | None = None,
+) -> dict[str, Any]:
+    """Restore a verified integrity latch through a trusted workflow-run token."""
+    if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        raise GuardError("recover-status-latch requires a full lowercase head SHA")
+
+    def skipped(reason: str, pr_number: int | None = None) -> dict[str, Any]:
+        result = {
+            "published": False,
+            "reason": reason,
+            "run_id": int(run_id),
+            "head_sha": head_sha,
+            "context": context,
+        }
+        if pr_number is not None:
+            result["pr_number"] = pr_number
+        return result
+
+    workflow_run: dict[str, Any] = {}
+    if event_path is not None:
+        try:
+            event = json.loads(event_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise GuardError(f"unable to read workflow_run event metadata: {exc}") from exc
+        workflow_run = event.get("workflow_run") if isinstance(event, dict) else None
+        if not isinstance(workflow_run, dict):
+            raise GuardError("workflow recovery event did not include workflow_run metadata")
+        try:
+            event_run_id = int(workflow_run.get("id") or 0)
+        except (TypeError, ValueError) as exc:
+            raise GuardError("workflow recovery event has a malformed run id") from exc
+        if event_run_id != int(run_id):
+            raise GuardError("workflow recovery run id does not match its event metadata")
+        if workflow_run.get("head_sha") != head_sha:
+            raise GuardError("workflow recovery head SHA does not match its event metadata")
+
+    live_run = github_client.get_workflow_run(run_id)
+    if live_run.get("head_sha") != head_sha:
+        raise GuardError("live workflow run head SHA does not match the evaluated head")
+
+    jobs = github_client.get_workflow_run_jobs(run_id)
+    integrity_jobs = [job for job in jobs if job.get("name") == context]
+    if len(integrity_jobs) != 1:
+        return skipped("integrity-job-not-unique")
+    integrity_job = integrity_jobs[0]
+    if integrity_job.get("conclusion") != "success":
+        return skipped("integrity-job-not-success")
+    integrity_started = _parse_github_timestamp(integrity_job.get("started_at"), "integrity job started_at")
+
+    candidate_numbers: list[int] = []
+
+    def add_candidate(value: Any) -> None:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return
+        if number > 0 and number not in candidate_numbers:
+            candidate_numbers.append(number)
+
+    if workflow_run:
+        for item in workflow_run.get("pull_requests") or []:
+            if isinstance(item, dict):
+                add_candidate(item.get("number"))
+        head_repo = workflow_run.get("head_repository")
+        head_branch = workflow_run.get("head_branch")
+        head_repo_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+        if isinstance(head_repo_name, str) and "/" in head_repo_name and isinstance(head_branch, str) and head_branch:
+            owner = head_repo_name.split("/", 1)[0]
+            for item in github_client.get_open_pulls_for_head(owner, head_branch):
+                add_candidate(item.get("number"))
+
+    for item in github_client.get_commit_pulls(head_sha):
+        if item.get("state") == "open":
+            add_candidate(item.get("number"))
+
+    live_matches: list[int] = []
+    for number in candidate_numbers:
+        pr = github_client.get_pull_request(number)
+        if not isinstance(pr, dict):
+            raise GuardError(f"GitHub API returned malformed pull request {number}")
+        head = pr.get("head")
+        if pr.get("state") == "open" and isinstance(head, dict) and head.get("sha") == head_sha:
+            live_matches.append(number)
+    if len(live_matches) != 1:
+        return skipped("live-head-not-unique" if live_matches else "live-head-not-matching")
+    pr_number = live_matches[0]
+
+    for event in github_client.get_pr_events(pr_number):
+        if not isinstance(event, dict) or event.get("event") != "unlabeled":
+            continue
+        event_time = _parse_github_timestamp(event.get("created_at"), "label retraction created_at")
+        if event_time >= integrity_started:
+            return skipped("label-input-changed-during-integrity-run", pr_number)
+
+    latest = github_client.get_latest_commit_status(head_sha, context)
+    if latest is not None:
+        state = latest.get("state")
+        if state == "success":
+            return skipped("already-success", pr_number)
+        if state != "failure":
+            return skipped("latest-status-not-recoverable", pr_number)
+        latch_time = _parse_github_timestamp(latest.get("created_at"), "failure latch created_at")
+        if latch_time >= integrity_started:
+            return skipped("failure-latch-not-before-integrity-run", pr_number)
+
+    github_client.create_commit_status(
+        head_sha,
+        state="success",
+        context=context,
+        description="Autoloop integrity verified on the live PR head",
+    )
+    return {
+        "published": True,
+        "reason": "recovered",
+        "pr_number": pr_number,
+        "run_id": int(run_id),
+        "head_sha": head_sha,
+        "context": context,
+    }
+
 
 def _read_object(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -1369,6 +1536,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_vpi.add_argument("--shadow-verification", action="store_true", help="Print the advisory Phase 2 decision")
     p_vpi.add_argument("--verification-evidence", type=Path, help="Offline signed coordinator evidence JSON")
+
+    # recover-status-latch
+    p_recover = sub.add_parser(
+        "recover-status-latch",
+        help="Trusted workflow_run recovery for a verified autoloop integrity commit status",
+    )
+    p_recover.add_argument("--repo-slug", "--repo-name", dest="repo_slug", required=True)
+    p_recover.add_argument("--run-id", type=int, required=True)
+    p_recover.add_argument("--head-sha", required=True)
+    p_recover.add_argument("--context", default="autoloop-integrity")
+    p_recover.add_argument("--event-path", type=Path, default=None)
     for gate in ("integrated", "finalize"):
         p_vpi.add_argument(f"--legacy-{gate}-result", choices=("success", "failure", "skipped", "cancelled"),
                            help="Trusted CI step result for shadow comparison")
@@ -1757,6 +1935,17 @@ def main(argv: list[str] | None = None) -> int:
                     git_repo=target_wt,
                 )
             )
+        elif cmd == "recover-status-latch":
+            client = _github_client_factory(args.repo_slug)
+            _emit(
+                recover_integrity_status(
+                    client,
+                    run_id=args.run_id,
+                    head_sha=args.head_sha,
+                    context=args.context,
+                    event_path=args.event_path,
+                )
+            )
         elif cmd == "verify-pr-integrity":
             base_sha = args.base_sha
             head_sha = args.head_sha
@@ -1766,6 +1955,8 @@ def main(argv: list[str] | None = None) -> int:
             base_branch = args.base_branch
             labels = list(args.label or [])
             repo_slug = args.repo_slug
+            pr_head_repo_slug = None
+            pr_head_is_fork = False
 
             if args.event_path is not None:
                 event = json.loads(args.event_path.read_text(encoding="utf-8"))
@@ -1773,6 +1964,9 @@ def main(argv: list[str] | None = None) -> int:
                 base_sha = base_sha or (pr.get("base") or {}).get("sha")
                 base_branch = base_branch or (pr.get("base") or {}).get("ref")
                 head_sha = head_sha or (pr.get("head") or {}).get("sha")
+                pr_head_repo = (pr.get("head") or {}).get("repo") or {}
+                pr_head_repo_slug = pr_head_repo.get("full_name")
+                pr_head_is_fork = pr_head_repo.get("fork") is True
                 pr_number = pr_number or pr.get("number")
                 pr_author = pr_author or (pr.get("user") or {}).get("login")
                 if pr_body is None:
@@ -1817,36 +2011,25 @@ def main(argv: list[str] | None = None) -> int:
                 return _collect_parent_landing(client, repo, stack_contract, target_sha=target_sha)
 
             publish_status_reporter = None
+            same_repository_pr = (
+                not pr_head_is_fork
+                and (
+                    not pr_head_repo_slug
+                    or not repo_slug
+                    or str(pr_head_repo_slug).lower() == str(repo_slug).lower()
+                )
+            )
             if args.publish_status_context:
                 if args.mode != "finalize":
                     raise GuardError("--publish-status-context is only valid in finalize mode")
                 if client is None:
                     raise GuardError("--publish-status-context requires a live GitHub client")
-
-                class _CommitStatusReporter:
-                    def report_success(self) -> None:
-                        assert client is not None
-                        context = str(args.publish_status_context)
-                        latest = client.get_latest_commit_status(str(head_sha), context)
-                        if not isinstance(latest, dict) or latest.get("state") == "success":
-                            return
-                        client.create_commit_status(
-                            str(head_sha),
-                            state="success",
-                            context=context,
-                            description="Autoloop integrity verified on the live PR head",
-                        )
-
-                    def report_failure(self) -> None:
-                        assert client is not None
-                        client.create_commit_status(
-                            str(head_sha),
-                            state="failure",
-                            context=str(args.publish_status_context),
-                            description="Autoloop integrity no longer matches the live PR head or labels",
-                        )
-
-                publish_status_reporter = _CommitStatusReporter()
+                if same_repository_pr:
+                    publish_status_reporter = CommitStatusReporter(
+                        client,
+                        head_sha=str(head_sha),
+                        context=str(args.publish_status_context),
+                    )
 
             result = verify_pr_integrity(
                 repo,

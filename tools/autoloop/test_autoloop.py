@@ -33,7 +33,13 @@ from autoloop import (
     EXIT_UNSAFE_ROLLBACK,
 )
 from autoloop._test_repo import RepoTemplate
-from autoloop.cli import cmd_bootstrap_repo, cmd_sync_skill, main as cli_main
+from autoloop.cli import (
+    CommitStatusReporter,
+    cmd_bootstrap_repo,
+    cmd_sync_skill,
+    main as cli_main,
+    recover_integrity_status,
+)
 from autoloop.check_tools import doctor
 from autoloop.failures import normalize_failure
 from autoloop.guard import (
@@ -801,6 +807,197 @@ class TestPublishTimeLabelRecheck(unittest.TestCase):
         with self.assertRaisesRegex(GuardError, "owner-approved.*re-apply"):
             verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
         self.assertEqual(writes, ["success", "failure"])
+
+    def test_paginated_failure_latch_is_found_and_finalize_clears_it(self) -> None:
+        class PaginatedStatusClient(FakeGitHubClient):
+            api_url = "https://api.github.test"
+            repo_slug = "Morris-Zin/Embryo"
+            get_latest_commit_status = GitHubAPIClient.get_latest_commit_status
+
+            def __init__(self) -> None:
+                super().__init__(
+                    pr_events=[
+                        {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+                        {"event": "labeled", "label": "owner-approved", "actor": "Morris-Zin", "created_at": "2026-11-29T13:00:00Z"},
+                        {"event": "labeled", "label": "allow-auto-merge", "actor": "Morris-Zin", "created_at": "2026-11-29T13:01:00Z"},
+                    ],
+                    pushed_at="2026-11-29T12:00:00Z",
+                )
+                self.target_sha = ""
+                self.pages_read: list[int] = []
+                self.status_writes: list[tuple[str, str, str]] = []
+
+            def _request_json(self, url: str, *, method: str = "GET", payload: dict | None = None):
+                del payload
+                self.assertion = method
+                page = int(url.rsplit("page=", 1)[1])
+                self.pages_read.append(page)
+                if page == 1:
+                    return [
+                        {"context": f"other-{index}", "state": "failure"}
+                        for index in range(100)
+                    ]
+                if page == 2:
+                    return [{
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-11-29T13:20:00Z",
+                    }]
+                return []
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                del description
+                self.status_writes.append((sha, state, context))
+
+        client = PaginatedStatusClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        client.target_sha = kwargs["head_sha"]
+        reporter = CommitStatusReporter(
+            client,
+            head_sha=kwargs["head_sha"],
+            context="autoloop-integrity",
+        )
+
+        result = verify_pr_integrity(self.repo, publish_status_reporter=reporter, **kwargs)
+
+        self.assertEqual(result["verdict"], "enrolled-pass")
+        self.assertEqual(client.pages_read, [1, 2])
+        self.assertEqual(
+            client.status_writes,
+            [(kwargs["head_sha"], "success", "autoloop-integrity")],
+        )
+
+    def test_commit_status_lookup_fails_closed_on_malformed_page(self) -> None:
+        client = GitHubAPIClient("Morris-Zin/Embryo", token="")
+        client._request_json = lambda url, **kwargs: {"unexpected": "object"}
+        with self.assertRaisesRegex(GuardError, "malformed commit statuses"):
+            client.get_latest_commit_status("a" * 40, "autoloop-integrity")
+
+    def test_fork_finalize_leaves_status_recovery_to_the_trusted_workflow(self) -> None:
+        class StatusCapableClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(
+                    pr_events=[
+                        {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+                        {"event": "labeled", "label": "owner-approved", "actor": "Morris-Zin", "created_at": "2026-11-29T13:00:00Z"},
+                        {"event": "labeled", "label": "allow-auto-merge", "actor": "Morris-Zin", "created_at": "2026-11-29T13:01:00Z"},
+                    ],
+                    pushed_at="2026-11-29T12:00:00Z",
+                )
+                self.status_writes: list[tuple[str, str, str]] = []
+
+            def get_latest_commit_status(self, sha: str, context: str) -> dict:
+                return {"context": context, "state": "failure"}
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                del description
+                self.status_writes.append((sha, state, context))
+
+        client = StatusCapableClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        event_path = Path(self._tmp.name) / "fork-event.json"
+        event_path.write_text(json.dumps({
+            "pull_request": {
+                "number": kwargs["pr_number"],
+                "body": "",
+                "user": {"login": kwargs["pr_author"]},
+                "base": {"sha": kwargs["base_sha"], "ref": "main"},
+                "head": {
+                    "sha": kwargs["head_sha"],
+                    "repo": {"full_name": "contributor/Embryo", "fork": True},
+                },
+                "labels": [{"name": label} for label in kwargs["pr_labels"]],
+            },
+            "repository": {"full_name": "Morris-Zin/Embryo"},
+        }), encoding="utf-8")
+        shard_results = base64.b64encode(
+            json.dumps(kwargs["trusted_shard_results"], separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+        argv = [
+            "--repo", str(self.repo),
+            "verify-pr-integrity",
+            "--mode", "finalize",
+            "--event-path", str(event_path),
+            "--repo-slug", "Morris-Zin/Embryo",
+            "--candidate-checks-result", "success",
+            "--trusted-shard-results-b64", shard_results,
+            "--publish-status-context", "autoloop-integrity",
+        ]
+
+        with (
+            mock.patch("autoloop.cli._github_client_factory", return_value=client),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            status = cli_main(argv)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(client.status_writes, [])
+
+    def test_recovery_writes_success_only_for_successful_integrity_on_live_head(self) -> None:
+        head_sha = "b" * 40
+
+        class RecoveryClient:
+            def __init__(self, *, conclusion: str = "success", live_sha: str = head_sha, latch_time: str = "2026-01-01T00:00:00Z") -> None:
+                self.conclusion = conclusion
+                self.live_sha = live_sha
+                self.latch_time = latch_time
+                self.writes: list[tuple[str, str, str]] = []
+
+            def get_workflow_run(self, run_id: int) -> dict:
+                return {"id": run_id, "head_sha": head_sha}
+
+            def get_workflow_run_jobs(self, run_id: int) -> list[dict]:
+                return [{
+                    "name": "autoloop-integrity",
+                    "conclusion": self.conclusion,
+                    "started_at": "2026-01-01T00:09:00Z",
+                    "completed_at": "2026-01-01T00:10:00Z",
+                }]
+
+            def get_open_pulls_for_head(self, owner: str, branch: str) -> list[dict]:
+                return []
+
+            def get_commit_pulls(self, sha: str) -> list[dict]:
+                return [{"number": 55, "state": "open"}]
+
+            def get_pull_request(self, pr_number: int) -> dict:
+                return {"number": pr_number, "state": "open", "head": {"sha": self.live_sha}}
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                return []
+
+            def get_latest_commit_status(self, sha: str, context: str) -> dict:
+                return {"context": context, "state": "failure", "created_at": self.latch_time}
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                del description
+                self.writes.append((sha, state, context))
+
+        client = RecoveryClient()
+        recovered = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+        )
+        self.assertTrue(recovered["published"])
+        self.assertEqual(client.writes, [(head_sha, "success", "autoloop-integrity")])
+
+        for client in (
+            RecoveryClient(conclusion="failure"),
+            RecoveryClient(live_sha="c" * 40),
+            RecoveryClient(latch_time="2026-01-01T00:10:00Z"),
+        ):
+            with self.subTest(reason=client.conclusion, live_sha=client.live_sha, latch_time=client.latch_time):
+                skipped = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                )
+                self.assertFalse(skipped["published"])
+                self.assertEqual(client.writes, [])
 
 
 class TestScenario3FindingsSafeguardsAndZeroReviewer(unittest.TestCase):
