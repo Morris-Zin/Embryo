@@ -1348,6 +1348,12 @@ class GitHubAPIClient:
             raise GuardError(f"GitHub API returned malformed workflow run {run_id}")
         return data
 
+    def get_workflow(self, workflow_id: int) -> dict[str, Any]:
+        data = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/actions/workflows/{int(workflow_id)}")
+        if not isinstance(data, dict):
+            raise GuardError(f"GitHub API returned malformed workflow {workflow_id}")
+        return data
+
     def get_workflow_run_jobs(self, run_id: int) -> list[dict[str, Any]]:
         jobs: list[dict[str, Any]] = []
         page = 1
@@ -1385,12 +1391,17 @@ class GitHubAPIClient:
             page += 1
 
     def get_open_pulls_for_head(self, owner: str, branch: str) -> list[dict[str, Any]]:
+        return self.get_pulls_for_head(owner, branch, state="open")
+
+    def get_pulls_for_head(self, owner: str, branch: str, *, state: str = "open") -> list[dict[str, Any]]:
+        if state not in {"open", "closed", "all"}:
+            raise GuardError(f"invalid pull request state filter {state!r}")
         pulls: list[dict[str, Any]] = []
         page = 1
-        head_filter = urllib.parse.urlencode({"head": f"{owner}:{branch}"})
+        query = urllib.parse.urlencode({"head": f"{owner}:{branch}", "state": state})
         while True:
             data = self._request_json(
-                f"{self.api_url}/repos/{self.repo_slug}/pulls?state=open&per_page=100&page={page}&{head_filter}"
+                f"{self.api_url}/repos/{self.repo_slug}/pulls?per_page=100&page={page}&{query}"
             )
             if not isinstance(data, list):
                 raise GuardError(f"GitHub API returned malformed pull requests for head {owner}:{branch}")

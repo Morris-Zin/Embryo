@@ -216,6 +216,10 @@ def _parse_github_timestamp(value: Any, field: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+AUTOLOOP_GATE_WORKFLOW_PATH = ".github/workflows/autoloop-gate.yml"
+AUTOLOOP_GATE_WORKFLOW_NAME = "Autoloop Gate"
+
+
 def recover_integrity_status(
     github_client: Any,
     *,
@@ -240,7 +244,47 @@ def recover_integrity_status(
             result["pr_number"] = pr_number
         return result
 
+    def positive_int(value: Any, field: str) -> int:
+        if isinstance(value, bool):
+            raise GuardError(f"workflow recovery metadata has malformed {field}")
+        if isinstance(value, int):
+            number = value
+        elif isinstance(value, str) and value.isdigit():
+            number = int(value)
+        else:
+            raise GuardError(f"workflow recovery metadata has malformed {field}")
+        if number <= 0:
+            raise GuardError(f"workflow recovery metadata has malformed {field}")
+        return number
+
+    def pull_request_numbers(run: dict[str, Any], source: str) -> set[int]:
+        raw = run.get("pull_requests")
+        if raw is None:
+            return set()
+        if not isinstance(raw, list):
+            raise GuardError(f"workflow recovery metadata has malformed {source} pull request list")
+        numbers: set[int] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise GuardError(f"workflow recovery metadata has malformed {source} pull request list")
+            numbers.add(positive_int(item.get("number"), f"{source} pull request number"))
+        return numbers
+
+    def run_head_identity(run: dict[str, Any], source: str) -> tuple[str, str]:
+        head_repo = run.get("head_repository")
+        head_repo_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+        head_branch = run.get("head_branch")
+        if (
+            not isinstance(head_repo_name, str)
+            or "/" not in head_repo_name
+            or not isinstance(head_branch, str)
+            or not head_branch
+        ):
+            raise GuardError(f"workflow recovery metadata missing {source} head repository or branch")
+        return head_repo_name, head_branch
+
     workflow_run: dict[str, Any] = {}
+    workflow_event: dict[str, Any] = {}
     if event_path is not None:
         try:
             event = json.loads(event_path.read_text(encoding="utf-8"))
@@ -249,6 +293,9 @@ def recover_integrity_status(
         workflow_run = event.get("workflow_run") if isinstance(event, dict) else None
         if not isinstance(workflow_run, dict):
             raise GuardError("workflow recovery event did not include workflow_run metadata")
+        workflow_event = event.get("workflow")
+        if not isinstance(workflow_event, dict):
+            raise GuardError("workflow recovery event did not include workflow metadata")
         try:
             event_run_id = int(workflow_run.get("id") or 0)
         except (TypeError, ValueError) as exc:
@@ -261,6 +308,29 @@ def recover_integrity_status(
     live_run = github_client.get_workflow_run(run_id)
     if live_run.get("head_sha") != head_sha:
         raise GuardError("live workflow run head SHA does not match the evaluated head")
+    if live_run.get("path") != AUTOLOOP_GATE_WORKFLOW_PATH:
+        raise GuardError("workflow recovery run did not come from the expected Autoloop Gate workflow")
+    workflow_id = positive_int(live_run.get("workflow_id"), "workflow id")
+    workflow = github_client.get_workflow(workflow_id)
+    if not isinstance(workflow, dict):
+        raise GuardError("GitHub API returned malformed workflow metadata")
+    if (
+        positive_int(workflow.get("id"), "workflow object id") != workflow_id
+        or workflow.get("path") != AUTOLOOP_GATE_WORKFLOW_PATH
+        or workflow.get("name") != AUTOLOOP_GATE_WORKFLOW_NAME
+    ):
+        raise GuardError("workflow recovery run did not come from the expected Autoloop Gate workflow")
+    if workflow_run:
+        if workflow_run.get("path") != AUTOLOOP_GATE_WORKFLOW_PATH:
+            raise GuardError("workflow recovery event did not come from the expected Autoloop Gate workflow")
+        if positive_int(workflow_run.get("workflow_id"), "event workflow id") != workflow_id:
+            raise GuardError("workflow recovery event workflow id does not match the live workflow run")
+        if (
+            positive_int(workflow_event.get("id"), "event workflow object id") != workflow_id
+            or workflow_event.get("path") != AUTOLOOP_GATE_WORKFLOW_PATH
+            or workflow_event.get("name") != AUTOLOOP_GATE_WORKFLOW_NAME
+        ):
+            raise GuardError("workflow recovery event did not come from the expected Autoloop Gate workflow")
 
     jobs = github_client.get_workflow_run_jobs(run_id)
     integrity_jobs = [job for job in jobs if job.get("name") == context]
@@ -271,7 +341,27 @@ def recover_integrity_status(
         return skipped("integrity-job-not-success")
     integrity_started = _parse_github_timestamp(integrity_job.get("started_at"), "integrity job started_at")
 
+    live_verified_pr_numbers = pull_request_numbers(live_run, "live workflow run")
+    event_verified_pr_numbers = (
+        pull_request_numbers(workflow_run, "workflow recovery event") if workflow_run else set()
+    )
+    if (
+        live_verified_pr_numbers
+        and event_verified_pr_numbers
+        and live_verified_pr_numbers != event_verified_pr_numbers
+    ):
+        raise GuardError("workflow recovery event pull request metadata does not match the live workflow run")
+    verified_pr_numbers = live_verified_pr_numbers | event_verified_pr_numbers
+
+    live_head_repo_name, live_head_branch = run_head_identity(live_run, "live workflow run")
+    if workflow_run:
+        if run_head_identity(workflow_run, "workflow recovery event") != (live_head_repo_name, live_head_branch):
+            raise GuardError("workflow recovery event head identity does not match the live workflow run")
+
     candidate_numbers: list[int] = []
+    branch_all_numbers: set[int] = set()
+    branch_open_numbers: set[int] = set()
+    candidate_prs: dict[int, dict[str, Any]] = {}
 
     def add_candidate(value: Any) -> None:
         try:
@@ -281,21 +371,21 @@ def recover_integrity_status(
         if number > 0 and number not in candidate_numbers:
             candidate_numbers.append(number)
 
-    if workflow_run:
-        for item in workflow_run.get("pull_requests") or []:
-            if isinstance(item, dict):
-                add_candidate(item.get("number"))
-        head_repo = workflow_run.get("head_repository")
-        head_branch = workflow_run.get("head_branch")
-        head_repo_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
-        if isinstance(head_repo_name, str) and "/" in head_repo_name and isinstance(head_branch, str) and head_branch:
-            owner = head_repo_name.split("/", 1)[0]
-            for item in github_client.get_open_pulls_for_head(owner, head_branch):
-                add_candidate(item.get("number"))
+    for number in sorted(verified_pr_numbers):
+        add_candidate(number)
+
+    owner = live_head_repo_name.split("/", 1)[0]
+    for item in github_client.get_pulls_for_head(owner, live_head_branch, state="all"):
+        number = positive_int(item.get("number"), "head-branch pull request number")
+        branch_all_numbers.add(number)
+        if item.get("state") == "open":
+            branch_open_numbers.add(number)
+            add_candidate(number)
 
     for item in github_client.get_commit_pulls(head_sha):
+        number = positive_int(item.get("number"), "commit pull request number")
         if item.get("state") == "open":
-            add_candidate(item.get("number"))
+            add_candidate(number)
 
     live_matches: list[int] = []
     candidate_approval_labels: dict[int, set[str]] = {}
@@ -304,6 +394,7 @@ def recover_integrity_status(
         pr = github_client.get_pull_request(number)
         if not isinstance(pr, dict):
             raise GuardError(f"GitHub API returned malformed pull request {number}")
+        candidate_prs[number] = pr
         raw_labels = pr.get("labels")
         if isinstance(raw_labels, list):
             candidate_approval_labels[number] = {
@@ -319,6 +410,21 @@ def recover_integrity_status(
     if len(live_matches) != 1:
         return skipped("live-head-not-unique" if live_matches else "live-head-not-matching")
     pr_number = live_matches[0]
+    verified_pr = candidate_prs[pr_number]
+    if verified_pr_numbers:
+        if len(verified_pr_numbers) != 1 or pr_number not in verified_pr_numbers:
+            return skipped("live-pr-not-verified", pr_number)
+    elif pr_number not in branch_open_numbers or len(branch_all_numbers) != 1:
+        return skipped("verified-pr-not-established", pr_number)
+
+    run_started = _parse_github_timestamp(
+        live_run.get("run_started_at") or live_run.get("created_at"),
+        "workflow run run_started_at",
+    )
+    pr_created = _parse_github_timestamp(verified_pr.get("created_at"), f"pull request {pr_number} created_at")
+    if pr_created > run_started:
+        return skipped("live-pr-created-after-workflow-run", pr_number)
+
     relied_on_approval_labels = candidate_approval_labels.get(pr_number, set())
 
     for event in github_client.get_pr_events(pr_number):
