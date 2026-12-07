@@ -1,9 +1,10 @@
-//! `DirectLedgerEngine`: Atomic single-transaction MariaDB implementation of `LedgerEngine`.
+//! `DirectLedgerEngine`: Atomic single-transaction MariaDB implementation of `LedgerEngine`
+//! (Phase 4: Speed of Light — 4 pipelined `raw_sql` RTTs, clustered 7+3 PKs, zero `PREPARE`/`CLOSE`).
 //!
-//! Executes Set A `submit_sale` and `submit_transfer` in ~12–16 batched SQL statements inside
-//! ONE `REPEATABLE READ` transaction (vs 5,024–6,147 SQL statements in Python), with strict
-//! fail-closed rollback to the ERPNext Oracle on ANY non-Set-A edge case, plus full
-//! rollback-isolated `ParityVoucherSnapshot` support for `tools/rust_oracle_diff.py`.
+//! Executes Set A `submit_sale` and `submit_transfer` in 4 multi-statement `raw_sql` roundtrips
+//! (+ `BEGIN`/`COMMIT`) inside ONE `REPEATABLE READ` transaction (vs 5,024–6,147 SQL statements in
+//! Python), with strict fail-closed rollback to the ERPNext Oracle on ANY non-Set-A edge case, plus
+//! full rollback-isolated `ParityVoucherSnapshot` support for `tools/rust_oracle_diff.py`.
 
 use crate::{
     fingerprint::{
@@ -25,16 +26,19 @@ use crate::{
         round_based_on_smallest_currency_fraction,
     },
     sql_batch::{
-        BinUpdate, FUTURE_SLE_UNION_CHUNK, LOCK_BATCH_SIZE, SalesInvoiceInsert,
-        SalesInvoiceItemInsert, SalesInvoicePaymentInsert, SleInsert, StockEntryDetailInsert,
-        StockEntryInsert, acquire_repeatable_read_conn, allocate_series_batch,
-        bind_idempotency_reservation, bump_dirty_day_ordered, capture_site_now_pool,
-        capture_site_posting_datetime, format_series_name, generate_frappe_hash, insert_gl_batch,
-        insert_ple_batch, insert_sales_invoice, insert_sales_invoice_items_batch,
-        insert_sales_invoice_payment, insert_sle_batch, insert_stock_entry,
-        insert_stock_entry_details_batch, is_retryable_lock_error, lock_and_load_bins,
-        lock_and_load_items, record_dirty_range, reserve_idempotency_key, update_bins_batch,
+        BinUpdate, LOCK_BATCH_SIZE, SLE_UNION_CHUNK, SalesInvoiceInsert, SalesInvoiceItemInsert,
+        SalesInvoicePaymentInsert, SleInsert, StockEntryDetailInsert, StockEntryInsert,
+        allocate_single_series_raw, append_bin_update_batch, append_bind_idempotency,
+        append_bump_dirty_day_ordered, append_gl_batch, append_lock_and_load_bins,
+        append_lock_and_load_items, append_ple_batch, append_record_dirty_range,
+        append_reserve_idempotency, append_sales_invoice_insert, append_sales_invoice_items_batch,
+        append_sales_invoice_payment, append_sle_batch, append_stock_entry_details_batch,
+        append_stock_entry_insert, capture_site_now_pool, format_series_name,
+        generate_clustered_hashes, generate_frappe_hash, is_duplicate_entry,
+        is_retryable_lock_error, raw_execute_conn, raw_execute_tx, raw_fetch_all_pool,
+        raw_fetch_all_tx, resolve_captured_posting_datetime,
     },
+    sql_literal::{push_sql_date, push_sql_pair_list, push_sql_str, push_sql_str_list},
     valuation::{ValuationContext, WarehouseValuationState, process_incoming, process_outgoing},
 };
 use async_trait::async_trait;
@@ -63,6 +67,7 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sqlx::{Connection, MySql, MySqlPool, QueryBuilder, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::time::Duration;
 
 const MAX_DEADLOCK_RETRIES: u32 = 3;
@@ -238,22 +243,9 @@ impl DirectLedgerEngine {
             &req.items,
         );
 
-        // If a background posting request exists for this key, delegate to Oracle (`sale_posting.replay`).
-        if self.has_sale_posting_request(&key).await? {
-            return Ok(EngineOutcome::Fallback(
-                FallbackReason::BackgroundQueueEnabled,
-            ));
-        }
-
-        // Fast-path idempotency replay check (outside write tx, matching `vouchers.py::_run_idempotent`).
-        if !rollback_for_parity
-            && let Some(replay) = self
-                .try_replay_existing_sale(&key, &fingerprint, &legacy_fp, req)
-                .await?
-        {
-            return Ok(EngineOutcome::Handled((replay, None)));
-        }
-
+        // Phase 4: Zero pre-tx roundtrips on normal new vouchers!
+        // `tabKhitmee Sale Posting Request` existence is checked inside RTT #1 (0 extra RTTs),
+        // and idempotency replay is triggered automatically on `1062 Duplicate entry` from RTT #1.
         for attempt in 0..=MAX_DEADLOCK_RETRIES {
             match self
                 .execute_sale_once(auth, req, &key, &fingerprint, &legacy_fp, rollback_for_parity)
@@ -273,6 +265,29 @@ impl DirectLedgerEngine {
         ))
     }
 
+    async fn handle_sale_duplicate(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        legacy_fp: &str,
+        req: &SubmitSaleRequest,
+    ) -> EngineResult<(SubmitSaleResponse, Option<Value>)> {
+        if self.has_sale_posting_request(key).await? {
+            return Ok(EngineOutcome::Fallback(
+                FallbackReason::BackgroundQueueEnabled,
+            ));
+        }
+        if let Some(replay) = self
+            .wait_and_replay_sale(key, fingerprint, legacy_fp, req)
+            .await?
+        {
+            return Ok(EngineOutcome::Handled((replay, None)));
+        }
+        Ok(EngineOutcome::Fallback(
+            FallbackReason::IdempotencyConflictOrInFlight,
+        ))
+    }
+
     async fn execute_sale_once(
         &self,
         auth: &AuthContext,
@@ -282,37 +297,92 @@ impl DirectLedgerEngine {
         legacy_fp: &str,
         rollback_for_parity: bool,
     ) -> EngineResult<(SubmitSaleResponse, Option<Value>)> {
-        // Explicitly set REPEATABLE READ isolation before starting the write tx (#53 finding #3b).
-        let mut conn = acquire_repeatable_read_conn(&self.pool).await?;
-        let mut tx = conn.begin().await?;
-
-        // 1. Atomic Idempotency Reservation FIRST (matches exact lock order #22 §2)
-        let reserved = reserve_idempotency_key(&mut tx, &auth.user, key, fingerprint).await?;
-        if !reserved {
-            tx.rollback().await?;
-            if let Some(replay) = self
-                .wait_and_replay_sale(key, fingerprint, legacy_fp, req)
-                .await?
-            {
-                return Ok(EngineOutcome::Handled((replay, None)));
-            }
-            return Ok(EngineOutcome::Fallback(
-                FallbackReason::IdempotencyConflictOrInFlight,
-            ));
-        }
-
-        // 2. Canonical Item-before-Bin Locks (ASC order, deadlock-free with Desk hooks!)
         let item_codes = ordered_item_codes(&req.items);
         let warehouse_name = req.warehouse.trim();
         let bin_pairs = ordered_bin_pairs(&item_codes, &[warehouse_name]);
 
-        let locked_item_rows =
-            lock_and_load_items(&mut tx, &item_codes, self.lock_protocol, true).await?;
-        let locked_bin_rows = lock_and_load_bins(&mut tx, &bin_pairs).await?;
+        // RTT #1: Single pipelined `raw_sql` batch (0 COM_STMT_PREPARE/CLOSE):
+        // 1. Atomic Idempotency Reservation FIRST (#22 §2)
+        // 2. Canonical Item-before-Bin Locks (ASC order, zero Bin filesort!)
+        // 3. Capture Posting DateTime + verify `REPEATABLE-READ` + check background request AFTER locks
+        // 4. Load `tabSingles`, `tabDefaultValue`, and `tabWarehouse`
+        let rtt1_sql = build_rtt1_sql(
+            &auth.user,
+            key,
+            fingerprint,
+            &item_codes,
+            &bin_pairs,
+            &[warehouse_name],
+            self.lock_protocol,
+            true,
+        );
 
-        // 3. Load Settings & Capture Posting DateTime AFTER stock locks (ADR-0003 §4, #22 §2)
-        let singles = load_global_singles(&mut tx, self.lock_protocol == StockLockProtocol::Adr0003).await?;
-        let posting_dt = match capture_site_posting_datetime(&mut tx, singles.time_zone.as_deref()).await? {
+        let mut conn = self.pool.acquire().await?;
+        let mut tx = conn.begin().await?;
+        let rtt1 = match raw_fetch_all_tx(&mut tx, &rtt1_sql).await {
+            Ok(rows) => {
+                let parsed = parse_rtt1_rows(rows, true)?;
+                if is_repeatable_read(&parsed.iso) {
+                    parsed
+                } else {
+                    tx.rollback().await?;
+                    raw_execute_conn(
+                        &mut conn,
+                        "SET SESSION transaction_isolation = 'REPEATABLE-READ'",
+                    )
+                    .await?;
+                    tx = conn.begin().await?;
+                    let rows2 = match raw_fetch_all_tx(&mut tx, &rtt1_sql).await {
+                        Ok(r) => r,
+                        Err(err) if is_duplicate_entry(&err) => {
+                            tx.rollback().await?;
+                            return self
+                                .handle_sale_duplicate(key, fingerprint, legacy_fp, req)
+                                .await;
+                        }
+                        Err(err) => return Err(EngineError::Db(err)),
+                    };
+                    let parsed2 = parse_rtt1_rows(rows2, true)?;
+                    if !is_repeatable_read(&parsed2.iso) {
+                        tx.rollback().await?;
+                        return Err(EngineError::Internal(format!(
+                            "Failed to enforce REPEATABLE-READ isolation (got {})",
+                            parsed2.iso
+                        )));
+                    }
+                    parsed2
+                }
+            }
+            Err(err) if is_duplicate_entry(&err) => {
+                tx.rollback().await?;
+                return self
+                    .handle_sale_duplicate(key, fingerprint, legacy_fp, req)
+                    .await;
+            }
+            Err(err) => return Err(EngineError::Db(err)),
+        };
+
+        if rtt1.has_bg_req {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(
+                FallbackReason::BackgroundQueueEnabled,
+            ));
+        }
+
+        let Some(wh_snap) = rtt1.warehouses.get(warehouse_name).cloned() else {
+            tx.rollback().await?;
+            return Ok(EngineOutcome::Fallback(
+                FallbackReason::MissingBinOrMasterData,
+            ));
+        };
+
+        let posting_dt = match resolve_captured_posting_datetime(
+            &mut tx,
+            rtt1.singles.time_zone.as_deref(),
+            rtt1.utc_now,
+        )
+        .await?
+        {
             Ok(dt) => dt,
             Err(reason) => {
                 tx.rollback().await?;
@@ -322,60 +392,94 @@ impl DirectLedgerEngine {
         let posting_date = posting_dt.date();
         let posting_time = posting_dt.time();
 
-        // 4. Load Batched Master Data & Guard Flags inside the same locked tx
-        let Some(wh_snap) = load_warehouse(&mut tx, warehouse_name).await? else {
-            tx.rollback().await?;
-            return Ok(EngineOutcome::Fallback(
-                FallbackReason::MissingBinOrMasterData,
-            ));
-        };
-        let Some(global_snap) = load_company_and_env_snapshot(
-            &mut tx,
+        let year = posting_date.year();
+        let sinv_prefix = format!("ACC-SINV-{year}-");
+        let sle_prefix = format!("MAT-SLE-{year}-");
+        let gle_prefix = format!("ACC-GLE-{year}-");
+        let ple_prefix = format!("ACC-PLE-{year}-");
+        let parity_prefixes = [
+            sinv_prefix.as_str(),
+            sle_prefix.as_str(),
+            gle_prefix.as_str(),
+            ple_prefix.as_str(),
+        ];
+
+        // RTT #2: Single pipelined `raw_sql` batch for ALL remaining master data, guards,
+        // `tabItem Price` (sorted in Rust -> zero filesort), `1x200` latest SLE `UNION ALL`,
+        // and `0.09 ms` `tabSRE EXISTS LIMIT 1`!
+        let (needs_uom_conv, needed_uoms) = collect_uom_needs(&rtt1.items_map, &req.items);
+        let mop_trimmed = req
+            .payment_mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let rtt2_sql = build_sale_rtt2_sql(
             &wh_snap.company,
             posting_date,
-            &singles,
             self.lock_protocol == StockLockProtocol::Adr0003,
-            true,
-        )
-        .await?
-        else {
+            req.customer.trim(),
+            req.price_list.trim(),
+            mop_trimmed,
+            &item_codes,
+            &rtt1.loaded_item_codes,
+            &rtt1.group_and_brand_parents,
+            needs_uom_conv,
+            &needed_uoms,
+            &bin_pairs,
+            if rollback_for_parity {
+                Some(&parity_prefixes)
+            } else {
+                None
+            },
+        );
+        let rtt2_rows = raw_fetch_all_tx(&mut tx, &rtt2_sql).await?;
+
+        let mut items_map = rtt1.items_map;
+        let mut bins_map = rtt1.bins_map;
+        let rtt2 = parse_sale_rtt2_rows(
+            rtt2_rows,
+            &wh_snap.company,
+            &rtt1.singles,
+            posting_dt,
+            &mut items_map,
+            &mut bins_map,
+            if rollback_for_parity {
+                Some(&parity_prefixes)
+            } else {
+                None
+            },
+        )?;
+
+        let Some(global_snap) = rtt2.global_snap else {
             tx.rollback().await?;
             return Ok(EngineOutcome::Fallback(
                 FallbackReason::MissingBinOrMasterData,
             ));
         };
 
-        let customer_snap = load_customer(&mut tx, req.customer.trim(), &wh_snap.company).await?;
-        let price_list_snap = load_price_list(&mut tx, req.price_list.trim()).await?;
-        let mop_snap = match req.payment_mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(mop) => load_mode_of_payment(&mut tx, mop, &wh_snap.company).await?,
-            None => None,
-        };
+        // Rare path: only scan per-(item, warehouse) SRE rows if ANY active SRE exists in DB!
+        if rtt2.has_any_sre && !bin_pairs.is_empty() {
+            apply_active_sre_flags(&mut tx, &bin_pairs, &mut bins_map).await?;
+        }
 
-        let items_map = build_item_snapshots(&mut tx, &locked_item_rows, &wh_snap.company, true).await?;
-        let (uom_conversions, uom_whole_number) =
-            load_uom_metadata(&mut tx, &item_codes, &items_map, &req.items).await?;
-        let item_prices = load_item_prices(
-            &mut tx,
-            &item_codes,
-            req.price_list.trim(),
-            req.customer.trim(),
-            posting_date,
-        )
-        .await?;
-        let bins_map = build_bin_and_sle_snapshots(&mut tx, &locked_bin_rows, &bin_pairs, posting_dt).await?;
+        let parity_before = if rollback_for_parity {
+            Some((rtt2.series_before, rtt2.day_gen_before))
+        } else {
+            None
+        };
 
         let gate_snap = SaleGateSnapshot {
             posting_date,
             global: global_snap,
             warehouse: Some(wh_snap),
-            customer: customer_snap,
-            price_list: price_list_snap,
-            payment_mode: mop_snap,
+            customer: rtt2.customer,
+            price_list: rtt2.price_list,
+            payment_mode: rtt2.payment_mode,
             items: items_map,
-            uom_conversions,
-            uom_whole_number,
-            item_prices,
+            uom_conversions: rtt2.uom_conversions,
+            uom_whole_number: rtt2.uom_whole_number,
+            item_prices: rtt2.item_prices,
             bins: bins_map,
         };
 
@@ -480,7 +584,9 @@ impl DirectLedgerEngine {
         // Compute SLE valuation sequentially per line in `idx` order
         let mut sle_outputs = Vec::with_capacity(validated_lines.len());
         let mut gl_lines = Vec::with_capacity(validated_lines.len());
-        let mut sii_names = Vec::with_capacity(validated_lines.len());
+        // Phase 4: Clustered 7+3 PK hashes (`z` + 6 random + 3 seq) for 11x-15x faster InnoDB inserts!
+        let sii_names = generate_clustered_hashes(validated_lines.len());
+        let sle_names = generate_clustered_hashes(validated_lines.len());
 
         for (idx, line) in validated_lines.iter().enumerate() {
             let key_pair = (line.item_code.clone(), wh.name.clone());
@@ -509,29 +615,9 @@ impl DirectLedgerEngine {
                 stock_value_difference: sle_out.stock_value_difference,
             });
             sle_outputs.push(sle_out);
-            sii_names.push(generate_frappe_hash());
         }
 
-        // 7. Build GL & PLE (preliminary voucher_no filled once series allocated)
-        let year = posting_date.year();
-        let sinv_prefix = format!("ACC-SINV-{year}-");
-        let sle_prefix = format!("MAT-SLE-{year}-");
-        let gle_prefix = format!("ACC-GLE-{year}-");
-        let ple_prefix = format!("ACC-PLE-{year}-");
-
-        // Capture real pre-write tabSeries + Profit Day State baselines when running rollback parity (#53 finding #6).
-        let parity_before = if rollback_for_parity {
-            let s_before = read_series_map(
-                &mut tx,
-                &[&sinv_prefix, &sle_prefix, &gle_prefix, &ple_prefix],
-            )
-            .await?;
-            let gen_before = read_profit_day_generation(&mut tx, &g.company, posting_date).await?;
-            Some((s_before, gen_before))
-        } else {
-            None
-        };
-
+        // 7. Build Balanced GL & PLE before allocating `tabSeries`
         let fiscal_year = g.fiscal_year.clone().expect("validated fiscal year");
         let debit_to = g
             .default_receivable_account
@@ -539,8 +625,6 @@ impl DirectLedgerEngine {
             .expect("validated debit_to");
         let cost_center = g.cost_center.clone().expect("validated cost_center");
 
-        // Build GL/PLE with a placeholder invoice name first so we know exact GL count `K`
-        // BEFORE locking/incrementing `tabSeries`!
         let gl_spec_proto = SaleGlSpec {
             company: g.company.clone(),
             currency: g.company_currency.clone(),
@@ -568,14 +652,11 @@ impl DirectLedgerEngine {
         };
         let (mut pending_gl, mut pending_ple) = build_sale_gl_and_ple(&gl_spec_proto)?;
 
-        // 8. Allocate `tabSeries` ID for Sales Invoice ONLY (ERPNext v15/v16 overrides `autoname()`
-        // on `Stock Ledger Entry` & `GL Entry` to use 10-char random hashes with `to_rename = 1`,
-        // touching neither `MAT-SLE-YYYY-` nor `ACC-GLE-YYYY-` at submit time! #78 finding #1D).
-        let series_first = allocate_series_batch(&mut tx, &[(&sinv_prefix, 1)]).await?;
+        // RTT #3: Allocate `tabSeries` ID for Sales Invoice ONLY in ONE `raw_sql` roundtrip!
+        // (SLE & GL use 10-char clustered hashes with `to_rename = 1`, #78 finding #1D).
+        let series_id = allocate_single_series_raw(&mut tx, &sinv_prefix).await?;
+        let invoice_name = format_series_name(&sinv_prefix, series_id);
 
-        let invoice_name = format_series_name(&sinv_prefix, series_first[&sinv_prefix]);
-
-        // Stamp allocated `invoice_name` onto GL & PLE entries
         for g_row in &mut pending_gl {
             g_row.voucher_no = invoice_name.clone();
             if g_row.against_voucher.is_some() {
@@ -587,7 +668,7 @@ impl DirectLedgerEngine {
             p_row.against_voucher_no = invoice_name.clone();
         }
 
-        // 9. Execute Batched Multi-Row INSERTs & Single Batched Bin UPDATE
+        // 9. Build ALL Write Payloads in Rust, then fire RTT #4 as ONE multi-statement `raw_sql` batch!
         let si_insert = SalesInvoiceInsert {
             name: invoice_name.clone(),
             now: posting_dt,
@@ -628,7 +709,6 @@ impl DirectLedgerEngine {
             status: status.clone(),
             letter_head: g.default_letter_head.clone(),
         };
-        insert_sales_invoice(&mut tx, &si_insert).await?;
 
         let mut sii_inserts = Vec::with_capacity(validated_lines.len());
         let mut sle_inserts = Vec::with_capacity(validated_lines.len());
@@ -668,7 +748,7 @@ impl DirectLedgerEngine {
                 grant_commission: i8::from(line.grant_commission),
             });
             sle_inserts.push(SleInsert {
-                name: generate_frappe_hash(),
+                name: sle_names[i].clone(),
                 item_code: line.item_code.clone(),
                 warehouse: wh.name.clone(),
                 posting_date,
@@ -690,23 +770,7 @@ impl DirectLedgerEngine {
                 fiscal_year: fiscal_year.clone(),
             });
         }
-        insert_sales_invoice_items_batch(&mut tx, posting_dt, &auth.user, &sii_inserts).await?;
 
-        if let Some(ref mop) = gate_snap.payment_mode {
-            let p = SalesInvoicePaymentInsert {
-                name: generate_frappe_hash(),
-                parent: invoice_name.clone(),
-                mode_of_payment: mop.name.clone(),
-                amount: paid_amount,
-                account: mop.default_account.clone().expect("validated mop account"),
-                payment_type: mop.payment_type.clone(),
-            };
-            insert_sales_invoice_payment(&mut tx, posting_dt, &auth.user, &p).await?;
-        }
-
-        insert_sle_batch(&mut tx, posting_dt, &auth.user, &sle_inserts).await?;
-
-        // Build final Bin updates from mutated `val_states` (1 batched UPDATE statement!)
         let mut bin_updates = Vec::with_capacity(gate_snap.bins.len());
         for ((item_code, warehouse), bin_before) in &gate_snap.bins {
             let final_state = &val_states[&(item_code.clone(), warehouse.clone())];
@@ -721,33 +785,44 @@ impl DirectLedgerEngine {
                 stock_uom,
             });
         }
-        update_bins_batch(&mut tx, posting_dt, &auth.user, &bin_updates).await?;
 
-        let named_gl: Vec<(String, _)> = pending_gl
-            .into_iter()
-            .map(|e| (generate_frappe_hash(), e))
-            .collect();
-        insert_gl_batch(&mut tx, posting_dt, &auth.user, &named_gl).await?;
+        let gl_names = generate_clustered_hashes(pending_gl.len());
+        let named_gl: Vec<(String, _)> = gl_names.into_iter().zip(pending_gl).collect();
+        let ple_names = generate_clustered_hashes(pending_ple.len());
+        let named_ple: Vec<(String, _)> = ple_names.into_iter().zip(pending_ple).collect();
 
-        let named_ple: Vec<(String, _)> = pending_ple
-            .into_iter()
-            .map(|e| (generate_frappe_hash(), e))
-            .collect();
-        insert_ple_batch(&mut tx, posting_dt, &auth.user, &named_ple).await?;
-
-        // Mandatory Profit Summary invalidation inside the same atomic tx (§3.8)
-        bump_dirty_day_ordered(
-            &mut tx,
+        // Assemble ONE pipelined multi-statement DML batch for RTT #4!
+        let mut write_batch = String::with_capacity(4096 + validated_lines.len() * 640);
+        append_sales_invoice_insert(&mut write_batch, &si_insert);
+        append_sales_invoice_items_batch(&mut write_batch, posting_dt, &auth.user, &sii_inserts);
+        if let Some(ref mop) = gate_snap.payment_mode {
+            let sip_name = generate_clustered_hashes(1).pop().unwrap();
+            let p = SalesInvoicePaymentInsert {
+                name: sip_name,
+                parent: invoice_name.clone(),
+                mode_of_payment: mop.name.clone(),
+                amount: paid_amount,
+                account: mop.default_account.clone().expect("validated mop account"),
+                payment_type: mop.payment_type.clone(),
+            };
+            append_sales_invoice_payment(&mut write_batch, posting_dt, &auth.user, &p);
+        }
+        append_sle_batch(&mut write_batch, posting_dt, &auth.user, &sle_inserts);
+        append_bin_update_batch(&mut write_batch, posting_dt, &auth.user, &bin_updates);
+        append_gl_batch(&mut write_batch, posting_dt, &auth.user, &named_gl);
+        append_ple_batch(&mut write_batch, posting_dt, &auth.user, &named_ple);
+        append_bump_dirty_day_ordered(
+            &mut write_batch,
             &g.company,
             posting_date,
             g.profit_day_currency_precision,
             g.profit_day_float_precision,
             g.rounding_method,
-        )
-        .await?;
+        );
+        append_bind_idempotency(&mut write_batch, key, "Sales Invoice", &invoice_name);
 
-        // Bind idempotency log reservation
-        bind_idempotency_reservation(&mut tx, key, "Sales Invoice", &invoice_name).await?;
+        // RTT #4: Execute ALL 9 writes in ONE single MariaDB roundtrip!
+        raw_execute_tx(&mut tx, &write_batch).await?;
 
         // Build exact HTTP response envelope
         let response = build_sale_response(
@@ -773,7 +848,7 @@ impl DirectLedgerEngine {
                 &gate_snap.bins,
                 &series_before,
                 day_gen_before,
-                &[&sinv_prefix, &sle_prefix, &gle_prefix, &ple_prefix],
+                &parity_prefixes,
                 key,
             )
             .await?;
@@ -830,14 +905,7 @@ impl DirectLedgerEngine {
             &req.items,
         );
 
-        if !rollback_for_parity
-            && let Some(replay) = self
-                .try_replay_existing_transfer(&key, &fingerprint, req.printer_type)
-                .await?
-        {
-            return Ok(EngineOutcome::Handled((replay, None)));
-        }
-
+        // Phase 4: Zero pre-tx roundtrips on normal new vouchers! Replay triggers on RTT #1 `1062`.
         for attempt in 0..=MAX_DEADLOCK_RETRIES {
             match self
                 .execute_transfer_once(auth, req, &key, &fingerprint, rollback_for_parity)
@@ -857,6 +925,23 @@ impl DirectLedgerEngine {
         ))
     }
 
+    async fn handle_transfer_duplicate(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        printer_type: PrinterType,
+    ) -> EngineResult<(SubmitTransferResponse, Option<Value>)> {
+        if let Some(replay) = self
+            .wait_and_replay_transfer(key, fingerprint, printer_type)
+            .await?
+        {
+            return Ok(EngineOutcome::Handled((replay, None)));
+        }
+        Ok(EngineOutcome::Fallback(
+            FallbackReason::IdempotencyConflictOrInFlight,
+        ))
+    }
+
     async fn execute_transfer_once(
         &self,
         auth: &AuthContext,
@@ -865,79 +950,151 @@ impl DirectLedgerEngine {
         fingerprint: &str,
         rollback_for_parity: bool,
     ) -> EngineResult<(SubmitTransferResponse, Option<Value>)> {
-        // Explicitly set REPEATABLE READ isolation before starting the write tx (#53 finding #3b).
-        let mut conn = acquire_repeatable_read_conn(&self.pool).await?;
-        let mut tx = conn.begin().await?;
-
-        // 1. Atomic Idempotency Reservation FIRST
-        let reserved = reserve_idempotency_key(&mut tx, &auth.user, key, fingerprint).await?;
-        if !reserved {
-            tx.rollback().await?;
-            if let Some(replay) = self
-                .wait_and_replay_transfer(key, fingerprint, req.printer_type)
-                .await?
-            {
-                return Ok(EngineOutcome::Handled((replay, None)));
-            }
-            return Ok(EngineOutcome::Fallback(
-                FallbackReason::IdempotencyConflictOrInFlight,
-            ));
-        }
-
-        // 2. Canonical Item-before-Bin Locks (ASC order; transfers take exclusive FOR UPDATE on items)
         let item_codes = ordered_item_codes(&req.items);
         let src_wh_name = req.source_warehouse.trim();
         let dst_wh_name = req.target_warehouse.trim();
         let bin_pairs = ordered_bin_pairs(&item_codes, &[src_wh_name, dst_wh_name]);
 
-        let locked_item_rows =
-            lock_and_load_items(&mut tx, &item_codes, self.lock_protocol, false).await?;
-        let locked_bin_rows = lock_and_load_bins(&mut tx, &bin_pairs).await?;
+        // RTT #1: Reserve idempotency + lock Items (`FOR UPDATE`) + lock Bins (`FOR UPDATE`) +
+        // capture NOW/UTC/isolation + load `tabSingles`, `tabDefaultValue`, and both Warehouses!
+        let rtt1_sql = build_rtt1_sql(
+            &auth.user,
+            key,
+            fingerprint,
+            &item_codes,
+            &bin_pairs,
+            &[src_wh_name, dst_wh_name],
+            self.lock_protocol,
+            false,
+        );
 
-        // 3. Capture Posting DateTime AFTER stock locks
-        let singles = load_global_singles(&mut tx, false).await?;
-        let posting_dt =
-            match capture_site_posting_datetime(&mut tx, singles.time_zone.as_deref()).await? {
-                Ok(dt) => dt,
-                Err(reason) => {
+        let mut conn = self.pool.acquire().await?;
+        let mut tx = conn.begin().await?;
+        let rtt1 = match raw_fetch_all_tx(&mut tx, &rtt1_sql).await {
+            Ok(rows) => {
+                let parsed = parse_rtt1_rows(rows, false)?;
+                if is_repeatable_read(&parsed.iso) {
+                    parsed
+                } else {
                     tx.rollback().await?;
-                    return Ok(EngineOutcome::Fallback(reason));
+                    raw_execute_conn(
+                        &mut conn,
+                        "SET SESSION transaction_isolation = 'REPEATABLE-READ'",
+                    )
+                    .await?;
+                    tx = conn.begin().await?;
+                    let rows2 = match raw_fetch_all_tx(&mut tx, &rtt1_sql).await {
+                        Ok(r) => r,
+                        Err(err) if is_duplicate_entry(&err) => {
+                            tx.rollback().await?;
+                            return self
+                                .handle_transfer_duplicate(key, fingerprint, req.printer_type)
+                                .await;
+                        }
+                        Err(err) => return Err(EngineError::Db(err)),
+                    };
+                    let parsed2 = parse_rtt1_rows(rows2, false)?;
+                    if !is_repeatable_read(&parsed2.iso) {
+                        tx.rollback().await?;
+                        return Err(EngineError::Internal(format!(
+                            "Failed to enforce REPEATABLE-READ isolation (got {})",
+                            parsed2.iso
+                        )));
+                    }
+                    parsed2
                 }
-            };
-        let posting_date = posting_dt.date();
-        let posting_time = posting_dt.time();
+            }
+            Err(err) if is_duplicate_entry(&err) => {
+                tx.rollback().await?;
+                return self
+                    .handle_transfer_duplicate(key, fingerprint, req.printer_type)
+                    .await;
+            }
+            Err(err) => return Err(EngineError::Db(err)),
+        };
 
-        // 4. Load Master Data & Guards
-        let src_wh = load_warehouse(&mut tx, src_wh_name).await?;
-        let dst_wh = load_warehouse(&mut tx, dst_wh_name).await?;
+        let src_wh = rtt1.warehouses.get(src_wh_name).cloned();
+        let dst_wh = rtt1.warehouses.get(dst_wh_name).cloned();
         let Some(ref src_ref) = src_wh else {
             tx.rollback().await?;
             return Ok(EngineOutcome::Fallback(
                 FallbackReason::MissingBinOrMasterData,
             ));
         };
-        let Some(global_snap) = load_company_and_env_snapshot(
+
+        let posting_dt = match resolve_captured_posting_datetime(
             &mut tx,
-            &src_ref.company,
-            posting_date,
-            &singles,
-            false,
-            false,
+            rtt1.singles.time_zone.as_deref(),
+            rtt1.utc_now,
         )
         .await?
-        else {
+        {
+            Ok(dt) => dt,
+            Err(reason) => {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::Fallback(reason));
+            }
+        };
+        let posting_date = posting_dt.date();
+        let posting_time = posting_dt.time();
+
+        let year = posting_date.year();
+        let ste_prefix = format!("MAT-STE-{year}-");
+        let sle_prefix = format!("MAT-SLE-{year}-");
+        let gle_prefix = format!("ACC-GLE-{year}-");
+        let parity_prefixes = [ste_prefix.as_str(), sle_prefix.as_str(), gle_prefix.as_str()];
+
+        // RTT #2: Single pipelined `raw_sql` batch for Company/Currency/Guards, Barcodes,
+        // UOM metadata, `1x200` latest SLE `UNION ALL`, and `0.09 ms` `tabSRE EXISTS LIMIT 1`!
+        let (needs_uom_conv, needed_uoms) = collect_uom_needs(&rtt1.items_map, &req.items);
+        let rtt2_sql = build_transfer_rtt2_sql(
+            &src_ref.company,
+            posting_date,
+            &item_codes,
+            &rtt1.loaded_item_codes,
+            needs_uom_conv,
+            &needed_uoms,
+            &bin_pairs,
+            if rollback_for_parity {
+                Some(&parity_prefixes)
+            } else {
+                None
+            },
+        );
+        let rtt2_rows = raw_fetch_all_tx(&mut tx, &rtt2_sql).await?;
+
+        let mut items_map = rtt1.items_map;
+        let mut bins_map = rtt1.bins_map;
+        let rtt2 = parse_transfer_rtt2_rows(
+            rtt2_rows,
+            &src_ref.company,
+            &rtt1.singles,
+            posting_dt,
+            &mut items_map,
+            &mut bins_map,
+            if rollback_for_parity {
+                Some(&parity_prefixes)
+            } else {
+                None
+            },
+        )?;
+
+        let Some(global_snap) = rtt2.global_snap else {
             tx.rollback().await?;
             return Ok(EngineOutcome::Fallback(
                 FallbackReason::MissingBinOrMasterData,
             ));
         };
 
-        let items_map =
-            build_item_snapshots(&mut tx, &locked_item_rows, &src_ref.company, false).await?;
-        let (uom_conversions, uom_whole_number) =
-            load_uom_metadata(&mut tx, &item_codes, &items_map, &req.items).await?;
-        let bins_map =
-            build_bin_and_sle_snapshots(&mut tx, &locked_bin_rows, &bin_pairs, posting_dt).await?;
+        if rtt2.has_any_sre && !bin_pairs.is_empty() {
+            apply_active_sre_flags(&mut tx, &bin_pairs, &mut bins_map).await?;
+        }
+
+        let parity_series_before = if rollback_for_parity {
+            Some(rtt2.series_before)
+        } else {
+            None
+        };
 
         let gate_snap = TransferGateSnapshot {
             posting_date,
@@ -945,8 +1102,8 @@ impl DirectLedgerEngine {
             source_warehouse: src_wh,
             target_warehouse: dst_wh,
             items: items_map,
-            uom_conversions,
-            uom_whole_number,
+            uom_conversions: rtt2.uom_conversions,
+            uom_whole_number: rtt2.uom_whole_number,
             bins: bins_map,
         };
 
@@ -1017,13 +1174,15 @@ impl DirectLedgerEngine {
             .or_else(|| g.default_inventory_account.clone())
             .expect("validated dst account");
 
-        let mut sed_names = Vec::with_capacity(validated_lines.len());
+        // Phase 4: Clustered 7+3 PK hashes for SED & SLE!
+        let sed_names = generate_clustered_hashes(validated_lines.len());
+        let sle_names = generate_clustered_hashes(validated_lines.len() * 2);
         let mut sed_data = Vec::with_capacity(validated_lines.len());
         let mut sle_pairs = Vec::with_capacity(validated_lines.len() * 2);
         let mut gl_rows = Vec::with_capacity(validated_lines.len());
         let mut total_outgoing_value = Decimal::ZERO;
 
-        for line in &validated_lines {
+        for (i, line) in validated_lines.iter().enumerate() {
             let vctx = ValuationContext {
                 valuation_method: line.valuation_method,
                 currency_precision: g.currency_precision,
@@ -1063,8 +1222,7 @@ impl DirectLedgerEngine {
             let basic_amount = clean_zero(flt(line.transfer_qty * basic_rate, prec, rm));
             total_outgoing_value += basic_amount;
 
-            let sed_name = generate_frappe_hash();
-            sed_names.push(sed_name.clone());
+            let sed_name = sed_names[i].clone();
             sed_data.push((basic_rate, basic_amount));
             sle_pairs.push((line, sed_name.clone(), src.name.clone(), out_sle.clone()));
             sle_pairs.push((line, sed_name, dst.name.clone(), in_sle.clone()));
@@ -1077,17 +1235,6 @@ impl DirectLedgerEngine {
         total_outgoing_value = clean_zero(flt(total_outgoing_value, prec, rm));
 
         // 7. Build Balanced GL Entries (including any 1-cent Stock Adjustment residual!)
-        let year = posting_date.year();
-        let ste_prefix = format!("MAT-STE-{year}-");
-        let sle_prefix = format!("MAT-SLE-{year}-");
-        let gle_prefix = format!("ACC-GLE-{year}-");
-
-        let parity_series_before = if rollback_for_parity {
-            Some(read_series_map(&mut tx, &[&ste_prefix, &sle_prefix, &gle_prefix]).await?)
-        } else {
-            None
-        };
-
         let gl_spec_proto = TransferGlSpec {
             company: g.company.clone(),
             currency: g.company_currency.clone(),
@@ -1105,16 +1252,15 @@ impl DirectLedgerEngine {
         };
         let mut pending_gl = build_transfer_gl(&gl_spec_proto)?;
 
-        // 8. Allocate `tabSeries` ID for Stock Entry ONLY (SLE & GL use 10-char hash + `to_rename = 1`, #78 finding #1D).
-        let series_first = allocate_series_batch(&mut tx, &[(&ste_prefix, 1)]).await?;
-
-        let stock_entry_name = format_series_name(&ste_prefix, series_first[&ste_prefix]);
+        // RTT #3: Allocate `tabSeries` ID for Stock Entry ONLY in ONE `raw_sql` roundtrip!
+        let series_id = allocate_single_series_raw(&mut tx, &ste_prefix).await?;
+        let stock_entry_name = format_series_name(&ste_prefix, series_id);
 
         for g_row in &mut pending_gl {
             g_row.voucher_no = stock_entry_name.clone();
         }
 
-        // 9. Execute Batched Writes
+        // 9. Build ALL Write Payloads in Rust, then fire RTT #4 as ONE multi-statement `raw_sql` batch!
         let se_insert = StockEntryInsert {
             name: stock_entry_name.clone(),
             now: posting_dt,
@@ -1131,7 +1277,6 @@ impl DirectLedgerEngine {
             total_amount: total_outgoing_value,
             letter_head: g.default_letter_head.clone(),
         };
-        insert_stock_entry(&mut tx, &se_insert).await?;
 
         let mut sed_inserts = Vec::with_capacity(validated_lines.len());
         for (i, line) in validated_lines.iter().enumerate() {
@@ -1160,12 +1305,11 @@ impl DirectLedgerEngine {
                 cost_center: cost_center.clone(),
             });
         }
-        insert_stock_entry_details_batch(&mut tx, posting_dt, &auth.user, &sed_inserts).await?;
 
         let mut sle_inserts = Vec::with_capacity(sle_pairs.len());
-        for (line, sed_name, wh_name, sle_out) in sle_pairs {
+        for (idx, (line, sed_name, wh_name, sle_out)) in sle_pairs.into_iter().enumerate() {
             sle_inserts.push(SleInsert {
-                name: generate_frappe_hash(),
+                name: sle_names[idx].clone(),
                 item_code: line.item_code.clone(),
                 warehouse: wh_name,
                 posting_date,
@@ -1187,7 +1331,6 @@ impl DirectLedgerEngine {
                 fiscal_year: fiscal_year.clone(),
             });
         }
-        insert_sle_batch(&mut tx, posting_dt, &auth.user, &sle_inserts).await?;
 
         let mut bin_updates = Vec::with_capacity(gate_snap.bins.len());
         for ((item_code, warehouse), bin_before) in &gate_snap.bins {
@@ -1204,19 +1347,27 @@ impl DirectLedgerEngine {
                 stock_uom,
             });
         }
-        update_bins_batch(&mut tx, posting_dt, &auth.user, &bin_updates).await?;
 
-        let named_gl: Vec<(String, _)> = pending_gl
-            .into_iter()
-            .map(|e| (generate_frappe_hash(), e))
-            .collect();
-        insert_gl_batch(&mut tx, posting_dt, &auth.user, &named_gl).await?;
+        let gl_names = generate_clustered_hashes(pending_gl.len());
+        let named_gl: Vec<(String, _)> = gl_names.into_iter().zip(pending_gl).collect();
 
-        // Mandatory Profit Summary invalidation (`tabKhitmee Profit Dirty Range`, §3.8)
-        record_dirty_range(&mut tx, &g.company, posting_date, "Stock Entry", &stock_entry_name)
-            .await?;
+        let mut write_batch = String::with_capacity(4096 + validated_lines.len() * 960);
+        append_stock_entry_insert(&mut write_batch, &se_insert);
+        append_stock_entry_details_batch(&mut write_batch, posting_dt, &auth.user, &sed_inserts);
+        append_sle_batch(&mut write_batch, posting_dt, &auth.user, &sle_inserts);
+        append_bin_update_batch(&mut write_batch, posting_dt, &auth.user, &bin_updates);
+        append_gl_batch(&mut write_batch, posting_dt, &auth.user, &named_gl);
+        append_record_dirty_range(
+            &mut write_batch,
+            &g.company,
+            posting_date,
+            "Stock Entry",
+            &stock_entry_name,
+        );
+        append_bind_idempotency(&mut write_batch, key, "Stock Entry", &stock_entry_name);
 
-        bind_idempotency_reservation(&mut tx, key, "Stock Entry", &stock_entry_name).await?;
+        // RTT #4: Execute ALL 7 writes in ONE single MariaDB roundtrip!
+        raw_execute_tx(&mut tx, &write_batch).await?;
 
         let response = build_transfer_response(
             &stock_entry_name,
@@ -1237,7 +1388,7 @@ impl DirectLedgerEngine {
                 &bin_pairs,
                 &gate_snap.bins,
                 &series_before,
-                &[&ste_prefix, &sle_prefix, &gle_prefix],
+                &parity_prefixes,
                 key,
             )
             .await?;
@@ -1821,7 +1972,7 @@ impl DirectLedgerEngine {
 }
 
 // ---------------------------------------------------------------------------
-// Batched Snapshot Loaders (inside active REPEATABLE READ tx)
+// Phase 4 Pipelined Multi-Statement `raw_sql` Builders & Row Dispatchers
 // ---------------------------------------------------------------------------
 
 struct SinglesSnapshot {
@@ -1838,50 +1989,281 @@ struct SinglesSnapshot {
     acc_frozen_upto: Option<NaiveDate>,
 }
 
-async fn load_global_singles(
-    tx: &mut Transaction<'_, MySql>,
-    lock_share_negative_stock: bool,
-) -> Result<SinglesSnapshot, EngineError> {
-    let lock_suffix = if lock_share_negative_stock {
+struct Rtt1Parsed {
+    items_map: BTreeMap<String, ItemSnapshot>,
+    loaded_item_codes: Vec<String>,
+    group_and_brand_parents: Vec<String>,
+    bins_map: BTreeMap<(String, String), BinAndSleSnapshot>,
+    utc_now: NaiveDateTime,
+    iso: String,
+    has_bg_req: bool,
+    singles: SinglesSnapshot,
+    warehouses: BTreeMap<String, WarehouseSnapshot>,
+}
+
+struct SaleRtt2Parsed {
+    global_snap: Option<GlobalAndCompanySnapshot>,
+    has_any_sre: bool,
+    customer: Option<CustomerSnapshot>,
+    price_list: Option<PriceListSnapshot>,
+    payment_mode: Option<ModeOfPaymentSnapshot>,
+    uom_conversions: BTreeMap<(String, String), Decimal>,
+    uom_whole_number: BTreeMap<String, bool>,
+    item_prices: Vec<ItemPriceCandidate>,
+    series_before: BTreeMap<String, i64>,
+    day_gen_before: i64,
+}
+
+struct TransferRtt2Parsed {
+    global_snap: Option<GlobalAndCompanySnapshot>,
+    has_any_sre: bool,
+    uom_conversions: BTreeMap<(String, String), Decimal>,
+    uom_whole_number: BTreeMap<String, bool>,
+    series_before: BTreeMap<String, i64>,
+}
+
+#[inline]
+fn is_repeatable_read(iso: &str) -> bool {
+    iso.trim()
+        .to_ascii_uppercase()
+        .replace('_', "-")
+        == "REPEATABLE-READ"
+}
+
+fn collect_uom_needs(
+    items_map: &BTreeMap<String, ItemSnapshot>,
+    req_items: &[khitmee_proto::wire::VoucherItemInput],
+) -> (bool, Vec<String>) {
+    let mut needed_uoms: BTreeSet<String> = BTreeSet::new();
+    let mut needs_conversion_lookup = false;
+    for row in req_items {
+        let code = row.item_code.trim();
+        if let Some(item) = items_map.get(code) {
+            needed_uoms.insert(item.stock_uom.clone());
+            if let Some(req_uom) = row.uom.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                needed_uoms.insert(req_uom.to_string());
+                if req_uom != item.stock_uom {
+                    needs_conversion_lookup = true;
+                }
+            }
+        }
+    }
+    (needs_conversion_lookup, needed_uoms.into_iter().collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_rtt1_sql(
+    user: &str,
+    idem_key: &str,
+    fingerprint: &str,
+    item_codes: &[String],
+    bin_pairs: &[(String, String)],
+    warehouses: &[&str],
+    protocol: StockLockProtocol,
+    ordinary_sale: bool,
+) -> String {
+    let mut sql = String::with_capacity(2048 + item_codes.len() * 64 + bin_pairs.len() * 64);
+
+    // 1. Atomic Idempotency Reservation FIRST (#22 §2)
+    append_reserve_idempotency(&mut sql, &generate_frappe_hash(), user, idem_key, fingerprint);
+
+    // 2. Canonical Item-before-Bin Locks (ASC order, zero Bin filesort!)
+    append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale);
+    append_lock_and_load_bins(&mut sql, bin_pairs);
+
+    // 3. Timestamp + Isolation + optional Background Request check STRICTLY AFTER stock locks!
+    sql.push_str(
+        "SELECT 3 AS `__rs`, UTC_TIMESTAMP(6) AS `utc_now`, @@transaction_isolation AS `iso`, ",
+    );
+    if ordinary_sale {
+        let _ = write!(
+            sql,
+            "EXISTS(SELECT 1 FROM `{TAB_KHITMEE_SALE_POSTING_REQUEST}` WHERE `idempotency_key` = "
+        );
+        push_sql_str(&mut sql, idem_key);
+        sql.push_str(" LIMIT 1) AS `has_bg_req`;\n");
+    } else {
+        sql.push_str("0 AS `has_bg_req`;\n");
+    }
+
+    // 4. `tabSingles` settings (`LOCK IN SHARE MODE` for Adr0003 sales)
+    let lock_suffix = if protocol == StockLockProtocol::Adr0003 && ordinary_sale {
         " LOCK IN SHARE MODE"
     } else {
         ""
     };
-    let sql = format!(
-        "SELECT `doctype`, `field`, `value` FROM `{TAB_SINGLES}` \
+    let _ = writeln!(
+        sql,
+        "SELECT 4 AS `__rs`, `doctype`, `field`, `value` FROM `{TAB_SINGLES}` \
          WHERE (`doctype` = 'System Settings' AND `field` IN ('rounding_method', 'currency_precision', 'float_precision', 'time_zone')) \
             OR (`doctype` = 'Global Defaults' AND `field` IN ('disable_rounded_total')) \
             OR (`doctype` = 'Stock Settings' AND `field` IN ('allow_negative_stock', 'stock_frozen_upto', 'auto_insert_price_list_rate_if_missing')) \
-            OR (`doctype` = 'Accounts Settings' AND `field` IN ('acc_frozen_upto')){lock_suffix}"
+            OR (`doctype` = 'Accounts Settings' AND `field` IN ('acc_frozen_upto')){lock_suffix};"
     );
-    let rows = sqlx::query(&sql).fetch_all(&mut **tx).await?;
-    let mut map: BTreeMap<(String, String), String> = BTreeMap::new();
-    for r in rows {
-        let dt: String = r.try_get("doctype")?;
-        let f: String = r.try_get("field")?;
-        let v: Option<String> = r.try_get("value")?;
-        if let Some(val) = v {
-            map.insert((dt, f), val);
-        }
+
+    // 5. `tabDefaultValue` defaults for Profit Day State flags
+    sql.push_str(
+        "SELECT 5 AS `__rs`, `defkey`, `defvalue` FROM `tabDefaultValue` \
+         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method');\n",
+    );
+
+    // 6. `tabWarehouse` lookup (resolves `company` before RTT #2!)
+    let mut uniq_wh: BTreeSet<&str> = BTreeSet::new();
+    for &w in warehouses {
+        uniq_wh.insert(w);
+    }
+    if !uniq_wh.is_empty() {
+        let _ = write!(
+            sql,
+            "SELECT 6 AS `__rs`, `name`, `company`, `is_group`, `disabled`, `account`, `warehouse_type` \
+             FROM `{TAB_WAREHOUSE}` WHERE `name` IN ("
+        );
+        push_sql_str_list(&mut sql, uniq_wh.iter().copied());
+        sql.push_str(");\n");
     }
 
-    // Also read `tabDefaultValue` defaults for `tabKhitmee Profit Day State` flags (matching `store.py::current_day_flags`).
-    let def_rows = sqlx::query(
-        "SELECT `defkey`, `defvalue` FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method')",
-    )
-    .fetch_all(&mut **tx)
-    .await?;
+    sql
+}
+
+fn parse_rtt1_rows(
+    rows: Vec<sqlx::mysql::MySqlRow>,
+    _ordinary_sale: bool,
+) -> Result<Rtt1Parsed, EngineError> {
+    let mut items_map = BTreeMap::new();
+    let mut loaded_item_codes = Vec::new();
+    let mut group_and_brand_set: BTreeSet<String> = BTreeSet::new();
+    let mut bins_map = BTreeMap::new();
+    let mut utc_now: Option<NaiveDateTime> = None;
+    let mut iso = String::new();
+    let mut has_bg_req = false;
+    let mut singles_map: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut def_map: BTreeMap<String, String> = BTreeMap::new();
-    for r in def_rows {
-        let k: String = r.try_get("defkey")?;
-        let v: Option<String> = r.try_get("defvalue")?;
-        if let Some(val) = v {
-            def_map.insert(k, val);
+    let mut warehouses = BTreeMap::new();
+
+    for r in rows {
+        let rs: i64 = r.try_get("__rs")?;
+        match rs {
+            1 => {
+                let name: String = r.try_get("name")?;
+                let item_code: String = r
+                    .try_get::<Option<String>, _>("item_code")?
+                    .unwrap_or_else(|| name.clone());
+                let item_name: String = r
+                    .try_get::<Option<String>, _>("item_name")?
+                    .unwrap_or_else(|| item_code.clone());
+                let item_group: Option<String> = r.try_get("item_group")?;
+                let brand: Option<String> = r.try_get("brand")?;
+                if let Some(ref ig) = item_group
+                    && !ig.is_empty()
+                {
+                    group_and_brand_set.insert(ig.clone());
+                }
+                if let Some(ref b) = brand
+                    && !b.is_empty()
+                {
+                    group_and_brand_set.insert(b.clone());
+                }
+                loaded_item_codes.push(name.clone());
+                items_map.insert(
+                    name.clone(),
+                    ItemSnapshot {
+                        name,
+                        item_code,
+                        item_name,
+                        description: r.try_get("description")?,
+                        item_group,
+                        brand,
+                        stock_uom: r
+                            .try_get::<Option<String>, _>("stock_uom")?
+                            .unwrap_or_else(|| "Nos".to_string()),
+                        disabled: r.try_get::<i8, _>("disabled")? != 0,
+                        has_variants: r.try_get::<i8, _>("has_variants")? != 0,
+                        is_stock_item: r.try_get::<i8, _>("is_stock_item")? != 0,
+                        is_sales_item: r.try_get::<i8, _>("is_sales_item")? != 0,
+                        is_fixed_asset: r.try_get::<i8, _>("is_fixed_asset")? != 0,
+                        has_serial_no: r.try_get::<i8, _>("has_serial_no")? != 0,
+                        has_batch_no: r.try_get::<i8, _>("has_batch_no")? != 0,
+                        allow_negative_stock: r.try_get::<i8, _>("allow_negative_stock")? != 0,
+                        enable_deferred_revenue: r.try_get::<i8, _>("enable_deferred_revenue")?
+                            != 0,
+                        valuation_method: r.try_get("valuation_method")?,
+                        grant_commission: r.try_get::<i8, _>("grant_commission")? != 0,
+                        barcode: None,
+                        income_account_override: None,
+                        expense_account_override: None,
+                        selling_cost_center_override: None,
+                        has_group_or_brand_default_override: false,
+                        has_item_tax_template: false,
+                        is_product_bundle: false,
+                    },
+                );
+            }
+            2 => {
+                let item_code: String = r.try_get("item_code")?;
+                let warehouse: String = r.try_get("warehouse")?;
+                bins_map.insert(
+                    (item_code, warehouse),
+                    BinAndSleSnapshot {
+                        bin_name: r.try_get("name")?,
+                        actual_qty: r.try_get("actual_qty")?,
+                        ordered_qty: r.try_get("ordered_qty")?,
+                        indented_qty: r.try_get("indented_qty")?,
+                        planned_qty: r.try_get("planned_qty")?,
+                        reserved_qty: r.try_get("reserved_qty")?,
+                        reserved_qty_for_production: r.try_get("reserved_qty_for_production")?,
+                        reserved_qty_for_sub_contract: r.try_get("reserved_qty_for_sub_contract")?,
+                        reserved_qty_for_production_plan: r
+                            .try_get("reserved_qty_for_production_plan")?,
+                        valuation_rate: r.try_get("valuation_rate")?,
+                        stock_value: r.try_get("stock_value")?,
+                        prev_sle_qty: None,
+                        prev_sle_valuation_rate: None,
+                        prev_sle_stock_value: None,
+                        prev_sle_stock_queue: None,
+                        has_future_sle: false,
+                        has_active_stock_reservation: false,
+                        has_adjustment_sle: false,
+                    },
+                );
+            }
+            3 => {
+                utc_now = Some(r.try_get("utc_now")?);
+                iso = r.try_get::<Option<String>, _>("iso")?.unwrap_or_default();
+                has_bg_req = r.try_get::<i64, _>("has_bg_req")? != 0;
+            }
+            4 => {
+                let dt: String = r.try_get("doctype")?;
+                let f: String = r.try_get("field")?;
+                if let Some(val) = r.try_get::<Option<String>, _>("value")? {
+                    singles_map.insert((dt, f), val);
+                }
+            }
+            5 => {
+                let k: String = r.try_get("defkey")?;
+                if let Some(val) = r.try_get::<Option<String>, _>("defvalue")? {
+                    def_map.insert(k, val);
+                }
+            }
+            6 => {
+                let wh = WarehouseSnapshot {
+                    name: r.try_get("name")?,
+                    company: r.try_get::<Option<String>, _>("company")?.unwrap_or_default(),
+                    is_group: r.try_get::<i8, _>("is_group")? != 0,
+                    disabled: r.try_get::<i8, _>("disabled")? != 0,
+                    account: r.try_get("account")?,
+                    warehouse_type: r.try_get("warehouse_type")?,
+                };
+                warehouses.insert(wh.name.clone(), wh);
+            }
+            _ => {}
         }
     }
 
-    let get_s = |dt: &str, f: &str| map.get(&(dt.to_string(), f.to_string())).map(String::as_str);
+    let get_s = |dt: &str, f: &str| {
+        singles_map
+            .get(&(dt.to_string(), f.to_string()))
+            .map(String::as_str)
+    };
     let parse_opt_i32 = |opt: Option<&str>| opt.and_then(|s| s.trim().parse::<i32>().ok());
     let parse_bool = |opt: Option<&str>| opt.is_some_and(|s| matches!(s.trim(), "1" | "true" | "True"));
     let parse_date = |opt: Option<&str>| {
@@ -1903,7 +2285,7 @@ async fn load_global_singles(
         .and_then(|s| s.trim().parse::<i32>().ok())
         .unwrap_or(2);
 
-    Ok(SinglesSnapshot {
+    let singles = SinglesSnapshot {
         rounding_method,
         currency_precision_setting: parse_opt_i32(get_s("System Settings", "currency_precision")),
         float_precision_setting: parse_opt_i32(get_s("System Settings", "float_precision")),
@@ -1921,666 +2303,720 @@ async fn load_global_singles(
         )),
         stock_frozen_upto: parse_date(get_s("Stock Settings", "stock_frozen_upto")),
         acc_frozen_upto: parse_date(get_s("Accounts Settings", "acc_frozen_upto")),
+    };
+
+    Ok(Rtt1Parsed {
+        items_map,
+        loaded_item_codes,
+        group_and_brand_parents: group_and_brand_set.into_iter().collect(),
+        bins_map,
+        utc_now: utc_now
+            .ok_or_else(|| EngineError::Internal("RTT #1 missing utc_now row".to_string()))?,
+        iso,
+        has_bg_req,
+        singles,
+        warehouses,
     })
 }
 
-async fn load_warehouse(
-    tx: &mut Transaction<'_, MySql>,
-    warehouse: &str,
-) -> Result<Option<WarehouseSnapshot>, EngineError> {
-    let sql = format!(
-        "SELECT `name`, `company`, `is_group`, `disabled`, `account`, `warehouse_type` \
-         FROM `{TAB_WAREHOUSE}` WHERE `name` = ? LIMIT 1"
-    );
-    let Some(r) = sqlx::query(&sql)
-        .bind(warehouse)
-        .fetch_optional(&mut **tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(WarehouseSnapshot {
-        name: r.try_get("name")?,
-        company: r.try_get::<Option<String>, _>("company")?.unwrap_or_default(),
-        is_group: r.try_get::<i8, _>("is_group")? != 0,
-        disabled: r.try_get::<i8, _>("disabled")? != 0,
-        account: r.try_get("account")?,
-        warehouse_type: r.try_get("warehouse_type")?,
-    }))
-}
-
-async fn load_company_and_env_snapshot(
-    tx: &mut Transaction<'_, MySql>,
+fn append_company_and_guards_rs10(
+    sql: &mut String,
     company: &str,
     posting_date: NaiveDate,
-    singles: &SinglesSnapshot,
     lock_share_company: bool,
     check_sale_guards: bool,
-) -> Result<Option<GlobalAndCompanySnapshot>, EngineError> {
-    let lock_suffix = if lock_share_company {
-        " LOCK IN SHARE MODE"
-    } else {
-        ""
-    };
-    let co_sql = format!(
-        "SELECT `name`, `default_currency`, `default_receivable_account`, `default_income_account`, \
-                `default_expense_account`, `default_inventory_account`, `stock_adjustment_account`, \
-                `round_off_account`, `round_off_cost_center`, `cost_center`, \
-                `enable_perpetual_inventory`, `valuation_method`, `default_letter_head` \
-         FROM `{TAB_COMPANY}` WHERE `name` = ? LIMIT 1{lock_suffix}"
-    );
-    let Some(co) = sqlx::query(&co_sql)
-        .bind(company)
-        .fetch_optional(&mut **tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-
-    let company_currency: String = co
-        .try_get::<Option<String>, _>("default_currency")?
-        .unwrap_or_else(|| "USD".to_string());
-
-    // Currency fraction & default currency precision (from `tabCurrency.number_format` when System Settings is blank).
-    let cur_row = sqlx::query(
-        "SELECT `smallest_currency_fraction_value`, `number_format` FROM `tabCurrency` WHERE `name` = ? LIMIT 1",
-    )
-    .bind(&company_currency)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let (smallest_fraction, currency_fmt_prec) = match cur_row {
-        Some(r) => {
-            let frac: Decimal = r.try_get("smallest_currency_fraction_value")?;
-            let fmt: Option<String> = r.try_get("number_format")?;
-            (frac, precision_from_number_format(fmt.as_deref()))
-        }
-        None => (Decimal::new(1, 2), 2),
-    };
-    let currency_precision = singles.currency_precision_setting.unwrap_or(currency_fmt_prec);
-    let float_precision = singles.float_precision_setting.unwrap_or(3);
-
-    // Fiscal year + accounting dimensions + naming series customization + optional sale guards in ONE query!
+) {
     let target_doctype = if check_sale_guards {
         "Sales Invoice"
     } else {
         "Stock Entry"
     };
-    let guard_sql = format!(
-        "SELECT \
-            (SELECT fy.`name` FROM `{TAB_FISCAL_YEAR}` AS fy \
-             LEFT JOIN `{TAB_FISCAL_YEAR_COMPANY}` AS fyc ON fyc.`parent` = fy.`name` \
-             WHERE fy.`disabled` = 0 AND fy.`year_start_date` <= ? AND fy.`year_end_date` >= ? \
-               AND (fyc.`company` IS NULL OR fyc.`company` = ?) \
-             ORDER BY (fyc.`company` = ?) DESC, fy.`name` ASC LIMIT 1) AS fiscal_year, \
-            EXISTS(SELECT 1 FROM `tabAccounting Dimension` WHERE `disabled` = 0 LIMIT 1) AS has_dims, \
-            EXISTS(SELECT 1 FROM `{TAB_PRICING_RULE}` WHERE `disable` = 0 LIMIT 1) AS has_pr, \
-            EXISTS(SELECT 1 FROM `tabSales Taxes and Charges Template` \
-                   WHERE `company` = ? AND `is_default` = 1 AND `disabled` = 0 LIMIT 1) AS has_tax_tpl, \
-            (EXISTS(SELECT 1 FROM `tabProperty Setter` \
-                    WHERE `doc_type` = ? AND `field_name` = 'naming_series' AND `property` = 'default' LIMIT 1) \
-             OR EXISTS(SELECT 1 FROM `tabDocument Naming Rule` \
-                       WHERE `document_type` = ? AND `disabled` = 0 LIMIT 1)) AS has_custom_naming"
+    let lock_suffix = if lock_share_company {
+        " LOCK IN SHARE MODE"
+    } else {
+        ""
+    };
+    let _ = write!(
+        sql,
+        "SELECT 10 AS `__rs`, \
+                c.`name`, c.`default_currency`, c.`default_receivable_account`, \
+                c.`default_income_account`, c.`default_expense_account`, \
+                c.`default_inventory_account`, c.`stock_adjustment_account`, \
+                c.`round_off_account`, c.`round_off_cost_center`, c.`cost_center`, \
+                c.`enable_perpetual_inventory`, c.`valuation_method`, c.`default_letter_head`, \
+                cur.`smallest_currency_fraction_value`, cur.`number_format`, \
+                (SELECT fy.`name` FROM `{TAB_FISCAL_YEAR}` AS fy \
+                 LEFT JOIN `{TAB_FISCAL_YEAR_COMPANY}` AS fyc ON fyc.`parent` = fy.`name` \
+                 WHERE fy.`disabled` = 0 AND fy.`year_start_date` <= "
     );
-    let g_row = sqlx::query(&guard_sql)
-        .bind(posting_date)
-        .bind(posting_date)
-        .bind(company)
-        .bind(company)
-        .bind(company)
-        .bind(target_doctype)
-        .bind(target_doctype)
-        .fetch_one(&mut **tx)
-        .await?;
-
-    let fiscal_year: Option<String> = g_row.try_get("fiscal_year")?;
-    let has_dims: i64 = g_row.try_get("has_dims")?;
-    let has_pr: i64 = g_row.try_get("has_pr")?;
-    let has_tax_tpl: i64 = g_row.try_get("has_tax_tpl")?;
-    let has_custom_naming: i64 = g_row.try_get("has_custom_naming")?;
-
-    Ok(Some(GlobalAndCompanySnapshot {
-        company: company.to_string(),
-        company_currency,
-        company_valuation_method: co.try_get("valuation_method")?,
-        enable_perpetual_inventory: co.try_get::<i8, _>("enable_perpetual_inventory")? != 0,
-        default_receivable_account: co.try_get("default_receivable_account")?,
-        default_income_account: co.try_get("default_income_account")?,
-        default_expense_account: co.try_get("default_expense_account")?,
-        default_inventory_account: co.try_get("default_inventory_account")?,
-        stock_adjustment_account: co.try_get("stock_adjustment_account")?,
-        round_off_account: co.try_get("round_off_account")?,
-        round_off_cost_center: co.try_get("round_off_cost_center")?,
-        cost_center: co.try_get("cost_center")?,
-        default_letter_head: co.try_get("default_letter_head")?,
-        allow_negative_stock: singles.allow_negative_stock,
-        auto_insert_price_list_rate_if_missing: singles.auto_insert_price_list_rate_if_missing,
-        disable_rounded_total: singles.disable_rounded_total,
-        smallest_currency_fraction_value: smallest_fraction,
-        currency_precision,
-        float_precision,
-        profit_day_currency_precision: singles.profit_day_currency_precision,
-        profit_day_float_precision: singles.profit_day_float_precision,
-        rounding_method: singles.rounding_method,
-        acc_frozen_upto: singles.acc_frozen_upto,
-        stock_frozen_upto: singles.stock_frozen_upto,
-        fiscal_year,
-        active_pricing_rules_exist: check_sale_guards && has_pr != 0,
-        active_accounting_dimensions_exist: has_dims != 0,
-        default_sales_tax_template_exists: check_sale_guards && has_tax_tpl != 0,
-        naming_series_customized: has_custom_naming != 0,
-    }))
+    push_sql_date(sql, posting_date);
+    sql.push_str(" AND fy.`year_end_date` >= ");
+    push_sql_date(sql, posting_date);
+    sql.push_str(" AND (fyc.`company` IS NULL OR fyc.`company` = ");
+    push_sql_str(sql, company);
+    sql.push_str(") ORDER BY (fyc.`company` = ");
+    push_sql_str(sql, company);
+    sql.push_str(
+        ") DESC, fy.`name` ASC LIMIT 1) AS `fiscal_year`, \
+         EXISTS(SELECT 1 FROM `tabAccounting Dimension` WHERE `disabled` = 0 LIMIT 1) AS `has_dims`, ",
+    );
+    if check_sale_guards {
+        let _ = write!(
+            sql,
+            "EXISTS(SELECT 1 FROM `{TAB_PRICING_RULE}` WHERE `disable` = 0 LIMIT 1) AS `has_pr`, \
+             EXISTS(SELECT 1 FROM `tabSales Taxes and Charges Template` \
+                    WHERE `company` = "
+        );
+        push_sql_str(sql, company);
+        sql.push_str(" AND `is_default` = 1 AND `disabled` = 0 LIMIT 1) AS `has_tax_tpl`, ");
+    } else {
+        sql.push_str("0 AS `has_pr`, 0 AS `has_tax_tpl`, ");
+    }
+    sql.push_str("(EXISTS(SELECT 1 FROM `tabProperty Setter` WHERE `doc_type` = ");
+    push_sql_str(sql, target_doctype);
+    sql.push_str(
+        " AND `field_name` = 'naming_series' AND `property` = 'default' LIMIT 1) \
+         OR EXISTS(SELECT 1 FROM `tabDocument Naming Rule` WHERE `document_type` = ",
+    );
+    push_sql_str(sql, target_doctype);
+    let _ = write!(
+        sql,
+        " AND `disabled` = 0 LIMIT 1)) AS `has_custom_naming`, \
+         EXISTS(SELECT 1 FROM `{TAB_STOCK_RESERVATION_ENTRY}` \
+                WHERE `docstatus` = 1 AND `status` NOT IN ('Delivered', 'Cancelled') LIMIT 1) AS `has_any_sre` \
+         FROM `{TAB_COMPANY}` AS c \
+         LEFT JOIN `tabCurrency` AS cur ON cur.`name` = c.`default_currency` \
+         WHERE c.`name` = "
+    );
+    push_sql_str(sql, company);
+    let _ = writeln!(sql, " LIMIT 1{lock_suffix};");
 }
 
-async fn load_customer(
-    tx: &mut Transaction<'_, MySql>,
-    customer: &str,
+fn append_common_item_uom_sle_rtt2(
+    sql: &mut String,
+    item_codes: &[String],
+    loaded_item_codes: &[String],
+    needs_uom_conv: bool,
+    needed_uoms: &[String],
+    bin_pairs: &[(String, String)],
+) {
+    // __rs = 14: Item Barcodes
+    if !loaded_item_codes.is_empty() {
+        for chunk in loaded_item_codes.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT 14 AS `__rs`, `parent`, MIN(`barcode`) AS `barcode` \
+                 FROM `{TAB_ITEM_BARCODE}` WHERE `parentfield` = 'barcodes' AND `parent` IN ("
+            );
+            push_sql_str_list(sql, chunk.iter().map(String::as_str));
+            sql.push_str(") GROUP BY `parent`;\n");
+        }
+    }
+
+    // __rs = 19: UOM Conversion Detail (only if any row uses UOM != stock_uom)
+    if needs_uom_conv && !item_codes.is_empty() {
+        for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT 19 AS `__rs`, `parent`, `uom`, `conversion_factor` \
+                 FROM `{TAB_UOM_CONVERSION_DETAIL}` WHERE `parent` IN ("
+            );
+            push_sql_str_list(sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
+        }
+    }
+
+    // __rs = 20: UOM whole number flags
+    if !needed_uoms.is_empty() {
+        let _ = write!(
+            sql,
+            "SELECT 20 AS `__rs`, `name`, `must_be_whole_number` FROM `{TAB_UOM}` WHERE `name` IN ("
+        );
+        push_sql_str_list(sql, needed_uoms.iter().map(String::as_str));
+        sql.push_str(");\n");
+    }
+
+    // __rs = 22: Latest non-cancelled SLE per (item_code, warehouse) in 1x200 UNION ALL!
+    for chunk in bin_pairs.chunks(SLE_UNION_CHUNK) {
+        for (i, (item_code, warehouse)) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push_str("\nUNION ALL\n");
+            }
+            let _ = write!(
+                sql,
+                "(SELECT 22 AS `__rs`, `item_code`, `warehouse`, `qty_after_transaction`, \
+                         `valuation_rate`, `stock_value`, `stock_queue`, `posting_datetime`, \
+                         `is_adjustment_entry` \
+                  FROM `{TAB_STOCK_LEDGER_ENTRY}` FORCE INDEX (`{IDX_SLE_ITEM_WH_DT_CREATION}`) \
+                  WHERE `item_code` = "
+            );
+            push_sql_str(sql, item_code);
+            sql.push_str(" AND `warehouse` = ");
+            push_sql_str(sql, warehouse);
+            sql.push_str(" AND `is_cancelled` = 0 ORDER BY `posting_datetime` DESC, `creation` DESC LIMIT 1)");
+        }
+        sql.push_str(";\n");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_sale_rtt2_sql(
     company: &str,
-) -> Result<Option<CustomerSnapshot>, EngineError> {
-    let sql = format!(
-        "SELECT c.`name`, c.`customer_name`, c.`customer_group`, c.`territory`, \
+    posting_date: NaiveDate,
+    lock_share_company: bool,
+    customer: &str,
+    price_list: &str,
+    mop: Option<&str>,
+    item_codes: &[String],
+    loaded_item_codes: &[String],
+    group_and_brand_parents: &[String],
+    needs_uom_conv: bool,
+    needed_uoms: &[String],
+    bin_pairs: &[(String, String)],
+    parity_prefixes: Option<&[&str]>,
+) -> String {
+    let mut sql = String::with_capacity(4096 + bin_pairs.len() * 240);
+
+    // __rs = 10: Company + Currency + Fiscal Year + Guards + fast SRE EXISTS
+    append_company_and_guards_rs10(&mut sql, company, posting_date, lock_share_company, true);
+
+    // __rs = 11: Customer + Credit Limit + Party Account override
+    let _ = write!(
+        sql,
+        "SELECT 11 AS `__rs`, c.`name`, c.`customer_name`, c.`customer_group`, c.`territory`, \
                 c.`default_currency`, c.`disabled`, c.`is_frozen`, c.`is_internal_customer`, \
                 c.`represents_company`, c.`loyalty_program`, c.`payment_terms`, \
                 c.`default_sales_partner`, c.`tax_category`, \
                 EXISTS(SELECT 1 FROM `tabCustomer Credit Limit` cl \
-                       WHERE cl.`parent` = c.`name` AND cl.`company` = ? AND cl.`credit_limit` > 0 LIMIT 1) AS has_credit_limit, \
-                EXISTS(SELECT 1 FROM `tabParty Account` pa \
-                       WHERE pa.`parent` = c.`name` AND pa.`parenttype` = 'Customer' AND pa.`company` = ? LIMIT 1) AS has_party_acct \
-         FROM `{TAB_CUSTOMER}` AS c WHERE c.`name` = ? LIMIT 1"
+                       WHERE cl.`parent` = c.`name` AND cl.`company` = "
     );
-    let Some(r) = sqlx::query(&sql)
-        .bind(company)
-        .bind(company)
-        .bind(customer)
-        .fetch_optional(&mut **tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let name: String = r.try_get("name")?;
-    let customer_name: String = r
-        .try_get::<Option<String>, _>("customer_name")?
-        .unwrap_or_else(|| name.clone());
-    Ok(Some(CustomerSnapshot {
-        name,
-        customer_name,
-        customer_group: r.try_get("customer_group")?,
-        territory: r.try_get("territory")?,
-        default_currency: r.try_get("default_currency")?,
-        disabled: r.try_get::<i8, _>("disabled")? != 0,
-        is_frozen: r.try_get::<i8, _>("is_frozen")? != 0,
-        is_internal_customer: r.try_get::<i8, _>("is_internal_customer")? != 0,
-        represents_company: r.try_get("represents_company")?,
-        loyalty_program: r.try_get("loyalty_program")?,
-        payment_terms: r.try_get("payment_terms")?,
-        default_sales_partner: r.try_get("default_sales_partner")?,
-        tax_category: r.try_get("tax_category")?,
-        has_credit_limit: r.try_get::<i64, _>("has_credit_limit")? != 0,
-        has_party_account_override: r.try_get::<i64, _>("has_party_acct")? != 0,
-    }))
-}
-
-async fn load_price_list(
-    tx: &mut Transaction<'_, MySql>,
-    price_list: &str,
-) -> Result<Option<PriceListSnapshot>, EngineError> {
-    let sql = format!(
-        "SELECT `name`, `selling`, `enabled`, `currency` FROM `{TAB_PRICE_LIST}` WHERE `name` = ? LIMIT 1"
+    push_sql_str(&mut sql, company);
+    sql.push_str(
+        " AND cl.`credit_limit` > 0 LIMIT 1) AS `has_credit_limit`, \
+          EXISTS(SELECT 1 FROM `tabParty Account` pa \
+                 WHERE pa.`parent` = c.`name` AND pa.`parenttype` = 'Customer' AND pa.`company` = ",
     );
-    let Some(r) = sqlx::query(&sql)
-        .bind(price_list)
-        .fetch_optional(&mut **tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(PriceListSnapshot {
-        name: r.try_get("name")?,
-        selling: r.try_get::<i8, _>("selling")? != 0,
-        enabled: r.try_get::<i8, _>("enabled")? != 0,
-        currency: r.try_get("currency")?,
-    }))
-}
-
-async fn load_mode_of_payment(
-    tx: &mut Transaction<'_, MySql>,
-    mop: &str,
-    company: &str,
-) -> Result<Option<ModeOfPaymentSnapshot>, EngineError> {
-    let sql = format!(
-        "SELECT m.`name`, m.`enabled`, m.`type`, ma.`default_account`, a.`account_currency` \
-         FROM `{TAB_MODE_OF_PAYMENT}` AS m \
-         LEFT JOIN `{TAB_MODE_OF_PAYMENT_ACCOUNT}` AS ma \
-           ON ma.`parent` = m.`name` AND ma.`company` = ? \
-         LEFT JOIN `{TAB_ACCOUNT}` AS a ON a.`name` = ma.`default_account` \
-         WHERE m.`name` = ? LIMIT 1"
+    push_sql_str(&mut sql, company);
+    let _ = write!(
+        sql,
+        " LIMIT 1) AS `has_party_acct` FROM `{TAB_CUSTOMER}` AS c WHERE c.`name` = "
     );
-    let Some(r) = sqlx::query(&sql)
-        .bind(company)
-        .bind(mop)
-        .fetch_optional(&mut **tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(ModeOfPaymentSnapshot {
-        name: r.try_get("name")?,
-        enabled: r.try_get::<i8, _>("enabled")? != 0,
-        payment_type: r.try_get("type")?,
-        default_account: r.try_get("default_account")?,
-        account_currency: r.try_get("account_currency")?,
-    }))
-}
+    push_sql_str(&mut sql, customer);
+    sql.push_str(" LIMIT 1;\n");
 
-async fn build_item_snapshots(
-    tx: &mut Transaction<'_, MySql>,
-    locked_rows: &[sqlx::mysql::MySqlRow],
-    company: &str,
-    load_sale_guards: bool,
-) -> Result<BTreeMap<String, ItemSnapshot>, EngineError> {
-    let mut map = BTreeMap::new();
-    let mut item_codes = Vec::with_capacity(locked_rows.len());
-    let mut group_and_brand_parents: BTreeSet<String> = BTreeSet::new();
+    // __rs = 12: Price List
+    let _ = write!(
+        sql,
+        "SELECT 12 AS `__rs`, `name`, `selling`, `enabled`, `currency` \
+         FROM `{TAB_PRICE_LIST}` WHERE `name` = "
+    );
+    push_sql_str(&mut sql, price_list);
+    sql.push_str(" LIMIT 1;\n");
 
-    for r in locked_rows {
-        let name: String = r.try_get("name")?;
-        let item_code: String = r
-            .try_get::<Option<String>, _>("item_code")?
-            .unwrap_or_else(|| name.clone());
-        let item_name: String = r
-            .try_get::<Option<String>, _>("item_name")?
-            .unwrap_or_else(|| item_code.clone());
-        let item_group: Option<String> = r.try_get("item_group")?;
-        let brand: Option<String> = r.try_get("brand")?;
-        if let Some(ref ig) = item_group
-            && !ig.is_empty()
-        {
-            group_and_brand_parents.insert(ig.clone());
-        }
-        if let Some(ref b) = brand
-            && !b.is_empty()
-        {
-            group_and_brand_parents.insert(b.clone());
-        }
-        item_codes.push(name.clone());
-        map.insert(
-            name.clone(),
-            ItemSnapshot {
-                name,
-                item_code,
-                item_name,
-                description: r.try_get("description")?,
-                item_group,
-                brand,
-                stock_uom: r
-                    .try_get::<Option<String>, _>("stock_uom")?
-                    .unwrap_or_else(|| "Nos".to_string()),
-                disabled: r.try_get::<i8, _>("disabled")? != 0,
-                has_variants: r.try_get::<i8, _>("has_variants")? != 0,
-                is_stock_item: r.try_get::<i8, _>("is_stock_item")? != 0,
-                is_sales_item: r.try_get::<i8, _>("is_sales_item")? != 0,
-                is_fixed_asset: r.try_get::<i8, _>("is_fixed_asset")? != 0,
-                has_serial_no: r.try_get::<i8, _>("has_serial_no")? != 0,
-                has_batch_no: r.try_get::<i8, _>("has_batch_no")? != 0,
-                allow_negative_stock: r.try_get::<i8, _>("allow_negative_stock")? != 0,
-                enable_deferred_revenue: r.try_get::<i8, _>("enable_deferred_revenue")? != 0,
-                valuation_method: r.try_get("valuation_method")?,
-                grant_commission: r.try_get::<i8, _>("grant_commission")? != 0,
-                barcode: None,
-                income_account_override: None,
-                expense_account_override: None,
-                selling_cost_center_override: None,
-                has_group_or_brand_default_override: false,
-                has_item_tax_template: false,
-                is_product_bundle: false,
-            },
+    // __rs = 13: Mode of Payment (POS only)
+    if let Some(mop_name) = mop {
+        let _ = write!(
+            sql,
+            "SELECT 13 AS `__rs`, m.`name`, m.`enabled`, m.`type`, ma.`default_account`, a.`account_currency` \
+             FROM `{TAB_MODE_OF_PAYMENT}` AS m \
+             LEFT JOIN `{TAB_MODE_OF_PAYMENT_ACCOUNT}` AS ma \
+               ON ma.`parent` = m.`name` AND ma.`company` = "
         );
-    }
-
-    if item_codes.is_empty() {
-        return Ok(map);
-    }
-
-    // Batched first barcode lookup
-    for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `parent`, MIN(`barcode`) AS barcode FROM `{TAB_ITEM_BARCODE}` \
-             WHERE `parentfield` = 'barcodes' AND `parent` IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for code in chunk {
-            sep.push_bind(code);
-        }
-        qb.push(") GROUP BY `parent`");
-        for r in qb.build().fetch_all(&mut **tx).await? {
-            let parent: String = r.try_get("parent")?;
-            let bc: Option<String> = r.try_get("barcode")?;
-            if let Some(item) = map.get_mut(&parent) {
-                item.barcode = bc;
-            }
-        }
-    }
-
-    if !load_sale_guards {
-        return Ok(map);
-    }
-
-    // Batched Item Defaults + Product Bundles + Item Taxes
-    for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
-        // Item Defaults (for Item)
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `parent`, `income_account`, `expense_account`, `selling_cost_center` \
-             FROM `{TAB_ITEM_DEFAULT}` WHERE `company` = "
-        ));
-        qb.push_bind(company);
-        qb.push(" AND `parenttype` = 'Item' AND `parent` IN (");
-        let mut sep = qb.separated(", ");
-        for code in chunk {
-            sep.push_bind(code);
-        }
-        qb.push(")");
-        for r in qb.build().fetch_all(&mut **tx).await? {
-            let parent: String = r.try_get("parent")?;
-            if let Some(item) = map.get_mut(&parent) {
-                item.income_account_override = r.try_get("income_account")?;
-                item.expense_account_override = r.try_get("expense_account")?;
-                item.selling_cost_center_override = r.try_get("selling_cost_center")?;
-            }
-        }
-
-        // Product Bundles
-        let mut pb_qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `new_item_code` FROM `{TAB_PRODUCT_BUNDLE}` \
-             WHERE `disabled` = 0 AND `new_item_code` IN ("
-        ));
-        let mut sep = pb_qb.separated(", ");
-        for code in chunk {
-            sep.push_bind(code);
-        }
-        pb_qb.push(")");
-        for r in pb_qb.build().fetch_all(&mut **tx).await? {
-            let code: String = r.try_get("new_item_code")?;
-            if let Some(item) = map.get_mut(&code) {
-                item.is_product_bundle = true;
-            }
-        }
-
-        // Item Tax templates
-        let mut tx_qb = QueryBuilder::<MySql>::new(
-            "SELECT DISTINCT `parent` FROM `tabItem Tax` WHERE `parent` IN (",
+        push_sql_str(&mut sql, company);
+        let _ = write!(
+            sql,
+            " LEFT JOIN `{TAB_ACCOUNT}` AS a ON a.`name` = ma.`default_account` \
+              WHERE m.`name` = "
         );
-        let mut sep = tx_qb.separated(", ");
-        for code in chunk {
-            sep.push_bind(code);
-        }
-        tx_qb.push(")");
-        for r in tx_qb.build().fetch_all(&mut **tx).await? {
-            let parent: String = r.try_get("parent")?;
-            if let Some(item) = map.get_mut(&parent) {
-                item.has_item_tax_template = true;
-            }
+        push_sql_str(&mut sql, mop_name);
+        sql.push_str(" LIMIT 1;\n");
+    }
+
+    // __rs = 15..18: Sale item guards (Item Default, Product Bundle, Item Tax, Group/Brand Default)
+    if !loaded_item_codes.is_empty() {
+        for chunk in loaded_item_codes.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT 15 AS `__rs`, `parent`, `income_account`, `expense_account`, `selling_cost_center` \
+                 FROM `{TAB_ITEM_DEFAULT}` WHERE `company` = "
+            );
+            push_sql_str(&mut sql, company);
+            sql.push_str(" AND `parenttype` = 'Item' AND `parent` IN (");
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
+
+            let _ = write!(
+                sql,
+                "SELECT 16 AS `__rs`, `new_item_code` FROM `{TAB_PRODUCT_BUNDLE}` \
+                 WHERE `disabled` = 0 AND `new_item_code` IN ("
+            );
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
+
+            sql.push_str("SELECT DISTINCT 17 AS `__rs`, `parent` FROM `tabItem Tax` WHERE `parent` IN (");
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
         }
     }
 
-    // Check if any Item Group or Brand has `tabItem Default` overrides for this company (#22 §1)
     if !group_and_brand_parents.is_empty() {
-        let parents: Vec<String> = group_and_brand_parents.into_iter().collect();
-        let mut overridden: BTreeSet<String> = BTreeSet::new();
-        for chunk in parents.chunks(LOCK_BATCH_SIZE) {
-            let mut qb = QueryBuilder::<MySql>::new(format!(
-                "SELECT DISTINCT `parent` FROM `{TAB_ITEM_DEFAULT}` \
-                 WHERE `company` = "
-            ));
-            qb.push_bind(company);
-            qb.push(
+        for chunk in group_and_brand_parents.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT DISTINCT 18 AS `__rs`, `parent` FROM `{TAB_ITEM_DEFAULT}` WHERE `company` = "
+            );
+            push_sql_str(&mut sql, company);
+            sql.push_str(
                 " AND `parenttype` IN ('Item Group', 'Brand') \
                   AND (`income_account` IS NOT NULL AND `income_account` <> '' \
                     OR `expense_account` IS NOT NULL AND `expense_account` <> '' \
                     OR `selling_cost_center` IS NOT NULL AND `selling_cost_center` <> '') \
                   AND `parent` IN (",
             );
-            let mut sep = qb.separated(", ");
-            for p in chunk {
-                sep.push_bind(p);
-            }
-            qb.push(")");
-            for r in qb.build().fetch_all(&mut **tx).await? {
-                let p: String = r.try_get("parent")?;
-                overridden.insert(p);
-            }
-        }
-        if !overridden.is_empty() {
-            for item in map.values_mut() {
-                if item
-                    .item_group
-                    .as_deref()
-                    .is_some_and(|ig| overridden.contains(ig))
-                    || item
-                        .brand
-                        .as_deref()
-                        .is_some_and(|b| overridden.contains(b))
-                {
-                    item.has_group_or_brand_default_override = true;
-                }
-            }
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(");\n");
         }
     }
 
-    Ok(map)
+    // __rs = 21: Item Prices (NO SQL `ORDER BY modified DESC` -> zero filesort; sorted in Rust!)
+    if !item_codes.is_empty() {
+        for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
+            let _ = write!(
+                sql,
+                "SELECT 21 AS `__rs`, `item_code`, `uom`, `customer`, `packing_unit`, \
+                        `price_list_rate`, `modified` \
+                 FROM `{TAB_ITEM_PRICE}` WHERE `price_list` = "
+            );
+            push_sql_str(&mut sql, price_list);
+            sql.push_str(" AND `selling` = 1 AND `item_code` IN (");
+            push_sql_str_list(&mut sql, chunk.iter().map(String::as_str));
+            sql.push_str(") AND (`valid_from` IS NULL OR `valid_from` <= ");
+            push_sql_date(&mut sql, posting_date);
+            sql.push_str(") AND (`valid_upto` IS NULL OR `valid_upto` >= ");
+            push_sql_date(&mut sql, posting_date);
+            sql.push_str(
+                ") AND (`batch_no` IS NULL OR `batch_no` = '') \
+                  AND (`customer` IS NULL OR `customer` = '' OR `customer` = ",
+            );
+            push_sql_str(&mut sql, customer);
+            sql.push_str(");\n");
+        }
+    }
+
+    // __rs = 14, 19, 20, 22: Barcodes + UOMs + 1x200 latest SLE UNION ALL
+    append_common_item_uom_sle_rtt2(
+        &mut sql,
+        item_codes,
+        loaded_item_codes,
+        needs_uom_conv,
+        needed_uoms,
+        bin_pairs,
+    );
+
+    // __rs = 23 & 24: Rollback parity baselines (0 extra RTTs!)
+    if let Some(prefixes) = parity_prefixes {
+        let _ = write!(
+            sql,
+            "SELECT 23 AS `__rs`, `name`, `current` FROM `{TAB_SERIES}` WHERE `name` IN ("
+        );
+        push_sql_str_list(&mut sql, prefixes.iter().copied());
+        sql.push_str(");\n");
+
+        let _ = write!(
+            sql,
+            "SELECT 24 AS `__rs`, `dirty_generation` FROM `{TAB_KHITMEE_PROFIT_DAY_STATE}` \
+             WHERE `company` = "
+        );
+        push_sql_str(&mut sql, company);
+        sql.push_str(" AND `posting_date` = ");
+        push_sql_date(&mut sql, posting_date);
+        sql.push_str(" LIMIT 1;\n");
+    }
+
+    sql
 }
 
-async fn load_uom_metadata(
-    tx: &mut Transaction<'_, MySql>,
+#[allow(clippy::too_many_arguments)]
+fn build_transfer_rtt2_sql(
+    company: &str,
+    posting_date: NaiveDate,
     item_codes: &[String],
-    items_map: &BTreeMap<String, ItemSnapshot>,
-    req_items: &[khitmee_proto::wire::VoucherItemInput],
-) -> Result<(BTreeMap<(String, String), Decimal>, BTreeMap<String, bool>), EngineError> {
-    let mut conversions = BTreeMap::new();
-    let mut whole_flags = BTreeMap::new();
+    loaded_item_codes: &[String],
+    needs_uom_conv: bool,
+    needed_uoms: &[String],
+    bin_pairs: &[(String, String)],
+    parity_prefixes: Option<&[&str]>,
+) -> String {
+    let mut sql = String::with_capacity(2048 + bin_pairs.len() * 240);
+    append_company_and_guards_rs10(&mut sql, company, posting_date, false, false);
+    append_common_item_uom_sle_rtt2(
+        &mut sql,
+        item_codes,
+        loaded_item_codes,
+        needs_uom_conv,
+        needed_uoms,
+        bin_pairs,
+    );
+    if let Some(prefixes) = parity_prefixes {
+        let _ = write!(
+            sql,
+            "SELECT 23 AS `__rs`, `name`, `current` FROM `{TAB_SERIES}` WHERE `name` IN ("
+        );
+        push_sql_str_list(&mut sql, prefixes.iter().copied());
+        sql.push_str(");\n");
+    }
+    sql
+}
 
-    let mut needed_uoms: BTreeSet<String> = BTreeSet::new();
-    let mut needs_conversion_lookup = false;
-    for row in req_items {
-        let code = row.item_code.trim();
-        if let Some(item) = items_map.get(code) {
-            needed_uoms.insert(item.stock_uom.clone());
-            if let Some(req_uom) = row.uom.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                needed_uoms.insert(req_uom.to_string());
-                if req_uom != item.stock_uom {
-                    needs_conversion_lookup = true;
+fn parse_company_rs10_row(
+    r: &sqlx::mysql::MySqlRow,
+    company: &str,
+    singles: &SinglesSnapshot,
+    check_sale_guards: bool,
+) -> Result<(GlobalAndCompanySnapshot, bool), EngineError> {
+    let company_currency: String = r
+        .try_get::<Option<String>, _>("default_currency")?
+        .unwrap_or_else(|| "USD".to_string());
+    let smallest_fraction = r
+        .try_get::<Option<Decimal>, _>("smallest_currency_fraction_value")?
+        .unwrap_or_else(|| Decimal::new(1, 2));
+    let currency_fmt: Option<String> = r.try_get("number_format")?;
+    let currency_fmt_prec = precision_from_number_format(currency_fmt.as_deref());
+    let currency_precision = singles
+        .currency_precision_setting
+        .unwrap_or(currency_fmt_prec);
+    let float_precision = singles.float_precision_setting.unwrap_or(3);
+
+    let fiscal_year: Option<String> = r.try_get("fiscal_year")?;
+    let has_dims: i64 = r.try_get("has_dims")?;
+    let has_pr: i64 = r.try_get("has_pr")?;
+    let has_tax_tpl: i64 = r.try_get("has_tax_tpl")?;
+    let has_custom_naming: i64 = r.try_get("has_custom_naming")?;
+    let has_any_sre: i64 = r.try_get("has_any_sre")?;
+
+    Ok((
+        GlobalAndCompanySnapshot {
+            company: company.to_string(),
+            company_currency,
+            company_valuation_method: r.try_get("valuation_method")?,
+            enable_perpetual_inventory: r.try_get::<i8, _>("enable_perpetual_inventory")? != 0,
+            default_receivable_account: r.try_get("default_receivable_account")?,
+            default_income_account: r.try_get("default_income_account")?,
+            default_expense_account: r.try_get("default_expense_account")?,
+            default_inventory_account: r.try_get("default_inventory_account")?,
+            stock_adjustment_account: r.try_get("stock_adjustment_account")?,
+            round_off_account: r.try_get("round_off_account")?,
+            round_off_cost_center: r.try_get("round_off_cost_center")?,
+            cost_center: r.try_get("cost_center")?,
+            default_letter_head: r.try_get("default_letter_head")?,
+            allow_negative_stock: singles.allow_negative_stock,
+            auto_insert_price_list_rate_if_missing: singles.auto_insert_price_list_rate_if_missing,
+            disable_rounded_total: singles.disable_rounded_total,
+            smallest_currency_fraction_value: smallest_fraction,
+            currency_precision,
+            float_precision,
+            profit_day_currency_precision: singles.profit_day_currency_precision,
+            profit_day_float_precision: singles.profit_day_float_precision,
+            rounding_method: singles.rounding_method,
+            acc_frozen_upto: singles.acc_frozen_upto,
+            stock_frozen_upto: singles.stock_frozen_upto,
+            fiscal_year,
+            active_pricing_rules_exist: check_sale_guards && has_pr != 0,
+            active_accounting_dimensions_exist: has_dims != 0,
+            default_sales_tax_template_exists: check_sale_guards && has_tax_tpl != 0,
+            naming_series_customized: has_custom_naming != 0,
+        },
+        has_any_sre != 0,
+    ))
+}
+
+fn apply_sle_rs22_row(
+    r: &sqlx::mysql::MySqlRow,
+    posting_dt: NaiveDateTime,
+    bins_map: &mut BTreeMap<(String, String), BinAndSleSnapshot>,
+) -> Result<(), EngineError> {
+    let item_code: String = r.try_get("item_code")?;
+    let warehouse: String = r.try_get("warehouse")?;
+    let sle_dt: Option<NaiveDateTime> = r.try_get("posting_datetime")?;
+    let is_adj: i8 = r.try_get("is_adjustment_entry")?;
+    if let Some(entry) = bins_map.get_mut(&(item_code, warehouse)) {
+        if sle_dt.is_some_and(|dt| dt >= posting_dt) {
+            entry.has_future_sle = true;
+        }
+        if is_adj != 0 {
+            entry.has_adjustment_sle = true;
+        }
+        entry.prev_sle_qty = Some(r.try_get("qty_after_transaction")?);
+        entry.prev_sle_valuation_rate = Some(r.try_get("valuation_rate")?);
+        entry.prev_sle_stock_value = Some(r.try_get("stock_value")?);
+        entry.prev_sle_stock_queue = r.try_get("stock_queue")?;
+    }
+    Ok(())
+}
+
+fn parse_sale_rtt2_rows(
+    rows: Vec<sqlx::mysql::MySqlRow>,
+    company: &str,
+    singles: &SinglesSnapshot,
+    posting_dt: NaiveDateTime,
+    items_map: &mut BTreeMap<String, ItemSnapshot>,
+    bins_map: &mut BTreeMap<(String, String), BinAndSleSnapshot>,
+    parity_prefixes: Option<&[&str]>,
+) -> Result<SaleRtt2Parsed, EngineError> {
+    let mut global_snap = None;
+    let mut has_any_sre = false;
+    let mut customer = None;
+    let mut price_list = None;
+    let mut payment_mode = None;
+    let mut overridden_groups_or_brands: BTreeSet<String> = BTreeSet::new();
+    let mut uom_conversions = BTreeMap::new();
+    let mut uom_whole_number = BTreeMap::new();
+    let mut raw_prices: Vec<(Option<NaiveDateTime>, ItemPriceCandidate)> = Vec::new();
+    let mut series_before: BTreeMap<String, i64> = parity_prefixes
+        .map(|ps| ps.iter().map(|p| ((*p).to_string(), 0)).collect())
+        .unwrap_or_default();
+    let mut day_gen_before: i64 = 0;
+
+    for r in rows {
+        let rs: i64 = r.try_get("__rs")?;
+        match rs {
+            10 => {
+                let (gs, sre) = parse_company_rs10_row(&r, company, singles, true)?;
+                global_snap = Some(gs);
+                has_any_sre = sre;
+            }
+            11 => {
+                let name: String = r.try_get("name")?;
+                let customer_name: String = r
+                    .try_get::<Option<String>, _>("customer_name")?
+                    .unwrap_or_else(|| name.clone());
+                customer = Some(CustomerSnapshot {
+                    name,
+                    customer_name,
+                    customer_group: r.try_get("customer_group")?,
+                    territory: r.try_get("territory")?,
+                    default_currency: r.try_get("default_currency")?,
+                    disabled: r.try_get::<i8, _>("disabled")? != 0,
+                    is_frozen: r.try_get::<i8, _>("is_frozen")? != 0,
+                    is_internal_customer: r.try_get::<i8, _>("is_internal_customer")? != 0,
+                    represents_company: r.try_get("represents_company")?,
+                    loyalty_program: r.try_get("loyalty_program")?,
+                    payment_terms: r.try_get("payment_terms")?,
+                    default_sales_partner: r.try_get("default_sales_partner")?,
+                    tax_category: r.try_get("tax_category")?,
+                    has_credit_limit: r.try_get::<i64, _>("has_credit_limit")? != 0,
+                    has_party_account_override: r.try_get::<i64, _>("has_party_acct")? != 0,
+                });
+            }
+            12 => {
+                price_list = Some(PriceListSnapshot {
+                    name: r.try_get("name")?,
+                    selling: r.try_get::<i8, _>("selling")? != 0,
+                    enabled: r.try_get::<i8, _>("enabled")? != 0,
+                    currency: r.try_get("currency")?,
+                });
+            }
+            13 => {
+                payment_mode = Some(ModeOfPaymentSnapshot {
+                    name: r.try_get("name")?,
+                    enabled: r.try_get::<i8, _>("enabled")? != 0,
+                    payment_type: r.try_get("type")?,
+                    default_account: r.try_get("default_account")?,
+                    account_currency: r.try_get("account_currency")?,
+                });
+            }
+            14 => {
+                let parent: String = r.try_get("parent")?;
+                let bc: Option<String> = r.try_get("barcode")?;
+                if let Some(item) = items_map.get_mut(&parent) {
+                    item.barcode = bc;
                 }
             }
-        }
-    }
-
-    if needs_conversion_lookup && !item_codes.is_empty() {
-        for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
-            let mut qb = QueryBuilder::<MySql>::new(format!(
-                "SELECT `parent`, `uom`, `conversion_factor` FROM `{TAB_UOM_CONVERSION_DETAIL}` \
-                 WHERE `parent` IN ("
-            ));
-            let mut sep = qb.separated(", ");
-            for code in chunk {
-                sep.push_bind(code);
+            15 => {
+                let parent: String = r.try_get("parent")?;
+                if let Some(item) = items_map.get_mut(&parent) {
+                    item.income_account_override = r.try_get("income_account")?;
+                    item.expense_account_override = r.try_get("expense_account")?;
+                    item.selling_cost_center_override = r.try_get("selling_cost_center")?;
+                }
             }
-            qb.push(")");
-            for r in qb.build().fetch_all(&mut **tx).await? {
+            16 => {
+                let code: String = r.try_get("new_item_code")?;
+                if let Some(item) = items_map.get_mut(&code) {
+                    item.is_product_bundle = true;
+                }
+            }
+            17 => {
+                let parent: String = r.try_get("parent")?;
+                if let Some(item) = items_map.get_mut(&parent) {
+                    item.has_item_tax_template = true;
+                }
+            }
+            18 => {
+                let p: String = r.try_get("parent")?;
+                overridden_groups_or_brands.insert(p);
+            }
+            19 => {
                 let parent: String = r.try_get("parent")?;
                 let uom: String = r.try_get("uom")?;
                 let cf: Decimal = r.try_get("conversion_factor")?;
-                conversions.insert((parent, uom), cf);
+                uom_conversions.insert((parent, uom), cf);
+            }
+            20 => {
+                let name: String = r.try_get("name")?;
+                let whole: i8 = r.try_get("must_be_whole_number")?;
+                uom_whole_number.insert(name, whole != 0);
+            }
+            21 => {
+                let modified: Option<NaiveDateTime> = r.try_get("modified")?;
+                raw_prices.push((
+                    modified,
+                    ItemPriceCandidate {
+                        item_code: r.try_get("item_code")?,
+                        uom: r.try_get("uom")?,
+                        customer: r.try_get("customer")?,
+                        packing_unit: r.try_get("packing_unit")?,
+                        price_list_rate: r.try_get("price_list_rate")?,
+                    },
+                ));
+            }
+            22 => apply_sle_rs22_row(&r, posting_dt, bins_map)?,
+            23 => {
+                let name: String = r.try_get("name")?;
+                let current: i32 = r.try_get("current")?;
+                series_before.insert(name, i64::from(current));
+            }
+            24 => {
+                day_gen_before = r.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0);
+            }
+            _ => {}
+        }
+    }
+
+    if !overridden_groups_or_brands.is_empty() {
+        for item in items_map.values_mut() {
+            if item
+                .item_group
+                .as_deref()
+                .is_some_and(|ig| overridden_groups_or_brands.contains(ig))
+                || item
+                    .brand
+                    .as_deref()
+                    .is_some_and(|b| overridden_groups_or_brands.contains(b))
+            {
+                item.has_group_or_brand_default_override = true;
             }
         }
     }
 
-    if !needed_uoms.is_empty() {
-        let uom_list: Vec<String> = needed_uoms.into_iter().collect();
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `name`, `must_be_whole_number` FROM `{TAB_UOM}` WHERE `name` IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for u in &uom_list {
-            sep.push_bind(u);
-        }
-        qb.push(")");
-        for r in qb.build().fetch_all(&mut **tx).await? {
-            let name: String = r.try_get("name")?;
-            let whole: i8 = r.try_get("must_be_whole_number")?;
-            whole_flags.insert(name, whole != 0);
-        }
-    }
+    // Match SQL `ORDER BY modified DESC` in Rust (eliminates MariaDB `Using filesort`!)
+    raw_prices.sort_by(|a, b| b.0.cmp(&a.0));
+    let item_prices = raw_prices.into_iter().map(|(_, p)| p).collect();
 
-    Ok((conversions, whole_flags))
+    Ok(SaleRtt2Parsed {
+        global_snap,
+        has_any_sre,
+        customer,
+        price_list,
+        payment_mode,
+        uom_conversions,
+        uom_whole_number,
+        item_prices,
+        series_before,
+        day_gen_before,
+    })
 }
 
-async fn load_item_prices(
-    tx: &mut Transaction<'_, MySql>,
-    item_codes: &[String],
-    price_list: &str,
-    customer: &str,
-    posting_date: NaiveDate,
-) -> Result<Vec<ItemPriceCandidate>, EngineError> {
-    if item_codes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut prices = Vec::new();
-    for chunk in item_codes.chunks(LOCK_BATCH_SIZE) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `item_code`, `uom`, `customer`, `packing_unit`, `price_list_rate` \
-             FROM `{TAB_ITEM_PRICE}` WHERE `price_list` = "
-        ));
-        qb.push_bind(price_list);
-        qb.push(" AND `selling` = 1 AND `item_code` IN (");
-        let mut sep = qb.separated(", ");
-        for code in chunk {
-            sep.push_bind(code);
-        }
-        qb.push(") AND (`valid_from` IS NULL OR `valid_from` <= ");
-        qb.push_bind(posting_date);
-        qb.push(") AND (`valid_upto` IS NULL OR `valid_upto` >= ");
-        qb.push_bind(posting_date);
-        qb.push(") AND (`batch_no` IS NULL OR `batch_no` = '') AND (`customer` IS NULL OR `customer` = '' OR `customer` = ");
-        qb.push_bind(customer);
-        qb.push(") ORDER BY `modified` DESC");
-
-        for r in qb.build().fetch_all(&mut **tx).await? {
-            prices.push(ItemPriceCandidate {
-                item_code: r.try_get("item_code")?,
-                uom: r.try_get("uom")?,
-                customer: r.try_get("customer")?,
-                packing_unit: r.try_get("packing_unit")?,
-                price_list_rate: r.try_get("price_list_rate")?,
-            });
-        }
-    }
-    Ok(prices)
-}
-
-async fn build_bin_and_sle_snapshots(
-    tx: &mut Transaction<'_, MySql>,
-    locked_bins: &[sqlx::mysql::MySqlRow],
-    ordered_pairs: &[(String, String)],
+fn parse_transfer_rtt2_rows(
+    rows: Vec<sqlx::mysql::MySqlRow>,
+    company: &str,
+    singles: &SinglesSnapshot,
     posting_dt: NaiveDateTime,
-) -> Result<BTreeMap<(String, String), BinAndSleSnapshot>, EngineError> {
-    let mut map = BTreeMap::new();
-    for r in locked_bins {
-        let item_code: String = r.try_get("item_code")?;
-        let warehouse: String = r.try_get("warehouse")?;
-        map.insert(
-            (item_code, warehouse),
-            BinAndSleSnapshot {
-                bin_name: r.try_get("name")?,
-                actual_qty: r.try_get("actual_qty")?,
-                ordered_qty: r.try_get("ordered_qty")?,
-                indented_qty: r.try_get("indented_qty")?,
-                planned_qty: r.try_get("planned_qty")?,
-                reserved_qty: r.try_get("reserved_qty")?,
-                reserved_qty_for_production: r.try_get("reserved_qty_for_production")?,
-                reserved_qty_for_sub_contract: r.try_get("reserved_qty_for_sub_contract")?,
-                reserved_qty_for_production_plan: r.try_get("reserved_qty_for_production_plan")?,
-                valuation_rate: r.try_get("valuation_rate")?,
-                stock_value: r.try_get("stock_value")?,
-                prev_sle_qty: None,
-                prev_sle_valuation_rate: None,
-                prev_sle_stock_value: None,
-                prev_sle_stock_queue: None,
-                has_future_sle: false,
-                has_active_stock_reservation: false,
-                has_adjustment_sle: false,
-            },
-        );
-    }
+    items_map: &mut BTreeMap<String, ItemSnapshot>,
+    bins_map: &mut BTreeMap<(String, String), BinAndSleSnapshot>,
+    parity_prefixes: Option<&[&str]>,
+) -> Result<TransferRtt2Parsed, EngineError> {
+    let mut global_snap = None;
+    let mut has_any_sre = false;
+    let mut uom_conversions = BTreeMap::new();
+    let mut uom_whole_number = BTreeMap::new();
+    let mut series_before: BTreeMap<String, i64> = parity_prefixes
+        .map(|ps| ps.iter().map(|p| ((*p).to_string(), 0)).collect())
+        .unwrap_or_default();
 
-    if ordered_pairs.is_empty() {
-        return Ok(map);
-    }
-
-    // 1. Single indexed `UNION ALL` latest-SLE probe simultaneously fetches `prev_sle` AND
-    //    proves zero future SLEs exist at or after `posting_datetime`!
-    for chunk in ordered_pairs.chunks(FUTURE_SLE_UNION_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new("");
-        for (i, (item_code, warehouse)) in chunk.iter().enumerate() {
-            if i > 0 {
-                qb.push("\nUNION ALL\n");
+    for r in rows {
+        let rs: i64 = r.try_get("__rs")?;
+        match rs {
+            10 => {
+                let (gs, sre) = parse_company_rs10_row(&r, company, singles, false)?;
+                global_snap = Some(gs);
+                has_any_sre = sre;
             }
-            qb.push(format!(
-                "(SELECT `item_code`, `warehouse`, `qty_after_transaction`, `valuation_rate`, \
-                         `stock_value`, `stock_queue`, `posting_datetime`, `is_adjustment_entry` \
-                  FROM `{TAB_STOCK_LEDGER_ENTRY}` FORCE INDEX (`{IDX_SLE_ITEM_WH_DT_CREATION}`) \
-                  WHERE `item_code` = "
-            ));
-            qb.push_bind(item_code);
-            qb.push(" AND `warehouse` = ");
-            qb.push_bind(warehouse);
-            qb.push(" AND `is_cancelled` = 0 ORDER BY `posting_datetime` DESC, `creation` DESC LIMIT 1)");
-        }
-        for r in qb.build().fetch_all(&mut **tx).await? {
-            let item_code: String = r.try_get("item_code")?;
-            let warehouse: String = r.try_get("warehouse")?;
-            let sle_dt: Option<NaiveDateTime> = r.try_get("posting_datetime")?;
-            let is_adj: i8 = r.try_get("is_adjustment_entry")?;
-            if let Some(entry) = map.get_mut(&(item_code, warehouse)) {
-                if sle_dt.is_some_and(|dt| dt >= posting_dt) {
-                    entry.has_future_sle = true;
+            14 => {
+                let parent: String = r.try_get("parent")?;
+                let bc: Option<String> = r.try_get("barcode")?;
+                if let Some(item) = items_map.get_mut(&parent) {
+                    item.barcode = bc;
                 }
-                if is_adj != 0 {
-                    entry.has_adjustment_sle = true;
-                }
-                entry.prev_sle_qty = Some(r.try_get("qty_after_transaction")?);
-                entry.prev_sle_valuation_rate = Some(r.try_get("valuation_rate")?);
-                entry.prev_sle_stock_value = Some(r.try_get("stock_value")?);
-                entry.prev_sle_stock_queue = r.try_get("stock_queue")?;
             }
+            19 => {
+                let parent: String = r.try_get("parent")?;
+                let uom: String = r.try_get("uom")?;
+                let cf: Decimal = r.try_get("conversion_factor")?;
+                uom_conversions.insert((parent, uom), cf);
+            }
+            20 => {
+                let name: String = r.try_get("name")?;
+                let whole: i8 = r.try_get("must_be_whole_number")?;
+                uom_whole_number.insert(name, whole != 0);
+            }
+            22 => apply_sle_rs22_row(&r, posting_dt, bins_map)?,
+            23 => {
+                let name: String = r.try_get("name")?;
+                let current: i32 = r.try_get("current")?;
+                series_before.insert(name, i64::from(current));
+            }
+            _ => {}
         }
     }
 
-    // 2. Active Stock Reservation Entries check (batched tuple IN)
+    Ok(TransferRtt2Parsed {
+        global_snap,
+        has_any_sre,
+        uom_conversions,
+        uom_whole_number,
+        series_before,
+    })
+}
+
+/// Rare-path per-(item_code, warehouse) SRE check — only invoked if `has_any_sre == 1`!
+async fn apply_active_sre_flags(
+    tx: &mut Transaction<'_, MySql>,
+    ordered_pairs: &[(String, String)],
+    bins_map: &mut BTreeMap<(String, String), BinAndSleSnapshot>,
+) -> Result<(), EngineError> {
+    let mut sql = String::with_capacity(256 + ordered_pairs.len() * 48);
     for chunk in ordered_pairs.chunks(LOCK_BATCH_SIZE) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
+        let _ = write!(
+            sql,
             "SELECT DISTINCT `item_code`, `warehouse` FROM `{TAB_STOCK_RESERVATION_ENTRY}` \
              WHERE `docstatus` = 1 AND `status` NOT IN ('Delivered', 'Cancelled') \
                AND (`item_code`, `warehouse`) IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for (item_code, warehouse) in chunk {
-            sep.push("(");
-            sep.push_bind_unseparated(item_code);
-            sep.push_unseparated(", ");
-            sep.push_bind_unseparated(warehouse);
-            sep.push_unseparated(")");
-        }
-        qb.push(")");
-        for r in qb.build().fetch_all(&mut **tx).await? {
-            let item_code: String = r.try_get("item_code")?;
-            let warehouse: String = r.try_get("warehouse")?;
-            if let Some(entry) = map.get_mut(&(item_code, warehouse)) {
-                entry.has_active_stock_reservation = true;
-            }
+        );
+        push_sql_pair_list(&mut sql, chunk);
+        sql.push_str(");\n");
+    }
+    for r in raw_fetch_all_tx(tx, &sql).await? {
+        let item_code: String = r.try_get("item_code")?;
+        let warehouse: String = r.try_get("warehouse")?;
+        if let Some(entry) = bins_map.get_mut(&(item_code, warehouse)) {
+            entry.has_active_stock_reservation = true;
         }
     }
-
-    Ok(map)
+    Ok(())
 }
 
+/// Single-RTT `raw_sql` role permission check (zero `COM_STMT_PREPARE`/`CLOSE`).
 async fn check_roles_have_docperms(
     pool: &MySqlPool,
     roles: &BTreeSet<String>,
@@ -2590,68 +3026,73 @@ async fn check_roles_have_docperms(
         return Ok(false);
     }
     let doctypes: BTreeSet<&str> = required.iter().map(|(dt, _)| *dt).collect();
-
-    // Check if any Custom DocPerm exists for a target DocType (if so, Frappe ignores standard tabDocPerm for it).
-    let mut custom_dts: BTreeSet<String> = BTreeSet::new();
-    {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT DISTINCT `parent` FROM `{TAB_CUSTOM_DOCPERM}` WHERE `permlevel` = 0 AND `parent` IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for dt in &doctypes {
-            sep.push_bind(*dt);
-        }
-        qb.push(")");
-        for r in qb.build().fetch_all(pool).await? {
-            custom_dts.insert(r.try_get("parent")?);
-        }
+    if doctypes.is_empty() {
+        return Ok(true);
     }
 
-    let mut grants: BTreeMap<String, (bool, bool, bool, bool)> = BTreeMap::new(); // (read, write, create, submit)
-    for (table, filter_custom) in [(TAB_CUSTOM_DOCPERM, true), (TAB_DOCPERM, false)] {
-        let target_dts: Vec<&str> = doctypes
-            .iter()
-            .copied()
-            .filter(|dt| custom_dts.contains(*dt) == filter_custom)
-            .collect();
-        if target_dts.is_empty() {
-            continue;
-        }
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `parent`, MAX(`read`) AS r, MAX(`write`) AS w, MAX(`create`) AS c, \
-                    MAX(`submit`) AS s, MAX(`if_owner`) AS io \
-             FROM `{table}` WHERE `permlevel` = 0 AND `parent` IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for dt in &target_dts {
-            sep.push_bind(*dt);
-        }
-        qb.push(") AND `role` IN (");
-        let mut rsep = qb.separated(", ");
-        for role in roles {
-            rsep.push_bind(role);
-        }
-        qb.push(") GROUP BY `parent`");
+    let mut sql = String::with_capacity(1024);
+    let _ = write!(
+        sql,
+        "SELECT DISTINCT 1 AS `__rs`, `parent` FROM `{TAB_CUSTOM_DOCPERM}` \
+         WHERE `permlevel` = 0 AND `parent` IN ("
+    );
+    push_sql_str_list(&mut sql, doctypes.iter().copied());
+    sql.push_str(");\n");
 
-        for row in qb.build().fetch_all(pool).await? {
-            let dt: String = row.try_get("parent")?;
-            let io: i64 = row.try_get::<Option<i64>, _>("io")?.unwrap_or(0);
-            if io != 0 {
-                // Fail closed if `if_owner = 1` applies!
-                return Ok(false);
+    for (rs_tag, table) in [(2i64, TAB_CUSTOM_DOCPERM), (3i64, TAB_DOCPERM)] {
+        let _ = write!(
+            sql,
+            "SELECT {rs_tag} AS `__rs`, `parent`, MAX(`read`) AS `r`, MAX(`write`) AS `w`, \
+                    MAX(`create`) AS `c`, MAX(`submit`) AS `s`, MAX(`if_owner`) AS `io` \
+             FROM `{table}` WHERE `permlevel` = 0 AND `parent` IN ("
+        );
+        push_sql_str_list(&mut sql, doctypes.iter().copied());
+        sql.push_str(") AND `role` IN (");
+        push_sql_str_list(&mut sql, roles.iter().map(String::as_str));
+        sql.push_str(") GROUP BY `parent`;\n");
+    }
+
+    let mut custom_dts: BTreeSet<String> = BTreeSet::new();
+    let mut custom_grants: BTreeMap<String, (bool, bool, bool, bool, bool)> = BTreeMap::new();
+    let mut std_grants: BTreeMap<String, (bool, bool, bool, bool, bool)> = BTreeMap::new();
+
+    for row in raw_fetch_all_pool(pool, &sql).await? {
+        let rs: i64 = row.try_get("__rs")?;
+        match rs {
+            1 => {
+                custom_dts.insert(row.try_get("parent")?);
             }
-            let r: i64 = row.try_get::<Option<i64>, _>("r")?.unwrap_or(0);
-            let w: i64 = row.try_get::<Option<i64>, _>("w")?.unwrap_or(0);
-            let c: i64 = row.try_get::<Option<i64>, _>("c")?.unwrap_or(0);
-            let s: i64 = row.try_get::<Option<i64>, _>("s")?.unwrap_or(0);
-            grants.insert(dt, (r != 0, w != 0, c != 0, s != 0));
+            2 | 3 => {
+                let dt: String = row.try_get("parent")?;
+                let r: i64 = row.try_get::<Option<i64>, _>("r")?.unwrap_or(0);
+                let w: i64 = row.try_get::<Option<i64>, _>("w")?.unwrap_or(0);
+                let c: i64 = row.try_get::<Option<i64>, _>("c")?.unwrap_or(0);
+                let s: i64 = row.try_get::<Option<i64>, _>("s")?.unwrap_or(0);
+                let io: i64 = row.try_get::<Option<i64>, _>("io")?.unwrap_or(0);
+                let val = (r != 0, w != 0, c != 0, s != 0, io != 0);
+                if rs == 2 {
+                    custom_grants.insert(dt, val);
+                } else {
+                    std_grants.insert(dt, val);
+                }
+            }
+            _ => {}
         }
     }
 
     for &(dt, ptype) in required {
-        let Some(&(r, w, c, s)) = grants.get(dt) else {
+        let active_map = if custom_dts.contains(dt) {
+            &custom_grants
+        } else {
+            &std_grants
+        };
+        let Some(&(r, w, c, s, io)) = active_map.get(dt) else {
             return Ok(false);
         };
+        if io {
+            // Fail closed if `if_owner = 1` applies!
+            return Ok(false);
+        }
         let ok = match ptype {
             "read" => r,
             "write" => w,
@@ -2848,26 +3289,6 @@ async fn read_series_map(
         out.insert(name, i64::from(current));
     }
     Ok(out)
-}
-
-async fn read_profit_day_generation(
-    tx: &mut Transaction<'_, MySql>,
-    company: &str,
-    posting_date: NaiveDate,
-) -> Result<i64, EngineError> {
-    let sql = format!(
-        "SELECT `dirty_generation` FROM `{TAB_KHITMEE_PROFIT_DAY_STATE}` \
-         WHERE `company` = ? AND `posting_date` = ? LIMIT 1"
-    );
-    let row = sqlx::query(&sql)
-        .bind(company)
-        .bind(posting_date)
-        .fetch_optional(&mut **tx)
-        .await?;
-    Ok(match row {
-        Some(r) => r.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0),
-        None => 0,
-    })
 }
 
 async fn read_back_bin_deltas(
@@ -3465,4 +3886,101 @@ async fn sleep_deadlock_backoff(attempt: u32) {
     let max_ms: u64 = (base_ms * 2).min(250);
     let delay_ms = rand::thread_rng().gen_range(base_ms..=max_ms);
     tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeatable_read_normalizer_accepts_mariadb_variants() {
+        assert!(is_repeatable_read("REPEATABLE-READ"));
+        assert!(is_repeatable_read("repeatable_read"));
+        assert!(is_repeatable_read("  REPEATABLE-READ \n"));
+        assert!(!is_repeatable_read("READ-COMMITTED"));
+        assert!(!is_repeatable_read(""));
+    }
+
+    #[test]
+    fn rtt1_sql_enforces_idempotency_then_item_then_bin_then_clock_order() {
+        let items = vec!["ITEM-A".to_string(), "ITEM-B".to_string()];
+        let bins = vec![
+            ("ITEM-A".to_string(), "Shop '1' - KMD".to_string()),
+            ("ITEM-B".to_string(), "Shop '1' - KMD".to_string()),
+        ];
+        let sql = build_rtt1_sql(
+            "cashier@example.com",
+            "sale:abc:cashier@example.com",
+            "deadbeef",
+            &items,
+            &bins,
+            &["Shop '1' - KMD"],
+            StockLockProtocol::Adr0003,
+            true,
+        );
+
+        let pos_idem = sql.find("INSERT INTO `tabKhitmee Idempotency Log`").unwrap();
+        let pos_item = sql.find("SELECT 1 AS `__rs`").unwrap();
+        let pos_bin = sql.find("SELECT 2 AS `__rs`").unwrap();
+        let pos_clock = sql.find("SELECT 3 AS `__rs`").unwrap();
+        let pos_singles = sql.find("SELECT 4 AS `__rs`").unwrap();
+        let pos_def = sql.find("SELECT 5 AS `__rs`").unwrap();
+        let pos_wh = sql.find("SELECT 6 AS `__rs`").unwrap();
+
+        assert!(pos_idem < pos_item);
+        assert!(pos_item < pos_bin);
+        assert!(pos_bin < pos_clock);
+        assert!(pos_clock < pos_singles);
+        assert!(pos_singles < pos_def);
+        assert!(pos_def < pos_wh);
+
+        assert!(sql.contains("ORDER BY `name` LOCK IN SHARE MODE;"));
+        assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
+        assert!(sql.contains("UTC_TIMESTAMP(6)"));
+        assert!(sql.contains("@@transaction_isolation"));
+        assert!(sql.contains(r"'Shop \'1\' - KMD'"));
+    }
+
+    #[test]
+    fn sale_rtt2_sql_uses_valid_distinct_and_avoids_item_price_filesort() {
+        let items = vec!["ITEM-1".to_string()];
+        let groups = vec!["Electronics".to_string()];
+        let uoms = vec!["Nos".to_string()];
+        let bins = vec![("ITEM-1".to_string(), "Shop 1 - KMD".to_string())];
+        let date = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+
+        let sql = build_sale_rtt2_sql(
+            "KMD",
+            date,
+            true,
+            "Walk-In",
+            "Standard Selling",
+            Some("Cash"),
+            &items,
+            &items,
+            &groups,
+            false,
+            &uoms,
+            &bins,
+            Some(&["ACC-SINV-2026-"]),
+        );
+
+        assert!(sql.contains("SELECT 10 AS `__rs`"));
+        assert!(sql.contains("AS `has_any_sre`"));
+        assert!(sql.contains("SELECT 11 AS `__rs`"));
+        assert!(sql.contains("SELECT 12 AS `__rs`"));
+        assert!(sql.contains("SELECT 13 AS `__rs`"));
+        assert!(sql.contains("SELECT 14 AS `__rs`"));
+        assert!(sql.contains("SELECT 15 AS `__rs`"));
+        assert!(sql.contains("SELECT 16 AS `__rs`"));
+        assert!(sql.contains("SELECT DISTINCT 17 AS `__rs`"));
+        assert!(sql.contains("SELECT DISTINCT 18 AS `__rs`"));
+        assert!(!sql.contains("SELECT 19 AS `__rs`"), "no UOM conv when all rows use stock_uom");
+        assert!(sql.contains("SELECT 20 AS `__rs`"));
+        assert!(sql.contains("SELECT 21 AS `__rs`"));
+        assert!(!sql.contains("ORDER BY `modified` DESC"), "Item Price sorted in Rust to avoid filesort");
+        assert!(sql.contains("SELECT 22 AS `__rs`"));
+        assert!(sql.contains("SELECT 23 AS `__rs`"));
+        assert!(sql.contains("SELECT 24 AS `__rs`"));
+    }
 }

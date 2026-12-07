@@ -1,12 +1,14 @@
 //! Profit report & export authorization, fail-closed permission checks, and
 //! `export_service.py`-compatible permission fingerprinting.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use khitmee_proto::{AuthContext, EngineError, FallbackReason, schema_catalog};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{MySql, Pool, Row};
+
+use crate::sql_batch::{row_i64, row_rs_tag, sql_in_str_list, sql_quote};
 
 pub const PROFIT_REPORT_NAME: &str = "Fast Gross Profit";
 
@@ -103,8 +105,122 @@ pub async fn authorize_profit_request(
         return Ok(ProfitAuthOutcome::Unrestricted);
     }
 
+    // Collect every unique DocType whose DocPerm must be checked (`Report`, `Sales Invoice`,
+    // plus every active link filter DocType) and execute ALL permission + DocShare queries in
+    // ONE single multi-statement `raw_sql` roundtrip!
+    let mut all_doctypes: Vec<&str> = vec!["Report", "Sales Invoice"];
+    let mut seen_dt: HashSet<&str> = HashSet::from(["Report", "Sales Invoice"]);
+    for (linked_doctype, _) in link_filters {
+        if seen_dt.insert(*linked_doctype) {
+            all_doctypes.push(*linked_doctype);
+        }
+    }
+
+    let dt_in = sql_in_str_list(&all_doctypes);
+    let report_q = sql_quote(PROFIT_REPORT_NAME);
+    let user_q = sql_quote(&auth.user);
+    let batch_sql = format!(
+        "SELECT 1 AS `_rs`, `role` FROM `{}` WHERE `parent` = {report_q} AND `parenttype` = 'Report'; \
+         SELECT 2 AS `_rs`, `parent` FROM `{}` WHERE `parent` IN ({dt_in}) GROUP BY `parent`; \
+         SELECT 3 AS `_rs`, `parent`, `role`, `read`, `report`, `export`, `if_owner` \
+           FROM `{}` WHERE `parent` IN ({dt_in}) AND `permlevel` = 0; \
+         SELECT 4 AS `_rs`, `parent`, `role`, `read`, `report`, `export`, `if_owner` \
+           FROM `{}` WHERE `parent` IN ({dt_in}) AND `permlevel` = 0; \
+         SELECT 5 AS `_rs`, 1 AS `found` FROM `{}` \
+           WHERE `share_doctype` = 'Sales Invoice' AND (`user` = {user_q} OR `everyone` = 1) LIMIT 1",
+        schema_catalog::TAB_HAS_ROLE,
+        schema_catalog::TAB_CUSTOM_DOCPERM,
+        schema_catalog::TAB_CUSTOM_DOCPERM,
+        schema_catalog::TAB_DOCPERM,
+        schema_catalog::TAB_DOCSHARE,
+    );
+
+    let rows = crate::sql_batch::raw_fetch_all_pool(pool, &batch_sql).await?;
+
+    let mut allowed_report_roles: BTreeSet<String> = BTreeSet::new();
+    let mut custom_parents: HashSet<String> = HashSet::new();
+    let mut custom_rows: HashMap<String, Vec<(String, bool, bool, bool, bool)>> = HashMap::new();
+    let mut std_rows: HashMap<String, Vec<(String, bool, bool, bool, bool)>> = HashMap::new();
+    let mut has_docshare = false;
+
+    for row in rows {
+        match row_rs_tag(&row) {
+            1 => {
+                if let Ok(Some(role)) = row.try_get::<Option<String>, _>("role")
+                    && !role.is_empty()
+                {
+                    allowed_report_roles.insert(role);
+                }
+            }
+            2 => {
+                if let Ok(parent) = row.try_get::<String, _>("parent") {
+                    custom_parents.insert(parent);
+                }
+            }
+            3 | 4 => {
+                let rs = row_rs_tag(&row);
+                let parent: String = row.try_get("parent").unwrap_or_default();
+                let role: String = row.try_get("role").unwrap_or_default();
+                let entry = (
+                    role,
+                    row_i64(&row, "read") != 0,
+                    row_i64(&row, "report") != 0,
+                    row_i64(&row, "export") != 0,
+                    row_i64(&row, "if_owner") != 0,
+                );
+                if rs == 3 {
+                    custom_rows.entry(parent).or_default().push(entry);
+                } else {
+                    std_rows.entry(parent).or_default().push(entry);
+                }
+            }
+            5 => {
+                has_docshare = true;
+            }
+            _ => {}
+        }
+    }
+
+    let grants_for = |doctype: &str| -> DocTypeGrants {
+        if auth.roles.is_empty() {
+            return DocTypeGrants::default();
+        }
+        let table_rows = if custom_parents.contains(doctype) {
+            custom_rows.get(doctype)
+        } else {
+            std_rows.get(doctype)
+        };
+        let Some(entries) = table_rows else {
+            return DocTypeGrants::default();
+        };
+        let mut grants = DocTypeGrants::default();
+        let mut unconditional_read = false;
+        let mut owner_only_read = false;
+        for (role, read, report, export, if_owner) in entries {
+            if !auth.roles.contains(role) {
+                continue;
+            }
+            if *read {
+                grants.read = true;
+                if *if_owner {
+                    owner_only_read = true;
+                } else {
+                    unconditional_read = true;
+                }
+            }
+            if *report {
+                grants.report = true;
+            }
+            if *export {
+                grants.export = true;
+            }
+        }
+        grants.if_owner = owner_only_read && !unconditional_read;
+        grants
+    };
+
     // 1. Check `Report` DocType `read` permission (`eligibility.py:165`).
-    let report_perm = doctype_role_grants(pool, "Report", &auth.roles).await?;
+    let report_perm = grants_for("Report");
     if !report_perm.read {
         return Err(EngineError::Permission(
             "Not permitted to read Fast Gross Profit".to_string(),
@@ -117,14 +233,16 @@ pub async fn authorize_profit_request(
     }
 
     // 2. Check `Fast Gross Profit` report role membership (`tabHas Role`, `eligibility.py:167`).
-    if !report_role_permitted(pool, auth).await? {
+    if !allowed_report_roles.is_empty()
+        && !allowed_report_roles.iter().any(|r| auth.roles.contains(r))
+    {
         return Err(EngineError::Permission(
             "Not permitted to run Fast Gross Profit".to_string(),
         ));
     }
 
     // 3. Check `Sales Invoice` DocPerm (`read`, `report`, and `export` if required).
-    let perms = doctype_role_grants(pool, "Sales Invoice", &auth.roles).await?;
+    let perms = grants_for("Sales Invoice");
     if !perms.report {
         return Err(EngineError::Permission(
             "Not permitted to report Sales Invoice".to_string(),
@@ -146,7 +264,7 @@ pub async fn authorize_profit_request(
     checked_doctypes.insert("Sales Invoice");
     for (linked_doctype, linked_name) in link_filters {
         if checked_doctypes.insert(*linked_doctype) {
-            let link_perm = doctype_role_grants(pool, linked_doctype, &auth.roles).await?;
+            let link_perm = grants_for(linked_doctype);
             if !link_perm.read {
                 return Err(EngineError::Permission(format!(
                     "Not permitted to access {linked_doctype} {linked_name}"
@@ -161,21 +279,7 @@ pub async fn authorize_profit_request(
     }
 
     // 5. Fail closed if `if_owner` applies or any custom hooks / docshares exist.
-    if perms.if_owner || auth.is_restricted || !auth.docshares.is_empty() {
-        return Ok(ProfitAuthOutcome::Fallback(
-            FallbackReason::RestrictedUserPermissions,
-        ));
-    }
-
-    // Also double-check live `tabDocShare` for Sales Invoice (never trust stale snapshot).
-    let has_docshare: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` WHERE `share_doctype` = 'Sales Invoice' AND (`user` = ? OR `everyone` = 1) LIMIT 1",
-        schema_catalog::TAB_DOCSHARE
-    ))
-    .bind(&auth.user)
-    .fetch_optional(pool)
-    .await?;
-    if has_docshare.is_some() {
+    if perms.if_owner || auth.is_restricted || !auth.docshares.is_empty() || has_docshare {
         return Ok(ProfitAuthOutcome::Fallback(
             FallbackReason::RestrictedUserPermissions,
         ));
@@ -214,104 +318,12 @@ pub fn is_strictly_single_company_permission(auth: &AuthContext, company: &str) 
     applies && !rule.hide_descendants && rule.for_value == company
 }
 
-async fn report_role_permitted(
-    pool: &Pool<MySql>,
-    auth: &AuthContext,
-) -> Result<bool, EngineError> {
-    let rows = sqlx::query(&format!(
-        "SELECT `role` FROM `{}` WHERE `parent` = ? AND `parenttype` = 'Report'",
-        schema_catalog::TAB_HAS_ROLE
-    ))
-    .bind(PROFIT_REPORT_NAME)
-    .fetch_all(pool)
-    .await?;
-
-    let allowed: BTreeSet<String> = rows
-        .into_iter()
-        .filter_map(|r| r.try_get::<Option<String>, _>("role").ok().flatten())
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    if allowed.is_empty() {
-        return Ok(true);
-    }
-    Ok(allowed.iter().any(|r| auth.roles.contains(r)))
-}
-
 #[derive(Debug, Default)]
 struct DocTypeGrants {
     read: bool,
     report: bool,
     export: bool,
     if_owner: bool,
-}
-
-async fn doctype_role_grants(
-    pool: &Pool<MySql>,
-    doctype: &str,
-    roles: &BTreeSet<String>,
-) -> Result<DocTypeGrants, EngineError> {
-    if roles.is_empty() {
-        return Ok(DocTypeGrants::default());
-    }
-
-    // Frappe uses `tabCustom DocPerm` for a DocType if ANY row exists there, else `tabDocPerm`.
-    let has_custom: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` WHERE `parent` = ? LIMIT 1",
-        schema_catalog::TAB_CUSTOM_DOCPERM
-    ))
-    .bind(doctype)
-    .fetch_optional(pool)
-    .await?;
-
-    let table = if has_custom.is_some() {
-        schema_catalog::TAB_CUSTOM_DOCPERM
-    } else {
-        schema_catalog::TAB_DOCPERM
-    };
-
-    let rows = sqlx::query(&format!(
-        "SELECT `role`, `read`, `report`, `export`, `if_owner` \
-         FROM `{table}` \
-         WHERE `parent` = ? AND `permlevel` = 0"
-    ))
-    .bind(doctype)
-    .fetch_all(pool)
-    .await?;
-
-    let mut grants = DocTypeGrants::default();
-    let mut unconditional_read = false;
-    let mut owner_only_read = false;
-
-    for row in rows {
-        let role: String = row.try_get("role").unwrap_or_default();
-        if !roles.contains(&role) {
-            continue;
-        }
-        let read: i8 = row.try_get("read").unwrap_or(0);
-        let report: i8 = row.try_get("report").unwrap_or(0);
-        let export: i8 = row.try_get("export").unwrap_or(0);
-        let if_owner: i8 = row.try_get("if_owner").unwrap_or(0);
-
-        if read != 0 {
-            grants.read = true;
-            if if_owner != 0 {
-                owner_only_read = true;
-            } else {
-                unconditional_read = true;
-            }
-        }
-        if report != 0 {
-            grants.report = true;
-        }
-        if export != 0 {
-            grants.export = true;
-        }
-    }
-
-    // If user ONLY has `if_owner` read access, mark `if_owner = true` so we fail closed.
-    grants.if_owner = owner_only_read && !unconditional_read;
-    Ok(grants)
 }
 
 /// Load the exact role set returned by Frappe's `frappe.get_roles(user)` so

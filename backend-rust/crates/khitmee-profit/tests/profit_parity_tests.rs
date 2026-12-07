@@ -5,15 +5,17 @@ use std::io::BufWriter;
 use std::path::PathBuf;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use khitmee_profit::ProfitConfig;
 use khitmee_profit::authz::{
     collect_link_filters, compute_unrestricted_permission_fingerprint_from_roles,
     is_strictly_single_company_permission,
 };
 use khitmee_profit::export::{
-    ABANDONED_QUEUE_REASON, ABANDONED_WORKER_REASON, abandoned_export_reason,
-    canonical_filters_json, compute_filters_hash, generate_frappe_hash_name, generate_uuid_v4,
-    invoice_csv_headers, invoice_row_to_csv_cells, neutralize_formula, safe_filename_part,
-    sanitize_export_uuid, write_csv_record,
+    ABANDONED_QUEUE_REASON, ABANDONED_WORKER_REASON, EXPORT_INVOICE_BATCH_SIZE,
+    abandoned_export_reason, canonical_filters_json, compute_filters_hash,
+    generate_frappe_hash_name, generate_uuid_v4, invoice_csv_headers, invoice_row_to_csv_cells,
+    neutralize_formula, safe_filename_part, sanitize_export_uuid, write_csv_record,
+    write_invoice_row_csv_direct,
 };
 use khitmee_profit::invoice_detail::{
     InvoiceRenderedRow, build_invoice_total_row, invoice_columns, parse_invoice_filters,
@@ -21,9 +23,17 @@ use khitmee_profit::invoice_detail::{
 };
 use khitmee_profit::rounding::{
     CALC_VERSION, SiteProfitFlags, flt, format_python_float, is_rounding_ambiguous,
-    max_safe_abs_sum,
+    max_safe_abs_sum, parse_site_profit_flags_from_pairs, resolve_site_now_fast,
 };
 use khitmee_profit::scheduler::{canonical_stored_first_seen_key, compare_reconcile_maps};
+use khitmee_profit::segment_store::{
+    SEGMENT_SCHEMA_VERSION, SegmentStamp, SegmentTotals, invalidate_day_segments, segment_path,
+    try_read_verified_segment, write_segment_atomic,
+};
+use khitmee_profit::sql_batch::{
+    parse_mariadb_time_str, sql_in_list, sql_quote, sql_quote_date, sql_quote_datetime,
+    sql_quote_time,
+};
 use khitmee_profit::summary::{
     DayStateRecord, LinkedReturnEntry, ReplayContribution, RepostSignature, StoredShopGroupRow,
     SummaryGroup, SummaryGroupBy, aggregate_stored_and_replay_rows, aggregate_stored_rows,
@@ -1106,4 +1116,511 @@ fn oracle_vector_gp_1d_invoice_detail_product_bundle_indent2_exact_parity() {
 
     assert_eq!(&comp1.to_json_value(), exp_comp1);
     assert_eq!(&comp2.to_json_value(), exp_comp2);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Phase 4 Speed-of-Light Tests (`sql_batch`, direct CSV, `lz4_flex` Segment Store)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sql_batch_escaping_neutralizes_injection_and_preserves_myanmar_unicode() {
+    assert_eq!(sql_quote("Shop 1 - KMD"), "'Shop 1 - KMD'");
+    assert_eq!(
+        sql_quote("'; DROP TABLE `tabSales Invoice`; --"),
+        "'\\'; DROP TABLE `tabSales Invoice`; --'"
+    );
+    assert_eq!(sql_quote("a\\b\n\r\0\x1ac"), "'a\\\\b\\n\\r\\0\\Zc'");
+    assert_eq!(sql_quote("မင်္ဂလာပါ 'က'"), "'မင်္ဂလာပါ \\'က\\''");
+    assert_eq!(
+        sql_in_list(&["ACC-1".into(), "ACC'2".into()]),
+        "'ACC-1', 'ACC\\'2'"
+    );
+    assert_eq!(
+        sql_quote_date(NaiveDate::from_ymd_opt(2026, 11, 26).unwrap()),
+        "'2026-11-26'"
+    );
+    assert_eq!(
+        sql_quote_time(NaiveTime::from_hms_opt(9, 5, 3).unwrap()),
+        "'09:05:03'"
+    );
+    assert_eq!(
+        sql_quote_time(NaiveTime::from_hms_micro_opt(9, 5, 3, 420000).unwrap()),
+        "'09:05:03.420000'"
+    );
+    assert_eq!(
+        sql_quote_datetime(
+            NaiveDateTime::parse_from_str("2026-11-26 14:22:01.123456", "%Y-%m-%d %H:%M:%S%.f")
+                .unwrap()
+        ),
+        "'2026-11-26 14:22:01.123456'"
+    );
+}
+
+#[test]
+fn direct_zero_alloc_csv_writer_matches_cells_writer_byte_for_byte() {
+    let rows = vec![
+        InvoiceRenderedRow {
+            is_total: false,
+            indent: Some(0.0),
+            parent_invoice: Some(String::new()),
+            sales_invoice: "ACC-SINV-2026-0001".into(),
+            customer: Some("=CMD|'/C calc'!A0".into()),
+            customer_group: Some("Retail, \"VIP\"".into()),
+            customer_name: Some("+Supplier Name\nLine2".into()),
+            posting_date: Some("2026-11-26".into()),
+            item_code: None,
+            item_name: None,
+            item_group: None,
+            brand: None,
+            description: None,
+            warehouse: None,
+            qty: None,
+            avg_selling_rate: None,
+            valuation_rate: None,
+            selling_amount: 12500.0,
+            buying_amount: 8000.5,
+            gross_profit: 4499.5,
+            gross_profit_percent: 35.996,
+            project: None,
+            currency: Some("MMK".into()),
+            empty_total: false,
+        },
+        InvoiceRenderedRow {
+            is_total: false,
+            indent: Some(1.0),
+            parent_invoice: Some("ACC-SINV-2026-0001".into()),
+            sales_invoice: "KM-00001".into(),
+            customer: Some("CUST-1".into()),
+            customer_group: Some("Retail".into()),
+            customer_name: Some("-12.5".into()), // numeric -> MUST NOT get formula prefix!
+            posting_date: Some("2026-11-26".into()),
+            item_code: Some("KM-00001".into()),
+            item_name: Some("Myanmar Tea, \"Special\" =1".into()),
+            item_group: Some("Beverages".into()),
+            brand: Some("@Brand".into()),
+            description: Some("-formula-text".into()),
+            warehouse: Some("Shop 1 - KMD".into()),
+            qty: Some(2.0),
+            avg_selling_rate: Some(6250.0),
+            valuation_rate: Some(4000.25),
+            selling_amount: 12500.0,
+            buying_amount: 8000.5,
+            gross_profit: 4499.5,
+            gross_profit_percent: 35.996,
+            project: Some("PRJ-1".into()),
+            currency: Some("MMK".into()),
+            empty_total: false,
+        },
+        build_invoice_total_row(0.0, 0.0, false, Some("MMK"), 3, RoundingMethod::BankersLegacy),
+        build_invoice_total_row(
+            12500.0,
+            8000.5,
+            true,
+            Some("MMK"),
+            3,
+            RoundingMethod::BankersLegacy,
+        ),
+    ];
+
+    for hide_customer_name in [true, false] {
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        let mut scratch = String::with_capacity(32);
+
+        for row in &rows {
+            let cells = invoice_row_to_csv_cells(row, hide_customer_name);
+            write_csv_record(&mut expected, &cells).unwrap();
+            write_invoice_row_csv_direct(&mut actual, row, hide_customer_name, &mut scratch)
+                .unwrap();
+        }
+        assert_eq!(
+            actual, expected,
+            "direct CSV bytes diverged (hide_customer_name={hide_customer_name})"
+        );
+    }
+}
+
+#[test]
+fn segment_store_hit_instant_invalidation_and_corruption_safety() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "khitmee_seg_test_{}",
+        generate_uuid_v4()
+    ));
+    let day = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+    let flags = SiteProfitFlags::default();
+    let wm = NaiveDateTime::parse_from_str("2026-11-25 18:00:00.000000", "%Y-%m-%d %H:%M:%S%.f")
+        .unwrap();
+    let repost_sig = RepostSignature {
+        completed_count: 2,
+        watermark: Some(wm),
+        set_digest: 0xDEAD_BEEF,
+    };
+
+    let stamp = SegmentStamp::build(
+        "Khit Me Distribution",
+        day,
+        false,
+        7,
+        &repost_sig,
+        &flags,
+        true,
+        Some("MMK"),
+        14_538,
+        Some("2026-11-25 12:30:00.000000"),
+    );
+
+    let payload = b"ACC-SINV-1,,CUST-1,Retail,2026-11-25,,,,,,100.0,60.0,40.0,40.0,,MMK\r\n";
+    let totals = SegmentTotals::from_accumulators(
+        1,
+        true,
+        100.0,
+        60.0,
+        dec("2"),
+        dec("100"),
+        dec("60"),
+        payload.len() as u64,
+    );
+
+    let path = write_segment_atomic(&tmp_dir, &stamp, &totals, day, payload).unwrap();
+    assert!(path.exists());
+
+    // 1. Exact stamp -> HIT with byte-for-byte payload & totals parity!
+    let mut out_buf = Vec::new();
+    let read_totals = try_read_verified_segment(&tmp_dir, &stamp, day, &mut out_buf)
+        .expect("segment should HIT on exact stamp");
+    assert_eq!(out_buf.as_slice(), payload);
+    assert_eq!(read_totals.row_count, 1);
+    assert_eq!(read_totals.total_base_amount, 100.0);
+    assert_eq!(read_totals.total_buying_amount, 60.0);
+    assert_eq!(read_totals.total_gp_decimal, "40");
+
+    // 2. Instant invalidation (MISS) on ANY stamp field mutation!
+    let mut bumped_gen = stamp.clone();
+    bumped_gen.dirty_generation = 8;
+    assert!(try_read_verified_segment(&tmp_dir, &bumped_gen, day, &mut out_buf).is_none());
+
+    let mut changed_repost = stamp.clone();
+    changed_repost.completed_repost_digest ^= 1;
+    assert!(try_read_verified_segment(&tmp_dir, &changed_repost, day, &mut out_buf).is_none());
+
+    let mut changed_repost_cnt = stamp.clone();
+    changed_repost_cnt.completed_repost_count += 1;
+    assert!(try_read_verified_segment(&tmp_dir, &changed_repost_cnt, day, &mut out_buf).is_none());
+
+    let mut changed_precision = stamp.clone();
+    changed_precision.currency_precision = 2;
+    assert!(try_read_verified_segment(&tmp_dir, &changed_precision, day, &mut out_buf).is_none());
+
+    let mut changed_master_name = stamp.clone();
+    changed_master_name.hide_customer_name = false;
+    assert!(
+        try_read_verified_segment(&tmp_dir, &changed_master_name, day, &mut out_buf).is_none()
+    );
+
+    let mut changed_item_catalog = stamp.clone();
+    changed_item_catalog.item_catalog_max_modified = Some("2026-11-26 09:00:00.000000".into());
+    assert!(
+        try_read_verified_segment(&tmp_dir, &changed_item_catalog, day, &mut out_buf).is_none()
+    );
+
+    // 3. `ret0` vs `ret1` live in distinct segment files (zero cross-contamination!).
+    let mut ret1_stamp = stamp.clone();
+    ret1_stamp.include_returned_invoices = true;
+    assert!(try_read_verified_segment(&tmp_dir, &ret1_stamp, day, &mut out_buf).is_none());
+    assert_ne!(
+        segment_path(&tmp_dir, &stamp.company, day, false),
+        segment_path(&tmp_dir, &stamp.company, day, true)
+    );
+
+    // 4. Truncated/corrupted segment file fails safe with `None` and empty `out_buf`!
+    let raw_bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &raw_bytes[..raw_bytes.len().saturating_sub(5)]).unwrap();
+    assert!(try_read_verified_segment(&tmp_dir, &stamp, day, &mut out_buf).is_none());
+    assert!(out_buf.is_empty());
+
+    // 5. Proactive `invalidate_day_segments` removes both `ret0` and `ret1` files cleanly.
+    write_segment_atomic(&tmp_dir, &stamp, &totals, day, payload).unwrap();
+    write_segment_atomic(&tmp_dir, &ret1_stamp, &totals, day, payload).unwrap();
+    let mut cfg = ProfitConfig::default();
+    cfg.segment_dir_override = Some(tmp_dir.clone());
+    invalidate_day_segments(&cfg, "bench-loadtest.localhost", &stamp.company, day);
+    assert!(!segment_path(&tmp_dir, &stamp.company, day, false).exists());
+    assert!(!segment_path(&tmp_dir, &stamp.company, day, true).exists());
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn cold_db_csv_stream_and_warm_lz4_segment_stream_are_byte_for_byte_identical() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "khitmee_seg_eq_{}",
+        generate_uuid_v4()
+    ));
+    let flags = SiteProfitFlags::default();
+    let day1 = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+    let day2 = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+    let sig = RepostSignature::default();
+
+    let mk_day_rows = |inv: &str, d: &str, sell: f64, buy: f64| -> Vec<InvoiceRenderedRow> {
+        let gp = flt(sell - buy, Some(3), RoundingMethod::BankersLegacy);
+        let pct = flt((gp / sell) * 100.0, Some(3), RoundingMethod::BankersLegacy);
+        vec![
+            InvoiceRenderedRow {
+                is_total: false,
+                indent: Some(0.0),
+                parent_invoice: Some(String::new()),
+                sales_invoice: inv.into(),
+                customer: Some("CUST-1".into()),
+                customer_group: Some("Retail".into()),
+                customer_name: Some("Customer 1".into()),
+                posting_date: Some(d.into()),
+                item_code: None,
+                item_name: None,
+                item_group: None,
+                brand: None,
+                description: None,
+                warehouse: None,
+                qty: None,
+                avg_selling_rate: None,
+                valuation_rate: None,
+                selling_amount: sell,
+                buying_amount: buy,
+                gross_profit: gp,
+                gross_profit_percent: pct,
+                project: None,
+                currency: Some("MMK".into()),
+                empty_total: false,
+            },
+            InvoiceRenderedRow {
+                is_total: false,
+                indent: Some(1.0),
+                parent_invoice: Some(inv.into()),
+                sales_invoice: "ITEM-A".into(),
+                customer: Some("CUST-1".into()),
+                customer_group: Some("Retail".into()),
+                customer_name: Some("Customer 1".into()),
+                posting_date: Some(d.into()),
+                item_code: Some("ITEM-A".into()),
+                item_name: Some("Item A".into()),
+                item_group: Some("Beverages".into()),
+                brand: Some("Brand X".into()),
+                description: Some("Desc".into()),
+                warehouse: Some("Shop 1 - KMD".into()),
+                qty: Some(2.0),
+                avg_selling_rate: Some(sell / 2.0),
+                valuation_rate: Some(buy / 2.0),
+                selling_amount: sell,
+                buying_amount: buy,
+                gross_profit: gp,
+                gross_profit_percent: pct,
+                project: None,
+                currency: Some("MMK".into()),
+                empty_total: false,
+            },
+        ]
+    };
+
+    let day1_rows = mk_day_rows("ACC-SINV-2026-0010", "2026-11-25", 5000.0, 3200.0);
+    let day2_rows = mk_day_rows("ACC-SINV-2026-0005", "2026-11-24", 7500.0, 4100.0);
+
+    // 1. Cold full stream (header + day1 + day2 + Total) while populating segment store!
+    let mut cold_csv = Vec::new();
+    let mut scratch = String::new();
+    write_csv_record(&mut cold_csv, &invoice_csv_headers(true)).unwrap();
+    let mut cold_base = 0.0_f64;
+    let mut cold_buying = 0.0_f64;
+    for (day, rows) in [(day1, &day1_rows), (day2, &day2_rows)] {
+        let mut day_buf = Vec::new();
+        let mut day_base = 0.0_f64;
+        let mut day_buy = 0.0_f64;
+        for row in rows {
+            if row.indent == Some(1.0) {
+                day_base += row.selling_amount;
+                day_buy += row.buying_amount;
+            }
+            write_invoice_row_csv_direct(&mut day_buf, row, true, &mut scratch).unwrap();
+        }
+        cold_csv.extend_from_slice(&day_buf);
+        cold_base += day_base;
+        cold_buying += day_buy;
+
+        let stamp = SegmentStamp::build(
+            "Khit Me Distribution",
+            day,
+            false,
+            1,
+            &sig,
+            &flags,
+            true,
+            Some("MMK"),
+            100,
+            None,
+        );
+        let totals = SegmentTotals::from_accumulators(
+            rows.len() as u64,
+            true,
+            day_base,
+            day_buy,
+            dec("2"),
+            dec("5000"),
+            dec("3200"),
+            day_buf.len() as u64,
+        );
+        write_segment_atomic(&tmp_dir, &stamp, &totals, day, &day_buf).unwrap();
+    }
+    let cold_total = build_invoice_total_row(
+        cold_base,
+        cold_buying,
+        true,
+        Some("MMK"),
+        3,
+        RoundingMethod::BankersLegacy,
+    );
+    write_invoice_row_csv_direct(&mut cold_csv, &cold_total, true, &mut scratch).unwrap();
+
+    // 2. Warm full stream reading BOTH days from `lz4_flex` segments!
+    let mut warm_csv = Vec::new();
+    write_csv_record(&mut warm_csv, &invoice_csv_headers(true)).unwrap();
+    let mut warm_base = 0.0_f64;
+    let mut warm_buying = 0.0_f64;
+    let mut seg_buf = Vec::new();
+    for day in [day1, day2] {
+        let stamp = SegmentStamp::build(
+            "Khit Me Distribution",
+            day,
+            false,
+            1,
+            &sig,
+            &flags,
+            true,
+            Some("MMK"),
+            100,
+            None,
+        );
+        let totals = try_read_verified_segment(&tmp_dir, &stamp, day, &mut seg_buf)
+            .expect("warm segment HIT");
+        warm_csv.extend_from_slice(&seg_buf);
+        warm_base += totals.total_base_amount;
+        warm_buying += totals.total_buying_amount;
+    }
+    let warm_total = build_invoice_total_row(
+        warm_base,
+        warm_buying,
+        true,
+        Some("MMK"),
+        3,
+        RoundingMethod::BankersLegacy,
+    );
+    write_invoice_row_csv_direct(&mut warm_csv, &warm_total, true, &mut scratch).unwrap();
+
+    assert_eq!(warm_csv, cold_csv, "warm segment CSV must match cold DB CSV byte-for-byte!");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn batched_flags_case_insensitivity_and_fast_site_now_timezone_resolution() {
+    let flags = parse_site_profit_flags_from_pairs(
+        &[("CURRENCY_PRECISION".into(), Some("3".into()))],
+        &[
+            ("float_precision".into(), Some("2".into())),
+            ("rounding_method".into(), Some("Commercial Rounding".into())),
+        ],
+    );
+    assert_eq!(flags.currency_precision, 3);
+    assert_eq!(flags.float_precision, 2);
+    assert_eq!(flags.rounding_method, RoundingMethod::Commercial);
+
+    let utc = NaiveDateTime::parse_from_str("2026-11-25 18:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+    let db = utc;
+    // Asia/Yangon is +06:30 -> crosses midnight into 2026-11-26 00:30:00!
+    let (local_dt, local_date) = resolve_site_now_fast(Some("Asia/Yangon"), utc, db).unwrap();
+    assert_eq!(local_date, NaiveDate::from_ymd_opt(2026, 11, 26).unwrap());
+    assert_eq!(
+        local_dt,
+        NaiveDateTime::parse_from_str("2026-11-26 00:30:00", "%Y-%m-%d %H:%M:%S").unwrap()
+    );
+    // `None` / empty `System Settings.time_zone` MUST default to `Asia/Kolkata` (UTC+05:30)
+    // matching `frappe/utils/data.py::get_system_timezone()`!
+    let utc_late =
+        NaiveDateTime::parse_from_str("2026-12-06 23:47:00", "%Y-%m-%d %H:%M:%S").unwrap();
+    for empty_tz in [None, Some(""), Some("   ")] {
+        let (ist_dt, ist_date) = resolve_site_now_fast(empty_tz, utc_late, utc_late).unwrap();
+        assert_eq!(ist_date, NaiveDate::from_ymd_opt(2026, 12, 7).unwrap());
+        assert_eq!(
+            ist_dt,
+            NaiveDateTime::parse_from_str("2026-12-07 05:17:00", "%Y-%m-%d %H:%M:%S").unwrap()
+        );
+    }
+
+    // Unknown DST zone returns None so caller falls back to MariaDB CONVERT_TZ.
+    assert!(resolve_site_now_fast(Some("America/New_York"), utc, db).is_none());
+}
+
+#[test]
+fn mariadb_time_text_parsing_multi_batch_day_chunking_and_v2_segment_invalidation() {
+    // 1. Regression for #144: MariaDB `COALESCE(posting_time, '00:00:00')` returns VAR_STRING!
+    assert_eq!(
+        parse_mariadb_time_str("00:00:00"),
+        Some(NaiveTime::from_hms_opt(0, 0, 0).unwrap())
+    );
+    assert_eq!(
+        parse_mariadb_time_str("9:05:03"),
+        Some(NaiveTime::from_hms_opt(9, 5, 3).unwrap())
+    );
+    assert_eq!(
+        parse_mariadb_time_str("14:22:01.123456"),
+        Some(NaiveTime::from_hms_micro_opt(14, 22, 1, 123456).unwrap())
+    );
+    assert_eq!(
+        parse_mariadb_time_str("23:59:59.5"),
+        Some(NaiveTime::from_hms_micro_opt(23, 59, 59, 500000).unwrap())
+    );
+    assert_eq!(parse_mariadb_time_str(""), None);
+
+    // 2. Multi-batch day chunking (> EXPORT_INVOICE_BATCH_SIZE = 400) never truncates invoices!
+    assert_eq!(EXPORT_INVOICE_BATCH_SIZE, 400);
+    let day_names: Vec<String> = (0..1_076)
+        .map(|i| format!("ACC-SINV-2026-{i:06}"))
+        .collect();
+    let chunks: Vec<&[String]> = day_names.chunks(EXPORT_INVOICE_BATCH_SIZE).collect();
+    assert_eq!(chunks.len(), 3);
+    assert_eq!(chunks[0].len(), 400);
+    assert_eq!(chunks[1].len(), 400);
+    assert_eq!(chunks[2].len(), 276);
+    let reassembled: Vec<String> = chunks.into_iter().flatten().cloned().collect();
+    assert_eq!(reassembled, day_names);
+
+    // 3. Schema version bump (v2) automatically rejects any stale v1 truncated segment on disk!
+    assert_eq!(SEGMENT_SCHEMA_VERSION, 2);
+    let tmp_dir = std::env::temp_dir().join(format!("khitmee_seg_v2_{}", generate_uuid_v4()));
+    let day = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+    let mut v1_stamp = SegmentStamp::build(
+        "Khit Me Distribution",
+        day,
+        false,
+        1,
+        &RepostSignature::default(),
+        &SiteProfitFlags::default(),
+        true,
+        Some("MMK"),
+        100,
+        None,
+    );
+    let v2_stamp = v1_stamp.clone();
+    v1_stamp.schema_version = 1;
+    let payload = b"row1\r\n";
+    let totals = SegmentTotals::from_accumulators(
+        1,
+        true,
+        10.0,
+        5.0,
+        dec("1"),
+        dec("10"),
+        dec("5"),
+        payload.len() as u64,
+    );
+    write_segment_atomic(&tmp_dir, &v1_stamp, &totals, day, payload).unwrap();
+    let mut out_buf = Vec::new();
+    assert!(try_read_verified_segment(&tmp_dir, &v2_stamp, day, &mut out_buf).is_none());
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

@@ -9,6 +9,7 @@ async-trait.workspace = true
 chrono.workspace = true
 hex.workspace = true
 khitmee-proto.workspace = true
+lz4_flex.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rust_decimal.workspace = true

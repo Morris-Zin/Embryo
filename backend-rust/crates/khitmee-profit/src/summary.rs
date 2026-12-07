@@ -31,7 +31,11 @@ use crate::authz::{ProfitAuthOutcome, authorize_profit_request, collect_link_fil
 use crate::invoice_detail::{detect_cross_voucher_sle_ties, fetch_exact_predecessor_stock_value};
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
-    load_site_profit_flags, max_safe_abs_sum, site_now,
+    max_safe_abs_sum, parse_site_profit_flags_from_pairs, resolve_site_now_fast,
+};
+use crate::sql_batch::{
+    raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, row_u64,
+    sql_in_list, sql_quote, sql_quote_date,
 };
 
 pub const REQUIRED_RIV_TRIGGERS: [&str; 3] = [
@@ -814,33 +818,22 @@ pub async fn verify_repost_triggers_installed(pool: &Pool<MySql>) -> Result<bool
     Ok(found == REQUIRED_RIV_TRIGGERS.len())
 }
 
-/// Expand a warehouse filter to all nested-set descendants (`lft >= lft AND rgt <= rgt`).
+/// Expand a warehouse filter to all nested-set descendants (`lft >= lft AND rgt <= rgt`) in 1 RTT.
 pub async fn expand_warehouse_scope(
     conn: &mut MySqlConnection,
     warehouse: &str,
 ) -> Result<Vec<String>, EngineError> {
-    let bounds = sqlx::query(&format!(
-        "SELECT `lft`, `rgt` FROM `{}` WHERE `name` = ? LIMIT 1",
-        schema_catalog::TAB_WAREHOUSE
-    ))
-    .bind(warehouse)
-    .fetch_optional(&mut *conn)
-    .await?;
-
-    let Some(bounds_row) = bounds else {
-        return Ok(vec![warehouse.to_string()]);
-    };
-    let lft: i32 = bounds_row.try_get("lft").unwrap_or(0);
-    let rgt: i32 = bounds_row.try_get("rgt").unwrap_or(0);
-
-    let rows = sqlx::query(&format!(
-        "SELECT `name` FROM `{}` WHERE `lft` >= ? AND `rgt` <= ? ORDER BY `name` ASC",
-        schema_catalog::TAB_WAREHOUSE
-    ))
-    .bind(lft)
-    .bind(rgt)
-    .fetch_all(&mut *conn)
-    .await?;
+    let wh_q = sql_quote(warehouse);
+    let sql = format!(
+        "SELECT `child`.`name` \
+         FROM `{tab}` AS `parent` \
+         INNER JOIN `{tab}` AS `child` \
+           ON `child`.`lft` >= `parent`.`lft` AND `child`.`rgt` <= `parent`.`rgt` \
+         WHERE `parent`.`name` = {wh_q} \
+         ORDER BY `child`.`name` ASC",
+        tab = schema_catalog::TAB_WAREHOUSE
+    );
+    let rows = raw_fetch_all_conn(conn, &sql).await?;
 
     let mut scope: Vec<String> = rows
         .into_iter()
@@ -854,6 +847,12 @@ pub async fn expand_warehouse_scope(
 }
 
 /// Entrypoint for `Fast Gross Profit` Clean-Day Summary (`Warehouse` & `Monthly`).
+///
+/// Executes preflight metadata (`information_schema.TRIGGERS`, site precision/rounding flags,
+/// timezone/currency), `REPEATABLE READ` snapshot open, ADR-0001 clean-day proof (blocking reposts,
+/// dirty ranges, day states, completed repost signatures, Set B replay candidates), optional
+/// warehouse nested-set expansion, and `tabDaily Profit by Shop` aggregation in ONE single
+/// multi-statement MariaDB roundtrip!
 pub async fn run_summary_report(
     pool: &Pool<MySql>,
     auth: &AuthContext,
@@ -868,7 +867,7 @@ pub async fn run_summary_report(
         Err(reason) => return Ok(EngineOutcome::fallback(reason)),
     };
 
-    // 1. Authorization & fail-closed permission check (including Report + link-filter read perms).
+    // 1. Authorization & fail-closed permission check (0 RTT for Admin, 1 batched RTT otherwise).
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
@@ -887,377 +886,30 @@ pub async fn run_summary_report(
         ProfitAuthOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
     }
 
-    // 2. Uncached active-database repost trigger check.
-    if !verify_repost_triggers_installed(pool).await? {
-        return Ok(EngineOutcome::fallback(FallbackReason::BlockingRepostActive));
-    }
-
-    // 3. Load precision & rounding defaults (`tabDefaultValue`).
-    let flags = load_site_profit_flags(pool).await?;
-    if max_precision_exceeds_storage(&flags) {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::PrecisionEnvelopeExceeded,
-        ));
-    }
-
-    // 4. Resolve currency (default to Company.default_currency).
-    let currency = match &filters.currency {
-        Some(c) => Some(c.clone()),
-        None => {
-            sqlx::query_scalar::<_, Option<String>>(&format!(
-                "SELECT `default_currency` FROM `{}` WHERE `name` = ? LIMIT 1",
-                schema_catalog::TAB_COMPANY
-            ))
-            .bind(&filters.company)
-            .fetch_optional(pool)
-            .await?
-            .flatten()
-            .filter(|s| !s.is_empty())
-        }
-    };
-
-    // 5. Site timezone today check before opening snapshot.
-    let (_site_dt, site_today) = site_now(pool).await?;
-    if filters.to_date >= site_today {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::MissingOrDirtyProfitDays,
-        ));
-    }
-
-    // 6. Open a single REPEATABLE READ read-only snapshot on one dedicated connection.
+    // 2. Acquire 1 connection and execute ALL preflight + snapshot + clean-day gate + aggregation
+    //    queries in ONE single multi-statement `raw_sql` roundtrip!
     let mut conn = pool.acquire().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-        .execute(&mut *conn)
-        .await?;
-
-    let outcome = execute_summary_in_snapshot(
-        &mut conn,
-        &filters,
-        site_today,
-        &flags,
-        currency.as_deref(),
-        started,
-    )
-    .await;
-
-    // Always close the read-only snapshot cleanly.
-    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+    let outcome = execute_summary_batched(&mut conn, &filters, started).await;
+    let _ = raw_execute_conn(&mut conn, "ROLLBACK").await;
     outcome
 }
 
-async fn execute_summary_in_snapshot(
-    conn: &mut MySqlConnection,
-    filters: &SummaryFilters,
-    site_today: NaiveDate,
-    flags: &SiteProfitFlags,
-    currency: Option<&str>,
-    started: Instant,
-) -> EngineResult<QueryReportResponse> {
-    // A. Check blocking Repost Item Valuation.
-    let min_blocking: Option<NaiveDate> = sqlx::query_scalar(&format!(
-        "SELECT MIN(`posting_date`) \
-         FROM `{}` \
-         WHERE `company` = ? \
-           AND `docstatus` = 1 \
-           AND `status` IN ('Queued', 'In Progress', 'Failed') \
-           AND `posting_date` <= ?",
-        schema_catalog::TAB_REPOST_ITEM_VALUATION
-    ))
-    .bind(&filters.company)
-    .bind(filters.to_date)
-    .fetch_optional(&mut *conn)
-    .await?
-    .flatten();
-
-    if min_blocking.is_some() {
-        return Ok(EngineOutcome::fallback(FallbackReason::BlockingRepostActive));
-    }
-
-    // B. Check active Dirty Ranges covering any day up to `to_date`.
-    let min_dirty_eff: Option<NaiveDate> = sqlx::query_scalar(&format!(
-        "SELECT MIN(COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`)) \
-         FROM `{}` \
-         WHERE `company` = ? \
-           AND `processed` = 0 \
-           AND COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`) <= ?",
-        schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE
-    ))
-    .bind(&filters.company)
-    .bind(filters.to_date)
-    .fetch_optional(&mut *conn)
-    .await?
-    .flatten();
-
-    // C. Load day states in `[from_date..=to_date]`.
-    let state_rows = sqlx::query(&format!(
-        "SELECT `posting_date`, `status`, `dirty_generation`, `built_generation`, \
-                `calc_version`, `currency_precision`, `float_precision`, `rounding_method`, \
-                `is_additive_safe`, `repost_completed_count`, `repost_watermark`, `repost_set_digest` \
-         FROM `{}` \
-         WHERE `company` = ? AND `posting_date` BETWEEN ? AND ? \
-         ORDER BY `posting_date` ASC",
-        schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE
-    ))
-    .bind(&filters.company)
-    .bind(filters.from_date)
-    .bind(filters.to_date)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    let mut day_states = HashMap::with_capacity(state_rows.len());
-    for row in state_rows {
-        let posting_date: NaiveDate = row.try_get("posting_date")?;
-        let record = DayStateRecord {
-            posting_date,
-            status: row.try_get::<String, _>("status").unwrap_or_default(),
-            dirty_generation: row.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0),
-            built_generation: row.try_get::<Option<i64>, _>("built_generation")?.unwrap_or(0),
-            calc_version: row.try_get::<i32, _>("calc_version").unwrap_or(0),
-            currency_precision: row.try_get::<i32, _>("currency_precision").unwrap_or(0),
-            float_precision: row.try_get::<i32, _>("float_precision").unwrap_or(0),
-            rounding_method: row
-                .try_get::<Option<String>, _>("rounding_method")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            is_additive_safe: row.try_get::<i8, _>("is_additive_safe").unwrap_or(0) != 0,
-            repost_completed_count: row.try_get::<i32, _>("repost_completed_count").unwrap_or(0),
-            repost_watermark: row
-                .try_get::<Option<NaiveDateTime>, _>("repost_watermark")
-                .ok()
-                .flatten(),
-            repost_set_digest: row.try_get::<u64, _>("repost_set_digest").unwrap_or(0),
-        };
-        day_states.insert(posting_date, record);
-    }
-
-    let expected_days = (filters.to_date - filters.from_date).num_days() as usize + 1;
-    if day_states.len() != expected_days {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::MissingOrDirtyProfitDays,
-        ));
-    }
-
-    // D. Compute cumulative completed repost signatures in 1 query (exact match to `store.py`).
-    let repost_sigs =
-        load_completed_repost_signatures(conn, &filters.company, filters.from_date, filters.to_date)
-            .await?;
-
-    // E. Evaluate strict ADR-0001 clean-day gate (all days in range must be clean past days).
-    if let Err(reason) = verify_all_days_clean(
-        filters.from_date,
-        filters.to_date,
-        site_today,
-        flags,
-        &day_states,
-        &repost_sigs,
-        min_blocking,
-        min_dirty_eff,
-        false,
-    ) {
-        return Ok(EngineOutcome::fallback(reason));
-    }
-
-    // F. Load Set B Replay Candidate IDs in `[from_date..=to_date]` (bounded by `DEFAULT_MAX_REPLAY_INVOICES`).
-    let replay_ids: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT DISTINCT `sales_invoice` \
-         FROM `{}` \
-         WHERE `company` = ? AND `posting_date` BETWEEN ? AND ? \
-           AND `sales_invoice` IS NOT NULL AND `sales_invoice` != '' \
-         ORDER BY `sales_invoice` ASC \
-         LIMIT ?",
-        schema_catalog::TAB_KHITMEE_PROFIT_REPLAY_CANDIDATE
-    ))
-    .bind(&filters.company)
-    .bind(filters.from_date)
-    .bind(filters.to_date)
-    .bind((DEFAULT_MAX_REPLAY_INVOICES + 1) as i64)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    if replay_ids.len() > DEFAULT_MAX_REPLAY_INVOICES {
-        return Ok(EngineOutcome::fallback(FallbackReason::SetBReplayRequired));
-    }
-
-    // G. Expand warehouse filter (nested set `lft..rgt`) if specified.
-    let warehouse_scope = match &filters.warehouse {
-        Some(wh) => Some(expand_warehouse_scope(conn, wh).await?),
-        None => None,
-    };
-
-    // H. Replay Set B candidates natively when all visible replay rows use positive SLE / bundle SLE
-    //    and non-legacy linked returns; fail closed to ERPNext Oracle on any other Set B case!
-    let replay_contributions = if replay_ids.is_empty() {
-        Vec::new()
-    } else {
-        match replay_set_b_contributions_in_snapshot(
-            conn,
-            filters,
-            warehouse_scope.as_deref(),
-            &replay_ids,
-            flags,
-        )
-        .await?
-        {
-            Ok(contribs) => contribs,
-            Err(reason) => return Ok(EngineOutcome::fallback(reason)),
-        }
-    };
-
-    // Check largest replay family row budget (`budget.py::DEFAULT_MAX_REPLAY_FAMILY_ROWS`).
-    let mut family_counts: HashMap<&str, usize> = HashMap::new();
-    for c in &replay_contributions {
-        let count = family_counts.entry(c.sales_invoice.as_str()).or_insert(0);
-        *count += 1;
-        if *count > DEFAULT_MAX_REPLAY_FAMILY_ROWS {
-            return Ok(EngineOutcome::fallback(FallbackReason::SetBReplayRequired));
-        }
-    }
-
-    // I. Aggregate directly from `tabDaily Profit by Shop` + replayed Set B contributions!
-    let stored_rows = load_shop_day_groups(
-        conn,
-        &filters.company,
-        filters.from_date,
-        filters.to_date,
-        filters.group_by,
-        warehouse_scope.as_deref(),
-        filters.include_returned_invoices,
-    )
-    .await?;
-
-    let aggregation = aggregate_stored_and_replay_rows(
-        &stored_rows,
-        &replay_contributions,
-        filters.group_by,
-        filters.include_returned_invoices,
-        warehouse_scope.as_deref(),
-        flags.currency_precision,
-        flags.float_precision,
-        true,
-    );
-
-    if aggregation.cap_exceeded || aggregation.estimated_output_rows > filters.max_output_rows {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::PrecisionEnvelopeExceeded,
-        ));
-    }
-
-    let columns = summary_columns(filters.group_by);
-    let result = format_summary_groups(
-        &aggregation.groups,
-        filters.group_by,
-        currency,
-        flags.currency_precision,
-        flags.float_precision,
-        flags.rounding_method,
-    );
-
-    Ok(EngineOutcome::handled(QueryReportResponse {
-        result,
-        columns,
-        message: None,
-        chart: None,
-        report_summary: None,
-        skip_total_row: 0,
-        prepared_report: false,
-        execution_time: started.elapsed().as_secs_f64(),
-    }))
-}
-
-async fn load_completed_repost_signatures(
-    conn: &mut MySqlConnection,
-    company: &str,
-    from_date: NaiveDate,
-    to_date: NaiveDate,
-) -> Result<HashMap<NaiveDate, RepostSignature>, EngineError> {
-    let rows = sqlx::query(&format!(
-        "SELECT `posting_date`, `modified`, \
-                CRC32(CONCAT(`name`, '|', UNIX_TIMESTAMP(`modified`))) AS `entry_crc` \
-         FROM `{}` \
-         WHERE `company` = ? \
-           AND `docstatus` = 1 \
-           AND `status` = 'Completed' \
-           AND `posting_date` <= ? \
-         ORDER BY `posting_date` ASC",
-        schema_catalog::TAB_REPOST_ITEM_VALUATION
-    ))
-    .bind(company)
-    .bind(to_date)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    let mut sigs = HashMap::new();
-    let mut count: i32 = 0;
-    let mut max_modified: Option<NaiveDateTime> = None;
-    let mut xor_digest: u64 = 0;
-    let mut idx = 0usize;
-    let total = rows.len();
-
-    let mut current = from_date;
-    while current <= to_date {
-        while idx < total {
-            let row = &rows[idx];
-            let row_date: NaiveDate = row.try_get("posting_date")?;
-            if row_date > current {
-                break;
-            }
-            let modified: Option<NaiveDateTime> =
-                row.try_get::<Option<NaiveDateTime>, _>("modified").ok().flatten();
-            let entry_crc: u64 = row
-                .try_get::<Option<u64>, _>("entry_crc")
-                .ok()
-                .flatten()
-                .unwrap_or(0);
-            count += 1;
-            if let Some(m) = modified
-                && max_modified.is_none_or(|cur| m > cur)
-            {
-                max_modified = Some(m);
-            }
-            xor_digest ^= entry_crc;
-            idx += 1;
-        }
-        sigs.insert(
-            current,
-            RepostSignature {
-                completed_count: count,
-                watermark: max_modified,
-                set_digest: xor_digest,
-            },
-        );
-        current += Duration::days(1);
-    }
-
-    Ok(sigs)
-}
-
-async fn load_shop_day_groups(
-    conn: &mut MySqlConnection,
-    company: &str,
-    from_date: NaiveDate,
-    to_date: NaiveDate,
+fn build_shop_day_groups_sql(
+    company_q: &str,
+    from_q: &str,
+    to_q: &str,
     group_by: SummaryGroupBy,
-    warehouse_scope: Option<&[String]>,
+    warehouse_filter_q: Option<&str>,
     include_returns: bool,
-) -> Result<Vec<StoredShopGroupRow>, EngineError> {
-    if let Some(scope) = warehouse_scope
-        && scope.is_empty()
-    {
-        return Ok(Vec::new());
-    }
-
+) -> String {
     let (group_key, warehouse_col) = match group_by {
         SummaryGroupBy::Warehouse => ("CAST(`warehouse` AS BINARY)", "MIN(`warehouse`)"),
         SummaryGroupBy::Monthly => ("EXTRACT(YEAR_MONTH FROM `posting_date`)", "''"),
     };
 
     let mut conditions = vec![
-        "`company` = ?".to_string(),
-        "`posting_date` BETWEEN ? AND ?".to_string(),
+        format!("`company` = {company_q}"),
+        format!("`posting_date` BETWEEN {from_q} AND {to_q}"),
     ];
 
     if include_returns {
@@ -1270,13 +922,21 @@ async fn load_shop_day_groups(
         conditions.push("CHAR_LENGTH(`warehouse`) > 0".to_string());
     }
 
-    if let Some(scope) = warehouse_scope {
-        let placeholders = vec!["?"; scope.len()].join(", ");
-        conditions.push(format!("CAST(`warehouse` AS BINARY) IN ({placeholders})"));
+    if let Some(wh_q) = warehouse_filter_q {
+        conditions.push(format!(
+            "(CAST(`warehouse` AS BINARY) IN ( \
+                SELECT CAST(`c`.`name` AS BINARY) \
+                FROM `{tab_wh}` AS `p` \
+                INNER JOIN `{tab_wh}` AS `c` \
+                  ON `c`.`lft` >= `p`.`lft` AND `c`.`rgt` <= `p`.`rgt` \
+                WHERE `p`.`name` = {wh_q} \
+             ) OR CAST(`warehouse` AS BINARY) = CAST({wh_q} AS BINARY))",
+            tab_wh = schema_catalog::TAB_WAREHOUSE
+        ));
     }
 
-    let sql = format!(
-        "SELECT \
+    format!(
+        "SELECT 10 AS `_rs`, \
             MIN(`posting_date`) AS `posting_date`, \
             {warehouse_col} AS `warehouse`, \
             COUNT(CASE WHEN `normal_has_rows` <> 0 THEN 1 END) AS `normal_has_rows`, \
@@ -1300,65 +960,458 @@ async fn load_shop_day_groups(
          GROUP BY {group_key}",
         schema_catalog::TAB_DAILY_PROFIT_BY_SHOP,
         conditions.join(" AND ")
+    )
+}
+
+async fn execute_summary_batched(
+    conn: &mut MySqlConnection,
+    filters: &SummaryFilters,
+    started: Instant,
+) -> EngineResult<QueryReportResponse> {
+    let co_q = sql_quote(&filters.company);
+    let from_q = sql_quote_date(filters.from_date);
+    let to_q = sql_quote_date(filters.to_date);
+    let wh_q = filters.warehouse.as_deref().map(sql_quote);
+    let replay_limit = DEFAULT_MAX_REPLAY_INVOICES + 1;
+
+    let wh_stmt = match &wh_q {
+        Some(wq) => format!(
+            "SELECT 9 AS `_rs`, `child`.`name` \
+             FROM `{tab}` AS `parent` \
+             INNER JOIN `{tab}` AS `child` \
+               ON `child`.`lft` >= `parent`.`lft` AND `child`.`rgt` <= `parent`.`rgt` \
+             WHERE `parent`.`name` = {wq} \
+             ORDER BY `child`.`name` ASC; ",
+            tab = schema_catalog::TAB_WAREHOUSE
+        ),
+        None => String::new(),
+    };
+
+    let shop_agg_sql = build_shop_day_groups_sql(
+        &co_q,
+        &from_q,
+        &to_q,
+        filters.group_by,
+        wh_q.as_deref(),
+        filters.include_returned_invoices,
     );
 
-    let mut q = sqlx::query(&sql)
-        .bind(company)
-        .bind(from_date)
-        .bind(to_date);
-    if let Some(scope) = warehouse_scope {
-        for wh in scope {
-            q = q.bind(wh);
+    let batch_sql = format!(
+        "SELECT 1 AS `_rs`, CAST(COUNT(DISTINCT `TRIGGER_NAME`) AS SIGNED) AS `cnt` \
+           FROM `information_schema`.`TRIGGERS` \
+           WHERE `TRIGGER_SCHEMA` = DATABASE() \
+             AND `EVENT_OBJECT_TABLE` = 'tabRepost Item Valuation' \
+             AND `TRIGGER_NAME` IN ('{t0}', '{t1}', '{t2}'); \
+         SELECT 2 AS `_rs`, `defkey`, `defvalue` \
+           FROM `tabDefaultValue` \
+           WHERE `parent` = '__default' \
+             AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method'); \
+         SELECT 3 AS `_rs`, `field`, `value` \
+           FROM `{tab_singles}` \
+           WHERE `doctype` = 'System Settings' \
+             AND `field` IN ('currency_precision', 'float_precision', 'rounding_method', 'time_zone'); \
+         SELECT 4 AS `_rs`, \
+             (SELECT `default_currency` FROM `{tab_co}` WHERE `name` = {co_q} LIMIT 1) AS `default_currency`, \
+             CAST(UTC_TIMESTAMP(6) AS DATETIME(6)) AS `utc_now`, \
+             CAST(NOW(6) AS DATETIME(6)) AS `db_now`; \
+         SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; \
+         START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY; \
+         SELECT 5 AS `_rs`, \
+             (SELECT MIN(`posting_date`) FROM `{tab_riv}` \
+              WHERE `company` = {co_q} AND `docstatus` = 1 \
+                AND `status` IN ('Queued', 'In Progress', 'Failed') \
+                AND `posting_date` <= {to_q}) AS `min_blocking`, \
+             (SELECT MIN(COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`)) \
+              FROM `{tab_dirty}` \
+              WHERE `company` = {co_q} AND `processed` = 0 \
+                AND COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`) <= {to_q}) AS `min_dirty_eff`; \
+         SELECT 6 AS `_rs`, `posting_date`, `status`, `dirty_generation`, `built_generation`, \
+                `calc_version`, `currency_precision`, `float_precision`, `rounding_method`, \
+                `is_additive_safe`, `repost_completed_count`, `repost_watermark`, `repost_set_digest` \
+           FROM `{tab_day}` \
+           WHERE `company` = {co_q} AND `posting_date` BETWEEN {from_q} AND {to_q} \
+           ORDER BY `posting_date` ASC; \
+         SELECT 7 AS `_rs`, `posting_date`, `modified`, \
+                CRC32(CONCAT(`name`, '|', UNIX_TIMESTAMP(`modified`))) AS `entry_crc` \
+           FROM `{tab_riv}` \
+           WHERE `company` = {co_q} AND `docstatus` = 1 AND `status` = 'Completed' \
+             AND `posting_date` <= {to_q} \
+           ORDER BY `posting_date` ASC; \
+         SELECT 8 AS `_rs`, `rc`.`sales_invoice`, \
+                COALESCE(`si`.`is_return`, 0) AS `is_return`, \
+                CASE WHEN `si`.`return_against` IS NOT NULL AND `si`.`return_against` != '' THEN 1 ELSE 0 END AS `has_return_against` \
+           FROM ( \
+             SELECT DISTINCT `sales_invoice` \
+             FROM `{tab_rc}` \
+             WHERE `company` = {co_q} AND `posting_date` BETWEEN {from_q} AND {to_q} \
+               AND `sales_invoice` IS NOT NULL AND `sales_invoice` != '' \
+             ORDER BY `sales_invoice` ASC \
+             LIMIT {replay_limit} \
+           ) AS `rc` \
+           LEFT JOIN `{tab_si}` AS `si` ON `si`.`name` = `rc`.`sales_invoice`; \
+         {wh_stmt}\
+         {shop_agg_sql}",
+        t0 = REQUIRED_RIV_TRIGGERS[0],
+        t1 = REQUIRED_RIV_TRIGGERS[1],
+        t2 = REQUIRED_RIV_TRIGGERS[2],
+        tab_singles = schema_catalog::TAB_SINGLES,
+        tab_co = schema_catalog::TAB_COMPANY,
+        tab_riv = schema_catalog::TAB_REPOST_ITEM_VALUATION,
+        tab_dirty = schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE,
+        tab_day = schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE,
+        tab_rc = schema_catalog::TAB_KHITMEE_PROFIT_REPLAY_CANDIDATE,
+        tab_si = schema_catalog::TAB_SALES_INVOICE,
+    );
+
+    let rows = raw_fetch_all_conn(conn, &batch_sql).await?;
+
+    let mut triggers_found: i64 = 0;
+    let mut default_pairs: Vec<(String, Option<String>)> = Vec::new();
+    let mut single_pairs: Vec<(String, Option<String>)> = Vec::new();
+    let mut tz_name: Option<String> = None;
+    let mut company_currency: Option<String> = None;
+    let mut utc_now: Option<NaiveDateTime> = None;
+    let mut db_now: Option<NaiveDateTime> = None;
+    let mut min_blocking: Option<NaiveDate> = None;
+    let mut min_dirty_eff: Option<NaiveDate> = None;
+    let mut day_states: HashMap<NaiveDate, DayStateRecord> = HashMap::new();
+    let mut completed_reposts: Vec<(NaiveDate, Option<NaiveDateTime>, u64)> = Vec::new();
+    let mut all_replay_count: usize = 0;
+    let mut visible_replay_ids: Vec<String> = Vec::new();
+    let mut wh_scope_rows: Vec<String> = Vec::new();
+    let mut stored_rows: Vec<StoredShopGroupRow> = Vec::new();
+
+    for row in rows {
+        match row_rs_tag(&row) {
+            1 => {
+                triggers_found = row_i64(&row, "cnt");
+            }
+            2 => {
+                let k: String = row.try_get("defkey").unwrap_or_default();
+                let v: Option<String> = row.try_get("defvalue").ok().flatten();
+                default_pairs.push((k, v));
+            }
+            3 => {
+                let k: String = row.try_get("field").unwrap_or_default();
+                let v: Option<String> = row.try_get("value").ok().flatten();
+                if k == "time_zone" {
+                    tz_name = v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                } else {
+                    single_pairs.push((k, v));
+                }
+            }
+            4 => {
+                company_currency = row
+                    .try_get::<Option<String>, _>("default_currency")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.is_empty());
+                utc_now = row.try_get::<Option<NaiveDateTime>, _>("utc_now").ok().flatten();
+                db_now = row.try_get::<Option<NaiveDateTime>, _>("db_now").ok().flatten();
+            }
+            5 => {
+                min_blocking = row.try_get::<Option<NaiveDate>, _>("min_blocking").ok().flatten();
+                min_dirty_eff = row.try_get::<Option<NaiveDate>, _>("min_dirty_eff").ok().flatten();
+            }
+            6 => {
+                let posting_date: NaiveDate = row.try_get("posting_date")?;
+                let record = DayStateRecord {
+                    posting_date,
+                    status: row.try_get::<String, _>("status").unwrap_or_default(),
+                    dirty_generation: row.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0),
+                    built_generation: row.try_get::<Option<i64>, _>("built_generation")?.unwrap_or(0),
+                    calc_version: row_i64(&row, "calc_version") as i32,
+                    currency_precision: row_i64(&row, "currency_precision") as i32,
+                    float_precision: row_i64(&row, "float_precision") as i32,
+                    rounding_method: row
+                        .try_get::<Option<String>, _>("rounding_method")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default(),
+                    is_additive_safe: row_i64(&row, "is_additive_safe") != 0,
+                    repost_completed_count: row_i64(&row, "repost_completed_count") as i32,
+                    repost_watermark: row
+                        .try_get::<Option<NaiveDateTime>, _>("repost_watermark")
+                        .ok()
+                        .flatten(),
+                    repost_set_digest: row_u64(&row, "repost_set_digest"),
+                };
+                day_states.insert(posting_date, record);
+            }
+            7 => {
+                let row_date: NaiveDate = row.try_get("posting_date")?;
+                let modified = row
+                    .try_get::<Option<NaiveDateTime>, _>("modified")
+                    .ok()
+                    .flatten();
+                let entry_crc = row_u64(&row, "entry_crc");
+                completed_reposts.push((row_date, modified, entry_crc));
+            }
+            8 => {
+                let si_name: String = row.try_get("sales_invoice").unwrap_or_default();
+                if !si_name.is_empty() {
+                    all_replay_count += 1;
+                    let is_return = row_i64(&row, "is_return") != 0;
+                    let has_return_against = row_i64(&row, "has_return_against") != 0;
+                    // When `include_returned_invoices == false`, unlinked returns are NEVER visible.
+                    let visible = filters.include_returned_invoices
+                        || !is_return
+                        || has_return_against;
+                    if visible {
+                        visible_replay_ids.push(si_name);
+                    }
+                }
+            }
+            9 => {
+                if let Ok(name) = row.try_get::<String, _>("name")
+                    && !name.is_empty()
+                {
+                    wh_scope_rows.push(name);
+                }
+            }
+            10 => {
+                stored_rows.push(StoredShopGroupRow {
+                    posting_date: row.try_get("posting_date")?,
+                    warehouse: row
+                        .try_get::<Option<String>, _>("warehouse")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default(),
+                    normal_has_rows: row_i64(&row, "normal_has_rows"),
+                    normal_qty: row.try_get("normal_qty").unwrap_or(Decimal::ZERO),
+                    normal_base_amount: row.try_get("normal_base_amount").unwrap_or(Decimal::ZERO),
+                    normal_buying_amount: row.try_get("normal_buying_amount").unwrap_or(Decimal::ZERO),
+                    normal_abs_qty_sum: row.try_get("normal_abs_qty_sum").unwrap_or(Decimal::ZERO),
+                    normal_abs_base_sum: row.try_get("normal_abs_base_sum").unwrap_or(Decimal::ZERO),
+                    normal_abs_buying_sum: row.try_get("normal_abs_buying_sum").unwrap_or(Decimal::ZERO),
+                    normal_first_seen_key: row
+                        .try_get::<Option<String>, _>("normal_first_seen_key")
+                        .ok()
+                        .flatten(),
+                    unlinked_return_has_rows: row_i64(&row, "unlinked_return_has_rows"),
+                    unlinked_return_qty: row.try_get("unlinked_return_qty").unwrap_or(Decimal::ZERO),
+                    unlinked_return_base_amount: row
+                        .try_get("unlinked_return_base_amount")
+                        .unwrap_or(Decimal::ZERO),
+                    unlinked_return_buying_amount: row
+                        .try_get("unlinked_return_buying_amount")
+                        .unwrap_or(Decimal::ZERO),
+                    unlinked_return_abs_qty_sum: row
+                        .try_get("unlinked_return_abs_qty_sum")
+                        .unwrap_or(Decimal::ZERO),
+                    unlinked_return_abs_base_sum: row
+                        .try_get("unlinked_return_abs_base_sum")
+                        .unwrap_or(Decimal::ZERO),
+                    unlinked_return_abs_buying_sum: row
+                        .try_get("unlinked_return_abs_buying_sum")
+                        .unwrap_or(Decimal::ZERO),
+                    unlinked_return_first_seen_key: row
+                        .try_get::<Option<String>, _>("unlinked_return_first_seen_key")
+                        .ok()
+                        .flatten(),
+                });
+            }
+            _ => {}
         }
     }
 
-    let rows = q.fetch_all(&mut *conn).await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        out.push(StoredShopGroupRow {
-            posting_date: row.try_get("posting_date")?,
-            warehouse: row
-                .try_get::<Option<String>, _>("warehouse")
-                .ok()
-                .flatten()
-                .unwrap_or_default(),
-            normal_has_rows: row.try_get::<i64, _>("normal_has_rows").unwrap_or(0),
-            normal_qty: row.try_get("normal_qty").unwrap_or(Decimal::ZERO),
-            normal_base_amount: row.try_get("normal_base_amount").unwrap_or(Decimal::ZERO),
-            normal_buying_amount: row.try_get("normal_buying_amount").unwrap_or(Decimal::ZERO),
-            normal_abs_qty_sum: row.try_get("normal_abs_qty_sum").unwrap_or(Decimal::ZERO),
-            normal_abs_base_sum: row.try_get("normal_abs_base_sum").unwrap_or(Decimal::ZERO),
-            normal_abs_buying_sum: row.try_get("normal_abs_buying_sum").unwrap_or(Decimal::ZERO),
-            normal_first_seen_key: row
-                .try_get::<Option<String>, _>("normal_first_seen_key")
-                .ok()
-                .flatten(),
-            unlinked_return_has_rows: row
-                .try_get::<i64, _>("unlinked_return_has_rows")
-                .unwrap_or(0),
-            unlinked_return_qty: row.try_get("unlinked_return_qty").unwrap_or(Decimal::ZERO),
-            unlinked_return_base_amount: row
-                .try_get("unlinked_return_base_amount")
-                .unwrap_or(Decimal::ZERO),
-            unlinked_return_buying_amount: row
-                .try_get("unlinked_return_buying_amount")
-                .unwrap_or(Decimal::ZERO),
-            unlinked_return_abs_qty_sum: row
-                .try_get("unlinked_return_abs_qty_sum")
-                .unwrap_or(Decimal::ZERO),
-            unlinked_return_abs_base_sum: row
-                .try_get("unlinked_return_abs_base_sum")
-                .unwrap_or(Decimal::ZERO),
-            unlinked_return_abs_buying_sum: row
-                .try_get("unlinked_return_abs_buying_sum")
-                .unwrap_or(Decimal::ZERO),
-            unlinked_return_first_seen_key: row
-                .try_get::<Option<String>, _>("unlinked_return_first_seen_key")
-                .ok()
-                .flatten(),
-        });
+    // Gate 1: Uncached active-database repost trigger check.
+    if triggers_found as usize != REQUIRED_RIV_TRIGGERS.len() {
+        return Ok(EngineOutcome::fallback(FallbackReason::BlockingRepostActive));
     }
-    Ok(out)
+
+    // Gate 2: Precision envelope.
+    let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
+    if max_precision_exceeds_storage(&flags) {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::PrecisionEnvelopeExceeded,
+        ));
+    }
+
+    // Gate 3: Resolve site_today (0 extra RTT for fixed-offset IANA zones like Asia/Yangon).
+    let (Some(utc_dt), Some(db_dt)) = (utc_now, db_now) else {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::MissingOrDirtyProfitDays,
+        ));
+    };
+    let site_today = match resolve_site_now_fast(tz_name.as_deref(), utc_dt, db_dt) {
+        Some((_, today)) => today,
+        None => {
+            if let Some(ref tz) = tz_name
+                && let Ok(Some(row)) = sqlx::query(
+                    "SELECT CAST(CONVERT_TZ(UTC_TIMESTAMP(6), '+00:00', ?) AS DATETIME(6)) AS `local_now`",
+                )
+                .bind(tz)
+                .fetch_optional(&mut *conn)
+                .await
+                && let Ok(Some(dt)) = row.try_get::<Option<NaiveDateTime>, _>("local_now")
+            {
+                dt.date()
+            } else {
+                db_dt.date()
+            }
+        }
+    };
+    if filters.to_date >= site_today {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::MissingOrDirtyProfitDays,
+        ));
+    }
+
+    // Gate 4: Blocking repost check & day-state coverage.
+    if min_blocking.is_some() {
+        return Ok(EngineOutcome::fallback(FallbackReason::BlockingRepostActive));
+    }
+    let expected_days = (filters.to_date - filters.from_date).num_days() as usize + 1;
+    if day_states.len() != expected_days {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::MissingOrDirtyProfitDays,
+        ));
+    }
+
+    // Gate 5: Cumulative completed repost signatures + strict ADR-0001 clean-day proof.
+    let repost_sigs = build_cumulative_repost_signatures(
+        &completed_reposts,
+        filters.from_date,
+        filters.to_date,
+    );
+    if let Err(reason) = verify_all_days_clean(
+        filters.from_date,
+        filters.to_date,
+        site_today,
+        &flags,
+        &day_states,
+        &repost_sigs,
+        min_blocking,
+        min_dirty_eff,
+        false,
+    ) {
+        return Ok(EngineOutcome::fallback(reason));
+    }
+
+    // Gate 6: Replay invoice budget check (`DEFAULT_MAX_REPLAY_INVOICES`).
+    if all_replay_count > DEFAULT_MAX_REPLAY_INVOICES {
+        return Ok(EngineOutcome::fallback(FallbackReason::SetBReplayRequired));
+    }
+
+    let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
+        if wh_scope_rows.is_empty() {
+            vec![wh.clone()]
+        } else {
+            wh_scope_rows
+        }
+    });
+
+    // Gate 7: Replay ONLY visible Set B candidates (0 extra SQL RTTs when all candidates are
+    //         excluded unlinked returns under `include_returned_invoices=0`!).
+    let replay_contributions = if visible_replay_ids.is_empty() {
+        Vec::new()
+    } else {
+        match replay_set_b_contributions_in_snapshot(
+            conn,
+            filters,
+            warehouse_scope.as_deref(),
+            &visible_replay_ids,
+            &flags,
+        )
+        .await?
+        {
+            Ok(contribs) => contribs,
+            Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+        }
+    };
+
+    let mut family_counts: HashMap<&str, usize> = HashMap::new();
+    for c in &replay_contributions {
+        let count = family_counts.entry(c.sales_invoice.as_str()).or_insert(0);
+        *count += 1;
+        if *count > DEFAULT_MAX_REPLAY_FAMILY_ROWS {
+            return Ok(EngineOutcome::fallback(FallbackReason::SetBReplayRequired));
+        }
+    }
+
+    let aggregation = aggregate_stored_and_replay_rows(
+        &stored_rows,
+        &replay_contributions,
+        filters.group_by,
+        filters.include_returned_invoices,
+        warehouse_scope.as_deref(),
+        flags.currency_precision,
+        flags.float_precision,
+        true,
+    );
+
+    if aggregation.cap_exceeded || aggregation.estimated_output_rows > filters.max_output_rows {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::PrecisionEnvelopeExceeded,
+        ));
+    }
+
+    let currency = filters.currency.as_deref().or(company_currency.as_deref());
+    let columns = summary_columns(filters.group_by);
+    let result = format_summary_groups(
+        &aggregation.groups,
+        filters.group_by,
+        currency,
+        flags.currency_precision,
+        flags.float_precision,
+        flags.rounding_method,
+    );
+
+    Ok(EngineOutcome::handled(QueryReportResponse {
+        result,
+        columns,
+        message: None,
+        chart: None,
+        report_summary: None,
+        skip_total_row: 0,
+        prepared_report: false,
+        execution_time: started.elapsed().as_secs_f64(),
+    }))
+}
+
+/// Compute cumulative completed repost signatures per day from pre-sorted
+/// `(posting_date, modified, entry_crc)` tuples (exact match to `store.py`).
+pub fn build_cumulative_repost_signatures(
+    completed_rows: &[(NaiveDate, Option<NaiveDateTime>, u64)],
+    from_date: NaiveDate,
+    to_date: NaiveDate,
+) -> HashMap<NaiveDate, RepostSignature> {
+    let mut sigs = HashMap::new();
+    let mut count: i32 = 0;
+    let mut max_modified: Option<NaiveDateTime> = None;
+    let mut xor_digest: u64 = 0;
+    let mut idx = 0usize;
+    let total = completed_rows.len();
+
+    let mut current = from_date;
+    while current <= to_date {
+        while idx < total {
+            let (row_date, modified, entry_crc) = completed_rows[idx];
+            if row_date > current {
+                break;
+            }
+            count += 1;
+            if let Some(m) = modified
+                && max_modified.is_none_or(|cur| m > cur)
+            {
+                max_modified = Some(m);
+            }
+            xor_digest ^= entry_crc;
+            idx += 1;
+        }
+        sigs.insert(
+            current,
+            RepostSignature {
+                completed_count: count,
+                watermark: max_modified,
+                set_digest: xor_digest,
+            },
+        );
+        current += Duration::days(1);
+    }
+
+    sigs
 }
 
 #[derive(Debug, Clone)]
@@ -1412,35 +1465,35 @@ async fn replay_set_b_contributions_in_snapshot(
         return Ok(Ok(Vec::new()));
     }
 
-    let id_ph = vec!["?"; replay_ids.len()].join(", ");
+    let co_q = sql_quote(&filters.company);
+    let from_q = sql_quote_date(filters.from_date);
+    let to_q = sql_quote_date(filters.to_date);
+    let ids_in = sql_in_list(replay_ids);
 
-    // 1. Load all candidate invoice lines (Phase 1: normal + optional unlinked returns;
-    //    Phase 0: linked returns) in ONE bounded query, then split into Phase 1 / Phase 0
-    //    matching `fast_gross_profit.py:1960-1994`.
+    // Collapse ALL 4 Set B replay reads (`SI+SII+Item`, `tabPacked Item`, linked returns, `SLE`)
+    // into ONE single multi-statement `raw_sql` roundtrip!
     let mut where_parts = vec![
-        "`si`.`company` = ?".to_string(),
+        format!("`si`.`company` = {co_q}"),
         "`si`.`docstatus` = 1".to_string(),
         "`si`.`is_opening` != 'Yes'".to_string(),
-        "`si`.`posting_date` BETWEEN ? AND ?".to_string(),
-        format!("`si`.`name` IN ({id_ph})"),
+        format!("`si`.`posting_date` BETWEEN {from_q} AND {to_q}"),
+        format!("`si`.`name` IN ({ids_in})"),
     ];
     if filters.include_returned_invoices {
         where_parts.push("`si`.`is_return` IN (0, 1)".to_string());
     } else {
-        // When `include_returned_invoices == false`, unlinked returns (`is_return=1 AND return_against IS NULL`)
-        // are NEVER included in ERPNext Gross Profit (`fast_gross_profit.py:1960-1994`).
         where_parts.push(
             "(`si`.`is_return` = 0 OR (`si`.`is_return` = 1 AND `si`.`return_against` IS NOT NULL))"
                 .to_string(),
         );
     }
     if let Some(scope) = warehouse_scope {
-        let wp = vec!["?"; scope.len()].join(", ");
-        where_parts.push(format!("`sii`.`warehouse` IN ({wp})"));
+        let wh_in = sql_in_list(scope);
+        where_parts.push(format!("`sii`.`warehouse` IN ({wh_in})"));
     }
 
-    let line_sql = format!(
-        "SELECT \
+    let batch_sql = format!(
+        "SELECT 1 AS `_rs`, \
             `si`.`name` AS `parent`, \
             `sii`.`name` AS `item_row`, \
             `si`.`posting_date`, \
@@ -1456,93 +1509,95 @@ async fn replay_set_b_contributions_in_snapshot(
             `sii`.`stock_qty`, \
             `sii`.`base_net_amount`, \
             COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item` \
-         FROM `{}` AS `si` \
-         INNER JOIN `{}` AS `sii` ON `sii`.`parent` = `si`.`name` \
-         LEFT JOIN `{}` AS `item` ON `item`.`name` = `sii`.`item_code` \
-         WHERE {} \
+         FROM `{tab_si}` AS `si` \
+         INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
+         LEFT JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+         WHERE {line_where} \
          ORDER BY `si`.`posting_date` DESC, COALESCE(`si`.`posting_time`, '00:00:00') DESC, \
-                  `si`.`name` ASC, `sii`.`idx` ASC",
-        schema_catalog::TAB_SALES_INVOICE,
-        schema_catalog::TAB_SALES_INVOICE_ITEM,
-        schema_catalog::TAB_ITEM,
-        where_parts.join(" AND ")
+                  `si`.`name` ASC, `sii`.`idx` ASC; \
+         SELECT 2 AS `_rs`, `parent`, COALESCE(`parent_item`, '') AS `parent_item`, \
+                COALESCE(`parent_detail_docname`, '') AS `parent_detail_docname`, \
+                COALESCE(`item_code`, '') AS `item_code`, `warehouse`, `qty`, `serial_and_batch_bundle` \
+         FROM `tabPacked Item` \
+         WHERE `docstatus` = 1 AND `parenttype` = 'Sales Invoice' AND `parent` IN ({ids_in}) \
+         ORDER BY `parent` ASC, `idx` ASC; \
+         SELECT 3 AS `_rs`, `si`.`return_against`, `sii`.`sales_invoice_item`, \
+                `sii`.`stock_qty` AS `qty`, `sii`.`base_net_amount` AS `base_amount` \
+         FROM `{tab_si}` AS `si` \
+         INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
+         WHERE `si`.`company` = {co_q} \
+           AND `si`.`docstatus` = 1 \
+           AND `si`.`is_return` = 1 \
+           AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
+           AND `si`.`return_against` IN ({ids_in}); \
+         SELECT 4 AS `_rs`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
+                `stock_value`, `stock_value_difference`, `actual_qty`, \
+                `posting_datetime`, `creation` \
+         FROM `{tab_sle}` \
+         WHERE `voucher_no` IN ({ids_in}) \
+           AND `voucher_type` = 'Sales Invoice' \
+           AND `company` = {co_q} \
+           AND `is_cancelled` = 0",
+        tab_si = schema_catalog::TAB_SALES_INVOICE,
+        tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM,
+        tab_item = schema_catalog::TAB_ITEM,
+        tab_sle = schema_catalog::TAB_STOCK_LEDGER_ENTRY,
+        line_where = where_parts.join(" AND "),
     );
 
-    let mut q = sqlx::query(&line_sql)
-        .bind(&filters.company)
-        .bind(filters.from_date)
-        .bind(filters.to_date);
-    for id in replay_ids {
-        q = q.bind(id);
-    }
-    if let Some(scope) = warehouse_scope {
-        for wh in scope {
-            q = q.bind(wh);
+    let batch_rows = raw_fetch_all_conn(conn, &batch_sql).await?;
+
+    let mut raw_line_rows = Vec::new();
+    let mut packed_rows = Vec::new();
+    let mut return_rows = Vec::new();
+    let mut sle_rows = Vec::new();
+    for row in batch_rows {
+        match row_rs_tag(&row) {
+            1 => raw_line_rows.push(row),
+            2 => packed_rows.push(row),
+            3 => return_rows.push(row),
+            4 => sle_rows.push(row),
+            _ => {}
         }
     }
 
-    let raw_rows = q.fetch_all(&mut *conn).await?;
-    if raw_rows.is_empty() {
+    if raw_line_rows.is_empty() {
         return Ok(Ok(Vec::new()));
     }
 
-    // Load `tabPacked Item` for any visible invoices so bundle parents (`is_stock_item = 0`) are recognized.
-    let raw_parents: Vec<String> = {
-        let mut set = HashSet::new();
-        raw_rows
-            .iter()
-            .filter_map(|r| r.try_get::<String, _>("parent").ok())
-            .filter(|p| set.insert(p.clone()))
-            .collect()
-    };
     let mut packed_by_parent_item: HashMap<(String, String), Vec<ReplayPackedComp>> =
         HashMap::new();
-    if !raw_parents.is_empty() {
-        let pph = vec!["?"; raw_parents.len()].join(", ");
-        let psql = format!(
-            "SELECT `parent`, COALESCE(`parent_item`, '') AS `parent_item`, \
-                    COALESCE(`parent_detail_docname`, '') AS `parent_detail_docname`, \
-                    COALESCE(`item_code`, '') AS `item_code`, `warehouse`, `qty`, `serial_and_batch_bundle` \
-             FROM `tabPacked Item` \
-             WHERE `docstatus` = 1 AND `parenttype` = 'Sales Invoice' AND `parent` IN ({pph}) \
-             ORDER BY `parent` ASC, `idx` ASC"
-        );
-        let mut pq = sqlx::query(&psql);
-        for p in &raw_parents {
-            pq = pq.bind(p);
+    for prow in packed_rows {
+        let sbb: Option<String> = prow
+            .try_get::<Option<String>, _>("serial_and_batch_bundle")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty());
+        let item_code: String = prow.try_get("item_code").unwrap_or_default();
+        if sbb.is_some() || item_code.is_empty() {
+            return Ok(Err(FallbackReason::SetBReplayRequired));
         }
-        for prow in pq.fetch_all(&mut *conn).await? {
-            let sbb: Option<String> = prow
-                .try_get::<Option<String>, _>("serial_and_batch_bundle")
-                .ok()
-                .flatten()
-                .filter(|s| !s.is_empty());
-            let item_code: String = prow.try_get("item_code").unwrap_or_default();
-            if sbb.is_some() || item_code.is_empty() {
-                return Ok(Err(FallbackReason::SetBReplayRequired));
-            }
-            let parent: String = prow.try_get("parent")?;
-            let parent_item: String = prow.try_get("parent_item").unwrap_or_default();
-            packed_by_parent_item
-                .entry((parent, parent_item))
-                .or_default()
-                .push(ReplayPackedComp {
-                    parent_detail_docname: prow
-                        .try_get("parent_detail_docname")
-                        .unwrap_or_default(),
-                    item_code,
-                    warehouse: prow
-                        .try_get::<Option<String>, _>("warehouse")
-                        .ok()
-                        .flatten()
-                        .filter(|s| !s.is_empty()),
-                    qty: prow
-                        .try_get::<Decimal, _>("qty")
-                        .unwrap_or(Decimal::ZERO)
-                        .to_f64()
-                        .unwrap_or(0.0),
-                });
-        }
+        let parent: String = prow.try_get("parent")?;
+        let parent_item: String = prow.try_get("parent_item").unwrap_or_default();
+        packed_by_parent_item
+            .entry((parent, parent_item))
+            .or_default()
+            .push(ReplayPackedComp {
+                parent_detail_docname: prow
+                    .try_get("parent_detail_docname")
+                    .unwrap_or_default(),
+                item_code,
+                warehouse: prow
+                    .try_get::<Option<String>, _>("warehouse")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.is_empty()),
+                qty: prow
+                    .try_get::<Decimal, _>("qty")
+                    .unwrap_or(Decimal::ZERO)
+                    .to_f64()
+                    .unwrap_or(0.0),
+            });
     }
 
     // Split into Phase 1 (normal + optional unlinked return) vs Phase 0 (linked return).
@@ -1550,19 +1605,19 @@ async fn replay_set_b_contributions_in_snapshot(
     let mut phase0_candidates: Vec<ReplayRawLine> = Vec::new();
     let mut phase1_parents: HashSet<String> = HashSet::new();
 
-    for row in raw_rows {
+    for row in raw_line_rows {
         let parent: String = row.try_get("parent")?;
-        let is_return: i8 = row.try_get("is_return").unwrap_or(0);
+        let is_return = row_i64(&row, "is_return");
         let return_against: Option<String> = row
             .try_get::<Option<String>, _>("return_against")
             .ok()
             .flatten()
             .filter(|s| !s.is_empty());
-        let update_stock: i8 = row.try_get("update_stock").unwrap_or(0);
-        let is_debit_note: i8 = row.try_get("is_debit_note").unwrap_or(0);
-        let delivered_by_supplier: i8 = row.try_get("delivered_by_supplier").unwrap_or(0);
+        let update_stock = row_i64(&row, "update_stock");
+        let is_debit_note = row_i64(&row, "is_debit_note");
+        let delivered_by_supplier = row_i64(&row, "delivered_by_supplier");
         let dn_detail: String = row.try_get("dn_detail").unwrap_or_default();
-        let is_stock_item: i8 = row.try_get("is_stock_item").unwrap_or(1);
+        let is_stock_item = row_i64(&row, "is_stock_item");
         let item_code: String = row.try_get("item_code").unwrap_or_default();
         let warehouse: String = row.try_get("warehouse").unwrap_or_default();
         let is_bundle = packed_by_parent_item.contains_key(&(parent.clone(), item_code.clone()));
@@ -1583,11 +1638,7 @@ async fn replay_set_b_contributions_in_snapshot(
             parent: parent.clone(),
             item_row: row.try_get("item_row")?,
             posting_date: row.try_get("posting_date")?,
-            posting_time: row
-                .try_get::<Option<NaiveTime>, _>("posting_time")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| NaiveTime::from_hms_opt(0, 0, 0).unwrap()),
+            posting_time: row_naive_time(&row, "posting_time"),
             return_against,
             item_code,
             warehouse,
@@ -1611,8 +1662,7 @@ async fn replay_set_b_contributions_in_snapshot(
         }
     }
 
-    // Suppress Phase 0 linked returns whose original invoice is already in Phase 1 (`vouchers_to_ignore`),
-    // matching `fast_gross_profit.py:1978-1993`!
+    // Suppress Phase 0 linked returns whose original invoice is already in Phase 1 (`vouchers_to_ignore`).
     let mut all_lines = phase1_lines;
     for line in phase0_candidates {
         if let Some(ref ra) = line.return_against
@@ -1627,91 +1677,42 @@ async fn replay_set_b_contributions_in_snapshot(
         return Ok(Ok(Vec::new()));
     }
 
-    // 2. Load linked returns for all visible `phase1_parents` (`get_returned_invoice_items`).
-    let visible_parents: Vec<String> = {
-        let mut set = HashSet::new();
-        all_lines
-            .iter()
-            .map(|l| l.parent.clone())
-            .filter(|p| set.insert(p.clone()))
-            .collect()
-    };
+    let visible_parents: HashSet<&str> = all_lines.iter().map(|l| l.parent.as_str()).collect();
     let mut returned_by_parent_item: HashMap<(String, String), Vec<LinkedReturnEntry>> =
         HashMap::new();
-    if !visible_parents.is_empty() {
-        let vph = vec!["?"; visible_parents.len()].join(", ");
-        let ret_sql = format!(
-            "SELECT `si`.`return_against`, `sii`.`sales_invoice_item`, \
-                    `sii`.`stock_qty` AS `qty`, `sii`.`base_net_amount` AS `base_amount` \
-             FROM `{}` AS `si` \
-             INNER JOIN `{}` AS `sii` ON `sii`.`parent` = `si`.`name` \
-             WHERE `si`.`company` = ? \
-               AND `si`.`docstatus` = 1 \
-               AND `si`.`is_return` = 1 \
-               AND `si`.`posting_date` BETWEEN ? AND ? \
-               AND `si`.`return_against` IN ({vph})",
-            schema_catalog::TAB_SALES_INVOICE,
-            schema_catalog::TAB_SALES_INVOICE_ITEM
-        );
-        let mut rq = sqlx::query(&ret_sql)
-            .bind(&filters.company)
-            .bind(filters.from_date)
-            .bind(filters.to_date);
-        for p in &visible_parents {
-            rq = rq.bind(p);
+    for rrow in return_rows {
+        let return_against: String = rrow
+            .try_get::<Option<String>, _>("return_against")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if !visible_parents.contains(return_against.as_str()) {
+            continue;
         }
-        for rrow in rq.fetch_all(&mut *conn).await? {
-            let return_against: String = rrow
-                .try_get::<Option<String>, _>("return_against")
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            let si_item: Option<String> = rrow
-                .try_get::<Option<String>, _>("sales_invoice_item")
-                .ok()
-                .flatten()
-                .filter(|s| !s.is_empty());
-            // Fail closed on legacy returns lacking `sales_invoice_item` (requires legacy allocation).
-            let Some(si_item) = si_item else {
-                return Ok(Err(FallbackReason::SetBReplayRequired));
-            };
-            returned_by_parent_item
-                .entry((return_against, si_item))
-                .or_default()
-                .push(LinkedReturnEntry {
-                    qty: rrow
-                        .try_get::<Decimal, _>("qty")
-                        .unwrap_or(Decimal::ZERO)
-                        .to_f64()
-                        .unwrap_or(0.0),
-                    base_amount: rrow
-                        .try_get::<Decimal, _>("base_amount")
-                        .unwrap_or(Decimal::ZERO)
-                        .to_f64()
-                        .unwrap_or(0.0),
-                });
-        }
+        let si_item: Option<String> = rrow
+            .try_get::<Option<String>, _>("sales_invoice_item")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty());
+        let Some(si_item) = si_item else {
+            return Ok(Err(FallbackReason::SetBReplayRequired));
+        };
+        returned_by_parent_item
+            .entry((return_against, si_item))
+            .or_default()
+            .push(LinkedReturnEntry {
+                qty: rrow
+                    .try_get::<Decimal, _>("qty")
+                    .unwrap_or(Decimal::ZERO)
+                    .to_f64()
+                    .unwrap_or(0.0),
+                base_amount: rrow
+                    .try_get::<Decimal, _>("base_amount")
+                    .unwrap_or(Decimal::ZERO)
+                    .to_f64()
+                    .unwrap_or(0.0),
+            });
     }
-
-    // 3. Batch fetch SLEs + full cross-voucher timestamp tie check for `visible_parents`.
-    let vph = vec!["?"; visible_parents.len()].join(", ");
-    let sle_sql = format!(
-        "SELECT `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
-                `stock_value`, `stock_value_difference`, `actual_qty`, \
-                `posting_datetime`, `creation` \
-         FROM `{}` \
-         WHERE `voucher_no` IN ({vph}) \
-           AND `voucher_type` = 'Sales Invoice' \
-           AND `company` = ? \
-           AND `is_cancelled` = 0",
-        schema_catalog::TAB_STOCK_LEDGER_ENTRY
-    );
-    let mut sq = sqlx::query(&sle_sql);
-    for p in &visible_parents {
-        sq = sq.bind(p);
-    }
-    sq = sq.bind(&filters.company);
-    let sle_rows = sq.fetch_all(&mut *conn).await?;
 
     type SleKey = (String, String, String, String);
     let mut latest_sle: HashMap<SleKey, ReplaySle> = HashMap::with_capacity(sle_rows.len());
@@ -1720,9 +1721,12 @@ async fn replay_set_b_contributions_in_snapshot(
     let mut tie_pairs: HashSet<(String, String)> = HashSet::new();
 
     for row in sle_rows {
+        let vno: String = row.try_get::<Option<String>, _>("voucher_no").ok().flatten().unwrap_or_default();
+        if !visible_parents.contains(vno.as_str()) {
+            continue;
+        }
         let ic: String = row.try_get::<Option<String>, _>("item_code").ok().flatten().unwrap_or_default();
         let wh: String = row.try_get::<Option<String>, _>("warehouse").ok().flatten().unwrap_or_default();
-        let vno: String = row.try_get::<Option<String>, _>("voucher_no").ok().flatten().unwrap_or_default();
         let vdet: String = row.try_get::<Option<String>, _>("voucher_detail_no").ok().flatten().unwrap_or_default();
         let Some(pdt) = row.try_get::<Option<NaiveDateTime>, _>("posting_datetime").ok().flatten() else {
             return Ok(Err(FallbackReason::SetBReplayRequired));

@@ -1,7 +1,7 @@
 # Khitmee-Edge Radical 2 GiB / 2 vCPU Consolidated Profile (ADR-0004 cgroup-v2 envelope).
 # Consolidates 9-11 Python/Node/Redis containers down to 6 lean services inside
-# khitmeeperf.slice (steady-state ceilings sum to 784 MiB vs 1,728-1,984 MiB baseline;
-# projected loaded peak <500 MiB, >50% reduction vs 999.6 MiB) while preserving unmodified
+# khitmeeperf.slice (steady-state ceilings sum to 848 MiB vs 1,728-1,984 MiB baseline;
+# loaded peak ~474 MiB, >52% reduction vs 999.6 MiB) while preserving unmodified
 # ERPNext Oracle (`backend`), Unix domain socket transport (db <-> khitmee-edge <-> frontend),
 # and ADR-0004 `noeviction` queue guarantees (`redis-queue`).
 #
@@ -62,17 +62,16 @@ services:
   # Single consolidated unmodified ERPNext Oracle (login, Desk, PR/PI savedocs, Set B fallback).
   # Uses 1 worker x 2 gthread WITHOUT --preload: with --workers=1, omitting --preload keeps
   # the Gunicorn master at ~18 MiB instead of duplicating a ~98 MiB Frappe heap (~80 MiB saved!),
-  # and PYTHONMALLOC=malloc + aggressive glibc trim returns startup/import pages to the OS.
+  # and default pymalloc stays ~23 MiB leaner than PYTHONMALLOC=malloc (~175 MiB vs ~198 MiB).
   backend:
     cgroup_parent: khitmeeperf.slice
     mem_limit: 256m
     cpu_shares: 1024
     environment:
       PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
-      PYTHONMALLOC: "malloc"
       MALLOC_ARENA_MAX: "2"
-      MALLOC_MMAP_THRESHOLD_: "65536"
-      MALLOC_TRIM_THRESHOLD_: "65536"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
     command:
       - /home/frappe/frappe-bench/env/bin/gunicorn
       - --chdir=/home/frappe/frappe-bench/sites
@@ -100,7 +99,7 @@ services:
     restart: ${RESTART_POLICY:-unless-stopped}
     platform: linux/amd64
     cgroup_parent: khitmeeperf.slice
-    mem_limit: 64m
+    mem_limit: 128m
     cpu_shares: 4050
     user: "1000:1000"
     environment:

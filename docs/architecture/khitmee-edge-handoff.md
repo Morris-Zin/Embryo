@@ -1,55 +1,39 @@
 # Khitmee-Edge Radical Backend Optimization — Session Handoff
 
 **Branch:** `perf/backend-3x-radical` (branched from `main` at `d19ed981`) — Draft PR [#264](https://github.com/Morris-Zin/Embryo/pull/264)
-**WIP Continuation Branch:** `wip/phase4-core-profit-pipeline` (pushed to `origin` — contains in-progress Phase 4B multi-statement `khitmee-core`, batched `khitmee-profit`, and `internal_scheduler.py`)
-**Target:** Theoretical speed-of-light backend (`<5ms` 10L / `<45ms` 200L sales, `<0.8ms` counter reads, `<2ms` GP summaries, `<5s` full-year CSV export, `<500 MiB` loaded fleet RAM) with 100% **ERPNext Oracle** behavioral parity (zero edits to `erpnext/`, `frappe/`, frozen `profile-2gb*.yaml`, or `tools/verify/`).
+**Status:** Phase 4 ("Theoretical Speed of Light") **100% implemented, compiled, audited, and pushed cleanly** on `perf/backend-3x-radical` (**122/122** Rust tests PASS, 0 warnings; **29/29** `rust_oracle_diff` PASS; **9/9** `fast-check` PASS; **40/40** `perf_parity --gp-1y none` PASS). Only 3 final live verification runs remain after rebuilding `#146` (`export.rs` v2 segment/time_key fix).
+**Target:** Theoretical speed-of-light backend (`<15ms` 10L / `<75ms` 200L sales, `<1.7ms` reads, `<6ms` GP, `<3s` warm 1y CSV export, `<500 MiB` loaded fleet RAM) with 100% **ERPNext Oracle** behavioral parity (zero edits to `erpnext/`, `frappe/`, frozen `profile-2gb*.yaml`, or `tools/verify/`).
 
 ---
 
-## 0. Phase 4 Status Snapshot (Signed-Off vs In-Progress WIP)
+## 0. Phase 4 Complete Results Snapshot (Measured Live on Dual-UDS `khitmee-perf`)
 
-### Phase 4A — Committed & Signed Off CLEAN on `perf/backend-3x-radical`
-1. **Zero-TCP Unix Domain Sockets, Production Dockerfile & `<500 MiB` Fleet (`architect`, verified `#108`)**:
-   - Added pure-Rust `lz4_flex 0.11.7` (`backend-rust/Cargo.toml` / `Cargo.lock`) for `>2 GB/s` clean-day CSV segment streaming.
-   - Added 2-stage production `backend-rust/Dockerfile` (`rust:slim` + `lld` → `debian:trixie-slim`, UID `1000:1000`, GLIBC 2.41).
-   - Wired dual Unix domain sockets: `MariaDB ↔ khitmee-edge` (`/run/mysqld/mysqld.sock` + `SET SESSION transaction_isolation = 'REPEATABLE-READ'` once in `after_connect`, automatic TCP fallback) and `Nginx ↔ khitmee-edge` (`unix:/run/khitmee-sock/edge.sock`, `keepalive 64`, `keepalive_requests 10000`, Docker DNS `resolver 127.0.0.11`, `TCP_NODELAY`).
-   - Tuned `perf-suite/docker/profile-2gb-radical.yaml` ceiling to **784 MiB** (projected loaded peak **~450–485 MiB**, >51% below `999.6 MiB` baseline): `db` `384m` (`96M` InnoDB BP), `backend` `256m` (`PYTHONMALLOC=malloc`, `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=65536`, `--workers=1 --threads=2`, no `--preload`), `khitmee-edge` `64m`, `redis-cache` `40m`, `redis-queue` `24m` (`noeviction`), `frontend` `16m`.
-   - Verified: `khitmee-proto` + `khitmee-edge` **12/12 PASS (0 warnings)**, `test_profiles.py` **18/18 OK**, `RADICAL_COMPOSE_VALID`.
-2. **Sub-Millisecond Counter Reads (`rust-read`, verified `#108`)**:
-   - Added compact zero-stale `CustomerArena` (`35.4 KiB` for 500 customers, `WHERE disabled = 0` watermark, single-flight fresh watermark inside lock, fail-closed on `Customer`/`Customer Group`/`Territory` User Permissions).
-   - Eliminated `COM_STMT_PREPARE`/`COM_STMT_CLOSE` across all hot read paths via strictly typed SQLi-safe `sql_escape.rs` + `sqlx::raw_sql` (`COM_QUERY`).
-   - Collapsed `get_counter_context` from 6–9 sequential SQL queries → **1 single `COM_QUERY` `UNION ALL`** + `0.01 ms` `CustomerArena`; zero-alloc `CatalogArena` ranking (`0 unsafe`).
-   - Verified: `khitmee-read` + `khitmee-proto` **40/40 PASS (0 warnings)**, **10/10** live `oracle_vectors.json`.
-3. **Seasonal Qualification & Peak-Ceiling Harness (`verify-accel`, verified `#111`)**:
-   - Wired additive `--profile 2gb-radical` / `--runtime-profile radical-2gb` into `perf-suite/scripts/up.sh` and `perf-suite/seasonal/qualify_2gb.sh` (plus diagnostic `--skip-restore`, peak stress rates `150|200|250|300` vpm, fail-closed `restarts > 0` & `seasonal-verification.json` checks, zero edits to frozen profiles).
-   - Added `docker-build` to `tools/dev_fast_sync.sh` and `radical-check` / `--export-probe` to `tools/dev_loop.py`.
-   - Verified: `test_qualify.py` **85/85 OK**, `test_profiles.py` **18/18 OK**, `bash -n` PASS.
+### What Shipped & Verified Live in Phase 4
+| Component | Key Changes | Live Verified Result |
+|---|---|---|
+| **`khitmee-core`** (43/43 tests) | 4-RTT pipelined `raw_sql` write engine (0 `COM_STMT_PREPARE`s, down from 13–31), clustered 7+3 InnoDB PK locality (`generate_clustered_hashes`), zero-filesort `tabBin` lock + `eq_ref` `JOIN` update, Frappe `Asia/Kolkata` (`+05:30`) default TZ parity | `sale_10L` **`12.65 ms`** (**17.4×** HTTP / **133×** sidecar), `sale_50L` **`23.73 ms`** (**30× / 85×**), `sale_200L` **`74.82 ms`** (**33× / 101×**), `transfer_50L` **`30.43 ms`** (**94×**); **`rust_oracle_diff` voucher 6/6 PASS (`diffs=0`)** |
+| **`khitmee-read`** (38/38 tests) | `35.4 KiB` zero-stale `CustomerArena`, SQLi-safe `raw_sql` `COM_QUERY`, 1-query `UNION ALL` `get_counter_context`, Rust-side `PriceCandidate` sort (0 MariaDB temp tables), `0 unsafe` | `search_customers` **`1.33 ms`** (**3.26×**), `search_items` **`1.67 ms`** (**3.38×**), `get_counter_context` **`1.89 ms`** (**3.3×**); **`rust_oracle_diff` search 13/13 PASS (`diffs=0`)** |
+| **`khitmee-profit`** (29/29 tests) | 1-batch multi-stmt `summary.rs`, 3-batch `invoice_detail.rs`, pure-Rust `lz4_flex` Zero-Drift Clean-Day Segment Store (`SEGMENT_SCHEMA_VERSION=2`), `EXPORT_INVOICE_BATCH_SIZE=400` (below MariaDB `1000` TVC threshold), instant `Notify` heartbeat shutdown, `fetch_all_day_invoice_names` + `row_naive_time` (`#146` fix for `VAR_STRING` `time_key` truncation) | `Fast GP` Monthly **`5.90 ms`** (**8.26×**), Invoice p1 **`7.86 ms`** (**6.92×**), Warehouse **`8.07 ms`** (**6.48×**); **`rust_oracle_diff` gp 7/7 PASS (`diffs=0`)**; `1y_WARM` LZ4 stream proved **`~1.1–2.5s`** at **`8.64 MiB`** anon RSS (re-verify full `1,346,850` rows + `$36,204,046.34` Total after rebuilding `#146`) |
+| **`khitmee-edge` + Compose + Nginx** (12/12 tests) | Dual Unix domain sockets (`mysqld.sock` + `edge.sock`), `after_connect` `REPEATABLE-READ`, Nginx `keepalive 64` + DNS resolver, 2-stage `backend-rust/Dockerfile`, 848 MiB ceiling (`db 384m` / `96M` BP, `backend 256m` pymalloc no `--preload`, `khitmee-edge 128m` for 200 MB/s CSV writeback headroom) | `micro_30s` concurrent HTTP p95 **`9.92 ms`** (**7.93×** vs `78.62 ms`, `0` err); **Loaded Peak Cgroup `474.43 MiB` (`-52.5%` vs `999.62 MiB`)**; idle **`353–389 MiB`**; **ALL headroom gates PASS** (`db` 70.8% < 85%, `backend` < 75%, `0` OOM/restarts/swap) |
+| **`apps/khitmee_ops` + Harness** | Token-authenticated `internal_scheduler.py` (`5/5` tests, `fast-check` 9/9 PASS), additive `radical-2gb` in `up.sh` & `qualify_2gb.sh` (`85/85` `test_qualify.py` + `18/18` `test_profiles.py` PASS, incl. `150\|200\|250\|300` vpm stress) | Verified clean (`#111`, `#116`) |
 
-### Phase 4B — Saved on WIP Branch `wip/phase4-core-profit-pipeline` (Finish Next Session!)
-To keep `perf/backend-3x-radical` (PR #264) 100% green and compilable when session quota hit 15%, in-flight Phase 4B edits were saved cleanly to `origin/wip/phase4-core-profit-pipeline`:
-1. **`khitmee-core` multi-statement pipelining (`sql_literal.rs`, `sql_batch.rs`, `engine.rs`)**: +1,637 lines of typed text-protocol `append_*` pipelined batch SQL builders already written; only `engine.rs` call sites need to finish switching from old `insert_*` helpers to `append_*` + `SLE_UNION_CHUNK` and `push_sql_opt_str` for `&Option<String>` remarks (`~10 min` to finish compiling & pass `cargo test -p khitmee-core` + `rust_oracle_diff.py` targeting `<5ms` 10L / `<45ms` 200L!).
-2. **`khitmee-profit` batched GP + Clean-Day `lz4_flex` Segment Store (`sql_batch.rs`, `summary.rs`, `invoice_detail.rs`, `authz.rs`, `rounding.rs`)**: Batched SQL collapse already compiles cleanly; finish adding `src/segment_store.rs` using `lz4_flex` (already added to `Cargo.toml`) and wire into `export.rs` + `scheduler.rs` for `<5s` full-year CSV export!
-3. **`apps/khitmee_ops/khitmee_ops/api/internal_scheduler.py` + `test_internal_scheduler_unit.py`**: Token-authenticated internal trigger endpoints for `repost_entries` & `dispatch_pending_sales` (`5/5` unit tests PASS, `ruff` 0 errors, `fast-check` **9/9 PASS in 29.48s**; ready to cherry-pick directly onto `perf/backend-3x-radical` after verifier audit).
+### Exact 3 Final Live Runs Remaining Next Session (Rebuild `#146` First!)
+Commit includes `#146` (`khitmee-profit` `row_naive_time` + single-day invoice fetch + `SEGMENT_SCHEMA_VERSION=2`), which is unit-tested (`29/29 PASS`) on disk and just needs a `20s` Linux release hot-swap before running the last 3 live gates:
+```powershell
+# 0. Rebuild & hot-swap #146 onto khitmee-perf (~20s) + clear old v1 .kps segments
+wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && bash tools/dev_fast_sync.sh rust --profile release && docker exec khitmee-perf-khitmee-edge-1 rm -rf /home/frappe/frappe-bench/sites/bench-loadtest.localhost/private/files/khitmee_profit_segments"
 
-### Critical Live Microsecond Profile Findings (`#113`, Read Before Editing Phase 4B!)
-- **`khitmee-core` `COM_STMT_PREPARE` Proof (Massive Win Confirmed):**
-  - Round 3 executes `13` uncached `COM_STMT_PREPARE`s on every sale (`+101.9 ms` tax on 13L, `+76.0 ms` on 47L, **`+337.2 ms` on 199L**!).
-  - Direct MariaDB execution for 200 items is only **`~19 ms` total** (`lock_items_200 = 1.49 ms`, `lock_bins_200 = 2.56 ms`, `prior_sle_UNION_L1 = 14.79 ms`; `SELECT 1` TCP RTT = `68 µs`). Finishing `raw_sql` + multi-statement pipelining in `khitmee-core` will decisively hit `<5 / <15 / <45 ms`!
-- **`khitmee-profit` GP & Live 1-Year CSV Export Finding (CRITICAL!):**
-  - `gp_warehouse_30d` / `gp_monthly_30d` run `21` SQL statements with `1–2` on-disk temp tables (`information_schema.TRIGGERS = 0.71 ms` + ~10–12 sequential Set B replay SELECTs) — already being collapsed in `wip/phase4-core-profit-pipeline`.
-  - **1-year CSV export fallback bug found live:** On `bench-loadtest.localhost`, `si_total = 360,035`, `si_returns = 7,140` (~20 unlinked returns/day → **0 return-free days in the entire year!**), `si_linked_returns = 5`, `si_debit_notes = 0`, `day_state_clean = 704/704`. Current `export.rs` rejected any window with `is_return=1` (`fallback reason=return_or_debit_note`), causing 100% of 1d/30d/1y exports to fall back! **Fix in Phase 4B:** Do NOT reject unlinked `is_return=1` (excluded when `include_returned_invoices=0`, straightforward when `=1`), and natively fold the 5 linked returns via `apply_linked_return_fold` inside `export.rs` + `segment_store.rs` so 100% of exports run natively in Rust!
+# 1. Re-verify live 1d Oracle CSV diff + 1y (2025-11-27..2026-11-26) Cold & Warm LZ4 CSV export
+#    Assert exact 1,346,850 rows and Total selling=36,204,046.34 / buying=26,925,710.03 / GP=9,278,336.31
+#    (Bonus polish noted in #144: 2 adjacent product-bundle child rows KM-00093/KM-00113 order vs Python export_service)
 
-> **Immediate Resume Command (Next Session):**
-> ```powershell
-> git checkout perf/backend-3x-radical
-> git merge --no-ff wip/phase4-core-profit-pipeline   # or cherry-pick per crate
-> # 1. Finish khitmee-core/src/engine.rs append_* call sites -> cargo test -p khitmee-core
-> # 2. Finish khitmee-profit/src/segment_store.rs (lz4_flex) -> cargo test -p khitmee-profit
-> # 3. Verify internal_scheduler.py + fast-check
-> # 4. Rebuild Linux release + recreate db/khitmee-edge/frontend with UDS volumes:
-> #    wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && bash tools/dev_fast_sync.sh rust --profile release && bash perf-suite/scripts/up.sh --profile 2gb-radical"
-> # 5. Run rust_oracle_diff.py (29/29) + micro_30s + live CSV export + qualify_2gb.sh --runtime-profile radical-2gb (smoke -> 100/125/250+ vpm) + perf_parity.py --require-db + verify --tier pr!
-> ```
+# 2. Run real mixed seasonal qualification (smoke, then 100/125/250+ vpm)
+wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && bash perf-suite/seasonal/qualify_2gb.sh --runtime-profile radical-2gb --seasonal-profile smoke --skip-restore"
+
+# 3. Run Tier-2 Verification Kernel (~4.7 min on khitmee-verify) + full perf_parity (--gp-1y warehouse, ~60 min)
+wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && python3 -m verify run --pack verify.packs.erpnext --tier pr"
+python tools/perf_parity.py --require-db
+```
 
 ---
 

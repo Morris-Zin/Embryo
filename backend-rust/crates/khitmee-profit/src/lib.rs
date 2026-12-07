@@ -12,6 +12,8 @@ pub mod export;
 pub mod invoice_detail;
 pub mod rounding;
 pub mod scheduler;
+pub mod segment_store;
+pub mod sql_batch;
 pub mod summary;
 
 use std::path::PathBuf;
@@ -44,6 +46,7 @@ pub struct ProfitConfig {
     /// Optional explicit whitelisted/internal hook URL for draining pending background sales.
     pub sale_posting_hook_url: Option<String>,
     pub export_dir_override: Option<PathBuf>,
+    pub segment_dir_override: Option<PathBuf>,
 }
 
 impl Default for ProfitConfig {
@@ -74,6 +77,10 @@ impl ProfitConfig {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
+        let segment_dir_override = std::env::var("KHITMEE_PROFIT_SEGMENT_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
         Self {
             sites_dir,
             site_name,
@@ -82,6 +89,7 @@ impl ProfitConfig {
             repost_hook_url,
             sale_posting_hook_url,
             export_dir_override,
+            segment_dir_override,
         }
     }
 }

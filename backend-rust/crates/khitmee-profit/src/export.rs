@@ -2,7 +2,8 @@
 //! with byte-for-byte parity to `apps/khitmee_ops/khitmee_ops/api/profit_export.py` and
 //! `apps/khitmee_ops/khitmee_ops/profit_summary/export_service.py`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as FmtWrite;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -10,12 +11,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 use std::time::{Duration as StdDuration, Instant};
 
-use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, schema_catalog,
     wire::{EnqueueExportRequest, EnqueueExportResponse, ExportDownloadMeta},
 };
 use rand::Rng;
+use rust_decimal::Decimal;
+use rust_decimal::prelude::FromPrimitive;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{MySql, MySqlConnection, Pool, Row};
@@ -26,11 +29,24 @@ use crate::authz::{
     compute_unrestricted_permission_fingerprint,
 };
 use crate::invoice_detail::{
-    InvoiceFilters, InvoiceRenderedRow, build_invoice_total_row, fetch_day_invoice_names_keyset,
-    load_hide_customer_name_setting, parse_invoice_filters, render_clean_invoice_batch,
+    InvoiceFilters, InvoiceRenderedRow, LinkedReturnMode, build_invoice_total_row,
+    fetch_all_day_invoice_names, fetch_unabsorbed_phase0_linked_returns, parse_invoice_filters,
+    render_invoice_batch_with_options,
 };
-use crate::rounding::{SiteProfitFlags, format_python_float, load_site_profit_flags, site_now};
-use crate::summary::{expand_warehouse_scope, normalize_filter_map};
+use crate::rounding::{
+    SiteProfitFlags, format_python_float, load_site_profit_flags, resolve_site_now_fast, site_now,
+};
+use crate::segment_store::{
+    SegmentStamp, SegmentTotals, resolve_segment_dir, try_read_verified_segment,
+    write_segment_atomic,
+};
+use crate::sql_batch::{
+    raw_execute_conn, raw_fetch_all_conn, raw_fetch_all_pool, row_i64, row_rs_tag, row_u64,
+    sql_quote, sql_quote_date,
+};
+use crate::summary::{
+    DayStateRecord, RepostSignature, build_cumulative_repost_signatures, normalize_filter_map,
+};
 
 pub const EXPORT_DIRECTORY: &str = "khitmee_profit_exports";
 pub const EXPORT_TIMEOUT_SECONDS: i64 = 3600;
@@ -40,7 +56,10 @@ pub const EXPORT_HEARTBEAT_FAILURE_SECONDS: u64 = 90;
 pub const EXPORT_HEARTBEAT_STALE_SECONDS: i64 =
     EXPORT_TIMEOUT_SECONDS + EXPORT_RECOVERY_GRACE_SECONDS;
 pub const EXPORT_RECOVERY_SCAN_LIMIT: usize = 8;
-pub const EXPORT_INVOICE_BATCH_SIZE: usize = 500;
+/// Safely below MariaDB's `in_predicate_conversion_threshold = 1000` (avoids TVC derived-table blowup!).
+pub const EXPORT_INVOICE_BATCH_SIZE: usize = 400;
+/// Periodic `sync_data` cadence (in days) so 200 MiB CSV writes bound Linux dirty page cache.
+const EXPORT_SYNC_INTERVAL_DAYS: u64 = 16;
 pub const CSV_BUF_WRITER_CAPACITY: usize = 65_536;
 pub const ABANDONED_WORKER_REASON: &str = "abandoned: worker lost";
 pub const ABANDONED_QUEUE_REASON: &str = "abandoned: queue job missing";
@@ -286,6 +305,118 @@ pub fn invoice_csv_headers(hide_customer_name: bool) -> Vec<String> {
     headers
 }
 
+/// Write one CSV field with OWASP formula neutralization & RFC 4180 quoting, zero heap allocation
+/// in the common unquoted non-formula path!
+#[inline]
+fn write_csv_text_field<W: Write>(writer: &mut W, text: &str) -> std::io::Result<()> {
+    let Some(first) = text.as_bytes().first().copied() else {
+        return Ok(());
+    };
+    let needs_prefix = matches!(first, b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
+        && text.trim().parse::<f64>().is_err();
+    let needs_quote = text
+        .bytes()
+        .any(|b| matches!(b, b',' | b'"' | b'\r' | b'\n'));
+
+    if !needs_quote {
+        if needs_prefix {
+            writer.write_all(b"'")?;
+        }
+        writer.write_all(text.as_bytes())
+    } else {
+        writer.write_all(b"\"")?;
+        if needs_prefix {
+            writer.write_all(b"'")?;
+        }
+        for b in text.bytes() {
+            if b == b'"' {
+                writer.write_all(b"\"\"")?;
+            } else {
+                writer.write_all(&[b])?;
+            }
+        }
+        writer.write_all(b"\"")
+    }
+}
+
+/// Format a Python-compatible `f64` into a reusable `String` scratch buffer and write directly
+/// (zero heap allocations across 1.35M rows!).
+#[inline]
+fn write_csv_float_field<W: Write>(
+    writer: &mut W,
+    value: f64,
+    scratch: &mut String,
+) -> std::io::Result<()> {
+    scratch.clear();
+    let v = if value == 0.0 { 0.0 } else { value };
+    if !v.is_finite() {
+        return writer.write_all(b"0.0");
+    }
+    let _ = write!(scratch, "{v}");
+    if !scratch.contains('.') && !scratch.contains('e') && !scratch.contains('E') {
+        scratch.push_str(".0");
+    }
+    writer.write_all(scratch.as_bytes())
+}
+
+/// Zero-allocation direct CSV row writer matching `invoice_row_to_csv_cells` + `write_csv_record`
+/// byte-for-byte!
+pub fn write_invoice_row_csv_direct<W: Write>(
+    writer: &mut W,
+    row: &InvoiceRenderedRow,
+    hide_customer_name: bool,
+    scratch: &mut String,
+) -> std::io::Result<()> {
+    let write_opt_text = |w: &mut W, opt: &Option<String>| -> std::io::Result<()> {
+        w.write_all(b",")?;
+        if let Some(s) = opt.as_deref() {
+            write_csv_text_field(w, s)?;
+        }
+        Ok(())
+    };
+    let write_opt_float =
+        |w: &mut W, opt: Option<f64>, buf: &mut String| -> std::io::Result<()> {
+            w.write_all(b",")?;
+            if let Some(v) = opt {
+                write_csv_float_field(w, v, buf)?;
+            }
+            Ok(())
+        };
+
+    write_csv_text_field(writer, &row.sales_invoice)?;
+    write_opt_text(writer, &row.item_name)?;
+    write_opt_text(writer, &row.customer)?;
+    write_opt_text(writer, &row.customer_group)?;
+    if !hide_customer_name {
+        write_opt_text(writer, &row.customer_name)?;
+    }
+    write_opt_text(writer, &row.posting_date)?;
+    write_opt_text(writer, &row.item_group)?;
+    write_opt_text(writer, &row.brand)?;
+    write_opt_text(writer, &row.description)?;
+    write_opt_text(writer, &row.warehouse)?;
+    write_opt_float(writer, row.qty, scratch)?;
+    write_opt_float(writer, row.avg_selling_rate, scratch)?;
+    write_opt_float(writer, row.valuation_rate, scratch)?;
+
+    if row.is_total && row.empty_total {
+        writer.write_all(b",0,0,0.0,0")?;
+    } else {
+        writer.write_all(b",")?;
+        write_csv_float_field(writer, row.selling_amount, scratch)?;
+        writer.write_all(b",")?;
+        write_csv_float_field(writer, row.buying_amount, scratch)?;
+        writer.write_all(b",")?;
+        write_csv_float_field(writer, row.gross_profit, scratch)?;
+        writer.write_all(b",")?;
+        write_csv_float_field(writer, row.gross_profit_percent, scratch)?;
+    }
+
+    write_opt_text(writer, &row.project)?;
+    write_opt_text(writer, &row.currency)?;
+    writer.write_all(b"\r\n")
+}
+
 /// Project one `InvoiceRenderedRow` into exact CSV cell strings matching `export_service.py::_row_values`.
 pub fn invoice_row_to_csv_cells(
     row: &InvoiceRenderedRow,
@@ -367,130 +498,140 @@ pub fn generate_uuid_v4() -> String {
     )
 }
 
-/// Fast indexed Set A pre-check before admitting a Rust streaming CSV export.
-/// Any Set B invoice (linked return, non-update-stock, debit note, dropship, packed bundle,
-/// or active valuation repost) fails closed so the ERPNext Oracle handles it.
+/// Fast 1-RTT batched eligibility pre-check before admitting a Rust streaming CSV export.
+///
+/// Natively supports:
+/// - Clean Set A invoices
+/// - Plain Product Bundles (`tabPacked Item` without `serial_and_batch_bundle`)
+/// - Non-legacy linked returns (`is_return = 1 AND return_against IS NOT NULL` with `sales_invoice_item`)
+/// - Excluded unlinked returns under `include_returned_invoices = false`
+///
+/// Fails closed to ERPNext Oracle on ANY uncertified edge case:
+/// - Active `Repost Item Valuation` (`status NOT IN ('Completed', 'Skipped')`)
+/// - `update_stock = 0` or `is_debit_note = 1`
+/// - Legacy linked returns lacking `sales_invoice_item`
+/// - Tracked Product Bundles (`serial_and_batch_bundle` present)
+/// - Dropship (`delivered_by_supplier != 0`), `dn_detail != ''`, blank `item_code`/`warehouse`,
+///   or non-bundle non-stock item (`is_stock_item != 1`)
+/// - Any visible `tabKhitmee Profit Replay Candidate` that is neither a non-legacy linked return
+///   nor an excluded unlinked return.
 async fn check_clean_set_a_export_window(
     pool: &Pool<MySql>,
     filters: &InvoiceFilters,
 ) -> Result<Result<(), FallbackReason>, EngineError> {
-    // 1. Active Repost Item Valuation.
-    let active_repost: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` WHERE `status` NOT IN ('Completed', 'Skipped') LIMIT 1",
-        schema_catalog::TAB_REPOST_ITEM_VALUATION
-    ))
-    .fetch_optional(pool)
-    .await?;
-    if active_repost.is_some() {
-        return Ok(Err(FallbackReason::BlockingRepostActive));
-    }
+    let co_q = sql_quote(&filters.company);
+    let from_q = sql_quote_date(filters.from_date);
+    let to_q = sql_quote_date(filters.to_date);
+    let expected_days = (filters.to_date - filters.from_date).num_days() + 1;
 
-    // 2. Linked returns (`is_return = 1 AND return_against IS NOT NULL`) in range.
-    let has_linked_return: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` \
-         WHERE `company` = ? AND `docstatus` = 1 AND `is_opening` != 'Yes' \
-           AND `is_return` = 1 AND `return_against` IS NOT NULL \
-           AND `posting_date` BETWEEN ? AND ? \
-         LIMIT 1",
-        schema_catalog::TAB_SALES_INVOICE
-    ))
-    .bind(&filters.company)
-    .bind(filters.from_date)
-    .bind(filters.to_date)
-    .fetch_optional(pool)
-    .await?;
-    if has_linked_return.is_some() {
-        return Ok(Err(FallbackReason::ReturnOrDebitNote));
-    }
+    let unlinked_rc_exclusion = if filters.include_returned_invoices {
+        String::new()
+    } else {
+        " AND NOT (COALESCE(`si`.`is_return`, 0) = 1 AND (`si`.`return_against` IS NULL OR `si`.`return_against` = ''))".to_string()
+    };
 
-    // 3. Non-update-stock or debit-note invoices in range.
-    let has_non_stock_or_debit: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` \
-         WHERE `company` = ? AND `docstatus` = 1 AND `is_opening` != 'Yes' \
-           AND `posting_date` BETWEEN ? AND ? \
-           AND (`update_stock` = 0 OR COALESCE(`is_debit_note`, 0) = 1) \
-         LIMIT 1",
-        schema_catalog::TAB_SALES_INVOICE
-    ))
-    .bind(&filters.company)
-    .bind(filters.from_date)
-    .bind(filters.to_date)
-    .fetch_optional(pool)
-    .await?;
-    if has_non_stock_or_debit.is_some() {
-        return Ok(Err(FallbackReason::SetBReplayRequired));
-    }
+    // Fast O(days + replay_candidates) 1-RTT preflight (< 5 ms even on a 1.35M-row full year!):
+    // - Clean days in `tabKhitmee Profit Day State` have already been certified by the ADR-0001
+    //   rebuilder (any non_update_stock / dropship / missing_sle / non-stock / tie is recorded in
+    //   `tabKhitmee Profit Replay Candidate`).
+    // - Only if any day in `[from_date..=to_date]` is NOT yet clean do we run a secondary scan
+    //   for non_update_stock / dropship / non-stock lines on those uncertified days.
+    let sql = format!(
+        "SELECT 1 AS `_rs`, 1 AS `hit` FROM `{tab_riv}` \
+           WHERE `status` NOT IN ('Completed', 'Skipped') LIMIT 1; \
+         SELECT 2 AS `_rs`, CAST(COUNT(*) AS SIGNED) AS `clean_days` FROM `{tab_day}` \
+           WHERE `company` = {co_q} AND `posting_date` BETWEEN {from_q} AND {to_q} \
+             AND `status` = 'clean' AND `built_generation` = `dirty_generation` \
+             AND `is_additive_safe` = 1; \
+         SELECT 3 AS `_rs`, 1 AS `hit` FROM `{tab_si}` AS `si` \
+           INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
+           WHERE `si`.`company` = {co_q} AND `si`.`docstatus` = 1 AND `si`.`is_opening` != 'Yes' \
+             AND `si`.`is_return` = 1 AND `si`.`return_against` IS NOT NULL AND `si`.`return_against` != '' \
+             AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
+             AND (`sii`.`sales_invoice_item` IS NULL OR `sii`.`sales_invoice_item` = '') LIMIT 1; \
+         SELECT 4 AS `_rs`, 1 AS `hit` FROM `tabPacked Item` AS `pi` \
+           STRAIGHT_JOIN `{tab_si}` AS `si` ON `si`.`name` = `pi`.`parent` \
+           WHERE `pi`.`parenttype` = 'Sales Invoice' AND `pi`.`docstatus` = 1 \
+             AND ((`pi`.`serial_and_batch_bundle` IS NOT NULL AND `pi`.`serial_and_batch_bundle` != '') \
+                  OR COALESCE(`pi`.`item_code`, '') = '') \
+             AND `si`.`company` = {co_q} AND `si`.`docstatus` = 1 \
+             AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} LIMIT 1; \
+         SELECT 5 AS `_rs`, 1 AS `hit` FROM `{tab_rc}` AS `rc` \
+           LEFT JOIN `{tab_si}` AS `si` ON `si`.`name` = `rc`.`sales_invoice` \
+           WHERE `rc`.`company` = {co_q} AND `rc`.`posting_date` BETWEEN {from_q} AND {to_q} \
+             AND ( \
+               (`rc`.`reason` NOT IN ('linked_return', 'linked_return_original') {unlinked_rc_exclusion}) \
+               OR COALESCE(`si`.`update_stock`, 1) = 0 \
+               OR COALESCE(`si`.`is_debit_note`, 0) = 1 \
+             ) \
+           LIMIT 1; \
+         SELECT 6 AS `_rs`, 1 AS `hit` FROM `{tab_dirty}` \
+           WHERE `company` = {co_q} AND `processed` = 0 \
+             AND COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`) <= {to_q} \
+           LIMIT 1",
+        tab_riv = schema_catalog::TAB_REPOST_ITEM_VALUATION,
+        tab_day = schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE,
+        tab_si = schema_catalog::TAB_SALES_INVOICE,
+        tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM,
+        tab_rc = schema_catalog::TAB_KHITMEE_PROFIT_REPLAY_CANDIDATE,
+        tab_dirty = schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE,
+    );
 
-    // 4. Packed items (`Product Bundle`) on any Sales Invoice in range.
-    let has_any_packed: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM `tabPacked Item` WHERE `parenttype` = 'Sales Invoice' AND `docstatus` = 1 LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await?;
-    if has_any_packed.is_some() {
-        let has_in_range: Option<i32> = sqlx::query_scalar(&format!(
-            "SELECT 1 FROM `{}` AS `si` \
-             INNER JOIN `tabPacked Item` AS `pi` \
-               ON `pi`.`parent` = `si`.`name` \
-              AND `pi`.`parenttype` = 'Sales Invoice' \
-              AND `pi`.`docstatus` = 1 \
-             WHERE `si`.`company` = ? AND `si`.`docstatus` = 1 \
-               AND `si`.`posting_date` BETWEEN ? AND ? \
-             LIMIT 1",
-            schema_catalog::TAB_SALES_INVOICE
-        ))
-        .bind(&filters.company)
-        .bind(filters.from_date)
-        .bind(filters.to_date)
-        .fetch_optional(pool)
-        .await?;
-        if has_in_range.is_some() {
-            return Ok(Err(FallbackReason::ProductBundle));
+    let rows = raw_fetch_all_pool(pool, &sql).await?;
+    let mut clean_days: i64 = 0;
+    let mut has_dirty_range = false;
+    for row in rows {
+        match row_rs_tag(&row) {
+            1 => return Ok(Err(FallbackReason::BlockingRepostActive)),
+            2 => clean_days = row_i64(&row, "clean_days"),
+            3 => return Ok(Err(FallbackReason::ReturnOrDebitNote)),
+            4 => return Ok(Err(FallbackReason::ProductBundle)),
+            5 => return Ok(Err(FallbackReason::SetBReplayRequired)),
+            6 => has_dirty_range = true,
+            _ => {}
         }
     }
 
-    // 5. Existing Set B Replay Candidates in `[from_date..=to_date]`.
-    let has_replay: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` \
-         WHERE `company` = ? AND `posting_date` BETWEEN ? AND ? \
-         LIMIT 1",
-        schema_catalog::TAB_KHITMEE_PROFIT_REPLAY_CANDIDATE
-    ))
-    .bind(&filters.company)
-    .bind(filters.from_date)
-    .bind(filters.to_date)
-    .fetch_optional(pool)
-    .await?;
-    if has_replay.is_some() {
-        return Ok(Err(FallbackReason::SetBReplayRequired));
-    }
-
-    // 6. Dropship (`delivered_by_supplier != 0`), blank `item_code`/`warehouse`, or
-    // non-stock items (`tabItem.is_stock_item = 0`) on submitted invoice lines in range.
-    let has_set_b_line: Option<i32> = sqlx::query_scalar(&format!(
-        "SELECT 1 FROM `{}` AS `si` \
-         INNER JOIN `{}` AS `sii` ON `sii`.`parent` = `si`.`name` \
-         LEFT JOIN `{}` AS `item` ON `item`.`name` = `sii`.`item_code` \
-         WHERE `si`.`company` = ? AND `si`.`docstatus` = 1 AND `si`.`is_opening` != 'Yes' \
-           AND `si`.`posting_date` BETWEEN ? AND ? \
-           AND ( \
-               COALESCE(`sii`.`delivered_by_supplier`, 0) != 0 \
-               OR COALESCE(`sii`.`item_code`, '') = '' \
-               OR COALESCE(`sii`.`warehouse`, '') = '' \
-               OR COALESCE(`item`.`is_stock_item`, 1) != 1 \
-           ) \
-         LIMIT 1",
-        schema_catalog::TAB_SALES_INVOICE,
-        schema_catalog::TAB_SALES_INVOICE_ITEM,
-        schema_catalog::TAB_ITEM
-    ))
-    .bind(&filters.company)
-    .bind(filters.from_date)
-    .bind(filters.to_date)
-    .fetch_optional(pool)
-    .await?;
-    if has_set_b_line.is_some() {
-        return Ok(Err(FallbackReason::SetBReplayRequired));
+    // If any day in `[from_date..=to_date]` is NOT yet certified clean in `tabKhitmee Profit Day State`
+    // (or a dirty range overlaps), verify uncertified days have no non-update-stock/debit/dropship/non-stock rows.
+    if clean_days < expected_days || has_dirty_range {
+        let uncertified_sql = format!(
+            "SELECT 1 AS `_rs`, 1 AS `hit` FROM `{tab_si}` AS `si` \
+               LEFT JOIN `{tab_day}` AS `ds` \
+                 ON `ds`.`company` = `si`.`company` AND `ds`.`posting_date` = `si`.`posting_date` \
+               WHERE `si`.`company` = {co_q} AND `si`.`docstatus` = 1 AND `si`.`is_opening` != 'Yes' \
+                 AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
+                 AND (`ds`.`status` IS NULL OR `ds`.`status` != 'clean' OR `ds`.`built_generation` != `ds`.`dirty_generation` OR `ds`.`is_additive_safe` != 1) \
+                 AND (`si`.`update_stock` = 0 OR COALESCE(`si`.`is_debit_note`, 0) = 1) LIMIT 1; \
+             SELECT 2 AS `_rs`, 1 AS `hit` FROM `{tab_si}` AS `si` \
+               INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
+               LEFT JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+               LEFT JOIN `{tab_day}` AS `ds` \
+                 ON `ds`.`company` = `si`.`company` AND `ds`.`posting_date` = `si`.`posting_date` \
+               WHERE `si`.`company` = {co_q} AND `si`.`docstatus` = 1 AND `si`.`is_opening` != 'Yes' \
+                 AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
+                 AND (`ds`.`status` IS NULL OR `ds`.`status` != 'clean' OR `ds`.`built_generation` != `ds`.`dirty_generation` OR `ds`.`is_additive_safe` != 1) \
+                 AND ( \
+                     COALESCE(`sii`.`delivered_by_supplier`, 0) != 0 \
+                     OR COALESCE(`sii`.`dn_detail`, '') != '' \
+                     OR COALESCE(`sii`.`item_code`, '') = '' \
+                     OR COALESCE(`sii`.`warehouse`, '') = '' \
+                     OR (COALESCE(`item`.`is_stock_item`, 1) != 1 AND NOT EXISTS ( \
+                         SELECT 1 FROM `tabPacked Item` AS `pi` \
+                         WHERE `pi`.`parent` = `si`.`name` \
+                           AND `pi`.`parenttype` = 'Sales Invoice' \
+                           AND `pi`.`parent_item` = `sii`.`item_code` \
+                           AND `pi`.`docstatus` = 1 \
+                     )) \
+                 ) LIMIT 1",
+            tab_si = schema_catalog::TAB_SALES_INVOICE,
+            tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM,
+            tab_item = schema_catalog::TAB_ITEM,
+            tab_day = schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE,
+        );
+        if !raw_fetch_all_pool(pool, &uncertified_sql).await?.is_empty() {
+            return Ok(Err(FallbackReason::SetBReplayRequired));
+        }
     }
 
     Ok(Ok(()))
@@ -965,9 +1106,9 @@ pub async fn run_streaming_csv_export_job(
             .map_err(|e| EngineError::Internal(format!("create export dir failed: {e}")))?;
     }
 
-    // 2. Start 30-second heartbeat task (`#22` §5).
+    // 2. Start 30-second heartbeat task (`#22` §5) with instant Notify shutdown (<0.1ms).
     let heartbeat_failed = Arc::new(AtomicBool::new(false));
-    let heartbeat_stop = Arc::new(AtomicBool::new(false));
+    let heartbeat_stop = Arc::new(tokio::sync::Notify::new());
     let hb_handle = spawn_export_heartbeat(
         pool.clone(),
         export_log_name.clone(),
@@ -977,14 +1118,16 @@ pub async fn run_streaming_csv_export_job(
 
     let result = stream_export_to_tmp(
         &pool,
+        &config,
+        &site,
         &filters,
         &tmp_path,
         &heartbeat_failed,
     )
     .await;
 
-    // Stop heartbeat task cleanly.
-    heartbeat_stop.store(true, Ordering::SeqCst);
+    // Wake and stop heartbeat task immediately (zero 1-second sleep tail!).
+    heartbeat_stop.notify_one();
     let _ = hb_handle.await;
 
     match result {
@@ -1087,14 +1230,20 @@ fn spawn_export_heartbeat(
     pool: Pool<MySql>,
     export_log_name: String,
     failed: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<tokio::sync::Notify>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut last_ok = Instant::now();
         let interval = StdDuration::from_secs(EXPORT_HEARTBEAT_INTERVAL_SECONDS);
         let failure_limit = StdDuration::from_secs(EXPORT_HEARTBEAT_FAILURE_SECONDS);
 
-        while !stop.load(Ordering::SeqCst) {
+        loop {
+            // Wait first (claim_export_job just stamped `modified`!) or exit immediately on stop!
+            tokio::select! {
+                _ = stop.notified() => return,
+                _ = tokio::time::sleep(interval) => {}
+            }
+
             match site_now(&pool).await {
                 Ok((now_dt, _)) => {
                     let res = sqlx::query(&format!(
@@ -1135,20 +1284,14 @@ fn spawn_export_heartbeat(
                     }
                 }
             }
-
-            // Sleep in 1s slices so stop signal exits quickly.
-            for _ in 0..interval.as_secs() {
-                if stop.load(Ordering::SeqCst) {
-                    return;
-                }
-                tokio::time::sleep(StdDuration::from_secs(1)).await;
-            }
         }
     })
 }
 
 async fn stream_export_to_tmp(
     pool: &Pool<MySql>,
+    config: &ProfitConfig,
+    site: &str,
     filters: &InvoiceFilters,
     tmp_path: &Path,
     heartbeat_failed: &AtomicBool,
@@ -1170,15 +1313,17 @@ async fn stream_export_to_tmp(
     };
 
     let mut conn = pool.acquire().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-        .execute(&mut *conn)
-        .await?;
+    raw_execute_conn(
+        &mut conn,
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; \
+         START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+    )
+    .await?;
 
     let stream_res = stream_export_batches_in_snapshot(
         &mut conn,
+        config,
+        site,
         filters,
         &flags,
         currency.as_deref(),
@@ -1187,23 +1332,229 @@ async fn stream_export_to_tmp(
     )
     .await;
 
-    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+    let _ = raw_execute_conn(&mut conn, "ROLLBACK").await;
     stream_res
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_export_batches_in_snapshot(
     conn: &mut MySqlConnection,
+    config: &ProfitConfig,
+    site: &str,
     filters: &InvoiceFilters,
     flags: &SiteProfitFlags,
     currency: Option<&str>,
     tmp_path: &Path,
     heartbeat_failed: &AtomicBool,
 ) -> Result<u64, EngineError> {
-    let hide_customer_name = load_hide_customer_name_setting(conn).await?;
-    let warehouse_scope = match &filters.warehouse {
-        Some(wh) => Some(expand_warehouse_scope(conn, wh).await?),
-        None => None,
+    let co_q = sql_quote(&filters.company);
+    let from_q = sql_quote_date(filters.from_date);
+    let to_q = sql_quote_date(filters.to_date);
+
+    let wh_stmt = match filters.warehouse.as_deref() {
+        Some(wh) => {
+            let wh_q = sql_quote(wh);
+            format!(
+                "SELECT 8 AS `_rs`, `child`.`name` \
+                 FROM `{tab}` AS `parent` \
+                 INNER JOIN `{tab}` AS `child` \
+                   ON `child`.`lft` >= `parent`.`lft` AND `child`.`rgt` <= `parent`.`rgt` \
+                 WHERE `parent`.`name` = {wh_q} \
+                 ORDER BY `child`.`name` ASC; ",
+                tab = schema_catalog::TAB_WAREHOUSE
+            )
+        }
+        None => String::new(),
     };
+
+    // Single batched metadata + ADR-0001 clean-day proof inside the REPEATABLE READ snapshot!
+    let meta_sql = format!(
+        "SELECT 1 AS `_rs`, `doctype`, `field`, `value` FROM `{tab_singles}` \
+           WHERE (`doctype` = 'Buying Settings' AND `field` = 'supp_master_name') \
+              OR (`doctype` = 'Selling Settings' AND `field` = 'cust_master_name') \
+              OR (`doctype` = 'System Settings' AND `field` = 'time_zone'); \
+         SELECT 2 AS `_rs`, CAST(COUNT(*) AS SIGNED) AS `cnt`, \
+                CAST(MAX(`modified`) AS CHAR(32)) AS `max_mod`, \
+                CAST(UTC_TIMESTAMP(6) AS DATETIME(6)) AS `utc_now`, \
+                CAST(NOW(6) AS DATETIME(6)) AS `db_now` \
+           FROM `{tab_item}`; \
+         SELECT 3 AS `_rs`, \
+                (SELECT MIN(`posting_date`) FROM `{tab_riv}` \
+                 WHERE `company` = {co_q} AND `docstatus` = 1 \
+                   AND `status` IN ('Queued', 'In Progress', 'Failed') \
+                   AND `posting_date` <= {to_q}) AS `min_blocking`, \
+                (SELECT MIN(COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`)) \
+                 FROM `{tab_dirty}` \
+                 WHERE `company` = {co_q} AND `processed` = 0 \
+                   AND COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`) <= {to_q}) AS `min_dirty_eff`; \
+         SELECT 4 AS `_rs`, `posting_date`, `status`, `dirty_generation`, `built_generation`, \
+                `calc_version`, `currency_precision`, `float_precision`, `rounding_method`, \
+                `is_additive_safe`, `repost_completed_count`, `repost_watermark`, `repost_set_digest` \
+           FROM `{tab_day}` \
+           WHERE `company` = {co_q} AND `posting_date` BETWEEN {from_q} AND {to_q} \
+           ORDER BY `posting_date` ASC; \
+         SELECT 5 AS `_rs`, `posting_date`, `modified`, \
+                CRC32(CONCAT(`name`, '|', UNIX_TIMESTAMP(`modified`))) AS `entry_crc` \
+           FROM `{tab_riv}` \
+           WHERE `company` = {co_q} AND `docstatus` = 1 AND `status` = 'Completed' \
+             AND `posting_date` <= {to_q} \
+           ORDER BY `posting_date` ASC; \
+         SELECT 6 AS `_rs`, `ret`.`posting_date` AS `ret_date`, `orig`.`posting_date` AS `orig_date` \
+           FROM `{tab_si}` AS `ret` \
+           LEFT JOIN `{tab_si}` AS `orig` ON `orig`.`name` = `ret`.`return_against` \
+           WHERE `ret`.`company` = {co_q} AND `ret`.`docstatus` = 1 AND `ret`.`is_opening` != 'Yes' \
+             AND `ret`.`is_return` = 1 AND `ret`.`return_against` IS NOT NULL AND `ret`.`return_against` != '' \
+             AND `ret`.`posting_date` BETWEEN {from_q} AND {to_q}; \
+         {wh_stmt}\
+         SELECT 9 AS `_rs`, 1 AS `done`",
+        tab_singles = schema_catalog::TAB_SINGLES,
+        tab_item = schema_catalog::TAB_ITEM,
+        tab_riv = schema_catalog::TAB_REPOST_ITEM_VALUATION,
+        tab_dirty = schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE,
+        tab_day = schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE,
+        tab_si = schema_catalog::TAB_SALES_INVOICE,
+    );
+
+    let meta_rows = raw_fetch_all_conn(conn, &meta_sql).await?;
+    let mut supp_master_name = String::new();
+    let mut cust_master_name = String::new();
+    let mut tz_name: Option<String> = None;
+    let mut item_catalog_count: i64 = 0;
+    let mut item_catalog_max_modified: Option<String> = None;
+    let mut utc_now: Option<NaiveDateTime> = None;
+    let mut db_now: Option<NaiveDateTime> = None;
+    let mut min_blocking: Option<NaiveDate> = None;
+    let mut min_dirty_eff: Option<NaiveDate> = None;
+    let mut day_states: HashMap<NaiveDate, DayStateRecord> = HashMap::new();
+    let mut completed_reposts: Vec<(NaiveDate, Option<NaiveDateTime>, u64)> = Vec::new();
+    let mut linked_return_days: HashSet<NaiveDate> = HashSet::new();
+    let mut has_any_linked_returns = false;
+    let mut wh_scope_rows: Vec<String> = Vec::new();
+
+    for row in meta_rows {
+        match row_rs_tag(&row) {
+            1 => {
+                let dt: String = row.try_get("doctype").unwrap_or_default();
+                let val: Option<String> = row.try_get("value").ok().flatten();
+                if dt == "Buying Settings" {
+                    supp_master_name = val.unwrap_or_default();
+                } else if dt == "Selling Settings" {
+                    cust_master_name = val.unwrap_or_default();
+                } else if dt == "System Settings" {
+                    tz_name = val.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                }
+            }
+            2 => {
+                item_catalog_count = row_i64(&row, "cnt");
+                item_catalog_max_modified = row
+                    .try_get::<Option<String>, _>("max_mod")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.is_empty());
+                utc_now = row.try_get::<Option<NaiveDateTime>, _>("utc_now").ok().flatten();
+                db_now = row.try_get::<Option<NaiveDateTime>, _>("db_now").ok().flatten();
+            }
+            3 => {
+                min_blocking = row.try_get::<Option<NaiveDate>, _>("min_blocking").ok().flatten();
+                min_dirty_eff = row.try_get::<Option<NaiveDate>, _>("min_dirty_eff").ok().flatten();
+            }
+            4 => {
+                let posting_date: NaiveDate = row.try_get("posting_date")?;
+                day_states.insert(
+                    posting_date,
+                    DayStateRecord {
+                        posting_date,
+                        status: row.try_get::<String, _>("status").unwrap_or_default(),
+                        dirty_generation: row.try_get::<Option<i64>, _>("dirty_generation")?.unwrap_or(0),
+                        built_generation: row.try_get::<Option<i64>, _>("built_generation")?.unwrap_or(0),
+                        calc_version: row_i64(&row, "calc_version") as i32,
+                        currency_precision: row_i64(&row, "currency_precision") as i32,
+                        float_precision: row_i64(&row, "float_precision") as i32,
+                        rounding_method: row
+                            .try_get::<Option<String>, _>("rounding_method")
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                        is_additive_safe: row_i64(&row, "is_additive_safe") != 0,
+                        repost_completed_count: row_i64(&row, "repost_completed_count") as i32,
+                        repost_watermark: row
+                            .try_get::<Option<NaiveDateTime>, _>("repost_watermark")
+                            .ok()
+                            .flatten(),
+                        repost_set_digest: row_u64(&row, "repost_set_digest"),
+                    },
+                );
+            }
+            5 => {
+                let row_date: NaiveDate = row.try_get("posting_date")?;
+                let modified = row
+                    .try_get::<Option<NaiveDateTime>, _>("modified")
+                    .ok()
+                    .flatten();
+                let entry_crc = row_u64(&row, "entry_crc");
+                completed_reposts.push((row_date, modified, entry_crc));
+            }
+            6 => {
+                has_any_linked_returns = true;
+                if let Ok(Some(rd)) = row.try_get::<Option<NaiveDate>, _>("ret_date") {
+                    linked_return_days.insert(rd);
+                }
+                if let Ok(Some(od)) = row.try_get::<Option<NaiveDate>, _>("orig_date") {
+                    linked_return_days.insert(od);
+                }
+            }
+            8 => {
+                if let Ok(name) = row.try_get::<String, _>("name")
+                    && !name.is_empty()
+                {
+                    wh_scope_rows.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let hide_customer_name =
+        supp_master_name == "Supplier Name" && cust_master_name == "Customer Name";
+    let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
+        if wh_scope_rows.is_empty() {
+            vec![wh.clone()]
+        } else {
+            wh_scope_rows
+        }
+    });
+    let site_today = match (utc_now, db_now) {
+        (Some(u), Some(d)) => match resolve_site_now_fast(tz_name.as_deref(), u, d) {
+            Some((_, td)) => td,
+            None => {
+                if let Some(ref tz) = tz_name
+                    && let Ok(Some(row)) = sqlx::query(
+                        "SELECT CAST(CONVERT_TZ(UTC_TIMESTAMP(6), '+00:00', ?) AS DATETIME(6)) AS `local_now`",
+                    )
+                    .bind(tz)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    && let Ok(Some(dt)) = row.try_get::<Option<NaiveDateTime>, _>("local_now")
+                {
+                    dt.date()
+                } else {
+                    d.date()
+                }
+            }
+        },
+        _ => filters.to_date,
+    };
+    let repost_sigs =
+        build_cumulative_repost_signatures(&completed_reposts, filters.from_date, filters.to_date);
+    let expected_rounding = flags.rounding_method.as_erpnext_str();
+
+    // Unfiltered company-wide exports are eligible for the Zero-Drift Clean-Day `lz4_flex` Segment Store!
+    let can_use_segments = filters.warehouse.is_none()
+        && filters.customer.is_none()
+        && filters.sales_invoice.is_none()
+        && filters.item_code.is_none()
+        && filters.brand.is_none();
+    let segment_dir = resolve_segment_dir(config, site);
 
     let file = open_private_tmp_file(tmp_path)?;
     let mut writer = BufWriter::with_capacity(CSV_BUF_WRITER_CAPACITY, file);
@@ -1218,73 +1569,293 @@ async fn stream_export_batches_in_snapshot(
     let mut has_any_child = false;
     let mut row_count: u64 = 0;
 
-    // Stream day-by-day descending in bounded 500-invoice keyset batches (constant <5 MiB RAM!).
+    // Single reusable scratch buffers (< 2 MiB peak across a 1.35M-row year!).
+    let mut day_csv_buf: Vec<u8> = Vec::with_capacity(512 * 1024);
+    let mut float_scratch = String::with_capacity(32);
+
+    let mut segment_hits: u64 = 0;
+    let mut segment_misses: u64 = 0;
+    let mut live_days: u64 = 0;
+    let mut days_processed: u64 = 0;
+
+    // Stream Phase 1 day-by-day descending.
     let mut day: NaiveDate = filters.to_date;
     while day >= filters.from_date {
-        let mut cursor: Option<(NaiveTime, String)> = None;
-        loop {
-            if heartbeat_failed.load(Ordering::SeqCst) {
-                return Err(EngineError::Internal("export heartbeat lost".into()));
+        if heartbeat_failed.load(Ordering::SeqCst) {
+            return Err(EngineError::Internal("export heartbeat lost".into()));
+        }
+
+        // Determine if `day` is provably clean & segment-cacheable under ADR-0001!
+        let clean_segment_stamp: Option<SegmentStamp> = if can_use_segments
+            && day < site_today
+            && min_blocking.is_none_or(|b| day < b)
+            && min_dirty_eff.is_none_or(|d| day < d)
+            && !linked_return_days.contains(&day)
+        {
+            day_states.get(&day).and_then(|st| {
+                let current_sig = repost_sigs.get(&day).cloned().unwrap_or_default();
+                let stored_sig = RepostSignature {
+                    completed_count: st.repost_completed_count,
+                    watermark: st.repost_watermark,
+                    set_digest: st.repost_set_digest,
+                };
+                let is_clean = st.status == "clean"
+                    && st.built_generation == st.dirty_generation
+                    && st.calc_version == flags.calc_version
+                    && st.currency_precision == flags.currency_precision
+                    && st.float_precision == flags.float_precision
+                    && st.rounding_method == expected_rounding
+                    && st.is_additive_safe
+                    && stored_sig == current_sig;
+                if is_clean {
+                    Some(SegmentStamp::build(
+                        &filters.company,
+                        day,
+                        filters.include_returned_invoices,
+                        st.dirty_generation,
+                        &current_sig,
+                        flags,
+                        hide_customer_name,
+                        currency,
+                        item_catalog_count,
+                        item_catalog_max_modified.as_deref(),
+                    ))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+
+        if let Some(ref stamp) = clean_segment_stamp {
+            // 1. Fast path: verified `lz4_flex` clean-day segment HIT (>2 GB/s, 0 DB row scans)!
+            if let Some(totals) = try_read_verified_segment(&segment_dir, stamp, day, &mut day_csv_buf)
+            {
+                if !day_csv_buf.is_empty() {
+                    writer
+                        .write_all(&day_csv_buf)
+                        .map_err(|e| EngineError::Internal(format!("CSV segment write failed: {e}")))?;
+                }
+                row_count += totals.row_count;
+                has_any_child |= totals.has_any_child;
+                total_base_amount += totals.total_base_amount;
+                total_buying_amount += totals.total_buying_amount;
+                segment_hits += 1;
+                days_processed += 1;
+                if days_processed.is_multiple_of(EXPORT_SYNC_INTERVAL_DAYS) {
+                    writer
+                        .flush()
+                        .map_err(|e| EngineError::Internal(format!("CSV flush failed: {e}")))?;
+                    let _ = writer.get_ref().sync_data();
+                }
+                if day_csv_buf.capacity() > 4 * 1024 * 1024 {
+                    day_csv_buf.shrink_to(1024 * 1024);
+                }
+                day -= Duration::days(1);
+                continue;
             }
 
-            let batch_pairs = fetch_day_invoice_names_keyset(
+            // 2. Segment MISS on a certified clean day: fetch ALL invoice names for `day` in 1 query
+            //    and chunk in Rust (`chunks(EXPORT_INVOICE_BATCH_SIZE)` = 400) into `day_csv_buf`,
+            //    write straight to output CSV, and atomically persist the `lz4_flex` segment!
+            day_csv_buf.clear();
+            let mut day_row_count: u64 = 0;
+            let mut day_has_child = false;
+            let mut day_base = 0.0_f64;
+            let mut day_buying = 0.0_f64;
+            let mut day_qty = 0.0_f64;
+
+            let day_names = fetch_all_day_invoice_names(conn, filters, None, day).await?;
+            for chunk in day_names.chunks(EXPORT_INVOICE_BATCH_SIZE) {
+                if heartbeat_failed.load(Ordering::SeqCst) {
+                    return Err(EngineError::Internal("export heartbeat lost".into()));
+                }
+
+                let rendered = match render_invoice_batch_with_options(
+                    conn,
+                    filters,
+                    None,
+                    chunk,
+                    flags,
+                    currency,
+                    LinkedReturnMode::SkipCertifiedClean,
+                )
+                .await?
+                {
+                    Ok(rows) => rows,
+                    Err(reason) => {
+                        return Err(EngineError::Internal(format!(
+                            "Set B invoice encountered during clean-day export ({})",
+                            reason.code()
+                        )));
+                    }
+                };
+
+                for row in &rendered {
+                    if row.indent == Some(1.0) {
+                        day_has_child = true;
+                        day_qty += row.qty.unwrap_or(0.0);
+                        day_base += row.selling_amount;
+                        day_buying += row.buying_amount;
+                    }
+                    write_invoice_row_csv_direct(
+                        &mut day_csv_buf,
+                        row,
+                        hide_customer_name,
+                        &mut float_scratch,
+                    )
+                    .map_err(|e| EngineError::Internal(format!("CSV format failed: {e}")))?;
+                    day_row_count += 1;
+                }
+            }
+
+            if !day_csv_buf.is_empty() {
+                writer
+                    .write_all(&day_csv_buf)
+                    .map_err(|e| EngineError::Internal(format!("CSV day write failed: {e}")))?;
+            }
+            writer
+                .flush()
+                .map_err(|e| EngineError::Internal(format!("CSV flush failed: {e}")))?;
+
+            let seg_totals = SegmentTotals::from_accumulators(
+                day_row_count,
+                day_has_child,
+                day_base,
+                day_buying,
+                Decimal::from_f64(day_qty).unwrap_or(Decimal::ZERO),
+                Decimal::from_f64(day_base).unwrap_or(Decimal::ZERO),
+                Decimal::from_f64(day_buying).unwrap_or(Decimal::ZERO),
+                day_csv_buf.len() as u64,
+            );
+            if let Err(err) = write_segment_atomic(&segment_dir, stamp, &seg_totals, day, &day_csv_buf)
+            {
+                tracing::warn!(
+                    posting_date = %day,
+                    error = %err,
+                    "failed to persist clean-day profit segment (export still succeeded)"
+                );
+            }
+
+            row_count += day_row_count;
+            has_any_child |= day_has_child;
+            total_base_amount += day_base;
+            total_buying_amount += day_buying;
+            segment_misses += 1;
+            days_processed += 1;
+            if days_processed.is_multiple_of(EXPORT_SYNC_INTERVAL_DAYS) {
+                let _ = writer.get_ref().sync_data();
+            }
+            if day_csv_buf.capacity() > 4 * 1024 * 1024 {
+                day_csv_buf.shrink_to(1024 * 1024);
+            }
+        } else {
+            // 3. Live non-cached day (linked-return day, dirty day, today, or filtered export):
+            //    stream directly from MariaDB into `writer` (NEVER cached in segment store!).
+            let lr_mode = if linked_return_days.contains(&day) {
+                LinkedReturnMode::Fold
+            } else {
+                LinkedReturnMode::SkipCertifiedClean
+            };
+            let day_names =
+                fetch_all_day_invoice_names(conn, filters, warehouse_scope.as_deref(), day)
+                    .await?;
+            for chunk in day_names.chunks(EXPORT_INVOICE_BATCH_SIZE) {
+                if heartbeat_failed.load(Ordering::SeqCst) {
+                    return Err(EngineError::Internal("export heartbeat lost".into()));
+                }
+
+                let rendered = match render_invoice_batch_with_options(
+                    conn,
+                    filters,
+                    warehouse_scope.as_deref(),
+                    chunk,
+                    flags,
+                    currency,
+                    lr_mode,
+                )
+                .await?
+                {
+                    Ok(rows) => rows,
+                    Err(reason) => {
+                        return Err(EngineError::Internal(format!(
+                            "Set B invoice encountered during live export ({})",
+                            reason.code()
+                        )));
+                    }
+                };
+
+                for row in &rendered {
+                    if row.indent == Some(1.0) {
+                        has_any_child = true;
+                        total_base_amount += row.selling_amount;
+                        total_buying_amount += row.buying_amount;
+                    }
+                    write_invoice_row_csv_direct(
+                        &mut writer,
+                        row,
+                        hide_customer_name,
+                        &mut float_scratch,
+                    )
+                    .map_err(|e| EngineError::Internal(format!("CSV row write failed: {e}")))?;
+                    row_count += 1;
+                }
+                writer
+                    .flush()
+                    .map_err(|e| EngineError::Internal(format!("CSV flush failed: {e}")))?;
+            }
+            live_days += 1;
+            days_processed += 1;
+            if days_processed.is_multiple_of(EXPORT_SYNC_INTERVAL_DAYS) {
+                let _ = writer.get_ref().sync_data();
+            }
+        }
+
+        day -= Duration::days(1);
+    }
+
+    // Phase 0: Stream any unabsorbed linked returns (whose original invoice fell outside the window).
+    if has_any_linked_returns {
+        let phase0_names =
+            fetch_unabsorbed_phase0_linked_returns(conn, filters, warehouse_scope.as_deref())
+                .await?;
+        for chunk in phase0_names.chunks(EXPORT_INVOICE_BATCH_SIZE) {
+            let rendered = match render_invoice_batch_with_options(
                 conn,
                 filters,
                 warehouse_scope.as_deref(),
-                day,
-                cursor.as_ref(),
-                EXPORT_INVOICE_BATCH_SIZE,
-            )
-            .await?;
-
-            if batch_pairs.is_empty() {
-                break;
-            }
-
-            let batch_len = batch_pairs.len();
-            let last_cursor = batch_pairs.last().map(|(n, t)| (*t, n.clone()));
-            let names: Vec<String> = batch_pairs.into_iter().map(|(n, _)| n).collect();
-
-            let rendered = match render_clean_invoice_batch(
-                conn,
-                filters,
-                warehouse_scope.as_deref(),
-                &names,
+                chunk,
                 flags,
                 currency,
+                LinkedReturnMode::SkipCertifiedClean,
             )
             .await?
             {
                 Ok(rows) => rows,
                 Err(reason) => {
                     return Err(EngineError::Internal(format!(
-                        "Set B invoice encountered during streaming export ({})",
+                        "Set B invoice encountered during phase-0 export ({})",
                         reason.code()
                     )));
                 }
             };
-
             for row in &rendered {
                 if row.indent == Some(1.0) {
                     has_any_child = true;
                     total_base_amount += row.selling_amount;
                     total_buying_amount += row.buying_amount;
                 }
-                let cells = invoice_row_to_csv_cells(row, hide_customer_name);
-                write_csv_record(&mut writer, &cells)
-                    .map_err(|e| EngineError::Internal(format!("CSV row write failed: {e}")))?;
+                write_invoice_row_csv_direct(
+                    &mut writer,
+                    row,
+                    hide_customer_name,
+                    &mut float_scratch,
+                )
+                .map_err(|e| EngineError::Internal(format!("CSV phase0 write failed: {e}")))?;
                 row_count += 1;
             }
-            writer
-                .flush()
-                .map_err(|e| EngineError::Internal(format!("CSV flush failed: {e}")))?;
-
-            if batch_len < EXPORT_INVOICE_BATCH_SIZE {
-                break;
-            }
-            cursor = last_cursor;
         }
-        day -= Duration::days(1);
     }
 
     // Write final Total row (`row_count + 1`, matching `export_service.py:1166`).
@@ -1296,13 +1867,20 @@ async fn stream_export_batches_in_snapshot(
         flags.currency_precision,
         flags.rounding_method,
     );
-    let total_cells = invoice_row_to_csv_cells(&total, hide_customer_name);
-    write_csv_record(&mut writer, &total_cells)
+    write_invoice_row_csv_direct(&mut writer, &total, hide_customer_name, &mut float_scratch)
         .map_err(|e| EngineError::Internal(format!("CSV total write failed: {e}")))?;
     writer
         .flush()
         .map_err(|e| EngineError::Internal(format!("CSV final flush failed: {e}")))?;
     row_count += 1;
+
+    tracing::info!(
+        segment_hits,
+        segment_misses,
+        live_days,
+        rows = row_count,
+        "streaming profit CSV snapshot completed"
+    );
 
     Ok(row_count)
 }

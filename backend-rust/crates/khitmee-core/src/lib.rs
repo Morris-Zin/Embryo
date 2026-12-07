@@ -18,6 +18,7 @@ pub mod gate;
 pub mod gl_ple;
 pub mod rounding;
 pub mod sql_batch;
+pub mod sql_literal;
 pub mod valuation;
 
 pub use engine::DirectLedgerEngine;

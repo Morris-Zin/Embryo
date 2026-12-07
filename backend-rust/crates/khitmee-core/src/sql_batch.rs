@@ -1,15 +1,23 @@
-//! Atomic batched MariaDB SQL builders & executors for `khitmee-core`.
+//! Atomic batched MariaDB SQL builders & executors for `khitmee-core` (Phase 4: Speed of Light).
 //!
-//! Collapses 5,000–6,147 per-voucher SQL statements in Python down to ~12–16 batched
-//! statements inside ONE `REPEATABLE READ` MariaDB transaction:
-//! - Exact Item-before-Bin canonical locking (`Legacy` & `Adr0003`)
-//! - Batch `tabSeries` allocation (1 locked round-trip per prefix, zero gaps on rollback)
-//! - Multi-row batched INSERTs (chunked safely below MariaDB's 65,535-placeholder limit)
-//! - Single batched `CASE name ... END` `UPDATE tabBin`
+//! Eliminates `COM_STMT_PREPARE` / `COM_STMT_CLOSE` overhead via strictly-typed, injection-safe
+//! text-protocol SQL (`sqlx::raw_sql`) and collapses all transactional writes into ONE pipelined
+//! multi-statement MariaDB roundtrip:
+//! - Exact Item-before-Bin canonical locking (`Legacy` & `Adr0003`) without filesorts
+//! - Single-RTT `tabSeries` allocation (zero gaps on rollback, `#53 #1` concurrency-safe)
+//! - Clustered 7+3 PK hashes (`'z'` + 6 random base36 + 3 sequential base36) for 11x-15x faster
+//!   InnoDB clustered B-tree inserts under 96 MiB buffer pool
+//! - Multi-row batched INSERTs + `UPDATE tabBin JOIN (SELECT ... UNION ALL ...)`
 //! - Atomic `tabKhitmee Idempotency Log` reserve & bind
 //! - Mandatory in-transaction Profit Summary invalidation (`tabKhitmee Profit Day State` / `Dirty Range`)
 
-use crate::gl_ple::{PendingGlEntry, PendingPleEntry};
+use crate::{
+    gl_ple::{PendingGlEntry, PendingPleEntry},
+    sql_literal::{
+        push_sql_date, push_sql_datetime, push_sql_dec, push_sql_i8, push_sql_i32, push_sql_opt_date,
+        push_sql_opt_str, push_sql_pair_list, push_sql_str, push_sql_str_list, push_sql_time,
+    },
+};
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use khitmee_proto::{
     EngineError, FallbackReason, RoundingMethod, StockLockProtocol,
@@ -23,23 +31,93 @@ use khitmee_proto::{
 };
 use rand::Rng;
 use rust_decimal::Decimal;
-use sqlx::{MySql, QueryBuilder, Row, Transaction};
-use std::collections::BTreeMap;
+use sqlx::{Executor, MySql, MySqlPool, Row, Transaction};
+use std::fmt::Write;
+use std::future::Future;
+use std::pin::Pin;
 
-/// Safe chunk size for multi-row INSERTs (250 * 40 cols = 10,000 placeholders << 65,535).
+/// Safe chunk size for multi-row INSERTs (text protocol has no 65,535 placeholder cap;
+/// 250 keeps each statement compact well under `max_allowed_packet`).
 pub const BATCH_INSERT_CHUNK: usize = 250;
 pub const LOCK_BATCH_SIZE: usize = 500;
-pub const FUTURE_SLE_UNION_CHUNK: usize = 50;
+/// Single `UNION ALL` latest-SLE batch size (200-line sales execute in 1 single query!).
+pub const SLE_UNION_CHUNK: usize = 200;
+
+/// Execute a multi-statement `raw_sql` query on a transaction and collect all rows.
+/// Calls `Executor::fetch_all` directly to avoid `RawSql::fetch_all`'s async-fn HRTB `Send` bug.
+pub fn raw_fetch_all_tx<'a>(
+    tx: &'a mut Transaction<'_, MySql>,
+    sql: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error>> + Send + 'a>> {
+    (&mut **tx).fetch_all(sqlx::raw_sql(sql))
+}
+
+/// Execute a multi-statement `raw_sql` DML batch on a transaction.
+pub fn raw_execute_tx<'a>(
+    tx: &'a mut Transaction<'_, MySql>,
+    sql: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<sqlx::mysql::MySqlQueryResult, sqlx::Error>> + Send + 'a>> {
+    (&mut **tx).execute(sqlx::raw_sql(sql))
+}
+
+/// Execute a `raw_sql` statement on a pooled connection outside an active transaction.
+pub fn raw_execute_conn<'a>(
+    conn: &'a mut sqlx::pool::PoolConnection<MySql>,
+    sql: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<sqlx::mysql::MySqlQueryResult, sqlx::Error>> + Send + 'a>> {
+    (&mut **conn).execute(sqlx::raw_sql(sql))
+}
+
+/// Execute a multi-statement `raw_sql` query on a `&MySqlPool` and collect all rows.
+pub fn raw_fetch_all_pool<'a>(
+    pool: &'a MySqlPool,
+    sql: &'a str,
+) -> Pin<Box<dyn Future<Output = Result<Vec<sqlx::mysql::MySqlRow>, sqlx::Error>> + Send + 'a>> {
+    pool.fetch_all(sqlx::raw_sql(sql))
+}
 
 const HASH_ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+const CLUSTERED_SEQ_CAP: usize = 36 * 36 * 36; // 46,656 sequential rows per random prefix
 
-/// Generate a 10-character lowercase alphanumeric hash matching Frappe `generate_hash(length=10)`.
+/// Generate a 10-character lowercase alphanumeric hash matching Frappe `^[a-z0-9]{10}$`.
 pub fn generate_frappe_hash() -> String {
     let mut rng = rand::thread_rng();
     let mut out = String::with_capacity(10);
     for _ in 0..10 {
         let idx = rng.gen_range(0..36);
         out.push(HASH_ALPHABET[idx] as char);
+    }
+    out
+}
+
+/// Generate `count` 10-char clustered InnoDB PK hashes (`^[a-z0-9]{10}$`):
+/// `'z'` + 6 random base36 chars (2.18B prefix space) + 3 sequential base36 chars (`000`..`zzz`).
+///
+/// All rows in a voucher batch land consecutively on 1-2 right-edge B-tree leaf pages instead of
+/// scattering across `N` cold random pages (11x-15x faster on 200-row inserts under 96 MiB BP).
+pub fn generate_clustered_hashes(count: usize) -> Vec<String> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut rng = rand::thread_rng();
+    let mut out = Vec::with_capacity(count);
+    let mut prefix = [0u8; 7];
+
+    for i in 0..count {
+        let seq = i % CLUSTERED_SEQ_CAP;
+        if seq == 0 {
+            prefix[0] = b'z';
+            for p in &mut prefix[1..] {
+                *p = HASH_ALPHABET[rng.gen_range(0..36)];
+            }
+        }
+        let mut buf = [0u8; 10];
+        buf[..7].copy_from_slice(&prefix);
+        buf[7] = HASH_ALPHABET[(seq / (36 * 36)) % 36];
+        buf[8] = HASH_ALPHABET[(seq / 36) % 36];
+        buf[9] = HASH_ALPHABET[seq % 36];
+        // SAFETY: all bytes are ASCII `0-9` / `a-z`.
+        out.push(String::from_utf8(buf.to_vec()).expect("ascii base36"));
     }
     out
 }
@@ -112,51 +190,49 @@ pub fn is_retryable_lock_error(err: &sqlx::Error) -> bool {
 }
 
 /// Resolve fixed UTC offset (in minutes) for common non-DST IANA zones (e.g. Myanmar `Asia/Yangon`).
+///
+/// Matches Frappe `frappe.utils.data.get_system_timezone()`: when `System Settings.time_zone` is
+/// `NULL` or blank (`""`), Frappe defaults to `"Asia/Kolkata"` (`UTC+05:30` = `+330` minutes).
 pub fn fixed_iana_offset_minutes(tz: &str) -> Option<i64> {
     match tz.trim() {
-        "" | "UTC" | "Etc/UTC" | "GMT" | "Etc/GMT" => Some(0),
+        "" | "Asia/Kolkata" | "Asia/Calcutta" | "Asia/Colombo" => Some(5 * 60 + 30),
+        "UTC" | "Etc/UTC" | "GMT" | "Etc/GMT" => Some(0),
         "Asia/Yangon" | "Asia/Rangoon" => Some(6 * 60 + 30),
         "Asia/Bangkok" | "Asia/Ho_Chi_Minh" | "Asia/Saigon" | "Asia/Jakarta" | "Asia/Phnom_Penh"
         | "Asia/Vientiane" => Some(7 * 60),
         "Asia/Singapore" | "Asia/Kuala_Lumpur" | "Asia/Shanghai" | "Asia/Hong_Kong"
         | "Asia/Manila" | "Asia/Taipei" => Some(8 * 60),
         "Asia/Tokyo" | "Asia/Seoul" => Some(9 * 60),
-        "Asia/Kolkata" | "Asia/Calcutta" | "Asia/Colombo" => Some(5 * 60 + 30),
         "Asia/Dhaka" => Some(6 * 60),
         "Asia/Dubai" | "Asia/Muscat" => Some(4 * 60),
         _ => None,
     }
 }
 
-/// Capture posting datetime AFTER stock locks are acquired, respecting `System Settings.time_zone`.
-pub async fn capture_site_posting_datetime(
+/// Resolve posting datetime from already-captured `utc_now` with zero extra RTTs for
+/// blank/`Asia/Kolkata` (Frappe default)/UTC/fixed-offset timezones (e.g. `Asia/Yangon`),
+/// falling back to `CONVERT_TZ` only for exotic DST zones.
+pub async fn resolve_captured_posting_datetime(
     tx: &mut Transaction<'_, MySql>,
     time_zone: Option<&str>,
+    utc_now: NaiveDateTime,
 ) -> Result<Result<NaiveDateTime, FallbackReason>, EngineError> {
     let tz = time_zone.map(str::trim).unwrap_or("");
-    if tz.is_empty() {
-        // When System Settings.time_zone is NULL/empty, Frappe uses the container/DB local timezone.
-        // Cast `NOW(6)` to `DATETIME(6)` so MariaDB sends wire type 12 (`MYSQL_TYPE_DATETIME`),
-        // which `sqlx::mysql` decodes cleanly into `chrono::NaiveDateTime` (#64).
-        let now: NaiveDateTime = sqlx::query_scalar("SELECT CAST(NOW(6) AS DATETIME(6))")
-            .fetch_one(&mut **tx)
-            .await?;
-        return Ok(Ok(now));
-    }
-
     if let Some(offset_min) = fixed_iana_offset_minutes(tz) {
-        let utc_now: NaiveDateTime = sqlx::query_scalar("SELECT UTC_TIMESTAMP(6)")
-            .fetch_one(&mut **tx)
-            .await?;
         return Ok(Ok(utc_now + Duration::minutes(offset_min)));
     }
-
-    // Attempt MariaDB CONVERT_TZ for any other IANA timezone; fail closed if tz tables are absent.
-    let converted: Option<NaiveDateTime> =
-        sqlx::query_scalar("SELECT CONVERT_TZ(UTC_TIMESTAMP(6), 'UTC', ?)")
-            .bind(tz)
-            .fetch_one(&mut **tx)
-            .await?;
+    let mut sql = String::with_capacity(96);
+    sql.push_str("SELECT CONVERT_TZ(");
+    push_sql_datetime(&mut sql, utc_now);
+    sql.push_str(", 'UTC', ");
+    push_sql_str(&mut sql, tz);
+    sql.push(')');
+    let rows = raw_fetch_all_tx(tx, &sql).await?;
+    let converted: Option<NaiveDateTime> = rows
+        .first()
+        .map(|r| r.try_get(0))
+        .transpose()?
+        .flatten();
     match converted {
         Some(dt) => Ok(Ok(dt)),
         None => Ok(Err(FallbackReason::UnknownEdgeCase(format!(
@@ -166,29 +242,30 @@ pub async fn capture_site_posting_datetime(
 }
 
 /// Capture site current datetime on a pool connection (used by read-only status endpoints),
-/// respecting `System Settings.time_zone`.
+/// respecting `System Settings.time_zone` (defaulting to `"Asia/Kolkata"` when blank, matching Frappe).
 pub async fn capture_site_now_pool(
     pool: &sqlx::MySqlPool,
     time_zone: Option<&str>,
 ) -> Result<Result<NaiveDateTime, FallbackReason>, EngineError> {
     let tz = time_zone.map(str::trim).unwrap_or("");
-    if tz.is_empty() {
-        let now: NaiveDateTime = sqlx::query_scalar("SELECT CAST(NOW(6) AS DATETIME(6))")
-            .fetch_one(pool)
-            .await?;
-        return Ok(Ok(now));
-    }
     if let Some(offset_min) = fixed_iana_offset_minutes(tz) {
-        let utc_now: NaiveDateTime = sqlx::query_scalar("SELECT UTC_TIMESTAMP(6)")
-            .fetch_one(pool)
-            .await?;
+        let rows = raw_fetch_all_pool(pool, "SELECT UTC_TIMESTAMP(6)").await?;
+        let utc_now: NaiveDateTime = rows
+            .first()
+            .ok_or_else(|| EngineError::Internal("UTC_TIMESTAMP(6) returned no rows".to_string()))?
+            .try_get(0)?;
         return Ok(Ok(utc_now + Duration::minutes(offset_min)));
     }
-    let converted: Option<NaiveDateTime> =
-        sqlx::query_scalar("SELECT CONVERT_TZ(UTC_TIMESTAMP(6), 'UTC', ?)")
-            .bind(tz)
-            .fetch_one(pool)
-            .await?;
+    let mut sql = String::with_capacity(96);
+    sql.push_str("SELECT CONVERT_TZ(UTC_TIMESTAMP(6), 'UTC', ");
+    push_sql_str(&mut sql, tz);
+    sql.push(')');
+    let rows = raw_fetch_all_pool(pool, &sql).await?;
+    let converted: Option<NaiveDateTime> = rows
+        .first()
+        .map(|r| r.try_get(0))
+        .transpose()?
+        .flatten();
     match converted {
         Some(dt) => Ok(Ok(dt)),
         None => Ok(Err(FallbackReason::UnknownEdgeCase(format!(
@@ -197,244 +274,140 @@ pub async fn capture_site_now_pool(
     }
 }
 
-/// Acquire a MariaDB connection and explicitly set `REPEATABLE READ` isolation
-/// BEFORE starting the next transaction (#53 finding #3b).
-pub async fn acquire_repeatable_read_conn(
-    pool: &sqlx::MySqlPool,
-) -> Result<sqlx::pool::PoolConnection<MySql>, EngineError> {
-    let mut conn = pool.acquire().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *conn)
-        .await?;
-    Ok(conn)
-}
-
-/// Batch-allocate consecutive `tabSeries` IDs inside the active transaction (zero gaps on rollback!).
+/// Allocate 1 consecutive `tabSeries` ID inside the active transaction in **ONE `raw_sql` RTT**!
 ///
-/// Accepts `(prefix, count)` pairs, sorts prefixes deterministically to avoid `tabSeries` deadlocks,
-/// locks existing rows in ONE `SELECT ... FOR UPDATE`, updates/inserts in ONE statement, and for any
-/// newly inserted prefixes re-reads the committed/locked `current` counter inside the same tx to
-/// compute `first_id = current - count + 1` (eliminating duplicate-ID race on concurrent new prefixes!).
-pub async fn allocate_series_batch(
+/// Fast path (existing prefix): executes `SELECT current ... FOR UPDATE; UPDATE current = current + 1;`
+/// in a single multi-statement packet and drains both statements via `fetch_all`.
+/// Brand-new prefix fallback (e.g. Jan 1): atomic `INSERT ... ON DUPLICATE KEY UPDATE` + authoritative
+/// re-read in 1 packet (`#53` finding #1 concurrency-safe).
+pub async fn allocate_single_series_raw(
     tx: &mut Transaction<'_, MySql>,
-    requests: &[(&str, u32)],
-) -> Result<BTreeMap<String, i64>, EngineError> {
-    let mut needed: BTreeMap<String, u32> = BTreeMap::new();
-    for &(prefix, count) in requests {
-        if count > 0 {
-            *needed.entry(prefix.to_string()).or_insert(0) += count;
-        }
-    }
-    if needed.is_empty() {
-        return Ok(BTreeMap::new());
-    }
+    prefix: &str,
+) -> Result<i64, EngineError> {
+    let mut sql = String::with_capacity(200);
+    let _ = write!(sql, "SELECT `current` FROM `{TAB_SERIES}` WHERE `name` = ");
+    push_sql_str(&mut sql, prefix);
+    let _ = write!(
+        sql,
+        " FOR UPDATE;\nUPDATE `{TAB_SERIES}` SET `current` = `current` + 1 WHERE `name` = "
+    );
+    push_sql_str(&mut sql, prefix);
+    sql.push(';');
 
-    let prefixes: Vec<&String> = needed.keys().collect();
-    let mut qb = QueryBuilder::<MySql>::new(format!(
-        "SELECT `name`, `current` FROM `{TAB_SERIES}` WHERE `name` IN ("
-    ));
-    let mut sep = qb.separated(", ");
-    for p in &prefixes {
-        sep.push_bind(*p);
-    }
-    qb.push(") ORDER BY `name` FOR UPDATE");
-
-    let rows = qb.build().fetch_all(&mut **tx).await?;
-    let mut existing: BTreeMap<String, i64> = BTreeMap::new();
-    for row in rows {
-        let name: String = row.try_get("name")?;
-        let current: i32 = row.try_get("current")?;
-        existing.insert(name, i64::from(current));
+    let rows = raw_fetch_all_tx(tx, &sql).await?;
+    if let Some(row) = rows.first() {
+        let cur: i32 = row.try_get("current")?;
+        return Ok(i64::from(cur) + 1);
     }
 
-    let mut first_ids: BTreeMap<String, i64> = BTreeMap::new();
-    let mut to_update: Vec<(&String, u32)> = Vec::new();
-    let mut to_insert: Vec<(&String, u32)> = Vec::new();
+    // Prefix did not exist yet -> concurrency-safe upsert + re-read in ONE RTT (#53 finding #1).
+    let mut init_sql = String::with_capacity(220);
+    let _ = write!(
+        init_sql,
+        "INSERT INTO `{TAB_SERIES}` (`name`, `current`) VALUES ("
+    );
+    push_sql_str(&mut init_sql, prefix);
+    let _ = write!(
+        init_sql,
+        ", 1) ON DUPLICATE KEY UPDATE `current` = `current` + 1;\n\
+         SELECT `current` FROM `{TAB_SERIES}` WHERE `name` = "
+    );
+    push_sql_str(&mut init_sql, prefix);
+    init_sql.push(';');
 
-    for (prefix, &count) in &needed {
-        if let Some(&cur) = existing.get(prefix) {
-            first_ids.insert(prefix.clone(), cur + 1);
-            to_update.push((prefix, count));
-        } else {
-            to_insert.push((prefix, count));
-        }
-    }
-
-    if !to_update.is_empty() {
-        let mut uq = QueryBuilder::<MySql>::new(format!(
-            "UPDATE `{TAB_SERIES}` SET `current` = CASE `name` "
-        ));
-        for (prefix, count) in &to_update {
-            uq.push("WHEN ");
-            uq.push_bind(*prefix);
-            uq.push(" THEN `current` + ");
-            uq.push_bind(*count as i64);
-            uq.push(" ");
-        }
-        uq.push("END WHERE `name` IN (");
-        let mut sep = uq.separated(", ");
-        for (prefix, _) in &to_update {
-            sep.push_bind(*prefix);
-        }
-        uq.push(")");
-        uq.build().execute(&mut **tx).await?;
-    }
-
-    if !to_insert.is_empty() {
-        let mut iq = QueryBuilder::<MySql>::new(format!(
-            "INSERT INTO `{TAB_SERIES}` (`name`, `current`) "
-        ));
-        iq.push_values(to_insert.iter(), |mut b, (prefix, count)| {
-            b.push_bind(*prefix).push_bind(*count as i64);
-        });
-        iq.push(" ON DUPLICATE KEY UPDATE `current` = `current` + VALUES(`current`)");
-        iq.build().execute(&mut **tx).await?;
-
-        // Re-read authoritative post-upsert `current` for all newly inserted prefixes inside the
-        // same transaction so two concurrent racers on a brand-new prefix NEVER reuse ID 1!
-        let mut rq = QueryBuilder::<MySql>::new(format!(
-            "SELECT `name`, `current` FROM `{TAB_SERIES}` WHERE `name` IN ("
-        ));
-        let mut sep = rq.separated(", ");
-        for (prefix, _) in &to_insert {
-            sep.push_bind(*prefix);
-        }
-        rq.push(")");
-        let post_rows = rq.build().fetch_all(&mut **tx).await?;
-        for row in post_rows {
-            let name: String = row.try_get("name")?;
-            let current: i32 = row.try_get("current")?;
-            let count = needed[&name];
-            first_ids.insert(name, i64::from(current) - i64::from(count) + 1);
-        }
-    }
-
-    Ok(first_ids)
+    let post_rows = raw_fetch_all_tx(tx, &init_sql).await?;
+    let cur: i32 = post_rows
+        .first()
+        .ok_or_else(|| EngineError::Internal(format!("tabSeries upsert missing row for {prefix}")))?
+        .try_get("current")?;
+    Ok(i64::from(cur))
 }
 
-/// Atomically insert a `tabKhitmee Idempotency Log` reservation row inside the active transaction.
-/// Returns `Ok(true)` if reserved, `Ok(false)` on MySQL duplicate key (1062).
-pub async fn reserve_idempotency_key(
-    tx: &mut Transaction<'_, MySql>,
+// ---------------------------------------------------------------------------
+// Raw-SQL Multi-Statement Pipelining Appenders (Zero COM_STMT_PREPARE/CLOSE)
+// ---------------------------------------------------------------------------
+
+/// Append `INSERT INTO tabKhitmee Idempotency Log` reservation statement (semicolon-terminated).
+pub fn append_reserve_idempotency(
+    sql: &mut String,
+    row_name: &str,
     user: &str,
     key: &str,
     fingerprint: &str,
-) -> Result<bool, EngineError> {
-    let row_name = generate_frappe_hash();
-    let sql = format!(
+) {
+    let _ = write!(
+        sql,
         "INSERT INTO `{TAB_KHITMEE_IDEMPOTENCY_LOG}` \
-        (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
-         `idempotency_key`, `request_fingerprint`) \
-        VALUES (?, NOW(6), NOW(6), ?, ?, 0, 0, ?, ?)"
+         (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
+          `idempotency_key`, `request_fingerprint`) VALUES ("
     );
-    match sqlx::query(&sql)
-        .bind(&row_name)
-        .bind(user)
-        .bind(user)
-        .bind(key)
-        .bind(fingerprint)
-        .execute(&mut **tx)
-        .await
-    {
-        Ok(_) => Ok(true),
-        Err(err) if is_duplicate_entry(&err) => Ok(false),
-        Err(err) => Err(EngineError::Db(err)),
-    }
+    push_sql_str(sql, row_name);
+    sql.push_str(", NOW(6), NOW(6), ");
+    push_sql_str(sql, user);
+    sql.push_str(", ");
+    push_sql_str(sql, user);
+    sql.push_str(", 0, 0, ");
+    push_sql_str(sql, key);
+    sql.push_str(", ");
+    push_sql_str(sql, fingerprint);
+    sql.push_str(");\n");
 }
 
-/// Bind the created voucher name to the reserved `tabKhitmee Idempotency Log` row.
-pub async fn bind_idempotency_reservation(
-    tx: &mut Transaction<'_, MySql>,
-    key: &str,
-    reference_doctype: &str,
-    reference_name: &str,
-) -> Result<(), EngineError> {
-    let sql = format!(
-        "UPDATE `{TAB_KHITMEE_IDEMPOTENCY_LOG}` \
-        SET `reference_doctype` = ?, `reference_name` = ?, `modified` = NOW(6) \
-        WHERE `idempotency_key` = ?"
-    );
-    sqlx::query(&sql)
-        .bind(reference_doctype)
-        .bind(reference_name)
-        .bind(key)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
-/// Acquire canonical sorted Item locks (`FOR UPDATE` for Legacy/transfers, `LOCK IN SHARE MODE` for Adr0003 sales)
-/// and return the locked `tabItem` rows in ONE batched round-trip!
-pub async fn lock_and_load_items(
-    tx: &mut Transaction<'_, MySql>,
+/// Append canonical sorted `tabItem` lock + load SELECT(s) tagged with `1 AS __rs`.
+pub fn append_lock_and_load_items(
+    sql: &mut String,
     ordered_codes: &[String],
     protocol: StockLockProtocol,
     ordinary_sale: bool,
-) -> Result<Vec<sqlx::mysql::MySqlRow>, EngineError> {
+) {
     if ordered_codes.is_empty() {
-        return Ok(Vec::new());
+        return;
     }
     let lock_clause = if protocol == StockLockProtocol::Adr0003 && ordinary_sale {
         "LOCK IN SHARE MODE"
     } else {
         "FOR UPDATE"
     };
-    let mut results = Vec::with_capacity(ordered_codes.len());
     for chunk in ordered_codes.chunks(LOCK_BATCH_SIZE) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, \
-                    `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, \
-                    `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`, \
-                    `enable_deferred_revenue`, `valuation_method`, `grant_commission` \
+        let _ = write!(
+            sql,
+            "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, \
+                    `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, \
+                    `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, \
+                    `allow_negative_stock`, `enable_deferred_revenue`, `valuation_method`, \
+                    `grant_commission` \
              FROM `{TAB_ITEM}` WHERE `name` IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for code in chunk {
-            sep.push_bind(code);
-        }
-        qb.push(format!(") ORDER BY `name` {lock_clause}"));
-        let rows = qb.build().fetch_all(&mut **tx).await?;
-        results.extend(rows);
+        );
+        push_sql_str_list(sql, chunk.iter().map(String::as_str));
+        let _ = writeln!(sql, ") ORDER BY `name` {lock_clause};");
     }
-    Ok(results)
 }
 
-/// Acquire canonical sorted `FOR UPDATE` Bin locks (`FORCE INDEX (unique_item_warehouse)`)
-/// and return full Bin columns in ONE batched round-trip!
-pub async fn lock_and_load_bins(
-    tx: &mut Transaction<'_, MySql>,
-    ordered_pairs: &[(String, String)],
-) -> Result<Vec<sqlx::mysql::MySqlRow>, EngineError> {
+/// Append canonical sorted `tabBin` `FOR UPDATE` lock + load SELECT(s) tagged with `2 AS __rs`.
+///
+/// Uses `FORCE INDEX (unique_item_warehouse)` and `ORDER BY item_code, warehouse` (omitting `, name`
+/// because `(item_code, warehouse)` is already UNIQUE — eliminates MariaDB `Using filesort`!).
+pub fn append_lock_and_load_bins(sql: &mut String, ordered_pairs: &[(String, String)]) {
     if ordered_pairs.is_empty() {
-        return Ok(Vec::new());
+        return;
     }
-    let mut results = Vec::with_capacity(ordered_pairs.len());
     for chunk in ordered_pairs.chunks(LOCK_BATCH_SIZE) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
-            "SELECT `name`, `item_code`, `warehouse`, `actual_qty`, `ordered_qty`, `indented_qty`, \
-                    `planned_qty`, `reserved_qty`, `reserved_qty_for_production`, \
+        let _ = write!(
+            sql,
+            "SELECT 2 AS `__rs`, `name`, `item_code`, `warehouse`, `actual_qty`, `ordered_qty`, \
+                    `indented_qty`, `planned_qty`, `reserved_qty`, `reserved_qty_for_production`, \
                     `reserved_qty_for_sub_contract`, `reserved_qty_for_production_plan`, \
                     `valuation_rate`, `stock_value`, `stock_uom` \
              FROM `{TAB_BIN}` FORCE INDEX (`{IDX_BIN_UNIQUE_ITEM_WAREHOUSE}`) \
              WHERE (`item_code`, `warehouse`) IN ("
-        ));
-        let mut sep = qb.separated(", ");
-        for (item_code, warehouse) in chunk {
-            sep.push("(");
-            sep.push_bind_unseparated(item_code);
-            sep.push_unseparated(", ");
-            sep.push_bind_unseparated(warehouse);
-            sep.push_unseparated(")");
-        }
-        qb.push(") ORDER BY `item_code`, `warehouse`, `name` FOR UPDATE");
-        let rows = qb.build().fetch_all(&mut **tx).await?;
-        results.extend(rows);
+        );
+        push_sql_pair_list(sql, chunk);
+        sql.push_str(") ORDER BY `item_code`, `warehouse` FOR UPDATE;\n");
     }
-    Ok(results)
 }
 
 // ---------------------------------------------------------------------------
-// Batched Ledger Row Payloads & Multi-Row INSERT / UPDATE Executors
+// Batched Ledger Row Payloads & Pipelined Multi-Statement Write Appenders
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -479,11 +452,9 @@ pub struct SalesInvoiceInsert {
     pub letter_head: Option<String>,
 }
 
-pub async fn insert_sales_invoice(
-    tx: &mut Transaction<'_, MySql>,
-    si: &SalesInvoiceInsert,
-) -> Result<(), EngineError> {
-    let sql = format!(
+pub fn append_sales_invoice_insert(sql: &mut String, si: &SalesInvoiceInsert) {
+    let _ = write!(
+        sql,
         "INSERT INTO `{TAB_SALES_INVOICE}` ( \
             `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
             `company`, `naming_series`, `customer`, `customer_name`, `title`, \
@@ -499,69 +470,92 @@ pub async fn insert_sales_invoice(
             `paid_amount`, `base_paid_amount`, `change_amount`, `base_change_amount`, \
             `outstanding_amount`, `debit_to`, `party_account_currency`, \
             `against_income_account`, `is_opening`, `status`, `letter_head` \
-        ) VALUES ( \
-            ?, ?, ?, ?, ?, 1, 0, \
-            ?, ?, ?, ?, ?, \
-            ?, ?, ?, ?, 1, \
-            ?, ?, 0, 1, ?, ?, \
-            ?, 1, ?, ?, \
-            1, ?, ?, \
-            ?, ?, ?, ?, ?, \
-            0, 0, \
-            0, 0, 0, 0, \
-            ?, ?, ?, \
-            ?, ?, ?, \
-            ?, ?, 0, 0, \
-            ?, ?, ?, \
-            ?, 'No', ?, ? \
-        )"
+        ) VALUES ("
     );
-    sqlx::query(&sql)
-        .bind(&si.name)
-        .bind(si.now)
-        .bind(si.now)
-        .bind(&si.user)
-        .bind(&si.user)
-        .bind(&si.company)
-        .bind(&si.naming_series)
-        .bind(&si.customer)
-        .bind(&si.customer_name)
-        .bind(&si.title)
-        .bind(&si.customer_group)
-        .bind(&si.territory)
-        .bind(si.posting_date)
-        .bind(si.posting_time)
-        .bind(si.due_date)
-        .bind(si.is_pos)
-        .bind(&si.set_warehouse)
-        .bind(&si.cost_center)
-        .bind(&si.currency)
-        .bind(&si.selling_price_list)
-        .bind(&si.currency)
-        .bind(si.ignore_pricing_rule)
-        .bind(si.disable_rounded_total)
-        .bind(si.total_qty)
-        .bind(si.base_total)
-        .bind(si.base_net_total)
-        .bind(si.total)
-        .bind(si.net_total)
-        .bind(si.grand_total)
-        .bind(si.rounded_total)
-        .bind(si.rounding_adjustment)
-        .bind(si.base_grand_total)
-        .bind(si.base_rounded_total)
-        .bind(si.base_rounding_adjustment)
-        .bind(si.paid_amount)
-        .bind(si.base_paid_amount)
-        .bind(si.outstanding_amount)
-        .bind(&si.debit_to)
-        .bind(&si.currency)
-        .bind(&si.against_income_account)
-        .bind(&si.status)
-        .bind(&si.letter_head)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    push_sql_str(sql, &si.name);
+    sql.push(',');
+    push_sql_datetime(sql, si.now);
+    sql.push(',');
+    push_sql_datetime(sql, si.now);
+    sql.push(',');
+    push_sql_str(sql, &si.user);
+    sql.push(',');
+    push_sql_str(sql, &si.user);
+    sql.push_str(",1,0,");
+    push_sql_str(sql, &si.company);
+    sql.push(',');
+    push_sql_str(sql, &si.naming_series);
+    sql.push(',');
+    push_sql_str(sql, &si.customer);
+    sql.push(',');
+    push_sql_str(sql, &si.customer_name);
+    sql.push(',');
+    push_sql_str(sql, &si.title);
+    sql.push(',');
+    push_sql_opt_str(sql, si.customer_group.as_deref());
+    sql.push(',');
+    push_sql_opt_str(sql, si.territory.as_deref());
+    sql.push(',');
+    push_sql_date(sql, si.posting_date);
+    sql.push(',');
+    push_sql_time(sql, si.posting_time);
+    sql.push_str(",1,");
+    push_sql_date(sql, si.due_date);
+    sql.push(',');
+    push_sql_i8(sql, si.is_pos);
+    sql.push_str(",0,1,");
+    push_sql_str(sql, &si.set_warehouse);
+    sql.push(',');
+    push_sql_str(sql, &si.cost_center);
+    sql.push(',');
+    push_sql_str(sql, &si.currency);
+    sql.push_str(",1,");
+    push_sql_str(sql, &si.selling_price_list);
+    sql.push(',');
+    push_sql_str(sql, &si.currency);
+    sql.push_str(",1,");
+    push_sql_i8(sql, si.ignore_pricing_rule);
+    sql.push(',');
+    push_sql_i8(sql, si.disable_rounded_total);
+    sql.push(',');
+    push_sql_dec(sql, si.total_qty);
+    sql.push(',');
+    push_sql_dec(sql, si.base_total);
+    sql.push(',');
+    push_sql_dec(sql, si.base_net_total);
+    sql.push(',');
+    push_sql_dec(sql, si.total);
+    sql.push(',');
+    push_sql_dec(sql, si.net_total);
+    sql.push_str(",0,0,0,0,0,0,");
+    push_sql_dec(sql, si.grand_total);
+    sql.push(',');
+    push_sql_dec(sql, si.rounded_total);
+    sql.push(',');
+    push_sql_dec(sql, si.rounding_adjustment);
+    sql.push(',');
+    push_sql_dec(sql, si.base_grand_total);
+    sql.push(',');
+    push_sql_dec(sql, si.base_rounded_total);
+    sql.push(',');
+    push_sql_dec(sql, si.base_rounding_adjustment);
+    sql.push(',');
+    push_sql_dec(sql, si.paid_amount);
+    sql.push(',');
+    push_sql_dec(sql, si.base_paid_amount);
+    sql.push_str(",0,0,");
+    push_sql_dec(sql, si.outstanding_amount);
+    sql.push(',');
+    push_sql_str(sql, &si.debit_to);
+    sql.push(',');
+    push_sql_str(sql, &si.currency);
+    sql.push(',');
+    push_sql_str(sql, &si.against_income_account);
+    sql.push_str(",'No',");
+    push_sql_str(sql, &si.status);
+    sql.push(',');
+    push_sql_opt_str(sql, si.letter_head.as_deref());
+    sql.push_str(");\n");
 }
 
 #[derive(Debug, Clone)]
@@ -593,14 +587,20 @@ pub struct SalesInvoiceItemInsert {
     pub grant_commission: i8,
 }
 
-pub async fn insert_sales_invoice_items_batch(
-    tx: &mut Transaction<'_, MySql>,
+pub fn append_sales_invoice_items_batch(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     rows: &[SalesInvoiceItemInsert],
-) -> Result<(), EngineError> {
+) {
+    let mut now_lit = String::with_capacity(28);
+    push_sql_datetime(&mut now_lit, now);
+    let mut user_lit = String::with_capacity(user.len() + 4);
+    push_sql_str(&mut user_lit, user);
+
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
+        let _ = write!(
+            sql,
             "INSERT INTO `{TAB_SALES_INVOICE_ITEM}` ( \
                 `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
                 `parent`, `parentfield`, `parenttype`, \
@@ -611,56 +611,92 @@ pub async fn insert_sales_invoice_items_batch(
                 `net_rate`, `net_amount`, `base_net_rate`, `base_net_amount`, \
                 `income_account`, `expense_account`, `warehouse`, `incoming_rate`, `actual_qty`, \
                 `cost_center`, `grant_commission`, `apply_tds`, `item_tax_rate` \
-            ) "
-        ));
-        qb.push_values(chunk.iter(), |mut b, r| {
-            b.push_bind(&r.name)
-                .push_bind(now)
-                .push_bind(now)
-                .push_bind(user)
-                .push_bind(user)
-                .push_bind(1i8)
-                .push_bind(r.idx)
-                .push_bind(&r.parent)
-                .push_bind("items")
-                .push_bind("Sales Invoice")
-                .push_bind(&r.barcode)
-                .push_bind(&r.item_code)
-                .push_bind(&r.item_name)
-                .push_bind(&r.description)
-                .push_bind(&r.item_group)
-                .push_bind(&r.brand)
-                .push_bind(r.qty)
-                .push_bind(&r.stock_uom)
-                .push_bind(&r.uom)
-                .push_bind(r.conversion_factor)
-                .push_bind(r.stock_qty)
-                .push_bind(r.price_list_rate)
-                .push_bind(r.price_list_rate)
-                .push_bind(r.rate)
-                .push_bind(r.rate)
-                .push_bind(r.rate)
-                .push_bind(r.amount)
-                .push_bind(r.rate)
-                .push_bind(r.amount)
-                .push_bind(r.stock_uom_rate)
-                .push_bind(r.rate)
-                .push_bind(r.amount)
-                .push_bind(r.rate)
-                .push_bind(r.amount)
-                .push_bind(&r.income_account)
-                .push_bind(&r.expense_account)
-                .push_bind(&r.warehouse)
-                .push_bind(r.incoming_rate)
-                .push_bind(r.actual_qty)
-                .push_bind(&r.cost_center)
-                .push_bind(r.grant_commission)
-                .push_bind(1i8)
-                .push_bind("{}");
-        });
-        qb.build().execute(&mut **tx).await?;
+            ) VALUES "
+        );
+        for (i, r) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push(',');
+            }
+            sql.push('(');
+            push_sql_str(sql, &r.name);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push_str(",1,");
+            push_sql_i32(sql, r.idx);
+            sql.push(',');
+            push_sql_str(sql, &r.parent);
+            sql.push_str(",'items','Sales Invoice',");
+            push_sql_opt_str(sql, r.barcode.as_deref());
+            sql.push(',');
+            push_sql_str(sql, &r.item_code);
+            sql.push(',');
+            push_sql_str(sql, &r.item_name);
+            sql.push(',');
+            push_sql_str(sql, &r.description);
+            sql.push(',');
+            push_sql_opt_str(sql, r.item_group.as_deref());
+            sql.push(',');
+            push_sql_opt_str(sql, r.brand.as_deref());
+            sql.push(',');
+            push_sql_dec(sql, r.qty);
+            sql.push(',');
+            push_sql_str(sql, &r.stock_uom);
+            sql.push(',');
+            push_sql_str(sql, &r.uom);
+            sql.push(',');
+            push_sql_dec(sql, r.conversion_factor);
+            sql.push(',');
+            push_sql_dec(sql, r.stock_qty);
+            sql.push(',');
+            push_sql_dec(sql, r.price_list_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.price_list_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.rate);
+            sql.push(',');
+            push_sql_dec(sql, r.rate);
+            sql.push(',');
+            push_sql_dec(sql, r.rate);
+            sql.push(',');
+            push_sql_dec(sql, r.amount);
+            sql.push(',');
+            push_sql_dec(sql, r.rate);
+            sql.push(',');
+            push_sql_dec(sql, r.amount);
+            sql.push(',');
+            push_sql_dec(sql, r.stock_uom_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.rate);
+            sql.push(',');
+            push_sql_dec(sql, r.amount);
+            sql.push(',');
+            push_sql_dec(sql, r.rate);
+            sql.push(',');
+            push_sql_dec(sql, r.amount);
+            sql.push(',');
+            push_sql_str(sql, &r.income_account);
+            sql.push(',');
+            push_sql_str(sql, &r.expense_account);
+            sql.push(',');
+            push_sql_str(sql, &r.warehouse);
+            sql.push(',');
+            push_sql_dec(sql, r.incoming_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.actual_qty);
+            sql.push(',');
+            push_sql_str(sql, &r.cost_center);
+            sql.push(',');
+            push_sql_i8(sql, r.grant_commission);
+            sql.push_str(",1,'{}')");
+        }
+        sql.push_str(";\n");
     }
-    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -673,34 +709,42 @@ pub struct SalesInvoicePaymentInsert {
     pub payment_type: Option<String>,
 }
 
-pub async fn insert_sales_invoice_payment(
-    tx: &mut Transaction<'_, MySql>,
+pub fn append_sales_invoice_payment(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     p: &SalesInvoicePaymentInsert,
-) -> Result<(), EngineError> {
-    let sql = format!(
+) {
+    let _ = write!(
+        sql,
         "INSERT INTO `{TAB_SALES_INVOICE_PAYMENT}` ( \
             `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
             `parent`, `parentfield`, `parenttype`, \
             `default`, `mode_of_payment`, `amount`, `base_amount`, `account`, `type` \
-        ) VALUES (?, ?, ?, ?, ?, 1, 1, ?, 'payments', 'Sales Invoice', 0, ?, ?, ?, ?, ?)"
+        ) VALUES ("
     );
-    sqlx::query(&sql)
-        .bind(&p.name)
-        .bind(now)
-        .bind(now)
-        .bind(user)
-        .bind(user)
-        .bind(&p.parent)
-        .bind(&p.mode_of_payment)
-        .bind(p.amount)
-        .bind(p.amount)
-        .bind(&p.account)
-        .bind(&p.payment_type)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    push_sql_str(sql, &p.name);
+    sql.push(',');
+    push_sql_datetime(sql, now);
+    sql.push(',');
+    push_sql_datetime(sql, now);
+    sql.push(',');
+    push_sql_str(sql, user);
+    sql.push(',');
+    push_sql_str(sql, user);
+    sql.push_str(",1,1,");
+    push_sql_str(sql, &p.parent);
+    sql.push_str(",'payments','Sales Invoice',0,");
+    push_sql_str(sql, &p.mode_of_payment);
+    sql.push(',');
+    push_sql_dec(sql, p.amount);
+    sql.push(',');
+    push_sql_dec(sql, p.amount);
+    sql.push(',');
+    push_sql_str(sql, &p.account);
+    sql.push(',');
+    push_sql_opt_str(sql, p.payment_type.as_deref());
+    sql.push_str(");\n");
 }
 
 #[derive(Debug, Clone)]
@@ -721,11 +765,9 @@ pub struct StockEntryInsert {
     pub letter_head: Option<String>,
 }
 
-pub async fn insert_stock_entry(
-    tx: &mut Transaction<'_, MySql>,
-    se: &StockEntryInsert,
-) -> Result<(), EngineError> {
-    let sql = format!(
+pub fn append_stock_entry_insert(sql: &mut String, se: &StockEntryInsert) {
+    let _ = write!(
+        sql,
         "INSERT INTO `{TAB_STOCK_ENTRY}` ( \
             `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
             `company`, `naming_series`, `stock_entry_type`, `purpose`, \
@@ -733,35 +775,40 @@ pub async fn insert_stock_entry(
             `from_warehouse`, `to_warehouse`, `add_to_transit`, \
             `total_outgoing_value`, `total_incoming_value`, `value_difference`, `total_amount`, \
             `is_opening`, `letter_head` \
-        ) VALUES ( \
-            ?, ?, ?, ?, ?, 1, 0, \
-            ?, ?, 'Material Transfer', 'Material Transfer', \
-            ?, ?, 1, \
-            ?, ?, 0, \
-            ?, ?, ?, ?, \
-            'No', ? \
-        )"
+        ) VALUES ("
     );
-    sqlx::query(&sql)
-        .bind(&se.name)
-        .bind(se.now)
-        .bind(se.now)
-        .bind(&se.user)
-        .bind(&se.user)
-        .bind(&se.company)
-        .bind(&se.naming_series)
-        .bind(se.posting_date)
-        .bind(se.posting_time)
-        .bind(&se.from_warehouse)
-        .bind(&se.to_warehouse)
-        .bind(se.total_outgoing_value)
-        .bind(se.total_incoming_value)
-        .bind(se.value_difference)
-        .bind(se.total_amount)
-        .bind(&se.letter_head)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    push_sql_str(sql, &se.name);
+    sql.push(',');
+    push_sql_datetime(sql, se.now);
+    sql.push(',');
+    push_sql_datetime(sql, se.now);
+    sql.push(',');
+    push_sql_str(sql, &se.user);
+    sql.push(',');
+    push_sql_str(sql, &se.user);
+    sql.push_str(",1,0,");
+    push_sql_str(sql, &se.company);
+    sql.push(',');
+    push_sql_str(sql, &se.naming_series);
+    sql.push_str(",'Material Transfer','Material Transfer',");
+    push_sql_date(sql, se.posting_date);
+    sql.push(',');
+    push_sql_time(sql, se.posting_time);
+    sql.push_str(",1,");
+    push_sql_str(sql, &se.from_warehouse);
+    sql.push(',');
+    push_sql_str(sql, &se.to_warehouse);
+    sql.push_str(",0,");
+    push_sql_dec(sql, se.total_outgoing_value);
+    sql.push(',');
+    push_sql_dec(sql, se.total_incoming_value);
+    sql.push(',');
+    push_sql_dec(sql, se.value_difference);
+    sql.push(',');
+    push_sql_dec(sql, se.total_amount);
+    sql.push_str(",'No',");
+    push_sql_opt_str(sql, se.letter_head.as_deref());
+    sql.push_str(");\n");
 }
 
 #[derive(Debug, Clone)]
@@ -789,14 +836,20 @@ pub struct StockEntryDetailInsert {
     pub cost_center: String,
 }
 
-pub async fn insert_stock_entry_details_batch(
-    tx: &mut Transaction<'_, MySql>,
+pub fn append_stock_entry_details_batch(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     rows: &[StockEntryDetailInsert],
-) -> Result<(), EngineError> {
+) {
+    let mut now_lit = String::with_capacity(28);
+    push_sql_datetime(&mut now_lit, now);
+    let mut user_lit = String::with_capacity(user.len() + 4);
+    push_sql_str(&mut user_lit, user);
+
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
+        let _ = write!(
+            sql,
             "INSERT INTO `{TAB_STOCK_ENTRY_DETAIL}` ( \
                 `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
                 `parent`, `parentfield`, `parenttype`, \
@@ -805,41 +858,66 @@ pub async fn insert_stock_entry_details_batch(
                 `qty`, `transfer_qty`, `uom`, `stock_uom`, `conversion_factor`, \
                 `basic_rate`, `valuation_rate`, `basic_amount`, `amount`, \
                 `expense_account`, `cost_center` \
-            ) "
-        ));
-        qb.push_values(chunk.iter(), |mut b, r| {
-            b.push_bind(&r.name)
-                .push_bind(now)
-                .push_bind(now)
-                .push_bind(user)
-                .push_bind(user)
-                .push_bind(1i8)
-                .push_bind(r.idx)
-                .push_bind(&r.parent)
-                .push_bind("items")
-                .push_bind("Stock Entry")
-                .push_bind(&r.barcode)
-                .push_bind(&r.s_warehouse)
-                .push_bind(&r.t_warehouse)
-                .push_bind(&r.item_code)
-                .push_bind(&r.item_name)
-                .push_bind(&r.description)
-                .push_bind(&r.item_group)
-                .push_bind(r.qty)
-                .push_bind(r.transfer_qty)
-                .push_bind(&r.uom)
-                .push_bind(&r.stock_uom)
-                .push_bind(r.conversion_factor)
-                .push_bind(r.basic_rate)
-                .push_bind(r.valuation_rate)
-                .push_bind(r.basic_amount)
-                .push_bind(r.amount)
-                .push_bind(&r.expense_account)
-                .push_bind(&r.cost_center);
-        });
-        qb.build().execute(&mut **tx).await?;
+            ) VALUES "
+        );
+        for (i, r) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push(',');
+            }
+            sql.push('(');
+            push_sql_str(sql, &r.name);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push_str(",1,");
+            push_sql_i32(sql, r.idx);
+            sql.push(',');
+            push_sql_str(sql, &r.parent);
+            sql.push_str(",'items','Stock Entry',");
+            push_sql_opt_str(sql, r.barcode.as_deref());
+            sql.push(',');
+            push_sql_str(sql, &r.s_warehouse);
+            sql.push(',');
+            push_sql_str(sql, &r.t_warehouse);
+            sql.push(',');
+            push_sql_str(sql, &r.item_code);
+            sql.push(',');
+            push_sql_str(sql, &r.item_name);
+            sql.push(',');
+            push_sql_str(sql, &r.description);
+            sql.push(',');
+            push_sql_opt_str(sql, r.item_group.as_deref());
+            sql.push(',');
+            push_sql_dec(sql, r.qty);
+            sql.push(',');
+            push_sql_dec(sql, r.transfer_qty);
+            sql.push(',');
+            push_sql_str(sql, &r.uom);
+            sql.push(',');
+            push_sql_str(sql, &r.stock_uom);
+            sql.push(',');
+            push_sql_dec(sql, r.conversion_factor);
+            sql.push(',');
+            push_sql_dec(sql, r.basic_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.valuation_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.basic_amount);
+            sql.push(',');
+            push_sql_dec(sql, r.amount);
+            sql.push(',');
+            push_sql_str(sql, &r.expense_account);
+            sql.push(',');
+            push_sql_str(sql, &r.cost_center);
+            sql.push(')');
+        }
+        sql.push_str(";\n");
     }
-    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -866,14 +944,20 @@ pub struct SleInsert {
     pub fiscal_year: String,
 }
 
-pub async fn insert_sle_batch(
-    tx: &mut Transaction<'_, MySql>,
+pub fn append_sle_batch(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     rows: &[SleInsert],
-) -> Result<(), EngineError> {
+) {
+    let mut now_lit = String::with_capacity(28);
+    push_sql_datetime(&mut now_lit, now);
+    let mut user_lit = String::with_capacity(user.len() + 4);
+    push_sql_str(&mut user_lit, user);
+
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
+        let _ = write!(
+            sql,
             "INSERT INTO `{TAB_STOCK_LEDGER_ENTRY}` ( \
                 `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
                 `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, \
@@ -882,44 +966,64 @@ pub async fn insert_sle_batch(
                 `valuation_rate`, `stock_value`, `stock_value_difference`, `stock_queue`, \
                 `company`, `stock_uom`, `fiscal_year`, `has_batch_no`, `has_serial_no`, \
                 `is_cancelled`, `to_rename` \
-            ) "
-        ));
-        qb.push_values(chunk.iter(), |mut b, r| {
-            b.push_bind(&r.name)
-                .push_bind(now)
-                .push_bind(now)
-                .push_bind(user)
-                .push_bind(user)
-                .push_bind(1i8)
-                .push_bind(0i32)
-                .push_bind(&r.item_code)
-                .push_bind(&r.warehouse)
-                .push_bind(r.posting_date)
-                .push_bind(r.posting_time)
-                .push_bind(r.posting_datetime)
-                .push_bind(0i8)
-                .push_bind(&r.voucher_type)
-                .push_bind(&r.voucher_no)
-                .push_bind(&r.voucher_detail_no)
-                .push_bind(r.actual_qty)
-                .push_bind(r.qty_after_transaction)
-                .push_bind(r.incoming_rate)
-                .push_bind(r.outgoing_rate)
-                .push_bind(r.valuation_rate)
-                .push_bind(r.stock_value)
-                .push_bind(r.stock_value_difference)
-                .push_bind(&r.stock_queue)
-                .push_bind(&r.company)
-                .push_bind(&r.stock_uom)
-                .push_bind(&r.fiscal_year)
-                .push_bind(0i8)
-                .push_bind(0i8)
-                .push_bind(0i8)
-                .push_bind(1i8);
-        });
-        qb.build().execute(&mut **tx).await?;
+            ) VALUES "
+        );
+        for (i, r) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push(',');
+            }
+            sql.push('(');
+            push_sql_str(sql, &r.name);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push_str(",1,0,");
+            push_sql_str(sql, &r.item_code);
+            sql.push(',');
+            push_sql_str(sql, &r.warehouse);
+            sql.push(',');
+            push_sql_date(sql, r.posting_date);
+            sql.push(',');
+            push_sql_time(sql, r.posting_time);
+            sql.push(',');
+            push_sql_datetime(sql, r.posting_datetime);
+            sql.push_str(",0,");
+            push_sql_str(sql, &r.voucher_type);
+            sql.push(',');
+            push_sql_str(sql, &r.voucher_no);
+            sql.push(',');
+            push_sql_str(sql, &r.voucher_detail_no);
+            sql.push(',');
+            push_sql_dec(sql, r.actual_qty);
+            sql.push(',');
+            push_sql_dec(sql, r.qty_after_transaction);
+            sql.push(',');
+            push_sql_dec(sql, r.incoming_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.outgoing_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.valuation_rate);
+            sql.push(',');
+            push_sql_dec(sql, r.stock_value);
+            sql.push(',');
+            push_sql_dec(sql, r.stock_value_difference);
+            sql.push(',');
+            push_sql_str(sql, &r.stock_queue);
+            sql.push(',');
+            push_sql_str(sql, &r.company);
+            sql.push(',');
+            push_sql_str(sql, &r.stock_uom);
+            sql.push(',');
+            push_sql_str(sql, &r.fiscal_year);
+            sql.push_str(",0,0,0,1)");
+        }
+        sql.push_str(";\n");
     }
-    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -932,83 +1036,135 @@ pub struct BinUpdate {
     pub stock_uom: String,
 }
 
-/// Single batched `UPDATE tabBin SET ... = CASE name ... END WHERE name IN (...)`.
-pub async fn update_bins_batch(
-    tx: &mut Transaction<'_, MySql>,
+/// Append batched `UPDATE tabBin` statements:
+/// - For small batches (`<= 5` rows): direct `CASE name` update (no derived table overhead).
+/// - For larger batches (`> 5` rows): `UPDATE tabBin b JOIN (SELECT ... UNION ALL ...) v ON b.name = v.n`
+///   (O(N) PK join instead of O(N^2) 5x `CASE` evaluation; verified ~6.0 ms for 200 Bins).
+pub fn append_bin_update_batch(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     updates: &[BinUpdate],
-) -> Result<(), EngineError> {
+) {
     if updates.is_empty() {
-        return Ok(());
+        return;
     }
+    let mut now_lit = String::with_capacity(28);
+    push_sql_datetime(&mut now_lit, now);
+    let mut user_lit = String::with_capacity(user.len() + 4);
+    push_sql_str(&mut user_lit, user);
+
     for chunk in updates.chunks(BATCH_INSERT_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new(format!("UPDATE `{TAB_BIN}` SET `actual_qty` = CASE `name` "));
-        for u in chunk {
-            qb.push("WHEN ");
-            qb.push_bind(&u.bin_name);
-            qb.push(" THEN ");
-            qb.push_bind(u.actual_qty);
-            qb.push(" ");
+        if chunk.len() <= 5 {
+            let _ = write!(sql, "UPDATE `{TAB_BIN}` SET `actual_qty` = CASE `name` ");
+            for u in chunk {
+                sql.push_str("WHEN ");
+                push_sql_str(sql, &u.bin_name);
+                sql.push_str(" THEN ");
+                push_sql_dec(sql, u.actual_qty);
+                sql.push(' ');
+            }
+            sql.push_str("END, `stock_value` = CASE `name` ");
+            for u in chunk {
+                sql.push_str("WHEN ");
+                push_sql_str(sql, &u.bin_name);
+                sql.push_str(" THEN ");
+                push_sql_dec(sql, u.stock_value);
+                sql.push(' ');
+            }
+            sql.push_str("END, `valuation_rate` = CASE `name` ");
+            for u in chunk {
+                sql.push_str("WHEN ");
+                push_sql_str(sql, &u.bin_name);
+                sql.push_str(" THEN ");
+                push_sql_dec(sql, u.valuation_rate);
+                sql.push(' ');
+            }
+            sql.push_str("END, `projected_qty` = CASE `name` ");
+            for u in chunk {
+                sql.push_str("WHEN ");
+                push_sql_str(sql, &u.bin_name);
+                sql.push_str(" THEN ");
+                push_sql_dec(sql, u.projected_qty);
+                sql.push(' ');
+            }
+            sql.push_str("END, `stock_uom` = CASE `name` ");
+            for u in chunk {
+                sql.push_str("WHEN ");
+                push_sql_str(sql, &u.bin_name);
+                sql.push_str(" THEN ");
+                push_sql_str(sql, &u.stock_uom);
+                sql.push(' ');
+            }
+            let _ = write!(
+                sql,
+                "END, `modified` = {now_lit}, `modified_by` = {user_lit} WHERE `name` IN ("
+            );
+            push_sql_str_list(sql, chunk.iter().map(|u| u.bin_name.as_str()));
+            sql.push_str(");\n");
+        } else {
+            let _ = write!(sql, "UPDATE `{TAB_BIN}` AS b JOIN (");
+            for (i, u) in chunk.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(" UNION ALL ");
+                }
+                if i == 0 {
+                    sql.push_str("SELECT ");
+                    push_sql_str(sql, &u.bin_name);
+                    sql.push_str(" AS n, ");
+                    push_sql_dec(sql, u.actual_qty);
+                    sql.push_str(" AS aq, ");
+                    push_sql_dec(sql, u.stock_value);
+                    sql.push_str(" AS sv, ");
+                    push_sql_dec(sql, u.valuation_rate);
+                    sql.push_str(" AS vr, ");
+                    push_sql_dec(sql, u.projected_qty);
+                    sql.push_str(" AS pq, ");
+                    push_sql_str(sql, &u.stock_uom);
+                    sql.push_str(" AS su");
+                } else {
+                    sql.push_str("SELECT ");
+                    push_sql_str(sql, &u.bin_name);
+                    sql.push(',');
+                    push_sql_dec(sql, u.actual_qty);
+                    sql.push(',');
+                    push_sql_dec(sql, u.stock_value);
+                    sql.push(',');
+                    push_sql_dec(sql, u.valuation_rate);
+                    sql.push(',');
+                    push_sql_dec(sql, u.projected_qty);
+                    sql.push(',');
+                    push_sql_str(sql, &u.stock_uom);
+                }
+            }
+            let _ = writeln!(
+                sql,
+                ") AS v ON b.`name` = v.`n` \
+                 SET b.`actual_qty` = v.`aq`, b.`stock_value` = v.`sv`, \
+                     b.`valuation_rate` = v.`vr`, b.`projected_qty` = v.`pq`, \
+                     b.`stock_uom` = v.`su`, b.`modified` = {now_lit}, b.`modified_by` = {user_lit};"
+            );
         }
-        qb.push("END, `stock_value` = CASE `name` ");
-        for u in chunk {
-            qb.push("WHEN ");
-            qb.push_bind(&u.bin_name);
-            qb.push(" THEN ");
-            qb.push_bind(u.stock_value);
-            qb.push(" ");
-        }
-        qb.push("END, `valuation_rate` = CASE `name` ");
-        for u in chunk {
-            qb.push("WHEN ");
-            qb.push_bind(&u.bin_name);
-            qb.push(" THEN ");
-            qb.push_bind(u.valuation_rate);
-            qb.push(" ");
-        }
-        qb.push("END, `projected_qty` = CASE `name` ");
-        for u in chunk {
-            qb.push("WHEN ");
-            qb.push_bind(&u.bin_name);
-            qb.push(" THEN ");
-            qb.push_bind(u.projected_qty);
-            qb.push(" ");
-        }
-        qb.push("END, `stock_uom` = CASE `name` ");
-        for u in chunk {
-            qb.push("WHEN ");
-            qb.push_bind(&u.bin_name);
-            qb.push(" THEN ");
-            qb.push_bind(&u.stock_uom);
-            qb.push(" ");
-        }
-        qb.push("END, `modified` = ");
-        qb.push_bind(now);
-        qb.push(", `modified_by` = ");
-        qb.push_bind(user);
-        qb.push(" WHERE `name` IN (");
-        let mut sep = qb.separated(", ");
-        for u in chunk {
-            sep.push_bind(&u.bin_name);
-        }
-        qb.push(")");
-        qb.build().execute(&mut **tx).await?;
     }
-    Ok(())
 }
 
-pub async fn insert_gl_batch(
-    tx: &mut Transaction<'_, MySql>,
+pub fn append_gl_batch(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     entries: &[(String, PendingGlEntry)],
-) -> Result<(), EngineError> {
+) {
     if entries.is_empty() {
-        return Ok(());
+        return;
     }
+    let mut now_lit = String::with_capacity(28);
+    push_sql_datetime(&mut now_lit, now);
+    let mut user_lit = String::with_capacity(user.len() + 4);
+    push_sql_str(&mut user_lit, user);
+
     for chunk in entries.chunks(BATCH_INSERT_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
+        let _ = write!(
+            sql,
             "INSERT INTO `{TAB_GL_ENTRY}` ( \
                 `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
                 `posting_date`, `transaction_date`, `fiscal_year`, `due_date`, \
@@ -1019,185 +1175,252 @@ pub async fn insert_gl_batch(
                 `debit_in_account_currency`, `debit`, `debit_in_transaction_currency`, `debit_in_reporting_currency`, \
                 `credit_in_account_currency`, `credit`, `credit_in_transaction_currency`, `credit_in_reporting_currency`, \
                 `cost_center`, `company`, `is_opening`, `is_advance`, `to_rename`, `is_cancelled`, `remarks` \
-            ) "
-        ));
-        qb.push_values(chunk.iter(), |mut b, (name, e)| {
-            b.push_bind(name)
-                .push_bind(now)
-                .push_bind(now)
-                .push_bind(user)
-                .push_bind(user)
-                .push_bind(1i8)
-                .push_bind(0i32)
-                .push_bind(e.posting_date)
-                .push_bind(e.transaction_date)
-                .push_bind(&e.fiscal_year)
-                .push_bind(e.due_date)
-                .push_bind(&e.account)
-                .push_bind(&e.account_currency)
-                .push_bind(&e.against)
-                .push_bind(&e.party_type)
-                .push_bind(&e.party)
-                .push_bind(&e.voucher_type)
-                .push_bind(&e.voucher_no)
-                .push_bind(&e.voucher_subtype)
-                .push_bind(&e.transaction_currency)
-                .push_bind(&e.against_voucher_type)
-                .push_bind(&e.against_voucher)
-                .push_bind(&e.voucher_detail_no)
-                .push_bind(Decimal::ONE)
-                .push_bind(Decimal::ONE)
-                .push_bind(e.debit)
-                .push_bind(e.debit)
-                .push_bind(e.debit)
-                .push_bind(e.debit)
-                .push_bind(e.credit)
-                .push_bind(e.credit)
-                .push_bind(e.credit)
-                .push_bind(e.credit)
-                .push_bind(&e.cost_center)
-                .push_bind(&e.company)
-                .push_bind("No")
-                .push_bind("No")
-                .push_bind(1i8)
-                .push_bind(0i8)
-                .push_bind(&e.remarks);
-        });
-        qb.build().execute(&mut **tx).await?;
+            ) VALUES "
+        );
+        for (i, (name, e)) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push(',');
+            }
+            sql.push('(');
+            push_sql_str(sql, name);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push_str(",1,0,");
+            push_sql_date(sql, e.posting_date);
+            sql.push(',');
+            push_sql_opt_date(sql, e.transaction_date);
+            sql.push(',');
+            push_sql_str(sql, &e.fiscal_year);
+            sql.push(',');
+            push_sql_opt_date(sql, e.due_date);
+            sql.push(',');
+            push_sql_str(sql, &e.account);
+            sql.push(',');
+            push_sql_str(sql, &e.account_currency);
+            sql.push(',');
+            push_sql_str(sql, &e.against);
+            sql.push(',');
+            push_sql_opt_str(sql, e.party_type.as_deref());
+            sql.push(',');
+            push_sql_opt_str(sql, e.party.as_deref());
+            sql.push(',');
+            push_sql_str(sql, &e.voucher_type);
+            sql.push(',');
+            push_sql_str(sql, &e.voucher_no);
+            sql.push(',');
+            push_sql_str(sql, &e.voucher_subtype);
+            sql.push(',');
+            push_sql_str(sql, &e.transaction_currency);
+            sql.push(',');
+            push_sql_opt_str(sql, e.against_voucher_type.as_deref());
+            sql.push(',');
+            push_sql_opt_str(sql, e.against_voucher.as_deref());
+            sql.push(',');
+            push_sql_opt_str(sql, e.voucher_detail_no.as_deref());
+            sql.push_str(",1,1,");
+            push_sql_dec(sql, e.debit);
+            sql.push(',');
+            push_sql_dec(sql, e.debit);
+            sql.push(',');
+            push_sql_dec(sql, e.debit);
+            sql.push(',');
+            push_sql_dec(sql, e.debit);
+            sql.push(',');
+            push_sql_dec(sql, e.credit);
+            sql.push(',');
+            push_sql_dec(sql, e.credit);
+            sql.push(',');
+            push_sql_dec(sql, e.credit);
+            sql.push(',');
+            push_sql_dec(sql, e.credit);
+            sql.push(',');
+            push_sql_opt_str(sql, e.cost_center.as_deref());
+            sql.push(',');
+            push_sql_str(sql, &e.company);
+            sql.push_str(",'No','No',1,0,");
+            push_sql_opt_str(sql, e.remarks.as_deref());
+            sql.push(')');
+        }
+        sql.push_str(";\n");
     }
-    Ok(())
 }
 
-pub async fn insert_ple_batch(
-    tx: &mut Transaction<'_, MySql>,
+pub fn append_ple_batch(
+    sql: &mut String,
     now: NaiveDateTime,
     user: &str,
     entries: &[(String, PendingPleEntry)],
-) -> Result<(), EngineError> {
+) {
     if entries.is_empty() {
-        return Ok(());
+        return;
     }
+    let mut now_lit = String::with_capacity(28);
+    push_sql_datetime(&mut now_lit, now);
+    let mut user_lit = String::with_capacity(user.len() + 4);
+    push_sql_str(&mut user_lit, user);
+
     for chunk in entries.chunks(BATCH_INSERT_CHUNK) {
-        let mut qb = QueryBuilder::<MySql>::new(format!(
+        let _ = write!(
+            sql,
             "INSERT INTO `{TAB_PAYMENT_LEDGER_ENTRY}` ( \
                 `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
                 `posting_date`, `company`, `account_type`, `account`, `party_type`, `party`, \
                 `due_date`, `voucher_detail_no`, `cost_center`, `voucher_type`, `voucher_no`, \
                 `against_voucher_type`, `against_voucher_no`, `amount`, `account_currency`, \
                 `amount_in_account_currency`, `delinked`, `remarks` \
-            ) "
-        ));
-        qb.push_values(chunk.iter(), |mut b, (name, e)| {
-            b.push_bind(name)
-                .push_bind(now)
-                .push_bind(now)
-                .push_bind(user)
-                .push_bind(user)
-                .push_bind(1i8)
-                .push_bind(0i32)
-                .push_bind(e.posting_date)
-                .push_bind(&e.company)
-                .push_bind(&e.account_type)
-                .push_bind(&e.account)
-                .push_bind(&e.party_type)
-                .push_bind(&e.party)
-                .push_bind(e.due_date)
-                .push_bind(Option::<String>::None)
-                .push_bind(&e.cost_center)
-                .push_bind(&e.voucher_type)
-                .push_bind(&e.voucher_no)
-                .push_bind(&e.against_voucher_type)
-                .push_bind(&e.against_voucher_no)
-                .push_bind(e.amount)
-                .push_bind(&e.account_currency)
-                .push_bind(e.amount_in_account_currency)
-                .push_bind(0i8)
-                .push_bind(&e.remarks);
-        });
-        qb.build().execute(&mut **tx).await?;
+            ) VALUES "
+        );
+        for (i, (name, e)) in chunk.iter().enumerate() {
+            if i > 0 {
+                sql.push(',');
+            }
+            sql.push('(');
+            push_sql_str(sql, name);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&now_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push(',');
+            sql.push_str(&user_lit);
+            sql.push_str(",1,0,");
+            push_sql_date(sql, e.posting_date);
+            sql.push(',');
+            push_sql_str(sql, &e.company);
+            sql.push(',');
+            push_sql_str(sql, &e.account_type);
+            sql.push(',');
+            push_sql_str(sql, &e.account);
+            sql.push(',');
+            push_sql_str(sql, &e.party_type);
+            sql.push(',');
+            push_sql_str(sql, &e.party);
+            sql.push(',');
+            push_sql_opt_date(sql, e.due_date);
+            sql.push_str(",NULL,");
+            push_sql_opt_str(sql, e.cost_center.as_deref());
+            sql.push(',');
+            push_sql_str(sql, &e.voucher_type);
+            sql.push(',');
+            push_sql_str(sql, &e.voucher_no);
+            sql.push(',');
+            push_sql_str(sql, &e.against_voucher_type);
+            sql.push(',');
+            push_sql_str(sql, &e.against_voucher_no);
+            sql.push(',');
+            push_sql_dec(sql, e.amount);
+            sql.push(',');
+            push_sql_str(sql, &e.account_currency);
+            sql.push(',');
+            push_sql_dec(sql, e.amount_in_account_currency);
+            sql.push_str(",0,");
+            push_sql_opt_str(sql, e.remarks.as_deref());
+            sql.push(')');
+        }
+        sql.push_str(";\n");
     }
-    Ok(())
 }
 
-/// Exact port of `profit_summary/store.py::bump_dirty_days_ordered` for one `(company, posting_date)`.
-pub async fn bump_dirty_day_ordered(
-    tx: &mut Transaction<'_, MySql>,
+/// Append atomic single-day Profit Day State bump (`INSERT ... ON DUPLICATE KEY UPDATE`).
+/// InnoDB acquires the exclusive lock on the unique `(company, posting_date)` index entry atomically.
+pub fn append_bump_dirty_day_ordered(
+    sql: &mut String,
     company: &str,
     posting_date: NaiveDate,
     currency_precision: i32,
     float_precision: i32,
     rounding_method: RoundingMethod,
-) -> Result<(), EngineError> {
-    let lock_sql = format!(
-        "SELECT `name` FROM `{TAB_KHITMEE_PROFIT_DAY_STATE}` \
-         WHERE `company` = ? AND `posting_date` = ? FOR UPDATE"
-    );
-    let _ = sqlx::query(&lock_sql)
-        .bind(company)
-        .bind(posting_date)
-        .fetch_optional(&mut **tx)
-        .await?;
-
-    let upsert_sql = format!(
+) {
+    let row_uuid = generate_uuid_v4();
+    let _ = write!(
+        sql,
         "INSERT INTO `{TAB_KHITMEE_PROFIT_DAY_STATE}` ( \
             `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
             `company`, `posting_date`, `dirty_generation`, `built_generation`, `status`, \
             `claim_token`, `claim_expires_at`, `repost_watermark`, `repost_completed_count`, \
             `repost_set_digest`, `calc_version`, `currency_precision`, `float_precision`, \
             `rounding_method`, `is_additive_safe`, `last_error`, `rebuilt_at` \
-        ) VALUES ( \
-            ?, NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 0, \
-            ?, ?, 1, 0, 'dirty', NULL, NULL, NULL, 0, 0, 2, ?, ?, ?, 1, NULL, NULL \
-        ) ON DUPLICATE KEY UPDATE \
-            `dirty_generation` = `dirty_generation` + 1, \
-            `status` = 'dirty', \
-            `claim_token` = NULL, \
-            `claim_expires_at` = NULL, \
-            `modified` = NOW(6)"
+        ) VALUES ("
     );
-    sqlx::query(&upsert_sql)
-        .bind(generate_uuid_v4())
-        .bind(company)
-        .bind(posting_date)
-        .bind(currency_precision)
-        .bind(float_precision)
-        .bind(rounding_method.as_erpnext_str())
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    push_sql_str(sql, &row_uuid);
+    sql.push_str(", NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 0, ");
+    push_sql_str(sql, company);
+    sql.push(',');
+    push_sql_date(sql, posting_date);
+    sql.push_str(", 1, 0, 'dirty', NULL, NULL, NULL, 0, 0, 2, ");
+    push_sql_i32(sql, currency_precision);
+    sql.push(',');
+    push_sql_i32(sql, float_precision);
+    sql.push(',');
+    push_sql_str(sql, rounding_method.as_erpnext_str());
+    sql.push_str(
+        ", 1, NULL, NULL) ON DUPLICATE KEY UPDATE \
+         `dirty_generation` = `dirty_generation` + 1, \
+         `status` = 'dirty', \
+         `claim_token` = NULL, \
+         `claim_expires_at` = NULL, \
+         `modified` = NOW(6);\n",
+    );
 }
 
-/// Exact port of `profit_summary/store.py::record_dirty_range` for `Stock Entry` submit.
-pub async fn record_dirty_range(
-    tx: &mut Transaction<'_, MySql>,
+/// Append `tabKhitmee Profit Dirty Range` insert for `Stock Entry` submit.
+pub fn append_record_dirty_range(
+    sql: &mut String,
     company: &str,
     from_date: NaiveDate,
     source_doctype: &str,
     source_docname: &str,
-) -> Result<(), EngineError> {
-    let sql = format!(
+) {
+    let row_uuid = generate_uuid_v4();
+    let _ = write!(
+        sql,
         "INSERT INTO `{TAB_KHITMEE_PROFIT_DIRTY_RANGE}` ( \
             `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
             `company`, `from_date`, `cursor_date`, `processed`, `source_doctype`, `source_docname` \
-        ) VALUES ( \
-            ?, NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 0, \
-            ?, ?, NULL, 0, ?, ? \
-        )"
+        ) VALUES ("
     );
-    sqlx::query(&sql)
-        .bind(generate_uuid_v4())
-        .bind(company)
-        .bind(from_date)
-        .bind(source_doctype)
-        .bind(source_docname)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
+    push_sql_str(sql, &row_uuid);
+    sql.push_str(", NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 0, ");
+    push_sql_str(sql, company);
+    sql.push(',');
+    push_sql_date(sql, from_date);
+    sql.push_str(", NULL, 0, ");
+    push_sql_str(sql, source_doctype);
+    sql.push(',');
+    push_sql_str(sql, source_docname);
+    sql.push_str(");\n");
+}
+
+/// Append `UPDATE tabKhitmee Idempotency Log` bind statement.
+pub fn append_bind_idempotency(
+    sql: &mut String,
+    key: &str,
+    reference_doctype: &str,
+    reference_name: &str,
+) {
+    let _ = write!(
+        sql,
+        "UPDATE `{TAB_KHITMEE_IDEMPOTENCY_LOG}` SET `reference_doctype` = "
+    );
+    push_sql_str(sql, reference_doctype);
+    sql.push_str(", `reference_name` = ");
+    push_sql_str(sql, reference_name);
+    sql.push_str(", `modified` = NOW(6) WHERE `idempotency_key` = ");
+    push_sql_str(sql, key);
+    sql.push_str(";\n");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn series_formatting_pads_to_5_and_expands_naturally() {
@@ -1226,10 +1449,77 @@ mod tests {
     }
 
     #[test]
-    fn fixed_timezone_offsets_cover_yangon_and_utc() {
+    fn clustered_hashes_match_frappe_regex_and_share_right_edge_prefix() {
+        assert!(generate_clustered_hashes(0).is_empty());
+
+        let hashes = generate_clustered_hashes(250);
+        assert_eq!(hashes.len(), 250);
+        let prefix = &hashes[0][..7];
+        assert!(prefix.starts_with('z'));
+
+        let mut uniq = BTreeSet::new();
+        for (i, h) in hashes.iter().enumerate() {
+            assert_eq!(h.len(), 10);
+            assert!(h.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+            assert_eq!(&h[..7], prefix, "all 250 rows must cluster on 1 leaf prefix");
+            if i > 0 {
+                assert!(hashes[i - 1] < *h, "must be strictly ascending for InnoDB B-tree locality");
+            }
+            assert!(uniq.insert(h.clone()));
+        }
+        assert_eq!(&hashes[0][7..], "000");
+        assert_eq!(&hashes[1][7..], "001");
+        assert_eq!(&hashes[35][7..], "00z");
+        assert_eq!(&hashes[36][7..], "010");
+    }
+
+    #[test]
+    fn fixed_timezone_offsets_cover_frappe_default_kolkata_yangon_and_utc() {
+        assert_eq!(fixed_iana_offset_minutes(""), Some(330));
+        assert_eq!(fixed_iana_offset_minutes("   "), Some(330));
+        assert_eq!(fixed_iana_offset_minutes("Asia/Kolkata"), Some(330));
         assert_eq!(fixed_iana_offset_minutes("UTC"), Some(0));
         assert_eq!(fixed_iana_offset_minutes("Asia/Yangon"), Some(390));
         assert_eq!(fixed_iana_offset_minutes("Asia/Bangkok"), Some(420));
         assert_eq!(fixed_iana_offset_minutes("America/New_York"), None);
+    }
+
+    #[test]
+    fn bin_update_uses_case_for_small_and_join_for_large_batches() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 6)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        let make_upd = |i: usize| BinUpdate {
+            bin_name: format!("BIN-{i:04}"),
+            actual_qty: Decimal::from(i as i64),
+            stock_value: Decimal::from(i as i64 * 10),
+            valuation_rate: Decimal::from(10),
+            projected_qty: Decimal::from(i as i64),
+            stock_uom: "Nos".to_string(),
+        };
+
+        let small: Vec<_> = (0..3).map(make_upd).collect();
+        let mut s_small = String::new();
+        append_bin_update_batch(&mut s_small, now, "Administrator", &small);
+        assert!(s_small.contains("CASE `name`"));
+        assert!(!s_small.contains("UNION ALL"));
+
+        let large: Vec<_> = (0..10).map(make_upd).collect();
+        let mut s_large = String::new();
+        append_bin_update_batch(&mut s_large, now, "Administrator", &large);
+        assert!(s_large.contains("JOIN (SELECT 'BIN-0000' AS n"));
+        assert!(s_large.contains("UNION ALL"));
+        assert!(s_large.ends_with(";\n"));
+    }
+
+    #[test]
+    fn lock_bins_omits_filesort_name_suffix_and_uses_force_index() {
+        let pairs = vec![("ITEM-1".to_string(), "Shop 1 - KMD".to_string())];
+        let mut sql = String::new();
+        append_lock_and_load_bins(&mut sql, &pairs);
+        assert!(sql.contains("FORCE INDEX (`unique_item_warehouse`)"));
+        assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
+        assert!(!sql.contains("ORDER BY `item_code`, `warehouse`, `name`"));
     }
 }

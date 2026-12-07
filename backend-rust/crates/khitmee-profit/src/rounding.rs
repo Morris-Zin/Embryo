@@ -1,6 +1,6 @@
 //! Exact Frappe v16 rounding (`flt`), precision envelopes, and site defaults/timezone loaders.
 
-use chrono::{FixedOffset, NaiveDate, NaiveDateTime, Utc};
+use chrono::{FixedOffset, NaiveDate, NaiveDateTime};
 use khitmee_proto::{EngineError, RoundingMethod, schema_catalog};
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -175,28 +175,18 @@ pub fn format_python_float(value: f64) -> String {
     }
 }
 
-/// Read `currency_precision`, `float_precision`, and `rounding_method` from `tabDefaultValue`
-/// (`parent = '__default'`), falling back to `tabSingles` (`System Settings`) and finally
-/// `store.current_day_flags()` defaults (`currency_precision=3`, `float_precision=2`,
-/// `Banker's Rounding (legacy)`).
-pub async fn load_site_profit_flags(pool: &Pool<MySql>) -> Result<SiteProfitFlags, EngineError> {
-    let rows = sqlx::query(
-        "SELECT `defkey`, `defvalue` \
-         FROM `tabDefaultValue` \
-         WHERE `parent` = '__default' \
-           AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method')",
-    )
-    .fetch_all(pool)
-    .await?;
-
+/// Parse `SiteProfitFlags` from pre-fetched `tabDefaultValue` and `tabSingles` (`System Settings`)
+/// `(key, value)` pairs without extra DB roundtrips.
+pub fn parse_site_profit_flags_from_pairs(
+    default_pairs: &[(String, Option<String>)],
+    single_pairs: &[(String, Option<String>)],
+) -> SiteProfitFlags {
     let mut currency_precision: Option<i32> = None;
     let mut float_precision: Option<i32> = None;
     let mut rounding_method_str: Option<String> = None;
 
-    for row in rows {
-        let key: String = row.try_get("defkey").unwrap_or_default();
-        let val: Option<String> = row.try_get("defvalue").ok().flatten();
-        match key.as_str() {
+    for (key, val) in default_pairs {
+        match key.to_ascii_lowercase().as_str() {
             "currency_precision" => {
                 if let Some(parsed) = val.as_deref().and_then(parse_nonzero_i32) {
                     currency_precision = Some(parsed);
@@ -208,49 +198,90 @@ pub async fn load_site_profit_flags(pool: &Pool<MySql>) -> Result<SiteProfitFlag
                 }
             }
             "rounding_method" => {
-                if let Some(s) = val.filter(|s| !s.trim().is_empty()) {
-                    rounding_method_str = Some(s);
+                if let Some(s) = val.as_ref().filter(|s| !s.trim().is_empty()) {
+                    rounding_method_str = Some(s.clone());
                 }
             }
             _ => {}
         }
     }
 
-    // Fallback to System Settings in tabSingles if not in __default.
-    if currency_precision.is_none() || float_precision.is_none() || rounding_method_str.is_none() {
-        let singles = sqlx::query(&format!(
-            "SELECT `field`, `value` FROM `{}` \
-             WHERE `doctype` = 'System Settings' \
-               AND `field` IN ('currency_precision', 'float_precision', 'rounding_method')",
-            schema_catalog::TAB_SINGLES
-        ))
-        .fetch_all(pool)
-        .await?;
-
-        for row in singles {
-            let field: String = row.try_get("field").unwrap_or_default();
-            let val: Option<String> = row.try_get("value").ok().flatten();
-            match field.as_str() {
-                "currency_precision" if currency_precision.is_none() => {
-                    currency_precision = val.as_deref().and_then(parse_nonzero_i32);
-                }
-                "float_precision" if float_precision.is_none() => {
-                    float_precision = val.as_deref().and_then(parse_nonzero_i32);
-                }
-                "rounding_method" if rounding_method_str.is_none() => {
-                    rounding_method_str = val.filter(|s| !s.trim().is_empty());
-                }
-                _ => {}
+    for (field, val) in single_pairs {
+        match field.to_ascii_lowercase().as_str() {
+            "currency_precision" if currency_precision.is_none() => {
+                currency_precision = val.as_deref().and_then(parse_nonzero_i32);
             }
+            "float_precision" if float_precision.is_none() => {
+                float_precision = val.as_deref().and_then(parse_nonzero_i32);
+            }
+            "rounding_method" if rounding_method_str.is_none() => {
+                rounding_method_str = val.as_ref().filter(|s| !s.trim().is_empty()).cloned();
+            }
+            _ => {}
         }
     }
 
-    Ok(SiteProfitFlags {
+    SiteProfitFlags {
         calc_version: CALC_VERSION,
         currency_precision: currency_precision.unwrap_or(3),
         float_precision: float_precision.unwrap_or(2),
         rounding_method: RoundingMethod::from_erpnext_str(rounding_method_str.as_deref()),
-    })
+    }
+}
+
+/// Resolve site local `(NaiveDateTime, NaiveDate)` from already-fetched `(tz_name, utc_now, _db_now)`
+/// in zero extra DB roundtrips for all known fixed-offset IANA timezones (including `Asia/Yangon`
+/// and Frappe's default `Asia/Kolkata` when `System Settings.time_zone` is `NULL`/empty, matching
+/// `frappe/utils/data.py::get_system_timezone()`).
+/// Returns `None` only when `tz_name` requires a MariaDB `CONVERT_TZ` lookup (e.g. DST zone).
+pub fn resolve_site_now_fast(
+    tz_name: Option<&str>,
+    utc_now: NaiveDateTime,
+    _db_now: NaiveDateTime,
+) -> Option<(NaiveDateTime, NaiveDate)> {
+    let tz = tz_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Asia/Kolkata");
+    let offset = fixed_offset_for_iana(tz)?;
+    let local = utc_now + chrono::Duration::seconds(i64::from(offset.local_minus_utc()));
+    Some((local, local.date()))
+}
+
+/// Read `currency_precision`, `float_precision`, and `rounding_method` from `tabDefaultValue`
+/// (`parent = '__default'`), falling back to `tabSingles` (`System Settings`) and finally
+/// `store.current_day_flags()` defaults (`currency_precision=3`, `float_precision=2`,
+/// `Banker's Rounding (legacy)`).
+pub async fn load_site_profit_flags(pool: &Pool<MySql>) -> Result<SiteProfitFlags, EngineError> {
+    let rows = crate::sql_batch::raw_fetch_all_pool(
+        pool,
+        "SELECT 1 AS `_rs`, `defkey` AS `k`, `defvalue` AS `v` \
+         FROM `tabDefaultValue` \
+         WHERE `parent` = '__default' \
+           AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method'); \
+         SELECT 2 AS `_rs`, `field` AS `k`, `value` AS `v` \
+         FROM `tabSingles` \
+         WHERE `doctype` = 'System Settings' \
+           AND `field` IN ('currency_precision', 'float_precision', 'rounding_method')",
+    )
+    .await?;
+
+    let mut default_pairs = Vec::new();
+    let mut single_pairs = Vec::new();
+    for row in rows {
+        let rs = crate::sql_batch::row_rs_tag(&row);
+        let k: String = row.try_get("k").unwrap_or_default();
+        let v: Option<String> = row.try_get("v").ok().flatten();
+        if rs == 1 {
+            default_pairs.push((k, v));
+        } else {
+            single_pairs.push((k, v));
+        }
+    }
+    Ok(parse_site_profit_flags_from_pairs(
+        &default_pairs,
+        &single_pairs,
+    ))
 }
 
 fn parse_nonzero_i32(raw: &str) -> Option<i32> {
@@ -260,44 +291,41 @@ fn parse_nonzero_i32(raw: &str) -> Option<i32> {
 
 /// Resolve current site local `(NaiveDateTime, NaiveDate)` respecting `System Settings.time_zone`.
 pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), EngineError> {
-    let tz_row = sqlx::query(&format!(
-        "SELECT `value` FROM `{}` WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1",
+    let sql = format!(
+        "SELECT \
+           (SELECT `value` FROM `{}` WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1) AS `tz`, \
+           CAST(UTC_TIMESTAMP(6) AS DATETIME(6)) AS `utc_now`, \
+           CAST(NOW(6) AS DATETIME(6)) AS `db_now`",
         schema_catalog::TAB_SINGLES
-    ))
-    .fetch_optional(pool)
-    .await?;
+    );
+    let row = crate::sql_batch::raw_fetch_one_pool(pool, &sql).await?;
 
-    let tz_name: Option<String> = tz_row
-        .and_then(|r| r.try_get::<Option<String>, _>("value").ok().flatten())
+    let tz_name: Option<String> = row
+        .try_get::<Option<String>, _>("tz")
+        .ok()
+        .flatten()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let utc_now: NaiveDateTime = row.try_get("utc_now")?;
+    let db_now: NaiveDateTime = row.try_get("db_now")?;
 
-    if let Some(ref tz) = tz_name {
-        // Try MariaDB's CONVERT_TZ first when timezone tables are loaded.
-        if let Ok(Some(row)) = sqlx::query(
+    if let Some(resolved) = resolve_site_now_fast(tz_name.as_deref(), utc_now, db_now) {
+        return Ok(resolved);
+    }
+
+    if let Some(ref tz) = tz_name
+        && let Ok(Some(row)) = sqlx::query(
             "SELECT CAST(CONVERT_TZ(UTC_TIMESTAMP(6), '+00:00', ?) AS DATETIME(6)) AS `local_now`",
         )
         .bind(tz)
         .fetch_optional(pool)
         .await
-            && let Ok(Some(dt)) = row.try_get::<Option<NaiveDateTime>, _>("local_now")
-        {
-            return Ok((dt, dt.date()));
-        }
-
-        // Fall back to known fixed IANA timezone offsets (including Asia/Yangon +06:30).
-        if let Some(offset) = fixed_offset_for_iana(tz) {
-            let dt = Utc::now().with_timezone(&offset).naive_local();
-            return Ok((dt, dt.date()));
-        }
+        && let Ok(Some(dt)) = row.try_get::<Option<NaiveDateTime>, _>("local_now")
+    {
+        return Ok((dt, dt.date()));
     }
 
-    // Last fallback: MariaDB NOW(6) cast to DATETIME(6) (wire type 12 for sqlx::NaiveDateTime).
-    let row = sqlx::query("SELECT CAST(NOW(6) AS DATETIME(6)) AS `db_now`")
-        .fetch_one(pool)
-        .await?;
-    let dt: NaiveDateTime = row.try_get("db_now")?;
-    Ok((dt, dt.date()))
+    Ok((db_now, db_now.date()))
 }
 
 fn fixed_offset_for_iana(tz: &str) -> Option<FixedOffset> {

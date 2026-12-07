@@ -21,6 +21,7 @@ pub struct PriceCandidate {
     pub price_list_rate: Decimal,
     pub uom: String,
     pub customer: String,
+    pub modified: Option<NaiveDateTime>,
 }
 
 #[derive(Debug, FromRow)]
@@ -202,6 +203,7 @@ pub async fn fetch_live_rates_and_quantities(
                         price_list_rate: entry.price_list_rate.unwrap_or(Decimal::ZERO),
                         uom: entry.uom.unwrap_or_default(),
                         customer: entry.customer.unwrap_or_default(),
+                        modified: entry.modified,
                     });
             }
         }
@@ -320,7 +322,9 @@ pub fn build_search_items_combined_sql(
         sql.push(')');
     }
 
-    sql.push_str(" ORDER BY modified DESC");
+    // Intentionally NO outer `ORDER BY` on the `UNION ALL` — avoids MariaDB creating
+    // temporary tables (`Created_tmp_tables = 0`) and filesorting; the 1-3 price rows per
+    // item are sorted by `modified DESC` in Rust in ~50 ns.
     sql
 }
 
@@ -392,6 +396,7 @@ pub async fn fetch_search_items_combined_batch(
                     let cust = row
                         .try_get::<Option<String>, _>("customer")?
                         .unwrap_or_default();
+                    let modified: Option<NaiveDateTime> = row.try_get("modified")?;
                     price_candidates
                         .entry(code)
                         .or_default()
@@ -399,10 +404,17 @@ pub async fn fetch_search_items_combined_batch(
                             price_list_rate: rate,
                             uom,
                             customer: cust,
+                            modified,
                         });
                 }
             }
             _ => {}
+        }
+    }
+
+    for cands in price_candidates.values_mut() {
+        if cands.len() > 1 {
+            cands.sort_by(|a, b| b.modified.cmp(&a.modified));
         }
     }
 
@@ -441,6 +453,7 @@ mod tests {
             price_list_rate: rate.parse().unwrap(),
             uom: uom.to_string(),
             customer: customer.to_string(),
+            modified: None,
         }
     }
 
@@ -486,9 +499,32 @@ mod tests {
             false,
         );
         assert!(!sql_warm.contains("FORCE INDEX"));
+        assert!(!sql_warm.contains("ORDER BY"));
         assert!(sql_warm.contains("FROM `tabBin` WHERE warehouse = 'Shop 1 - KMD'"));
         assert!(sql_warm.contains("'O\\'Reilly'"));
         assert!(!sql_warm.contains("MAX(modified) FROM `tabItem`"));
+
+        let mut price_rows = vec![
+            PriceCandidate {
+                price_list_rate: "10.00".parse().unwrap(),
+                uom: "Nos".into(),
+                customer: String::new(),
+                modified: chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+                    .unwrap()
+                    .and_hms_opt(10, 0, 0),
+            },
+            PriceCandidate {
+                price_list_rate: "15.00".parse().unwrap(),
+                uom: "Nos".into(),
+                customer: String::new(),
+                modified: chrono::NaiveDate::from_ymd_opt(2026, 1, 2)
+                    .unwrap()
+                    .and_hms_opt(10, 0, 0),
+            },
+        ];
+        price_rows.sort_by(|a, b| b.modified.cmp(&a.modified));
+        let newest = pick_price(&price_rows, Some("Nos"), "Nos", None).unwrap();
+        assert_eq!(newest.price_list_rate, "15.00".parse::<Decimal>().unwrap());
 
         let sql_fallback = build_search_items_combined_sql(
             &[("KM-00001", "Nos")],
