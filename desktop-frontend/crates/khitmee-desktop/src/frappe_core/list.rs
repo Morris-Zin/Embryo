@@ -21,6 +21,12 @@ pub(crate) struct FrappeListJsConfig {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FrappeFormScriptCall {
+    ToggleDisplay(String),
+    GridDocfieldProperty { table: String, arguments: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FrappeJsToken {
     Identifier(String),
     String(String),
@@ -411,8 +417,8 @@ pub(crate) fn frappe_js_balanced_block(text: &str, start: usize, open: char, clo
 }
 
 
-pub(crate) fn frappe_js_function_bodies(js: &str) -> std::collections::HashMap<String, String> {
-    let mut functions = std::collections::HashMap::new();
+pub(crate) fn frappe_js_function_bodies(js: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let mut functions: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     if let Ok(function_re) = regex::Regex::new(r#"([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*(?:async\s+)?function\s*)?\([^(){}\n]*\)\s*\{"#) {
         for capture in function_re.captures_iter(js) {
             let Some(matched) = capture.get(0) else { continue };
@@ -420,7 +426,7 @@ pub(crate) fn frappe_js_function_bodies(js: &str) -> std::collections::HashMap<S
                 continue;
             }
             if let Some((body, _)) = frappe_js_balanced_block(js, matched.end().saturating_sub(1), '{', '}') {
-                functions.insert(capture[1].to_owned(), body);
+                functions.entry(capture[1].to_owned()).or_default().push(body);
             }
         }
     }
@@ -493,7 +499,7 @@ pub(crate) fn frappe_js_short_circuited(region: &str, position: usize, doc: &ser
 
 pub(crate) fn frappe_scan_custom_actions(
     region: &str,
-    functions: &std::collections::HashMap<String, String>,
+    functions: &std::collections::HashMap<String, Vec<String>>,
     doc: &serde_json::Value,
     depth: usize,
     output: &mut Vec<String>,
@@ -502,14 +508,91 @@ pub(crate) fn frappe_scan_custom_actions(
     frappe_scan_form_script(region, functions, doc, depth, output, intros, None);
 }
 
+fn frappe_js_quoted_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let quote = *text.as_bytes().get(start)?;
+    if quote != b'\'' && quote != b'"' {
+        return None;
+    }
+    let mut end = start + 1;
+    let mut escaped = false;
+    while end < text.len() {
+        let byte = text.as_bytes()[end];
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == quote {
+            return Some((text[start + 1..end].to_owned(), end + 1));
+        }
+        end += 1;
+    }
+    None
+}
+
+fn frappe_grid_docfield_update_call(text: &str, position: usize) -> Option<(String, String, usize)> {
+    let mut cursor = position;
+    for prefix in ["this.frm.", "me.frm.", "frm."] {
+        if text[cursor..].starts_with(prefix) {
+            cursor += prefix.len();
+            break;
+        }
+    }
+    if cursor == position {
+        return None;
+    }
+
+    let mut table = None;
+    if text[cursor..].starts_with("fields_dict[") {
+        cursor += "fields_dict[".len();
+        cursor = frappe_js_skip_space(text, cursor);
+        let (literal, end) = frappe_js_quoted_literal(text, cursor)?;
+        cursor = frappe_js_skip_space(text, end);
+        if text.as_bytes().get(cursor).copied() != Some(b']') {
+            return None;
+        }
+        cursor += 1;
+        table = Some(literal);
+    } else if text[cursor..].starts_with("fields_dict.") {
+        cursor += "fields_dict.".len();
+        let start = cursor;
+        while text.as_bytes().get(cursor).is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'$')) {
+            cursor += 1;
+        }
+        if cursor == start {
+            return None;
+        }
+        table = Some(text[start..cursor].to_owned());
+    } else if text[cursor..].starts_with("get_field(") {
+        cursor += "get_field(".len();
+        cursor = frappe_js_skip_space(text, cursor);
+        let (literal, end) = frappe_js_quoted_literal(text, cursor)?;
+        cursor = frappe_js_skip_space(text, end);
+        if text.as_bytes().get(cursor).copied() != Some(b')') {
+            return None;
+        }
+        cursor += 1;
+        table = Some(literal);
+    }
+    let table = table?;
+
+    const METHOD: &str = ".grid.update_docfield_property";
+    if !text[cursor..].starts_with(METHOD) {
+        return None;
+    }
+    cursor += METHOD.len();
+    cursor = frappe_js_skip_space(text, cursor);
+    let (arguments, end) = frappe_js_balanced_block(text, cursor, '(', ')')?;
+    Some((table, arguments, end))
+}
+
 fn frappe_scan_form_script(
     region: &str,
-    functions: &std::collections::HashMap<String, String>,
+    functions: &std::collections::HashMap<String, Vec<String>>,
     doc: &serde_json::Value,
     depth: usize,
     output: &mut Vec<String>,
     intros: &mut Vec<String>,
-    mut visibility: Option<&mut Vec<String>>,
+    mut visibility: Option<&mut Vec<FrappeFormScriptCall>>,
 ) -> bool {
     if depth > 4 {
         return false;
@@ -609,10 +692,15 @@ fn frappe_scan_form_script(
             if region[position..].starts_with("frm.toggle_display(") {
                 let open = position + "frm.toggle_display".len();
                 if let Some((arguments, end)) = frappe_js_balanced_block(region, open, '(', ')') {
-                    calls.push(arguments);
+                    calls.push(FrappeFormScriptCall::ToggleDisplay(arguments));
                     position = end;
                     continue;
                 }
+            }
+            if let Some((table, arguments, end)) = frappe_grid_docfield_update_call(region, position) {
+                calls.push(FrappeFormScriptCall::GridDocfieldProperty { table, arguments });
+                position = end;
+                continue;
             }
         }
         if region[position..].starts_with("frm.trigger") {
@@ -622,8 +710,10 @@ fn frappe_scan_form_script(
                     let name = arguments
                         .trim()
                         .trim_matches(|character| character == '\'' || character == '"');
-                    if let Some(body) = functions.get(name) {
-                        frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                    if let Some(bodies) = functions.get(name) {
+                        for body in bodies {
+                            frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                        }
                     }
                     position = end;
                     continue;
@@ -636,8 +726,10 @@ fn frappe_scan_form_script(
                 .map(|offset| start + offset)
                 .unwrap_or(start);
             if end > start {
-                if let Some(body) = functions.get(&region[start..end]) {
-                    frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                if let Some(bodies) = functions.get(&region[start..end]) {
+                    for body in bodies {
+                        frappe_scan_form_script(body, functions, doc, depth + 1, output, intros, visibility.as_deref_mut());
+                    }
                 }
             }
         } else if region[position..].starts_with("frm.disable_save") {
@@ -700,12 +792,14 @@ fn frappe_scan_form_script(
     false
 }
 
-pub(crate) fn frappe_form_visibility_calls(js: &str, document: &serde_json::Value) -> Vec<String> {
+pub(crate) fn frappe_form_script_calls(js: &str, document: &serde_json::Value) -> Vec<FrappeFormScriptCall> {
     let functions = frappe_js_function_bodies(js);
     let mut calls = Vec::new();
     for handler in ["setup", "onload", "refresh", "onload_post_render"] {
-        if let Some(body) = functions.get(handler) {
-            frappe_scan_form_script(body, &functions, document, 0, &mut Vec::new(), &mut Vec::new(), Some(&mut calls));
+        if let Some(bodies) = functions.get(handler) {
+            for body in bodies {
+                frappe_scan_form_script(body, &functions, document, 0, &mut Vec::new(), &mut Vec::new(), Some(&mut calls));
+            }
         }
     }
     calls
@@ -719,7 +813,9 @@ pub(crate) fn frappe_custom_action_labels(meta: &serde_json::Value, document: &s
     let functions = frappe_js_function_bodies(js);
     let mut labels = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut labels, &mut Vec::new());
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut labels, &mut Vec::new());
+        }
     }
     labels.retain(|label| !label.starts_with("__"));
     labels
@@ -733,7 +829,9 @@ pub(crate) fn frappe_form_js_global_read_only(meta: &serde_json::Value, document
     let functions = frappe_js_function_bodies(js);
     let mut markers = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut markers, &mut Vec::new());
+        }
     }
     markers.iter().any(|marker| marker == "__set_read_only__")
 }
@@ -746,7 +844,9 @@ pub(crate) fn frappe_form_js_save_disabled(meta: &serde_json::Value, document: &
     let functions = frappe_js_function_bodies(js);
     let mut markers = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut markers, &mut Vec::new());
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut markers, &mut Vec::new());
+        }
     }
     markers.iter().any(|marker| marker == "__disable_save__")
 }
@@ -759,7 +859,9 @@ pub(crate) fn frappe_form_intro_text(meta: &serde_json::Value, document: &serde_
     let functions = frappe_js_function_bodies(js);
     let mut intros = Vec::new();
     if let Some(refresh) = functions.get("refresh") {
-        frappe_scan_custom_actions(refresh, &functions, document, 0, &mut Vec::new(), &mut intros);
+        for body in refresh {
+            frappe_scan_custom_actions(body, &functions, document, 0, &mut Vec::new(), &mut intros);
+        }
     }
     intros.into_iter().next()
 }

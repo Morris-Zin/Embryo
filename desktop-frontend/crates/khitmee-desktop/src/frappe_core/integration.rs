@@ -4160,6 +4160,7 @@ pub fn bind_full_desk_callbacks(
                         Ok(ConfirmedActionOutcome::Submitted { doc }) => {
                             let name = state.frappe_current_document.clone();
                             state.frappe_form_dirty = false;
+                            crate::frappe_core::form::clear_form_feedback(state);
                             crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
                             show_alert("Submitted", "green");
                         }

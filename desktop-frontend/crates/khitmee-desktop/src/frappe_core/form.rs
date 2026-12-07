@@ -939,7 +939,8 @@ pub(crate) fn frappe_form_js_hidden_fields(
             locals.insert("can.read_orders".to_owned(), serde_json::json!(can_read("Item") && can_read(orders)));
             locals.insert("can.read_rules".to_owned(), serde_json::json!(can_read("Party Specific Item")));
         }
-        for args in super::list::frappe_form_visibility_calls(js, document) {
+        for call in super::list::frappe_form_script_calls(js, document) {
+            let super::list::FrappeFormScriptCall::ToggleDisplay(args) = call else { continue };
             let parts = frappe_js_split_top_level_commas(&args);
             if parts.len() < 2 { continue }
             let expression = frappe_form_js_expression(&parts[1], boot);
@@ -958,6 +959,31 @@ pub(crate) fn frappe_form_js_hidden_fields(
         }
     }
     hidden
+}
+
+pub(crate) fn frappe_child_grid_in_list_view_overrides(
+    meta: &serde_json::Value,
+    boot: Option<&serde_json::Value>,
+    document: &serde_json::Value,
+) -> std::collections::HashMap<String, std::collections::HashMap<String, bool>> {
+    let mut overrides: std::collections::HashMap<String, std::collections::HashMap<String, bool>> = std::collections::HashMap::new();
+    let locals = std::collections::HashMap::new();
+    for key in ["__js", "__custom_js"] {
+        let Some(js) = meta.get(key).and_then(|value| value.as_str()) else { continue };
+        for call in super::list::frappe_form_script_calls(js, document) {
+            let super::list::FrappeFormScriptCall::GridDocfieldProperty { table, arguments } = call else { continue };
+            let parts = frappe_js_split_top_level_commas(&arguments);
+            if parts.len() < 3 { continue }
+            let fieldname = parts[0].trim().trim_matches('"').trim_matches('\'');
+            let property = parts[1].trim().trim_matches('"').trim_matches('\'');
+            if fieldname.is_empty() || property != "in_list_view" { continue }
+            let expression = frappe_form_js_expression(&parts[2], boot);
+            if let Some(visible) = frappe_eval_js_subset(&expression, document, &locals) {
+                overrides.entry(table).or_default().insert(fieldname.to_owned(), frappe_js_truthy(&visible));
+            }
+        }
+    }
+    overrides
 }
 
 pub(crate) fn frappe_form_js_read_only_fields(meta: &serde_json::Value, boot: Option<&serde_json::Value>, document: &serde_json::Value) -> std::collections::HashSet<String> {
@@ -1095,6 +1121,7 @@ pub(crate) fn append_frappe_child_table(
     child_columns: &mut Vec<FrappeChildColumn>,
     child_cells: &mut Vec<FrappeChildCell>,
     child_rows: &mut Vec<FrappeChildRow>,
+    grid_in_list_view: &std::collections::HashMap<String, std::collections::HashMap<String, bool>>,
     defaults: &crate::SysDefaults,
     currency: impl Fn(&serde_json::Value, &str) -> (String, String),
     form_read_only: bool,
@@ -1113,7 +1140,19 @@ pub(crate) fn append_frappe_child_table(
     if let Some(child_meta) = child_table_meta(metadata_payload, table) {
         let in_list = frappe_fields(child_meta)
             .iter()
-            .filter(|field| frappe_boolish(field.get("in_list_view")) && !frappe_boolish(field.get("hidden")))
+            .filter(|field| {
+                !frappe_boolish(field.get("hidden"))
+                    && field
+                        .get("fieldname")
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|fieldname| {
+                            grid_in_list_view
+                                .get(table_fieldname)
+                                .and_then(|fields| fields.get(fieldname))
+                                .copied()
+                                .unwrap_or_else(|| frappe_boolish(field.get("in_list_view")))
+                        })
+            })
             .filter_map(|field| {
                 let fieldname = field
                     .get("fieldname")
@@ -1607,6 +1646,10 @@ pub(crate) fn edit_frappe_form_field(
 
 pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &str) {
     app.set_frappe_banner_text(format!("{action} failed: {message}").into());
+}
+
+pub(crate) fn clear_form_feedback(state: &mut PilotState) {
+    state.desk_loads.form_feedback = None;
 }
 
 pub(super) fn set_form_feedback(app: &AppWindow, state: &mut PilotState, message: &str) {
@@ -2939,6 +2982,7 @@ fn apply_frappe_form(
     }
     let child_x = base_x;
     let child_width = 870.0;
+    let grid_in_list_view = frappe_child_grid_in_list_view_overrides(&meta, boot.as_ref(), document);
     let mut child_tables = Vec::new();
     let mut child_columns = Vec::new();
     let mut child_cells = Vec::new();
@@ -2960,6 +3004,7 @@ fn apply_frappe_form(
             &mut child_columns,
             &mut child_cells,
             &mut child_rows,
+            &grid_in_list_view,
             &state.sysdefaults,
             |row, options| {
                 let code = super::boot::frappe_currency_code(boot.as_ref(), row, document, options, &fallback_currency);
@@ -3557,6 +3602,7 @@ mod form_write_tests {
             &json!({"fieldname": "items", "options": "Sales Invoice Item"}),
             0.0, 0.0, 700.0, &meta, &parent,
             &mut Vec::new(), &mut Vec::new(), &mut cells, &mut Vec::new(),
+            &std::collections::HashMap::new(),
             &state.sysdefaults,
             |row, options| (
                 super::super::boot::frappe_currency_code(Some(&boot), row, &parent, options, &state.sysdefaults.default_currency).to_owned(),
@@ -3574,6 +3620,130 @@ mod form_write_tests {
         assert_eq!(cell(1, "amount").text.as_str(), "€ 10.00");
         assert_eq!(cell(2, "rate").text.as_str(), "$ 7.00");
         assert!(cell(2, "amount").text.is_empty());
+    }
+
+    #[test]
+    fn child_grid_script_in_list_view_overrides_replace_metadata_defaults() {
+        let meta = json!({
+            "__js": r#"
+frappe.ui.form.on("Test Doc", {
+    refresh: function(frm) {
+        frm.fields_dict["items"].grid.update_docfield_property("revealed_column", "in_list_view", true);
+        frm.fields_dict["items"].grid.update_docfield_property("hidden_by_script", "in_list_view", false);
+        frm.fields_dict["items"].grid.update_docfield_property("hidden_field", "in_list_view", true);
+    },
+});
+"#,
+            "docs": [{"name": "Test Child", "fields": [
+                {"fieldname": "revealed_column", "label": "Revealed Column", "fieldtype": "Data"},
+                {"fieldname": "hidden_by_script", "label": "Hidden By Script", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "metadata_column", "label": "Metadata Column", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "omitted_column", "label": "Omitted Column", "fieldtype": "Data"},
+                {"fieldname": "hidden_field", "label": "Hidden Field", "fieldtype": "Data", "in_list_view": 1, "hidden": 1}
+            ]}]
+        });
+        let document = json!({"items": [{"revealed_column": "shown"}]});
+        let overrides = frappe_child_grid_in_list_view_overrides(&meta, None, &document);
+        let mut columns = Vec::new();
+        append_frappe_child_table(
+            &json!({"fieldname": "items", "options": "Test Child"}),
+            0.0, 0.0, 700.0, &meta, &document,
+            &mut Vec::new(), &mut columns, &mut Vec::new(), &mut Vec::new(),
+            &overrides,
+            &crate::SysDefaults::default(),
+            |_, _| ("USD".into(), "$".into()),
+            true,
+        );
+        let labels = columns.iter().map(|column| column.label.to_string()).collect::<Vec<_>>();
+
+        assert!(labels.iter().any(|label| label == "Revealed Column"));
+        assert!(!labels.iter().any(|label| label == "Hidden By Script"));
+        assert!(labels.iter().any(|label| label == "Metadata Column"));
+        assert!(!labels.iter().any(|label| label == "Omitted Column"));
+        assert!(!labels.iter().any(|label| label == "Hidden Field"));
+    }
+
+    #[test]
+    fn stock_entry_grid_follows_desk_warehouse_visibility_script() {
+        let meta = json!({
+            "__js": r#"
+frappe.ui.form.on("Stock Entry", {
+    refresh: function(frm) {
+        frm.trigger("get_items_from_transit_entry");
+        frm.trigger("toggle_warehouse_fields");
+    },
+    get_items_from_transit_entry: function(frm) {},
+    toggle_warehouse_fields(frm) {
+        frm.fields_dict["items"].grid.update_docfield_property(
+            "s_warehouse",
+            "in_list_view",
+            !["Material Receipt", "Receive from Customer"].includes(frm.doc.purpose)
+        );
+        frm.fields_dict["items"].grid.update_docfield_property(
+            "t_warehouse",
+            "in_list_view",
+            !["Material Issue"].includes(frm.doc.purpose)
+        );
+    },
+});
+
+class StockEntryController {
+    refresh() {
+        erpnext.toggle_naming_series();
+    }
+}
+"#,
+            "docs": [{"name": "Stock Entry Detail", "fields": [
+                {"fieldname": "s_warehouse", "label": "Source Warehouse", "fieldtype": "Link", "options": "Warehouse", "in_list_view": 1},
+                {"fieldname": "t_warehouse", "label": "Target Warehouse", "fieldtype": "Link", "options": "Warehouse", "in_list_view": 1},
+                {"fieldname": "item_code", "label": "Item Code", "fieldtype": "Link", "options": "Item", "in_list_view": 1, "reqd": 1},
+                {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "in_list_view": 1, "reqd": 1},
+                {"fieldname": "basic_rate", "label": "Basic Rate", "fieldtype": "Currency", "in_list_view": 1}
+            ]}]
+        });
+        let table = json!({"fieldname": "items", "options": "Stock Entry Detail"});
+        let grid_shape = |purpose: &str| {
+            let document = json!({
+                "purpose": purpose,
+                "docstatus": 1,
+                "items": [{"item_code": "ITEM-LONG-CODE", "qty": 2, "t_warehouse": "Stores", "basic_rate": 20}]
+            });
+            let overrides = frappe_child_grid_in_list_view_overrides(&meta, None, &document);
+            let mut columns = Vec::new();
+            let mut cells = Vec::new();
+            append_frappe_child_table(
+                &table, 0.0, 0.0, 870.0, &meta, &document,
+                &mut Vec::new(), &mut columns, &mut cells, &mut Vec::new(),
+                &overrides,
+                &crate::SysDefaults::default(),
+                |_, _| ("USD".into(), "$".into()),
+                true,
+            );
+            (
+                columns.iter().map(|column| column.label.to_string()).collect::<Vec<_>>(),
+                cells.iter().map(|cell| cell.label.to_string()).collect::<Vec<_>>(),
+                columns.iter().find(|column| column.label == "Item Code").map(|column| column.width).unwrap_or_default(),
+            )
+        };
+
+        let (receipt_columns, receipt_cells, receipt_item_width) = grid_shape("Material Receipt");
+        assert!(!receipt_columns.iter().any(|label| label == "Source Warehouse"));
+        assert!(!receipt_cells.iter().any(|label| label == "Source Warehouse"));
+        assert!(receipt_columns.iter().any(|label| label == "Target Warehouse"));
+        assert!(receipt_columns.iter().any(|label| label == "Item Code"));
+
+        let (receive_columns, _, _) = grid_shape("Receive from Customer");
+        assert!(!receive_columns.iter().any(|label| label == "Source Warehouse"));
+        assert!(receive_columns.iter().any(|label| label == "Target Warehouse"));
+
+        let (issue_columns, _, _) = grid_shape("Material Issue");
+        assert!(issue_columns.iter().any(|label| label == "Source Warehouse"));
+        assert!(!issue_columns.iter().any(|label| label == "Target Warehouse"));
+
+        let (transfer_columns, _, transfer_item_width) = grid_shape("Material Transfer");
+        assert!(transfer_columns.iter().any(|label| label == "Source Warehouse"));
+        assert!(transfer_columns.iter().any(|label| label == "Target Warehouse"));
+        assert!(receipt_item_width > transfer_item_width);
     }
 
     #[test]

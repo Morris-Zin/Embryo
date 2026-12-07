@@ -214,3 +214,138 @@ fn save_reports_missing_payload_server_failure_and_success() {
         }
     });
 }
+
+#[test]
+fn save_then_submit_clears_the_saved_strip() {
+    run_ui(|events| {
+        let mut submitted = document();
+        submitted["docstatus"] = json!(1);
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            SAVE if request.body.contains("action=Submit") => {
+                DeskReply::json(json!({"docs": [submitted.clone()]}))
+            }
+            SAVE => DeskReply::json(json!({"docs": [document()]})),
+            DOCINFO => DeskReply::json(json!({"docs": [document()], "docinfo": {}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_metadata.insert(
+                DOCTYPE.into(),
+                json!({"docs": [{"name": DOCTYPE, "doctype": "DocType", "is_submittable": 1, "fields": []}]}),
+            );
+            let user = &mut state.frappe_boot.as_mut().unwrap()["user"];
+            user["can_write"] = json!([DOCTYPE]);
+            user["can_submit"] = json!([DOCTYPE]);
+            state.frappe_form_dirty = true;
+            state.frappe_current_document_payload = Some(document());
+        }
+        app.set_frappe_primary_action_text("Save".into());
+        let save = || {
+            super::super::form::save_frappe_form(
+                app,
+                &mut fixture.state.borrow_mut(),
+                &mut fixture.desk.borrow_mut(),
+            )
+        };
+
+        save();
+        events.until("draft save feedback", || app.get_frappe_banner_text() == "Saved");
+        events.until("submit action after save", || {
+            app.get_frappe_primary_action_text() == "Submit"
+        });
+
+        save();
+        assert!(app.get_confirm_dialog_open());
+        app.invoke_confirm_dialog_confirmed("submit".into());
+        events.until("submitted document refresh", || {
+            fixture
+                .state
+                .borrow()
+                .frappe_current_document_payload
+                .as_ref()
+                .is_some_and(|doc| doc["docstatus"] == 1)
+        });
+
+        assert_ne!(app.get_frappe_banner_text(), "Saved");
+        assert!(app.get_frappe_banner_text().is_empty());
+        assert!(server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.route == SAVE && request.body.contains("action=Submit")));
+    });
+}
+
+#[test]
+fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
+    const ORDER: &str = "SO-00042";
+    const MAPPER: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
+
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            MAPPER => DeskReply::json(json!({
+                "exc_type": "ValidationError",
+                "message": "stop after capturing the mapper request"
+            }))
+            .status("417 Expectation Failed"),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let store = crate::app_state::session_store(
+            std::path::Path::new("fixture-state.json"),
+            true,
+        );
+        let fixture = DeskFixture::new(
+            &server.url,
+            store,
+            crate::frappe_core::Route::Form {
+                doctype: "Sales Order".into(),
+                name: ORDER.into(),
+            },
+        );
+        sign_in_fixture(&server.url, &fixture.state, &fixture.desk);
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Sales Order".into()];
+            state.frappe_active_doctype = 0;
+            state.frappe_current_document = ORDER.into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": "Sales Order",
+                "name": ORDER,
+                "customer": "Reserved Stock Customer",
+                "docstatus": 1,
+            }));
+        }
+        let app = &fixture.app;
+        app.show().unwrap();
+
+        app.invoke_frappe_action_selected("Delivery Note".into());
+
+        events.until("delivery note mapper request", || {
+            server
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|request| request.route == MAPPER)
+        });
+        let requests = server.requests.lock().unwrap();
+        let mappers: Vec<_> = requests
+            .iter()
+            .filter(|request| request.route == MAPPER)
+            .collect();
+        assert_eq!(mappers.len(), 1);
+        let body: Value = serde_json::from_str(&mappers[0].body).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "method": "erpnext.selling.doctype.sales_order.sales_order.make_delivery_note",
+                "source_name": ORDER,
+                "args": r#"{"for_reserved_stock":1}"#,
+            })
+        );
+    });
+}

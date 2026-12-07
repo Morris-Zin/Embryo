@@ -160,6 +160,16 @@ MONKEY_PATCH_ALLOWLIST = {
 SELECT_STAR_RE = re.compile(r"\bselect\s+\*\s+from\b", re.IGNORECASE)
 FORMAT_DYNAMIC_IN_RE = re.compile(r"\bin\s*\(\s*\{[a-zA-Z0-9_]*\}\s*\)", re.IGNORECASE)
 FSTRING_BEFORE_IN_RE = re.compile(r"\bin\s*\(\s*$", re.IGNORECASE)
+DESKTOP_STARTER_ROW_HELPER_PATH = (
+	"desktop-frontend/crates/khitmee-desktop/src/frappe_core/integration/desk_writes.rs"
+)
+DESKTOP_STARTER_ROW_HELPER = "remove_untouched_starter_row"
+DESKTOP_STARTER_ROW_MANUAL_RE = re.compile(
+	r"\b(?:value_is_truthy|frappe_boolish)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\.get\(\s*\"__islocal\"\s*\)\s*\)"
+)
+DESKTOP_STARTER_ROW_TRUTHY_RE = re.compile(
+	r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:js_truthy|frappe_js_truthy)\s*\("
+)
 
 
 @dataclass(frozen=True)
@@ -1089,6 +1099,160 @@ def scan_oracle_registry(root):
 	return violations
 
 
+def _rust_item_end(lines, start):
+	depth = 0
+	opened = False
+	for index in range(start, len(lines)):
+		line = lines[index]
+		if not opened and not line.strip():
+			continue
+		if not opened and ";" in line and "{" not in line:
+			return index + 1
+		depth += line.count("{") - line.count("}")
+		opened = opened or "{" in line
+		if opened and depth <= 0:
+			return index + 1
+	return len(lines)
+
+
+def _rust_production_lines(text):
+	lines = text.splitlines()
+	index = 0
+	while index < len(lines):
+		if lines[index].strip() != "#[cfg(test)]":
+			index += 1
+			continue
+		cursor = index + 1
+		while cursor < len(lines) and lines[cursor].strip().startswith("#["):
+			cursor += 1
+		end = _rust_item_end(lines, cursor)
+		for blank in range(index, end):
+			lines[blank] = ""
+		index = end
+	return lines
+
+
+def _rust_function_lines(lines, function_name):
+	start = next(
+		(index for index, line in enumerate(lines) if f"fn {function_name}" in line),
+		None,
+	)
+	if start is None:
+		return set()
+	span = set()
+	depth = 0
+	opened = False
+	for index in range(start, len(lines)):
+		span.add(index)
+		depth += lines[index].count("{") - lines[index].count("}")
+		opened = opened or "{" in lines[index]
+		if opened and depth <= 0:
+			break
+	return span
+
+
+def _rust_function_spans(lines):
+	spans = []
+	index = 0
+	while index < len(lines):
+		if not re.search(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*", lines[index]):
+			index += 1
+			continue
+		span = set()
+		depth = 0
+		opened = False
+		end = index
+		for end in range(index, len(lines)):
+			if not opened and ";" in lines[end]:
+				break
+			span.add(end)
+			depth += lines[end].count("{") - lines[end].count("}")
+			opened = opened or "{" in lines[end]
+			if opened and depth <= 0:
+				break
+		if opened:
+			spans.append(span)
+			index = end + 1
+		else:
+			index += 1
+	return spans
+
+
+def _starter_row_truthy_call_references_row(scope, row_name):
+	row_re = re.compile(r"\b" + re.escape(row_name) + r"\b")
+	for match in DESKTOP_STARTER_ROW_TRUTHY_RE.finditer(scope):
+		depth = 1
+		end = match.end()
+		while end < len(scope) and depth:
+			if scope[end] == "(":
+				depth += 1
+			elif scope[end] == ")":
+				depth -= 1
+			end += 1
+		arguments = scope[match.end():end - 1] if not depth else scope[match.end():]
+		if row_re.search(arguments):
+			return True
+	return False
+
+
+def scan_desktop_starter_row_source(text, display_path):
+	lines = _rust_production_lines(text)
+	helper_lines = set()
+	if display_path == DESKTOP_STARTER_ROW_HELPER_PATH:
+		helper_lines = _rust_function_lines(lines, DESKTOP_STARTER_ROW_HELPER)
+	scope_by_line = {}
+	for span in _rust_function_spans(lines):
+		for index in span:
+			scope_by_line[index] = span
+	violations = []
+	for index, line in enumerate(lines):
+		if index in helper_lines:
+			continue
+		manual = DESKTOP_STARTER_ROW_MANUAL_RE.search(line)
+		if not manual:
+			continue
+		scope = scope_by_line.get(index)
+		if scope is None:
+			scope_lines = range(index, min(len(lines), index + 6))
+		else:
+			scope_lines = sorted(scope)
+		scoped = "\n".join(lines[scope_index] for scope_index in scope_lines if scope_index not in helper_lines)
+		if _starter_row_truthy_call_references_row(scoped, manual.group(1)):
+			violations.append(GuardrailViolation(
+				display_path,
+				index + 1,
+				"desktop-starter-row-boundary",
+				"manual starter-row classification is forbidden; use "
+				"desk_writes::remove_untouched_starter_row so lone-row, editable-field, "
+				"and ERPNext-default semantics stay consistent",
+			))
+	if display_path == DESKTOP_STARTER_ROW_HELPER_PATH and not helper_lines:
+		violations.append(GuardrailViolation(
+			display_path,
+			0,
+			"desktop-starter-row-boundary",
+			"canonical starter-row helper is missing; keep cleanup centralized in "
+			"desk_writes::remove_untouched_starter_row",
+		))
+	return violations
+
+
+def scan_desktop_starter_row_boundary(root):
+	base = root / "desktop-frontend/crates/khitmee-desktop/src"
+	if not base.exists():
+		return []
+	violations = []
+	for path in sorted(base.rglob("*.rs")):
+		if "__pycache__" in path.parts:
+			continue
+		rel = _rel_to_root(path, root)
+		violations.extend(scan_desktop_starter_row_source(
+			path.read_text(encoding="utf-8"),
+			rel,
+		))
+	return violations
+
+
 def run_guardrails(root):
 	violations = []
 	for path, line in scan_new_implementation_comments(root, _merge_base(root)):
@@ -1101,6 +1265,7 @@ def run_guardrails(root):
 	violations.extend(scan_sql_footguns(root, read_tree=read_app_tree))
 	violations.extend(scan_oracle_registry(root))
 	violations.extend(scan_verify_kernel_import_boundaries(root))
+	violations.extend(scan_desktop_starter_row_boundary(root))
 	if violations:
 		formatted = [violation.format() for violation in violations]
 		bounded = formatted[:30]
