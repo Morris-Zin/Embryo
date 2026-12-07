@@ -37,8 +37,12 @@ use crate::summary::RepostSignature;
 
 pub const SEGMENT_DIRECTORY: &str = "khitmee_profit_segments";
 pub const SEGMENT_MAGIC: &[u8; 8] = b"KPS1\0\0\0\0";
-/// v2: full-day un-truncated segment stream (invalidates any v1 partial-day segments automatically!).
-pub const SEGMENT_SCHEMA_VERSION: u32 = 2;
+/// v4: packed `tabPacked Item` component rows ordered by `name` primary key AND ordered
+/// per-child `[selling, buying]` float pairs appended to the LZ4 payload so warm-segment
+/// grand-total folding reproduces Python's strict row-order summation bit-for-bit; any v3
+/// segment persisted without canonical packed ordering or ordered pairs is invalidated.
+/// (v3: `sii`.`name` export line order; v2: full-day un-truncated segment stream.)
+pub const SEGMENT_SCHEMA_VERSION: u32 = 4;
 const MAX_SEGMENT_HEADER_BYTES: usize = 64 * 1024;
 /// Guard against accidentally reading/buffering a corrupted multi-gigabyte segment.
 const MAX_SEGMENT_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
@@ -112,6 +116,11 @@ pub struct SegmentTotals {
     pub total_buying_decimal: String,
     pub total_gp_decimal: String,
     pub uncompressed_bytes: u64,
+    /// Ordered per-child `[selling_amount, buying_amount]` pairs in exact CSV row order.
+    /// NEVER serialized into the JSON header (they ride inside the LZ4 payload as
+    /// little-endian f64 pairs); empty after plain deserialization until the payload is read.
+    #[serde(skip)]
+    pub child_amounts: Vec<[f64; 2]>,
 }
 
 impl SegmentTotals {
@@ -124,6 +133,7 @@ impl SegmentTotals {
         total_base_dec: Decimal,
         total_buying_dec: Decimal,
         uncompressed_bytes: u64,
+        child_amounts: Vec<[f64; 2]>,
     ) -> Self {
         let gp_dec = if total_buying_dec.is_sign_negative() {
             total_base_dec + total_buying_dec.abs()
@@ -140,6 +150,7 @@ impl SegmentTotals {
             total_buying_decimal: total_buying_dec.to_string(),
             total_gp_decimal: gp_dec.to_string(),
             uncompressed_bytes,
+            child_amounts,
         }
     }
 }
@@ -148,6 +159,17 @@ impl SegmentTotals {
 pub struct SegmentHeader {
     pub stamp: SegmentStamp,
     pub totals: SegmentTotals,
+    #[serde(default)]
+    pub child_amount_count: u64,
+}
+
+/// Borrowed serialization view so writers never clone the ordered amounts vector
+/// (the amounts themselves ride in the LZ4 payload, not the JSON header).
+#[derive(Serialize)]
+struct SegmentHeaderRef<'a> {
+    stamp: &'a SegmentStamp,
+    totals: &'a SegmentTotals,
+    child_amount_count: u64,
 }
 
 fn format_watermark(dt: NaiveDateTime) -> String {
@@ -233,22 +255,63 @@ pub fn try_read_verified_segment(
     if &header.stamp != expected_stamp {
         return None;
     }
-    if header.totals.uncompressed_bytes > MAX_SEGMENT_UNCOMPRESSED_BYTES {
+
+    // Structural validation BEFORE allocating: pair count consistent with the row shape,
+    // and the combined advertised payload length strictly bounded.
+    let count = header.child_amount_count;
+    if count > header.totals.row_count {
+        return None;
+    }
+    if header.totals.has_any_child != (count > 0) {
+        return None;
+    }
+    let csv_len = header.totals.uncompressed_bytes;
+    let Some(pairs_bytes) = count.checked_mul(16) else {
+        return None;
+    };
+    let Some(combined) = pairs_bytes.checked_add(csv_len) else {
+        return None;
+    };
+    if combined > MAX_SEGMENT_UNCOMPRESSED_BYTES {
         return None;
     }
 
-    out_buf.reserve(header.totals.uncompressed_bytes as usize);
+    // Read EXACTLY the advertised CSV bytes, then exactly `count` little-endian f64 pairs,
+    // then require clean EOF — never `read_to_end` on untrusted lengths, never accept
+    // truncation or a single trailing decoded byte.
+    out_buf.resize(csv_len as usize, 0);
     let mut decoder = FrameDecoder::new(reader);
-    if decoder.read_to_end(out_buf).is_err() {
+    if decoder.read_exact(&mut out_buf[..]).is_err() {
         out_buf.clear();
         return None;
     }
-    if out_buf.len() as u64 != header.totals.uncompressed_bytes {
-        out_buf.clear();
-        return None;
+    let mut child_amounts: Vec<[f64; 2]> = Vec::with_capacity(count as usize);
+    let mut pair_buf = [0u8; 16];
+    for _ in 0..count {
+        if decoder.read_exact(&mut pair_buf).is_err() {
+            out_buf.clear();
+            return None;
+        }
+        let base = f64::from_le_bytes(pair_buf[..8].try_into().unwrap());
+        let buying = f64::from_le_bytes(pair_buf[8..].try_into().unwrap());
+        if !base.is_finite() || !buying.is_finite() {
+            out_buf.clear();
+            return None;
+        }
+        child_amounts.push([base, buying]);
+    }
+    let mut extra = [0u8; 1];
+    match decoder.read(&mut extra) {
+        Ok(0) => {}
+        _ => {
+            out_buf.clear();
+            return None;
+        }
     }
 
-    Some(header.totals)
+    let mut totals = header.totals;
+    totals.child_amounts = child_amounts;
+    Some(totals)
 }
 
 /// Atomically write an LZ4-frame-compressed clean-day segment (`tmp` -> flush -> `rename`).
@@ -262,6 +325,33 @@ pub fn write_segment_atomic(
     if raw_csv_bytes.len() as u64 != totals.uncompressed_bytes {
         return Err(EngineError::Internal(
             "segment uncompressed_bytes mismatch".into(),
+        ));
+    }
+    let count = totals.child_amounts.len() as u64;
+    if count > totals.row_count {
+        return Err(EngineError::Internal(
+            "segment child_amount_count exceeds row_count".into(),
+        ));
+    }
+    if totals.has_any_child != !totals.child_amounts.is_empty() {
+        return Err(EngineError::Internal(
+            "segment has_any_child inconsistent with child amounts".into(),
+        ));
+    }
+    for pair in &totals.child_amounts {
+        if !pair[0].is_finite() || !pair[1].is_finite() {
+            return Err(EngineError::Internal(
+                "segment child amounts must be finite".into(),
+            ));
+        }
+    }
+    let combined = count
+        .checked_mul(16)
+        .and_then(|pairs_bytes| pairs_bytes.checked_add(totals.uncompressed_bytes))
+        .ok_or_else(|| EngineError::Internal("segment payload length overflow".into()))?;
+    if combined > MAX_SEGMENT_UNCOMPRESSED_BYTES {
+        return Err(EngineError::Internal(
+            "segment payload exceeds maximum size".into(),
         ));
     }
     std::fs::create_dir_all(dir)
@@ -282,9 +372,10 @@ pub fn write_segment_atomic(
             .unwrap_or("seg")
     ));
 
-    let header = SegmentHeader {
-        stamp: stamp.clone(),
-        totals: totals.clone(),
+    let header = SegmentHeaderRef {
+        stamp,
+        totals,
+        child_amount_count: count,
     };
     let header_json = serde_json::to_vec(&header)
         .map_err(|e| EngineError::Internal(format!("serialize segment header failed: {e}")))?;
@@ -307,6 +398,10 @@ pub fn write_segment_atomic(
         writer.write_all(&header_json)?;
         let mut encoder = FrameEncoder::new(writer);
         encoder.write_all(raw_csv_bytes)?;
+        for pair in &totals.child_amounts {
+            encoder.write_all(&pair[0].to_le_bytes())?;
+            encoder.write_all(&pair[1].to_le_bytes())?;
+        }
         let mut inner = encoder
             .finish()
             .map_err(|e| std::io::Error::other(format!("lz4 finish failed: {e}")))?;

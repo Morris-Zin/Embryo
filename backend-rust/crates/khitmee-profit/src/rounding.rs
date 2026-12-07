@@ -325,7 +325,9 @@ pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), 
         return Ok((dt, dt.date()));
     }
 
-    Ok((db_now, db_now.date()))
+    Err(EngineError::Internal(
+        "cannot resolve configured site timezone".into(),
+    ))
 }
 
 fn fixed_offset_for_iana(tz: &str) -> Option<FixedOffset> {

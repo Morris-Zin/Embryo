@@ -768,24 +768,7 @@ def submit_sale(
 	override_rate is explicitly flagged AND the user may edit selling prices.
 	"""
 	_require_logged_in()
-	if edge_bridge.edge_enabled_for("voucher"):
-		edge_response = edge_bridge.dispatch_submit_sale(
-			frappe,
-			{
-				"client_voucher_id": client_voucher_id,
-				"warehouse": warehouse,
-				"customer": customer,
-				"price_list": price_list,
-				"items": frappe.parse_json(items) if isinstance(items, str) else items,
-				"payment_mode": payment_mode,
-				"printer_type": printer_type,
-				"override_rate": _truthy(override_rate),
-				"displayed_terms": displayed_terms,
-				"corrects_client_voucher_id": corrects_client_voucher_id,
-			},
-		)
-		if edge_response is not None:
-			return edge_response
+	edge_bridge.reject_external_voucher_dispatch()
 	override_rate = _truthy(override_rate)
 	try:
 		client_voucher_id = normalize_client_voucher_id(client_voucher_id)
@@ -1137,21 +1120,7 @@ def submit_transfer(
 	printer_type="voucher",
 ):
 	_require_logged_in()
-	if edge_bridge.edge_enabled_for("voucher"):
-		edge_response = edge_bridge.dispatch_submit_transfer(
-			frappe,
-			{
-				"client_voucher_id": client_voucher_id,
-				"source_warehouse": source_warehouse,
-				"target_warehouse": target_warehouse,
-				"transfer_mode": transfer_mode,
-				"outgoing_stock_entry": outgoing_stock_entry,
-				"items": frappe.parse_json(items) if isinstance(items, str) else items,
-				"printer_type": printer_type,
-			},
-		)
-		if edge_response is not None:
-			return edge_response
+	edge_bridge.reject_external_voucher_dispatch()
 	frappe.has_permission("Stock Entry", ptype="create", throw=True)
 	frappe.has_permission("Stock Entry", ptype="submit", throw=True)
 

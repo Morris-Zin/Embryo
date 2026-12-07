@@ -4,18 +4,19 @@
 Importable on plain host Python (pure diffing/normalization helpers at module level;
 Frappe is imported lazily only inside the isolated khitmee-perf sidecar container).
 
-Default mode (`--mode rollback`) guarantees ZERO persisted writes across all
-PERSISTED_TABLES by running:
-  - Oracle: native ERPNext `doc.insert(); doc.submit()` inside a rolled-back MariaDB tx
+Default mode (`--mode rollback`) checks net row counts across PERSISTED_TABLES
+and touched stock/series values across the transaction boundary:
+  - Oracle: Python voucher API with edge dispatch disabled, native ERPNext submit and real binding rows in a rolled-back transaction
   - Rust edge: loopback `/internal/parity/{submit_sale,submit_transfer}` with
     `X-Khitmee-Parity-Rollback: 1` (executes khitmee-core, returns full table
     snapshot + HTTP envelope, then rolls back on its own MariaDB connection)
-  - Read-only HTTP parity for `search_items` (incl. Myanmar Unicode, `%`, `_`,
-    restricted user), `Fast Gross Profit` (Warehouse, Monthly, Invoice detail),
+  - Read-only HTTP parity for `search_items` (incl. Myanmar Unicode, `%`, `_`),
+    `Fast Gross Profit` (Warehouse, Monthly, Invoice detail),
     and `Stock Balance`.
 
 Optional `--mode live-http --allow-writes` exercises real committed HTTP writes
-(and submit -> cancel / return + CSV export) on a disposable restored fixture.
+on a disposable restored fixture. Cancellation, returns and CSV export require
+separate evidence.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ import urllib.request
 from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any
@@ -338,6 +339,28 @@ def validate_section_coverage(sections: set[str] | list[str] | tuple[str, ...], 
 	return sorted(section for section in set(sections) if counts.get(section, 0) == 0)
 
 
+def execution_claim(case: dict[str, Any]) -> str:
+	if not case.get("passed"):
+		return "failed"
+	if case.get("section") == "permissions":
+		return "boundary_check"
+	if case.get("handled_by") == "rust" and not case.get("fallback_reason"):
+		return "native_match"
+	if case.get("handled_by") == "fallback" and case.get("fallback_reason") == "unauthenticated_or_session_miss":
+		# Data probes log in. Equal rows do not certify the intended authenticated route.
+		return "session_unverified"
+	if case.get("handled_by") == "fallback" and case.get("fallback_reason"):
+		return "oracle_fallback"
+	return "unattributed"
+
+
+def handler_diffs(case: dict[str, Any], *, require_rust: bool) -> list[dict[str, Any]]:
+	claim = execution_claim({**case, "passed": True})
+	if claim in ("unattributed", "session_unverified") or (require_rust and claim == "oracle_fallback"):
+		return [{"path": "handler", "kind": claim, "handled_by": case.get("handled_by"), "reason": case.get("fallback_reason")}]
+	return []
+
+
 # ---------------------------------------------------------------------------
 # Pure normalization & column-level diff engine (offline testable)
 # ---------------------------------------------------------------------------
@@ -512,6 +535,9 @@ def diff_record(
 ) -> list[dict[str, Any]]:
 	diffs: list[dict[str, Any]] = []
 	for col in cols:
+		if col not in rust_row or col not in oracle_row:
+			diffs.append({"path": f"{prefix}.{col}", "kind": "missing_column", "rust_present": col in rust_row, "oracle_present": col in oracle_row})
+			continue
 		diffs.extend(
 			diff_field(
 				rust_row.get(col),
@@ -631,32 +657,33 @@ def diff_http_voucher_response(
 			}
 		)
 
-	r_body = rust_resp.get("body") or {}
-	o_body = oracle_resp.get("body") or {}
-	r_msg = r_body.get("message") if isinstance(r_body, dict) and "message" in r_body else r_body
-	o_msg = o_body.get("message") if isinstance(o_body, dict) and "message" in o_body else o_body
-	if not isinstance(r_msg, dict) or not isinstance(o_msg, dict):
-		if r_msg != o_msg:
-			diffs.append({"path": "http.body", "kind": "shape", "rust": r_msg, "oracle": o_msg})
+	r_body = rust_resp.get("body")
+	o_body = oracle_resp.get("body")
+	for side, body in (("rust", r_body), ("oracle", o_body)):
+		if not isinstance(body, dict) or not isinstance(body.get("message"), dict):
+			diffs.append({"path": "http.message", "kind": "missing_success_envelope", "side": side})
+	if not all(isinstance(body, dict) and isinstance(body.get("message"), dict) for body in (r_body, o_body)):
 		return diffs
+	r_msg, o_msg = r_body["message"], o_body["message"]
 
-	def strip_voucher_no(obj: Any) -> Any:
-		if isinstance(obj, dict):
-			return {
-				k: ("<VOUCHER_NO>" if k == "voucher_no" else strip_voucher_no(v))
-				for k, v in obj.items()
-			}
-		if isinstance(obj, list):
-			return [strip_voucher_no(v) for v in obj]
-		return obj
-
-	r_norm = strip_voucher_no(r_msg)
-	o_norm = strip_voucher_no(o_msg)
+	# Names may differ between arms, but each receipt must point to its own voucher.
+	for side, msg in (("rust", r_msg), ("oracle", o_msg)):
+		name = msg.get("voucher_no")
+		receipt = msg.get("receipt_payload")
+		if not isinstance(name, str) or not name.strip():
+			diffs.append({"path": "http.message.voucher_no", "kind": "missing_identity", "side": side})
+		if not isinstance(receipt, dict) or receipt.get("voucher_no") != name:
+			diffs.append({"path": "http.message.receipt_payload.voucher_no", "kind": "broken_reference", "side": side})
 
 	def walk(left: Any, right: Any, path: str) -> None:
+		if path in ("http.message.voucher_no", "http.message.receipt_payload.voucher_no"):
+			return
 		if isinstance(left, dict) and isinstance(right, dict):
 			for key in sorted(set(left) | set(right)):
-				walk(left.get(key), right.get(key), f"{path}.{key}")
+				if key not in left or key not in right:
+					diffs.append({"path": f"{path}.{key}", "kind": "missing_key", "rust_present": key in left, "oracle_present": key in right})
+				else:
+					walk(left[key], right[key], f"{path}.{key}")
 		elif isinstance(left, list) and isinstance(right, list):
 			if len(left) != len(right):
 				diffs.append({"path": path, "kind": "length", "rust": len(left), "oracle": len(right)})
@@ -666,12 +693,12 @@ def diff_http_voucher_response(
 		else:
 			is_num = isinstance(left, (int, float, Decimal)) and not isinstance(left, bool)
 			is_num_r = isinstance(right, (int, float, Decimal)) and not isinstance(right, bool)
-			if is_num or is_num_r:
+			if is_num and is_num_r:
 				diffs.extend(diff_field(left, right, path, float_tol=float_tol))
-			elif left != right:
+			elif type(left) is not type(right) or left != right:
 				diffs.append({"path": path, "kind": "exact", "rust": left, "oracle": right})
 
-	walk(r_norm, o_norm, "http.message")
+	walk(r_body, o_body, "http")
 	return diffs
 
 
@@ -686,6 +713,15 @@ def diff_voucher_snapshots(
 	diffs: list[dict[str, Any]] = []
 	r_tables = rust_snap.get("tables") if isinstance(rust_snap.get("tables"), dict) else {}
 	o_tables = oracle_snap.get("tables") if isinstance(oracle_snap.get("tables"), dict) else {}
+	document_tables = {
+		"sale": ("sales_invoice", "sales_invoice_items", "sales_invoice_payments", "profit_day_state"),
+		"transfer": ("stock_entry", "stock_entry_details", "profit_dirty_range_added"),
+	}
+	required_tables = ("stock_ledger_entries", "bin_deltas", "gl_entries", "payment_ledger_entries", "series_deltas", "idempotency_log")
+	for side, tables in (("rust", r_tables), ("oracle", o_tables)):
+		for key in (*required_tables, *document_tables.get(voucher_kind, ())):
+			if key not in tables:
+				diffs.append({"path": f"tables.{key}", "kind": "missing_table_evidence", "side": side})
 
 	if not r_tables:
 		diffs.append({"path": "tables", "kind": "empty_rust_tables", "rust": {}, "oracle": sorted(o_tables)})
@@ -866,31 +902,30 @@ def diff_voucher_snapshots(
 		for prefix in sorted(set(r_series) | set(o_series)):
 			diffs.extend(diff_field(r_series.get(prefix, 0), o_series.get(prefix, 0), f"tabSeries[{prefix}]"))
 
-	# Idempotency log row (fail closed if present on one side and missing on the other)
+	# A successful voucher must bind its idempotency key, even if both arms omit it.
 	r_idem = r_tables.get("idempotency_log")
 	o_idem = o_tables.get("idempotency_log")
-	if r_idem is not None or o_idem is not None:
-		if r_idem is None or o_idem is None:
-			diffs.append(
-				{
-					"path": "tabKhitmee Idempotency Log",
-					"kind": "missing_idempotency_log",
-					"rust_present": r_idem is not None,
-					"oracle_present": o_idem is not None,
-				}
-			)
-		else:
-			diffs.extend(
-				diff_record(
-					r_idem,
-					o_idem,
-					("idempotency_key", "reference_doctype", "request_fingerprint"),
-					"tabKhitmee Idempotency Log",
-				)
-			)
+	if not isinstance(r_idem, dict) or not isinstance(o_idem, dict):
+		diffs.append({
+			"path": "tabKhitmee Idempotency Log", "kind": "missing_idempotency_log",
+			"rust_present": isinstance(r_idem, dict), "oracle_present": isinstance(o_idem, dict),
+		})
+	else:
+		diffs.extend(diff_record(
+			r_idem, o_idem, ("idempotency_key", "reference_doctype", "request_fingerprint"),
+			"tabKhitmee Idempotency Log",
+		))
 
 	# HTTP response JSON envelope + status code
-	if "http" in rust_snap and "http" in oracle_snap:
+	for side, snap, idem in (("rust", rust_snap, r_idem), ("oracle", oracle_snap, o_idem)):
+		http = snap.get("http")
+		if not isinstance(http, dict) or http.get("status_code") != 200 or not isinstance(http.get("body"), dict):
+			diffs.append({"path": "http", "kind": "missing_success_evidence", "side": side})
+			continue
+		msg = http["body"].get("message", http["body"])
+		if isinstance(idem, dict) and (not isinstance(msg, dict) or not idem.get("reference_name") or idem["reference_name"] != msg.get("voucher_no")):
+			diffs.append({"path": "tabKhitmee Idempotency Log.reference_name", "kind": "broken_reference", "side": side})
+	if all(isinstance(snap.get("http"), dict) for snap in (rust_snap, oracle_snap)):
 		diffs.extend(diff_http_voucher_response(rust_snap["http"], oracle_snap["http"], float_tol=float_tol))
 
 	return diffs
@@ -930,6 +965,9 @@ def diff_search_responses(
 		return diffs
 
 	for idx, (r_row, o_row) in enumerate(zip(r_items, o_items, strict=True)):
+		if not isinstance(r_row, dict) or not isinstance(o_row, dict):
+			diffs.append({"path": f"search.items[{idx}]", "kind": "invalid_record"})
+			continue
 		diffs.extend(
 			diff_record(
 				r_row,
@@ -1024,8 +1062,8 @@ def diff_paginated_invoice_page(
 	return diffs
 
 
-def diff_csv_exports(rust_csv: bytes | str, oracle_csv: bytes | str) -> list[dict[str, Any]]:
-	"""Verify Issue #28 logical CSV parity: exact header, multiset detail rows, exact final Total row."""
+def diff_csv_exports(rust_csv: bytes | str, oracle_csv: bytes | str, *, currency_precision: int = 3) -> list[dict[str, Any]]:
+	"""Issue #28 logical parity: exact header/details and a final Total at pinned currency precision."""
 	diffs: list[dict[str, Any]] = []
 	r_text = rust_csv.decode("utf-8") if isinstance(rust_csv, bytes) else rust_csv
 	o_text = oracle_csv.decode("utf-8") if isinstance(oracle_csv, bytes) else oracle_csv
@@ -1033,33 +1071,31 @@ def diff_csv_exports(rust_csv: bytes | str, oracle_csv: bytes | str) -> list[dic
 	o_rows = list(csv.reader(io.StringIO(o_text)))
 
 	if not r_rows or not o_rows:
-		if r_rows != o_rows:
-			diffs.append({"path": "csv", "kind": "empty", "rust_rows": len(r_rows), "oracle_rows": len(o_rows)})
-		return diffs
+		return [{"path": "csv", "kind": "empty", "rust_rows": len(r_rows), "oracle_rows": len(o_rows)}]
 
 	if r_rows[0] != o_rows[0]:
 		diffs.append({"path": "csv.header", "kind": "exact", "rust": r_rows[0], "oracle": o_rows[0]})
 		return diffs
 
 	expected_cols = len(o_rows[0])
-	for idx, row in enumerate(r_rows[1:], start=1):
-		if len(row) != expected_cols:
-			diffs.append({"path": f"csv.row[{idx}].cols", "kind": "column_count", "rust": len(row), "oracle": expected_cols})
-			if len(diffs) >= 10:
-				return diffs
+	for side, rows in (("rust", r_rows), ("oracle", o_rows)):
+		for idx, row in enumerate(rows[1:], start=1):
+			if len(row) != expected_cols:
+				return [{"path": f"csv.row[{idx}].cols", "kind": "column_count", "side": side, "count": len(row), "expected": expected_cols}]
 
 	r_body = r_rows[1:]
 	o_body = o_rows[1:]
 	r_total = r_body[-1] if r_body and r_body[-1] and r_body[-1][0] == "Total" else None
 	o_total = o_body[-1] if o_body and o_body[-1] and o_body[-1][0] == "Total" else None
-	if (r_total is None) != (o_total is None):
-		diffs.append({"path": "csv.total_row", "kind": "presence", "rust": r_total is not None, "oracle": o_total is not None})
+	if r_total is None or o_total is None:
+		return [{"path": "csv.total_row", "kind": "presence", "rust": r_total is not None, "oracle": o_total is not None}]
 	elif r_total is not None and o_total is not None:
 		for col_idx, (lv, rv) in enumerate(zip(r_total, o_total, strict=True)):
 			dl = to_decimal(lv)
 			dr = to_decimal(rv)
 			if dl is not None and dr is not None:
-				if abs(float(dl - dr)) > 0.001 + 1e-9:
+				quantum = Decimal(1).scaleb(-currency_precision)
+				if dl.quantize(quantum, rounding=ROUND_HALF_UP) != dr.quantize(quantum, rounding=ROUND_HALF_UP):
 					diffs.append({"path": f"csv.total[{col_idx}]", "kind": "numeric", "rust": lv, "oracle": rv})
 			elif lv != rv:
 				diffs.append({"path": f"csv.total[{col_idx}]", "kind": "exact", "rust": lv, "oracle": rv})
@@ -1242,6 +1278,21 @@ def _compute_bin_deltas(
 	return deltas
 
 
+def diff_rollback_state(before: dict, after: dict) -> list[dict[str, Any]]:
+	"""Row counts cannot detect an update to an existing Bin or numbering series."""
+	return [
+		{"path": f"rollback.{key}", "kind": "persisted_update"}
+		for key in sorted(set(before) | set(after))
+		if key not in before or key not in after or before[key] != after[key]
+	]
+
+
+def _stock_state_after_rollback(frappe_mod, pairs, prefixes):
+	# The previous read transaction predates the Rust request; don't reuse its snapshot.
+	frappe_mod.db.rollback()
+	return {"bins": _capture_bin_map(frappe_mod, pairs), "series": _capture_series_snapshot(frappe_mod, prefixes)}
+
+
 def _capture_oracle_sale_tables(
 	frappe_mod,
 	name: str,
@@ -1344,6 +1395,7 @@ def _capture_oracle_transfer_tables(
 
 	ste_cols = ", ".join(f"`{c}`" for c in STOCK_ENTRY_COLS)
 	sted_cols = ", ".join(f"`{c}`" for c in STOCK_ENTRY_DETAIL_COLS)
+	ple_cols = ", ".join(f"`{c}`" for c in PLE_COLS)
 	sle_cols = ", ".join(f"`{c}`" for c in SLE_COLS)
 	gl_cols = ", ".join(f"`{c}`" for c in GL_COLS)
 
@@ -1380,7 +1432,11 @@ def _capture_oracle_transfer_tables(
 		"stock_ledger_entries": sle_rows,
 		"bin_deltas": _compute_bin_deltas(bin_before, bin_after),
 		"gl_entries": gl_rows,
-		"payment_ledger_entries": [],
+		"payment_ledger_entries": _query_dicts(
+			frappe_mod,
+			f"SELECT {ple_cols} FROM `tabPayment Ledger Entry` WHERE `voucher_type` = 'Stock Entry' AND `voucher_no` = %s",
+			(name,),
+		),
 		"series_deltas": series_deltas,
 		"idempotency_log": idem_row,
 		"profit_dirty_range_added": dirty_ranges_after - dirty_ranges_before,
@@ -1390,34 +1446,24 @@ def _capture_oracle_transfer_tables(
 def run_inside_container(args: argparse.Namespace) -> int:
 	"""Execute paired differential verification inside the khitmee-perf sidecar."""
 	import perf_parity
-	from khitmee_ops.api import payloads as payloads_mod
 	from khitmee_ops.api import search as search_mod
 	from khitmee_ops.api import vouchers as vouchers_mod
-	from khitmee_ops.api.payloads import idempotency_key, request_fingerprint
+	from khitmee_ops.api.payloads import idempotency_key
 	from khitmee_ops.profit_summary import store as profit_store
 
-	def _expected_sale_fp(*, customer, warehouse, price_list, payment_mode, override_rate, items) -> str:
-		fn = getattr(payloads_mod, "sale_fingerprint", None)
-		if callable(fn):
-			return fn(
-				customer=customer,
-				warehouse=warehouse,
-				price_list=price_list,
-				payment_mode=payment_mode,
-				override_rate=override_rate,
-				items=items,
-			)
-		return request_fingerprint(
-			customer=customer,
-			warehouse=warehouse,
-			price_list=price_list,
-			payment_mode=payment_mode,
-			items=items,
-		)
-
 	frappe, site = perf_parity.connect_frappe(args.site)
+	frappe.set_user(args.user)
 	edge_url = assert_safe_url(args.edge_url, "edge")
 	edge_client = FrappeHttpClient(edge_url, site, timeout=args.timeout)
+	def report_client():
+		if args.report_session_mode == "reuse":
+			return edge_client
+		if not args.admin_password:
+			raise ValueError("fresh-per-case requires a configured perf login")
+		client = FrappeHttpClient(edge_url, site, timeout=args.timeout)
+		client.login(args.user, args.admin_password)
+		return client
+
 	if args.admin_password:
 		edge_client.login(args.user, args.admin_password)
 
@@ -1426,6 +1472,9 @@ def run_inside_container(args: argparse.Namespace) -> int:
 		"site": site,
 		"edge_url": edge_url,
 		"mode": args.mode,
+		"report_session_mode": args.report_session_mode,
+		"voucher_oracle": "Python voucher API, edge bridge disabled, pre-rollback SQL readback",
+		"voucher_response_scope": "internal rollback payload adapted to Frappe envelope" if args.mode == "rollback" else "public edge HTTP response",
 		"sections": sorted(sections),
 		"cases": [],
 		"passed": True,
@@ -1461,7 +1510,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				year = posting_date[:4]
 				series_prefixes = (f"ACC-SINV-{year}-", f"MAT-SLE-{year}-", f"ACC-GLE-{year}-", f"ACC-PLE-{year}-")
 
-				# --- Oracle arm (true unmodified ERPNext doc.insert()/doc.submit() + rollback) ---
+				# The public Python path exercises ERPNext submit AND the real idempotency reservation.
 				frappe.db.rollback()
 				bin_before = _capture_bin_map(frappe, pairs)
 				series_before = _capture_series_snapshot(frappe, series_prefixes)
@@ -1469,34 +1518,20 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				day_gen_before = int(day_before.get("dirty_generation") or 0)
 				try:
 					with _disable_edge_bridge():
-						cleaned_items = vouchers_mod._validate_items(inputs["items"])
-						expected_fp = _expected_sale_fp(
-							customer=inputs["customer"],
-							warehouse=inputs["warehouse"],
-							price_list=inputs["price_list"],
-							payment_mode=inputs["payment_mode"],
-							override_rate=override_rate,
-							items=cleaned_items,
-						)
-						oracle_doc = perf_parity.build_classic_sale(frappe, vouchers_mod, inputs, override_rate)()
-						oracle_payload = vouchers_mod._sale_response(oracle_doc, "voucher")
+						if vouchers_mod.sale_posting.enabled() and line_count >= 100:
+							raise RuntimeError("voucher rollback verification requires synchronous sale posting")
+						oracle_payload = perf_parity.build_new_sale(frappe, vouchers_mod, inputs, override_rate, client_vid)()
 						oracle_tables = _capture_oracle_sale_tables(
 							frappe,
-							oracle_doc.name,
+							oracle_payload["voucher_no"],
 							company=company,
 							posting_date=posting_date,
 							pairs=pairs,
 							bin_before=bin_before,
 							series_before=series_before,
 							day_gen_before=day_gen_before,
-							idempotency_key_str=None,
+							idempotency_key_str=idem_key,
 						)
-						oracle_tables["idempotency_log"] = {
-							"idempotency_key": idem_key,
-							"reference_doctype": "Sales Invoice",
-							"reference_name": oracle_doc.name,
-							"request_fingerprint": expected_fp,
-						}
 						oracle_snap = {
 							"tables": oracle_tables,
 							"http": {"status_code": 200, "body": {"message": oracle_payload}},
@@ -1542,7 +1577,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 						"tables": body.get("tables") if isinstance(body.get("tables"), dict) else {},
 						"http": {
 							"status_code": body.get("status_code", rust_http["status_code"]),
-							"body": body.get("response") if body.get("response") is not None else body,
+							"body": {"message": body.get("response")},
 						},
 					}
 				else:
@@ -1569,15 +1604,11 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					rust_snap = {"tables": rust_tables, "http": rust_http}
 
 				diffs.extend(diff_voucher_snapshots(rust_snap, oracle_snap, voucher_kind="sale"))
-				if args.require_rust_handled and handled_by != "rust":
-					diffs.append(
-						{
-							"path": "handler",
-							"kind": "unexpected_fallback",
-							"handled_by": handled_by,
-							"fallback_reason": fallback_reason,
-						}
-					)
+				if args.mode == "rollback":
+					diffs.extend(diff_rollback_state(
+						{"bins": bin_before, "series": series_before},
+						_stock_state_after_rollback(frappe, pairs, series_prefixes),
+					))
 				case_ok = len(diffs) == 0
 				if not case_ok:
 					report["passed"] = False
@@ -1611,33 +1642,18 @@ def run_inside_container(args: argparse.Namespace) -> int:
 			t_dr_before = len(profit_store.get_unprocessed_dirty_ranges(company))
 			try:
 				with _disable_edge_bridge():
-					cleaned_t_items = vouchers_mod._validate_items(transfer_items)
-					expected_t_fp = request_fingerprint(
-						source_warehouse=dist1,
-						target_warehouse=shop2,
-						transfer_mode="direct",
-						outgoing_stock_entry=None,
-						items=cleaned_t_items,
-					)
-					oracle_t_doc = perf_parity.build_classic_transfer(frappe, vouchers_mod, transfer_inputs)()
-					oracle_t_payload = vouchers_mod._transfer_response(oracle_t_doc, "voucher")
+					oracle_t_payload = perf_parity.build_new_transfer(frappe, vouchers_mod, transfer_inputs, t_vid)()
 					oracle_t_tables = _capture_oracle_transfer_tables(
 						frappe,
-						oracle_t_doc.name,
+						oracle_t_payload["voucher_no"],
 						company=company,
 						posting_date=posting_date,
 						pairs=t_pairs,
 						bin_before=t_bin_before,
 						series_before=t_series_before,
 						dirty_ranges_before=t_dr_before,
-						idempotency_key_str=None,
+						idempotency_key_str=t_idem,
 					)
-					oracle_t_tables["idempotency_log"] = {
-						"idempotency_key": t_idem,
-						"reference_doctype": "Stock Entry",
-						"reference_name": oracle_t_doc.name,
-						"request_fingerprint": expected_t_fp,
-					}
 					oracle_t_snap = {
 						"tables": oracle_t_tables,
 						"http": {"status_code": 200, "body": {"message": oracle_t_payload}},
@@ -1680,7 +1696,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					"tables": tbody.get("tables") if isinstance(tbody.get("tables"), dict) else {},
 					"http": {
 						"status_code": tbody.get("status_code", rust_t_http["status_code"]),
-						"body": tbody.get("response") if tbody.get("response") is not None else tbody,
+						"body": {"message": tbody.get("response")},
 					},
 				}
 			else:
@@ -1707,15 +1723,11 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				rust_t_snap = {"tables": rust_t_tables, "http": rust_t_http}
 
 			t_diffs.extend(diff_voucher_snapshots(rust_t_snap, oracle_t_snap, voucher_kind="transfer"))
-			if args.require_rust_handled and t_handled != "rust":
-				t_diffs.append(
-					{
-						"path": "handler",
-						"kind": "unexpected_fallback",
-						"handled_by": t_handled,
-						"fallback_reason": t_fallback_reason,
-					}
-				)
+			if args.mode == "rollback":
+				t_diffs.extend(diff_rollback_state(
+					{"bins": t_bin_before, "series": t_series_before},
+					_stock_state_after_rollback(frappe, t_pairs, t_series_prefixes),
+				))
 			t_ok = len(t_diffs) == 0
 			if not t_ok:
 				report["passed"] = False
@@ -1738,13 +1750,17 @@ def run_inside_container(args: argparse.Namespace) -> int:
 			for extra_term in ("%", "_", "မြန်မာ", "၀၁၂", "___no_such_item___"):
 				if extra_term not in terms:
 					terms.append(extra_term)
-			for term in terms:
+			search_cases = [(f"search:{term}", term, 15) for term in terms]
+			# Use a broad term: zero/default and one return indistinguishable
+			# results on the exact-code fixture, masking HTTP coercion errors.
+			search_cases.extend((f"limit:{limit!r}", "KM", limit) for limit in (0, -3, "2.9", "invalid", 99))
+			for case_name, term, limit in search_cases:
 				t0 = time.monotonic()
 				with _disable_edge_bridge():
-					oracle_res = search_mod.search_items(q=term, warehouse=shop1, price_list=args.price_list, limit=15)
+					oracle_res = search_mod.search_items(q=term, warehouse=shop1, price_list=args.price_list, limit=limit)
 				rust_http = edge_client.get_json(
 					"/api/method/khitmee_ops.api.search.search_items",
-					query={"q": term, "warehouse": shop1, "price_list": args.price_list, "limit": 15},
+					query={"q": term, "warehouse": shop1, "price_list": args.price_list, "limit": limit},
 				)
 				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
 				rust_msg = (rust_http.get("body") or {}).get("message") if isinstance(rust_http.get("body"), dict) else {}
@@ -1753,22 +1769,13 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
 				else:
 					diffs.extend(diff_search_responses(rust_msg or {}, oracle_res or {}))
-				if args.require_rust_handled and handled_by != "rust":
-					diffs.append(
-						{
-							"path": "handler",
-							"kind": "unexpected_fallback",
-							"handled_by": handled_by,
-							"fallback_reason": fallback_reason,
-						}
-					)
 				ok = len(diffs) == 0
 				if not ok:
 					report["passed"] = False
 				report["cases"].append(
 					{
 						"section": "search",
-						"case": f"search:{term}",
+						"case": case_name,
 						"handled_by": handled_by,
 						"fallback_reason": fallback_reason,
 						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
@@ -1875,7 +1882,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				upstream_wire = json.loads(frappe.as_json(upstream_raw))
 				upstream_cols = upstream_wire.get("columns") or []
 				upstream_data = upstream_wire.get("result") or []
-				rust_http = edge_client.post_json(
+				rust_http = report_client().post_json(
 					"/api/method/frappe.desk.query_report.run",
 					{
 						"report_name": "Fast Gross Profit",
@@ -1910,16 +1917,6 @@ def run_inside_container(args: argparse.Namespace) -> int:
 								runtime_precision,
 							)
 						)
-				must_be_rust = filters.get("group_by") in ("Warehouse", "Monthly") or is_paginated
-				if args.require_rust_handled and must_be_rust and handled_by != "rust":
-					diffs.append(
-						{
-							"path": "handler",
-							"kind": "unexpected_fallback",
-							"handled_by": handled_by,
-							"fallback_reason": fallback_reason,
-						}
-					)
 				ok = len(diffs) == 0
 				if not ok:
 					report["passed"] = False
@@ -1955,7 +1952,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 			oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
 			oracle_sb_cols = oracle_sb_wire.get("columns") or []
 			oracle_sb_rows = oracle_sb_wire.get("result") or []
-			rust_http = edge_client.post_json(
+			rust_http = report_client().post_json(
 				"/api/method/frappe.desk.query_report.run",
 				{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
 			)
@@ -2066,6 +2063,15 @@ def run_inside_container(args: argparse.Namespace) -> int:
 		frappe.db.rollback()
 		frappe.destroy()
 
+	for case in report["cases"]:
+		case["execution_claim"] = execution_claim(case)
+		errors = handler_diffs(case, require_rust=args.require_rust_handled)
+		if errors:
+			case["diff_count"] += len(errors)
+			case["diffs"].extend(errors)
+			case["passed"] = False
+			report["passed"] = False
+	report["execution_claim_counts"] = dict(Counter(case["execution_claim"] for case in report["cases"]))
 	# Fail-closed guard: every requested section MUST have executed at least 1 case
 	missing_sections = validate_section_coverage(sections, report["cases"])
 	if missing_sections:
@@ -2102,6 +2108,7 @@ def _print_report(report: dict[str, Any]) -> None:
 	pw = report.get("persisted_write_check")
 	if pw is not None:
 		print(f"  PERSISTED_WRITES: ok={pw['ok']} persisted_writes={pw['persisted_writes']}")
+	print("Execution claims:", json.dumps(report.get("execution_claim_counts", {}), sort_keys=True))
 	print("VERDICT:", "PASS" if report.get("passed") else "FAIL")
 
 
@@ -2146,6 +2153,8 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 		args.sizes,
 		"--gp-window",
 		args.gp_window,
+		"--report-session-mode",
+		args.report_session_mode,
 		"--user",
 		args.user,
 		"--timeout",
@@ -2222,13 +2231,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser.add_argument("--sections", nargs="+", choices=ALL_SECTIONS, default=list(DEFAULT_SECTIONS))
 	parser.add_argument("--sizes", default="10,50,200", help="Comma-separated sale line counts (default: 10,50,200)")
 	parser.add_argument("--gp-window", choices=("1d", "30d"), default="1d", help="Gross Profit window (default: 1d for ~10s fast loop)")
+	parser.add_argument("--report-session-mode", choices=("reuse", "fresh-per-case"), default="reuse",
+		help="Keep the production-like reused session by default. Fresh-per-case is an attribution control, not sustained-session evidence.")
 	parser.add_argument("--site", default=DEFAULT_SITE)
 	parser.add_argument("--price-list", default="Standard Selling")
 	parser.add_argument("--seed", type=int, default=42)
 	parser.add_argument("--user", default="Administrator")
 	parser.add_argument("--admin-password", default=os.environ.get("KHITMEE_DIFF_ADMIN_PWD", ""))
 	parser.add_argument("--timeout", type=float, default=60.0)
-	parser.add_argument("--require-rust-handled", action="store_true", help="Fail if edge fell back to Python Oracle on Set A")
+	parser.add_argument("--require-rust-handled", action="store_true", help="Require native handling on every requested data case, including reports; permission-denial probes are not native parity claims")
 	parser.add_argument("--json-out", default="")
 	parser.add_argument("--inside-container", action="store_true", help=argparse.SUPPRESS)
 	return parser.parse_args(argv)

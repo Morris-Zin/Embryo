@@ -1248,7 +1248,10 @@ async fn execute_summary_batched(
             {
                 dt.date()
             } else {
-                db_dt.date()
+                // Unresolved configured timezone: never certify against a guessed date.
+                return Ok(EngineOutcome::fallback(
+                    FallbackReason::MissingOrDirtyProfitDays,
+                ));
             }
         }
     };
@@ -1284,7 +1287,7 @@ async fn execute_summary_batched(
         &repost_sigs,
         min_blocking,
         min_dirty_eff,
-        false,
+        all_replay_count != 0,
     ) {
         return Ok(EngineOutcome::fallback(reason));
     }

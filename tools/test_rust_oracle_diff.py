@@ -169,6 +169,7 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 			"idempotency_log": {
 				"idempotency_key": "Administrator:sale:v1",
 				"reference_doctype": "Sales Invoice",
+				"reference_name": voucher_no,
 				"request_fingerprint": "abc",
 			},
 			"profit_day_state": {
@@ -222,6 +223,61 @@ class TestRustOracleDiff(unittest.TestCase):
 		self.assertIn("stock_queue_numeric", kinds)
 		self.assertIn("double_entry_violation", kinds)
 
+	def test_equal_money_is_not_proof_of_voucher_identity(self):
+		oracle = _sample_sale_snapshot()
+		for mutate, path in (
+			(lambda snap: snap["http"]["body"]["message"]["receipt_payload"].update(voucher_no="another-invoice"), "receipt_payload.voucher_no"),
+			(lambda snap: snap["tables"]["idempotency_log"].update(reference_name="another-invoice"), "reference_name"),
+			(lambda snap: snap.pop("http"), "http"),
+			(lambda snap: snap["tables"]["gl_entries"][1].pop("party_type"), "party_type"),
+		):
+			with self.subTest(path=path):
+				rust = _sample_sale_snapshot()
+				mutate(rust)
+				diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
+				self.assertTrue(any(d["path"].endswith(path) for d in diffs), diffs)
+
+	def test_wire_types_and_presence_survive_money_normalization(self):
+		oracle = _sample_sale_snapshot()
+		for value in ("76.18", True):
+			rust = _sample_sale_snapshot()
+			rust["http"]["body"]["message"]["grand_total"] = value
+			self.assertTrue(rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale"))
+		oracle["http"]["body"]["message"]["optional"] = None
+		self.assertTrue(rod.diff_voucher_snapshots(_sample_sale_snapshot(), oracle, voucher_kind="sale"))
+
+	def test_wire_comparison_does_not_unwrap_away_missing_or_extra_envelope(self):
+		oracle = _sample_sale_snapshot()["http"]
+		for body in (oracle["body"]["message"], {**oracle["body"], "exception": "broken"}, {"message": None}):
+			self.assertTrue(rod.diff_http_voucher_response({**oracle, "body": body}, oracle))
+
+	def test_rollback_does_not_allow_in_place_edits_even_with_identical_table_counts(self):
+		before = {"bins": {"item|wh": {"actual_qty": "2"}}, "series": {"INV-": 10}}
+		self.assertEqual(rod.diff_rollback_state(before, before), [])
+		after = {"bins": {"item|wh": {"actual_qty": "1"}}, "series": {"INV-": 11}}
+		self.assertEqual({d["path"] for d in rod.diff_rollback_state(before, after)}, {"rollback.bins", "rollback.series"})
+
+	def test_csv_equal_totals_do_not_prove_detail_and_absence_is_not_evidence(self):
+		oracle = "Party,Amount\nA,10\nB,20\nTotal,30\n"
+		for candidate in ("Party,Amount\nA,20\nB,10\nTotal,30\n", "Party,Amount\nA,10\nA,10\nTotal,30\n"):
+			self.assertTrue(rod.diff_csv_exports(candidate, oracle))
+		for truncated in ("", "Party,Amount\n", "Party,Amount\nA,10\n"):
+			self.assertTrue(rod.diff_csv_exports(truncated, truncated))
+		self.assertTrue(rod.diff_csv_exports("Party,Amount\nTotal,1,2\n", "Party,Amount\nTotal,1\n"))
+
+	def test_fallback_is_not_native_evidence_even_with_equal_report_rows(self):
+		for section in ("voucher", "search", "gp", "sb"):
+			case = {"section": section, "handled_by": "fallback", "fallback_reason": "unsupported_endpoint", "passed": True}
+			self.assertEqual(rod.execution_claim(case), "oracle_fallback")
+			self.assertTrue(rod.handler_diffs(case, require_rust=True))
+			self.assertEqual(rod.handler_diffs(case, require_rust=False), [])
+			for handler, reason in (("unknown", None), ("fallback", None), ("rust", "unsupported_endpoint")):
+				ambiguous = dict(case, handled_by=handler, fallback_reason=reason)
+				self.assertTrue(rod.handler_diffs(ambiguous, require_rust=False))
+			self.assertEqual(rod.execution_claim(dict(case, passed=False)), "failed")
+			missed_session = dict(case, fallback_reason="unauthenticated_or_session_miss")
+			self.assertTrue(rod.handler_diffs(missed_session, require_rust=False))
+
 	def test_search_diff_catches_sensitive_field_leak(self):
 		oracle = {"items": [{"item_code": "KM-00001", "item_name": "A", "stock_uom": "Nos", "barcode": "", "rate": 10.0, "actual_qty": 5.0}]}
 		rust = {"items": [{**oracle["items"][0], "valuation_rate": 4.2}]}
@@ -241,6 +297,10 @@ class TestRustOracleDiff(unittest.TestCase):
 		diffs = rod.diff_csv_exports(rust_csv_bad, oracle_csv)
 		self.assertEqual(len(diffs), 1)
 		self.assertEqual(diffs[0]["path"], "csv.total[2]")
+		for changed in ("15.001", "15.0005"):
+			candidate = rust_csv_ok.replace("Total,3,15.00", f"Total,3,{changed}")
+			self.assertTrue(rod.diff_csv_exports(candidate, oracle_csv))
+		self.assertEqual(rod.diff_csv_exports(rust_csv_ok.replace("Total,3,15.00", "Total,3,15.0004"), oracle_csv), [])
 
 	def test_default_edge_url_and_parity_token_match_radical_profile(self):
 		with mock.patch.dict(os.environ, {}, clear=False):

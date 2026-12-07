@@ -1279,6 +1279,7 @@ fn segment_store_hit_instant_invalidation_and_corruption_safety() {
         dec("100"),
         dec("60"),
         payload.len() as u64,
+        vec![[100.0, 60.0]],
     );
 
     let path = write_segment_atomic(&tmp_dir, &stamp, &totals, day, payload).unwrap();
@@ -1293,6 +1294,8 @@ fn segment_store_hit_instant_invalidation_and_corruption_safety() {
     assert_eq!(read_totals.total_base_amount, 100.0);
     assert_eq!(read_totals.total_buying_amount, 60.0);
     assert_eq!(read_totals.total_gp_decimal, "40");
+    // Ordered per-child amount pairs round-trip bit-for-bit through the LZ4 payload!
+    assert_eq!(read_totals.child_amounts, vec![[100.0, 60.0]]);
 
     // 2. Instant invalidation (MISS) on ANY stamp field mutation!
     let mut bumped_gen = stamp.clone();
@@ -1337,6 +1340,18 @@ fn segment_store_hit_instant_invalidation_and_corruption_safety() {
     std::fs::write(&path, &raw_bytes[..raw_bytes.len().saturating_sub(5)]).unwrap();
     assert!(try_read_verified_segment(&tmp_dir, &stamp, day, &mut out_buf).is_none());
     assert!(out_buf.is_empty());
+
+    // 4b. Amount-stream structural violations are rejected on write AND on read:
+    //     count > row_count, has_any_child inconsistent, non-finite pairs.
+    let mut bad_count = totals.clone();
+    bad_count.child_amounts = vec![[1.0, 2.0], [3.0, 4.0]];
+    assert!(write_segment_atomic(&tmp_dir, &stamp, &bad_count, day, payload).is_err());
+    let mut inconsistent = totals.clone();
+    inconsistent.has_any_child = false;
+    assert!(write_segment_atomic(&tmp_dir, &stamp, &inconsistent, day, payload).is_err());
+    let mut nan_amounts = totals.clone();
+    nan_amounts.child_amounts = vec![[f64::NAN, 60.0]];
+    assert!(write_segment_atomic(&tmp_dir, &stamp, &nan_amounts, day, payload).is_err());
 
     // 5. Proactive `invalidate_day_segments` removes both `ret0` and `ret1` files cleanly.
     write_segment_atomic(&tmp_dir, &stamp, &totals, day, payload).unwrap();
@@ -1433,16 +1448,19 @@ fn cold_db_csv_stream_and_warm_lz4_segment_stream_are_byte_for_byte_identical() 
         let mut day_buf = Vec::new();
         let mut day_base = 0.0_f64;
         let mut day_buy = 0.0_f64;
+        let mut day_pairs: Vec<[f64; 2]> = Vec::new();
         for row in rows {
             if row.indent == Some(1.0) {
                 day_base += row.selling_amount;
                 day_buy += row.buying_amount;
+                day_pairs.push([row.selling_amount, row.buying_amount]);
+                // Ordered per-row fold exactly like the export MISS path!
+                cold_base += row.selling_amount;
+                cold_buying += row.buying_amount;
             }
             write_invoice_row_csv_direct(&mut day_buf, row, true, &mut scratch).unwrap();
         }
         cold_csv.extend_from_slice(&day_buf);
-        cold_base += day_base;
-        cold_buying += day_buy;
 
         let stamp = SegmentStamp::build(
             "Khit Me Distribution",
@@ -1465,6 +1483,7 @@ fn cold_db_csv_stream_and_warm_lz4_segment_stream_are_byte_for_byte_identical() 
             dec("5000"),
             dec("3200"),
             day_buf.len() as u64,
+            day_pairs,
         );
         write_segment_atomic(&tmp_dir, &stamp, &totals, day, &day_buf).unwrap();
     }
@@ -1500,8 +1519,11 @@ fn cold_db_csv_stream_and_warm_lz4_segment_stream_are_byte_for_byte_identical() 
         let totals = try_read_verified_segment(&tmp_dir, &stamp, day, &mut seg_buf)
             .expect("warm segment HIT");
         warm_csv.extend_from_slice(&seg_buf);
-        warm_base += totals.total_base_amount;
-        warm_buying += totals.total_buying_amount;
+        // Ordered per-pair fold exactly like the export HIT path!
+        for [base, buying] in &totals.child_amounts {
+            warm_base += base;
+            warm_buying += buying;
+        }
     }
     let warm_total = build_invoice_total_row(
         warm_base,
@@ -1557,7 +1579,7 @@ fn batched_flags_case_insensitivity_and_fast_site_now_timezone_resolution() {
 }
 
 #[test]
-fn mariadb_time_text_parsing_multi_batch_day_chunking_and_v2_segment_invalidation() {
+fn mariadb_time_text_parsing_multi_batch_day_chunking_and_v4_segment_invalidation() {
     // 1. Regression for #144: MariaDB `COALESCE(posting_time, '00:00:00')` returns VAR_STRING!
     assert_eq!(
         parse_mariadb_time_str("00:00:00"),
@@ -1590,11 +1612,12 @@ fn mariadb_time_text_parsing_multi_batch_day_chunking_and_v2_segment_invalidatio
     let reassembled: Vec<String> = chunks.into_iter().flatten().cloned().collect();
     assert_eq!(reassembled, day_names);
 
-    // 3. Schema version bump (v2) automatically rejects any stale v1 truncated segment on disk!
-    assert_eq!(SEGMENT_SCHEMA_VERSION, 2);
-    let tmp_dir = std::env::temp_dir().join(format!("khitmee_seg_v2_{}", generate_uuid_v4()));
+    // 3. Schema version bump (v4, packed `name` order + ordered child amount pairs) automatically
+    //    rejects any stale v3 segment persisted without canonical packed ordering or pairs!
+    assert_eq!(SEGMENT_SCHEMA_VERSION, 4);
+    let tmp_dir = std::env::temp_dir().join(format!("khitmee_seg_v4_{}", generate_uuid_v4()));
     let day = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
-    let mut v1_stamp = SegmentStamp::build(
+    let mut v3_stamp = SegmentStamp::build(
         "Khit Me Distribution",
         day,
         false,
@@ -1606,8 +1629,8 @@ fn mariadb_time_text_parsing_multi_batch_day_chunking_and_v2_segment_invalidatio
         100,
         None,
     );
-    let v2_stamp = v1_stamp.clone();
-    v1_stamp.schema_version = 1;
+    let v4_stamp = v3_stamp.clone();
+    v3_stamp.schema_version = 3;
     let payload = b"row1\r\n";
     let totals = SegmentTotals::from_accumulators(
         1,
@@ -1618,9 +1641,92 @@ fn mariadb_time_text_parsing_multi_batch_day_chunking_and_v2_segment_invalidatio
         dec("10"),
         dec("5"),
         payload.len() as u64,
+        vec![[10.0, 5.0]],
     );
-    write_segment_atomic(&tmp_dir, &v1_stamp, &totals, day, payload).unwrap();
+    write_segment_atomic(&tmp_dir, &v3_stamp, &totals, day, payload).unwrap();
     let mut out_buf = Vec::new();
-    assert!(try_read_verified_segment(&tmp_dir, &v2_stamp, day, &mut out_buf).is_none());
+    assert!(try_read_verified_segment(&tmp_dir, &v4_stamp, day, &mut out_buf).is_none());
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn ordered_child_amount_fold_matches_python_sequential_summation() {
+    // Python sums child amounts in strict CSV row order across the whole export. Pre-summing
+    // per-day loses low-order bits: day1=[1e16], day2=[-1e16, 1] must fold sequentially to 1.0,
+    // whereas day-level pre-summing collapses day2 to -1e16 (the `1` is below 1e16's ULP) and
+    // the grand total to 0.0 — a bit-for-bit divergence the ordered pairs now prevent.
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "khitmee_seg_fold_{}",
+        generate_uuid_v4()
+    ));
+    let flags = SiteProfitFlags::default();
+    let sig = RepostSignature::default();
+    let day1 = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+    let day2 = NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
+
+    let write_day = |day: NaiveDate, pairs: Vec<[f64; 2]>| {
+        let stamp = SegmentStamp::build(
+            "Khit Me Distribution",
+            day,
+            false,
+            1,
+            &sig,
+            &flags,
+            true,
+            Some("MMK"),
+            100,
+            None,
+        );
+        let payload = b"x\r\n";
+        let base: f64 = pairs.iter().map(|p| p[0]).sum();
+        let buying: f64 = pairs.iter().map(|p| p[1]).sum();
+        let totals = SegmentTotals::from_accumulators(
+            pairs.len() as u64,
+            true,
+            base,
+            buying,
+            dec("1"),
+            dec("1"),
+            dec("1"),
+            payload.len() as u64,
+            pairs,
+        );
+        write_segment_atomic(&tmp_dir, &stamp, &totals, day, payload).unwrap();
+    };
+    write_day(day1, vec![[1e16, 0.0]]);
+    write_day(day2, vec![[-1e16, 0.0], [1.0, 0.0]]);
+
+    // Warm path: ordered per-pair fold across BOTH days in row order!
+    let mut seq_total = 0.0_f64;
+    let mut seg_buf = Vec::new();
+    for day in [day1, day2] {
+        let stamp = SegmentStamp::build(
+            "Khit Me Distribution",
+            day,
+            false,
+            1,
+            &sig,
+            &flags,
+            true,
+            Some("MMK"),
+            100,
+            None,
+        );
+        let totals = try_read_verified_segment(&tmp_dir, &stamp, day, &mut seg_buf)
+            .expect("warm segment HIT");
+        for [base, _buying] in &totals.child_amounts {
+            seq_total += base;
+        }
+    }
+    assert_eq!(seq_total, 1.0, "sequential row-order fold must match Python exactly");
+
+    // The buggy day-level pre-sum loses the `1` inside day2 and ends at 0.0 — proving the
+    // ordered fold is observably different and required.
+    let day1_sum: f64 = [1e16].iter().sum();
+    let day2_sum: f64 = [-1e16, 1.0].iter().sum();
+    let day_presummed_total = day1_sum + day2_sum;
+    assert_eq!(day_presummed_total, 0.0);
+    assert_ne!(seq_total, day_presummed_total);
+
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

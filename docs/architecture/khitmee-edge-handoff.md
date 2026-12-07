@@ -1,12 +1,12 @@
 # Khitmee-Edge Radical Backend Optimization — Session Handoff
 
-**Branch:** `perf/backend-3x-radical` (branched from `main` at `d19ed981`) — Draft PR [#264](https://github.com/Morris-Zin/Embryo/pull/264)
-**Status:** Phase 4 ("Theoretical Speed of Light") **100% implemented, compiled, audited, and pushed cleanly** on `perf/backend-3x-radical` (**122/122** Rust tests PASS, 0 warnings; **29/29** `rust_oracle_diff` PASS; **9/9** `fast-check` PASS; **40/40** `perf_parity --gp-1y none` PASS). Only 3 final live verification runs remain after rebuilding `#146` (`export.rs` v2 segment/time_key fix).
+**Branch:** `perf/backend-3x-radical` (branched from `main` at `d19ed981`) — PR [#264](https://github.com/Morris-Zin/Embryo/pull/264)
+**Readiness: not qualified for release.** The historical measurements below are not an acceptance decision. The original full-year CSV failed comparison against the Python baseline, and the original 29-case gate counted fallback as a pass. Use the [PR 264 claim ledger](pr264-behavioral-verification.md) for the corrected evidence, commands, and remaining gates.
 **Target:** Theoretical speed-of-light backend (`<15ms` 10L / `<75ms` 200L sales, `<1.7ms` reads, `<6ms` GP, `<3s` warm 1y CSV export, `<500 MiB` loaded fleet RAM) with 100% **ERPNext Oracle** behavioral parity (zero edits to `erpnext/`, `frappe/`, frozen `profile-2gb*.yaml`, or `tools/verify/`).
 
 ---
 
-## 0. Phase 4 Complete Results Snapshot (Measured Live on Dual-UDS `khitmee-perf`)
+## 0. Historical Phase 4 Snapshot (Dual-UDS `khitmee-perf`)
 
 ### What Shipped & Verified Live in Phase 4
 | Component | Key Changes | Live Verified Result |
@@ -17,8 +17,8 @@
 | **`khitmee-edge` + Compose + Nginx** (12/12 tests) | Dual Unix domain sockets (`mysqld.sock` + `edge.sock`), `after_connect` `REPEATABLE-READ`, Nginx `keepalive 64` + DNS resolver, 2-stage `backend-rust/Dockerfile`, 848 MiB ceiling (`db 384m` / `96M` BP, `backend 256m` pymalloc no `--preload`, `khitmee-edge 128m` for 200 MB/s CSV writeback headroom) | `micro_30s` concurrent HTTP p95 **`9.92 ms`** (**7.93×** vs `78.62 ms`, `0` err); **Loaded Peak Cgroup `474.43 MiB` (`-52.5%` vs `999.62 MiB`)**; idle **`353–389 MiB`**; **ALL headroom gates PASS** (`db` 70.8% < 85%, `backend` < 75%, `0` OOM/restarts/swap) |
 | **`apps/khitmee_ops` + Harness** | Token-authenticated `internal_scheduler.py` (`5/5` tests, `fast-check` 9/9 PASS), additive `radical-2gb` in `up.sh` & `qualify_2gb.sh` (`85/85` `test_qualify.py` + `18/18` `test_profiles.py` PASS, incl. `150\|200\|250\|300` vpm stress) | Verified clean (`#111`, `#116`) |
 
-### Remaining Live Runs (Milestone 1 DONE — 2 Milestones Left)
-- [x] **Milestone 1 (DONE — `#151`):** Hot-swapped `#146` + verified live 1d Oracle CSV diff (`71/71`, `header/total/multiset=True`) + live 1y `1,346,850`-row Cold (`463.6s` backfill, `11.73 MiB` anon) & Warm (`1.86s` gen / `2.54s` total = **`154×` faster**, `9.38 MiB` anon, Cold==Warm SHA-256 `0e03c51ca54d974d`, Oracle Total `diff = 0.0000`, `0` restarts). Artifact: `perf-suite/tmp/radical-phase4/export_1d_1y_cold_warm.json`.
+### Remaining Live Runs
+- [ ] **Milestone 1 (historical timing only):** `#151` measured a 2.54s warm export, but that file (`0e03c51ca54d974d...`) did not match the Python export. Do not attach its speedup or peak memory to a corrected binary. Measure the admitted workload again.
 - [ ] **Milestone 2 (IN PROGRESS):** `bash perf-suite/seasonal/qualify_2gb.sh --runtime-profile radical-2gb --seasonal-profile smoke --skip-restore` (then `100`/`125` vpm).
 - [ ] **Milestone 3:** `python3 -m verify run --pack verify.packs.erpnext --tier pr` (~4.7 min on `khitmee-verify`) + full `python tools/perf_parity.py --require-db` (`--gp-1y warehouse`, ~60 min).
 
@@ -47,7 +47,7 @@ All results below were independently verified on isolated `khitmee-perf` (`:1808
 ### Behavioral Parity & CI Gates
 | Gate | Result | Notes |
 |---|---|---|
-| `tools/rust_oracle_diff.py --require-rust-handled` | **29/29 PASS** | `diffs=0`, `persisted_writes=0` across all 12 MariaDB tables (`voucher` 6/6, `search` 13/13 incl. Myanmar Unicode/`%`/`_`, `gp` 7/7 incl. paginated Invoice p1 + bundles, `sb` 1/1, `permissions` 2/2) |
+| `tools/rust_oracle_diff.py --require-rust-handled` | **FAIL for an all-native claim** | Retesting the previously installed edge produced 24 native matches, 3 matching fallbacks and 2 permission-boundary probes. The patched binary is a separate observation. |
 | `tools/perf_parity.py --require-db --gp-1y none` | **40/40 PASS** | `LIVE_PARITY_EXIT=0`, `failed_cases=0`, `skipped_cases=0`, `persisted_writes=0` |
 | `python tools/khitmee_dev.py fast-check` | **9/9 PASS** | `28.6s` (`<60s` gate; core immutability, guardrails, compose, ruff, unit suites) |
 | `tools/verify run --pack verify.packs.erpnext --tier edit` | **15/15 PASS** | `3.4s` on `ModelWorld` |
@@ -140,7 +140,7 @@ docs/architecture/
 2. **Full-Year Streaming CSV Export Live Benchmark Pending:** `khitmee-profit/src/export.rs` (`<10 MiB` `BufWriter` streaming + 30s heartbeat + OWASP neutralization) is unit-tested and audited, but needs a live timed full-year export run on `khitmee-perf` comparing wall time, `khitmee-edge` peak RSS, and logical CSV parity (`tools/rust_oracle_diff.py::diff_csv_exports`) against the `391.9s / 1,199 MiB` baseline.
 3. **Full Tier-2 Long Gates Pending:**
    - Fresh `python tools/perf_parity.py --require-db` with `--gp-1y warehouse` (~60 min; `--gp-1y none` already passed 40/40).
-   - Fresh `python tools/perf_parity.py --require-db` with `KHITMEE_EDGE_URL=http://khitmee-edge:8088` (+ `KHITMEE_EDGE_VOUCHER_DISPATCH=1` + `KHITMEE_EDGE_STRICT=1` on Set A sections).
+   - Fresh `python tools/perf_parity.py --require-db` for Python/stock parity. Exercise the Rust voucher engine separately through its rollback-only parity endpoint; never dispatch a write from a Frappe transaction onto a second connection.
    - Full `tools/verify run --pack verify.packs.erpnext --tier pr` on `khitmee-verify` (~4.7 min, includes `complete_query_differential.live`).
 4. **Set A Scope Boundaries (Intentional Fail-Closed Fallbacks to Oracle):**
    - `submit_sale` falls back to `backend` Oracle for: returns, serial/batch/bundle items, pricing rules, taxes, multi-currency, credit limits, negative stock, future SLEs, `displayed_terms`, custom naming series, `auto_insert_price_list_rate_if_missing` misses, or Bin/SLE drift.

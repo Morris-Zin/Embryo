@@ -1327,6 +1327,35 @@ struct PackedItemComponent {
     serial_and_batch_bundle: Option<String>,
 }
 
+/// Child-line ordering within each invoice family for `render_invoice_batch_with_options`.
+///
+/// ERPNext's report page orders `Sales Invoice Item` rows by their display `idx`, while the
+/// Python CSV exporter orders them by the child-row primary key `name` (the observed
+/// acceptance fixture's order); persisted export bytes must match the Python exporter exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvoiceLineOrder {
+    /// Report page order: `Sales Invoice Item` display index.
+    ReportPage,
+    /// Python CSV exporter order: child-row primary key.
+    Export,
+}
+
+impl InvoiceLineOrder {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::ReportPage => "`sii`.`idx` ASC",
+            Self::Export => "`sii`.`name` ASC",
+        }
+    }
+
+    fn packed_sql(self) -> &'static str {
+        match self {
+            Self::ReportPage => "`idx` ASC",
+            Self::Export => "`name` ASC",
+        }
+    }
+}
+
 /// Linked-return handling mode for `render_invoice_batch_with_options`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkedReturnMode {
@@ -1358,6 +1387,7 @@ pub async fn render_clean_invoice_batch(
         flags,
         currency,
         LinkedReturnMode::Reject,
+        InvoiceLineOrder::ReportPage,
     )
     .await
 }
@@ -1375,6 +1405,7 @@ pub async fn render_invoice_batch_with_options(
     flags: &SiteProfitFlags,
     currency: Option<&str>,
     linked_return_mode: LinkedReturnMode,
+    invoice_line_order: InvoiceLineOrder,
 ) -> Result<Result<Vec<InvoiceRenderedRow>, FallbackReason>, EngineError> {
     if invoice_names.is_empty() {
         return Ok(Ok(Vec::new()));
@@ -1429,7 +1460,7 @@ pub async fn render_invoice_batch_with_options(
          FROM `tabPacked Item` \
          WHERE `docstatus` = 1 AND `parenttype` = 'Sales Invoice' \
            AND `parent` IN ({names_in}) \
-         ORDER BY `parent` ASC, `idx` ASC; \
+         ORDER BY `parent` ASC, {packed_order}; \
          {ret_stmt}\
          SELECT 3 AS `_rs`, \
             `si`.`name` AS `parent`, \
@@ -1456,7 +1487,7 @@ pub async fn render_invoice_batch_with_options(
          INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
          LEFT JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
          WHERE {line_where_sql} \
-         ORDER BY `si`.`name` ASC, `sii`.`idx` ASC; \
+         ORDER BY `si`.`name` ASC, {line_order}; \
          SELECT 4 AS `_rs`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
                 `stock_value`, `stock_value_difference`, `actual_qty`, \
                 `posting_datetime`, `creation` \
@@ -1470,6 +1501,8 @@ pub async fn render_invoice_batch_with_options(
         tab_item = schema_catalog::TAB_ITEM,
         tab_sle = schema_catalog::TAB_STOCK_LEDGER_ENTRY,
         line_where_sql = line_where.join(" AND "),
+        line_order = invoice_line_order.sql(),
+        packed_order = invoice_line_order.packed_sql(),
     );
 
     let batch_rows = raw_fetch_all_conn(conn, &batch_sql).await?;

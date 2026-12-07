@@ -3751,7 +3751,7 @@ async fn read_back_transfer_parity_tables(
         "stock_ledger_entries": read_back_sle_json(tx, "Stock Entry", ste_name).await?,
         "bin_deltas": Value::Object(read_back_bin_deltas(tx, bin_pairs, bins_before).await?),
         "gl_entries": read_back_gl_json(tx, "Stock Entry", ste_name).await?,
-        "payment_ledger_entries": [],
+        "payment_ledger_entries": read_back_ple_json(tx, "Stock Entry", ste_name).await?,
         "series_deltas": Value::Object(series_deltas),
         "idempotency_log": read_back_idempotency_json(tx, idem_key).await?,
         "profit_dirty_range_added": dr_count > 0,

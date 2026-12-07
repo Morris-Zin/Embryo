@@ -1466,8 +1466,14 @@ def build_oracle_cache_key(
 class ParityOracleCache:
     """Self-contained hash-pinned stock-oracle cache for tools/perf_parity.py."""
 
-    def __init__(self, cache_dir, manifest_path=None):
+    def __init__(self, cache_dir, manifest_path=None, *, manifest_sha256=None):
         self.cache_dir = Path(cache_dir)
+        self.manifest_sha256 = manifest_sha256
+        if manifest_sha256 is not None and (
+            manifest_path is None or len(manifest_sha256) != 64
+            or any(c not in '0123456789abcdef' for c in manifest_sha256)
+        ):
+            raise OracleCacheDriftError('pinned replay requires an external manifest and lowercase SHA-256')
         if manifest_path is not None:
             resolved_manifest = Path(manifest_path).resolve(strict=False)
             resolved_cache = self.cache_dir.resolve(strict=False)
@@ -1504,11 +1510,16 @@ class ParityOracleCache:
 
     def _load_manifest(self):
         if not self.manifest_path.exists():
+            if self.manifest_sha256 is not None:
+                raise OracleCacheDriftError("pinned oracle manifest missing")
             return None
         if self.manifest_path.is_symlink() or not self.manifest_path.is_file():
             raise OracleCacheDriftError(f"oracle cache manifest is not a regular file: {self.manifest_path}")
         try:
-            manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+            raw = self.manifest_path.read_bytes()
+            if self.manifest_sha256 is not None and hashlib.sha256(raw).hexdigest() != self.manifest_sha256:
+                raise OracleCacheDriftError("oracle manifest differs from independent SHA-256 pin")
+            manifest = json.loads(raw)
         except (OSError, ValueError) as exc:
             raise OracleCacheDriftError(f"corrupted oracle cache manifest: {exc}")
         if not isinstance(manifest, dict) or manifest.get("schema_version") != ORACLE_CACHE_SCHEMA_VERSION:
@@ -1542,6 +1553,8 @@ class ParityOracleCache:
         os.replace(tmp, self.manifest_path)
 
     def put(self, key, columns, rows):
+        if self.manifest_sha256 is not None:
+            raise OracleCacheDriftError("cannot extend a pinned oracle cache")
         normalized_key = build_oracle_cache_key(**key)
         key_hash = canonical_oracle_sha256(normalized_key)
         # Round-trip through canonical JSON so cached types/values are exact JSON.
@@ -1938,11 +1951,16 @@ def run_gp_parity(frappe, args):
     oracle_precision = None
     oracle_cache_dir = getattr(args, "oracle_cache_dir", None)
     oracle_manifest = getattr(args, "oracle_manifest", None)
+    manifest_sha256 = getattr(args, "oracle_manifest_sha256", None)
     runtime_precision = capture_precision_settings(frappe)
+    if manifest_sha256 and not oracle_manifest:
+        raise OracleCacheDriftError("--oracle-manifest-sha256 requires --oracle-manifest")
     if oracle_manifest and not oracle_cache_dir:
         raise OracleCacheDriftError("--oracle-manifest requires --oracle-cache-dir")
     if oracle_cache_dir:
-        oracle_cache = ParityOracleCache(oracle_cache_dir, manifest_path=oracle_manifest)
+        if getattr(args, "require_db", False) and not manifest_sha256:
+            raise OracleCacheDriftError("qualifying cache replay requires an independently captured --oracle-manifest-sha256 or a fresh uncached run")
+        oracle_cache = ParityOracleCache(oracle_cache_dir, manifest_path=oracle_manifest, manifest_sha256=manifest_sha256)
         oracle_db_fingerprint = capture_db_fingerprint(frappe, getattr(args, "site", None))
         oracle_source_sha256 = capture_erpnext_gp_source_sha256()
         oracle_precision = runtime_precision
@@ -1984,7 +2002,8 @@ def run_gp_parity(frappe, args):
                     upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit_piecewise_by_month(frappe, filters)
                 else:
                     upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit(frappe, filters)
-                oracle_cache.put(cache_key, upstream_columns, upstream_data)
+                if manifest_sha256 is None:
+                    oracle_cache.put(cache_key, upstream_columns, upstream_data)
         elif label.startswith("1y-") and filters.get("group_by") in {"Warehouse", "Monthly"}:
             upstream_columns, upstream_data, upstream_seconds = run_upstream_gross_profit_piecewise_by_month(frappe, filters)
         else:
@@ -1998,6 +2017,7 @@ def run_gp_parity(frappe, args):
         }
         if oracle_cache is not None:
             case_event["oracle_cache_hit"] = oracle_cache_hit
+            case_event["oracle_manifest_sha256"] = manifest_sha256
         if isinstance(candidate, UnavailableGrossProfit):
             failed_cases += 1
             if candidate.status == "pending":
@@ -3291,6 +3311,10 @@ def build_inner_python_source(parity_path=None):
 
 def host_exec(argv, runner="sidecar", sidecar_memory="1536m"):
     parsed_host = build_parser().parse_args(argv)
+    if ((parsed_host.require_db and parsed_host.oracle_cache_dir and not parsed_host.oracle_manifest_sha256)
+        or (parsed_host.oracle_manifest_sha256 and not parsed_host.oracle_manifest)):
+        print("qualified cache replay requires --oracle-manifest plus --oracle-manifest-sha256; omit all cache flags for fresh stock results", file=sys.stderr)
+        return 3
     if parsed_host.oracle_manifest and not parsed_host.oracle_cache_dir:
         print("refusing parity run: --oracle-manifest requires --oracle-cache-dir", file=sys.stderr)
         return 3
@@ -3416,6 +3440,7 @@ def build_parser():
         default=None,
         help="optional external trust-root manifest path rooted outside --oracle-cache-dir",
     )
+    parser.add_argument("--oracle-manifest-sha256", help="independently retained SHA-256 of the exact manifest bytes; required for --require-db with a cache")
     parser.add_argument("--inside-backend", action="store_true", help=argparse.SUPPRESS)
     return parser
 

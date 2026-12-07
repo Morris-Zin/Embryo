@@ -394,6 +394,50 @@ fn param_usize(params: &Map<String, Value>, key: &str, default: usize) -> usize 
     }
 }
 
+/// Mirrors Frappe `cint()`: trim, parse as integer, fall back to truncated finite float,
+/// invalid/missing -> 0. 0 maps to `default`; any other value is clamped to `1..=max`.
+fn frappe_page_size(params: &Map<String, Value>, key: &str, default: usize, max: usize) -> usize {
+    let raw = param_str(params, key).unwrap_or_default();
+    let trimmed = raw.trim();
+    let value: i128 = match trimmed.parse::<i128>() {
+        Ok(v) => v,
+        Err(_) => match trimmed.parse::<f64>() {
+            Ok(f) if f.is_finite() => f.trunc() as i128,
+            _ => 0,
+        },
+    };
+    if value == 0 {
+        return default;
+    }
+    value.clamp(1, max as i128) as usize
+}
+
+/// True when a raw parameter value is a non-empty string/number/bool WITHOUT trimming,
+/// since the catalog cache cannot reproduce SQL `LIKE`/collation semantics for any value.
+fn param_nonempty_untrimmed(params: &Map<String, Value>, key: &str) -> bool {
+    param_str(params, key).is_some_and(|s| !s.is_empty())
+}
+
+/// True when any voucher identifier param is a string carrying leading/trailing whitespace.
+fn has_noncanonical_voucher_identifier(params: &Map<String, Value>) -> bool {
+    [
+        "warehouse",
+        "customer",
+        "price_list",
+        "payment_mode",
+        "source_warehouse",
+        "target_warehouse",
+        "outgoing_stock_entry",
+    ]
+    .iter()
+    .any(|key| {
+        params
+            .get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|s| s != s.trim())
+    })
+}
+
 /// Mirrors `frappe.parse_json()`: accepts already-parsed JSON Value OR JSON-encoded string.
 fn parse_json_value(val: Option<&Value>) -> Result<Value, EngineError> {
     match val {
@@ -822,6 +866,24 @@ async fn execute_hot_route(
         }
     };
 
+    // Fail closed on voucher identifiers carrying leading/trailing whitespace: Frappe would
+    // use the raw string as-is while every Rust lookup trims/canonicalizes, so byte parity
+    // cannot be guaranteed post-auth/pre-parse for such non-canonical input.
+    if matches!(route, HotRoute::SubmitSale | HotRoute::SubmitTransfer)
+        && has_noncanonical_voucher_identifier(&params)
+    {
+        return proxy_fallback(
+            state,
+            FallbackReason::UnknownEdgeCase("noncanonical voucher identifier".into()),
+            method,
+            uri,
+            headers,
+            body_bytes,
+            started,
+        )
+        .await;
+    }
+
     let outcome: Result<EngineOutcome<Response>, EngineError> = match route {
         HotRoute::SubmitSale => match parse_submit_sale(&params) {
             Ok(req) => state
@@ -857,7 +919,7 @@ async fn execute_hot_route(
                 q: param_str(&params, "q").unwrap_or_default(),
                 warehouse: param_nonempty_str(&params, "warehouse").unwrap_or_default(),
                 price_list: param_nonempty_str(&params, "price_list"),
-                limit: param_usize(&params, "limit", 15).clamp(1, 25),
+                limit: frappe_page_size(&params, "limit", 15, 25),
                 customer: param_nonempty_str(&params, "customer"),
                 uom: param_nonempty_str(&params, "uom"),
                 include_rates: param_include_rates(&params),
@@ -869,23 +931,35 @@ async fn execute_hot_route(
                 .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false)))
         }
         HotRoute::SearchCustomers => {
-            let req = SearchCustomersRequest {
-                q: param_nonempty_str(&params, "query").or_else(|| param_nonempty_str(&params, "q")),
-                start: param_usize(&params, "start", 0),
-                page_length: param_usize(&params, "page_length", 50).clamp(1, 100),
-            };
-            state
-                .read
-                .search_customers(&auth, &req)
-                .await
-                .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false)))
+            // The customer cache cannot reproduce SQL `LIKE`/collation filtering for arbitrary
+            // values, so any non-empty query fails closed to Oracle; unfiltered stays fast.
+            if param_nonempty_untrimmed(&params, "query") || param_nonempty_untrimmed(&params, "q")
+            {
+                Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
+            } else {
+                let req = SearchCustomersRequest {
+                    q: None,
+                    start: param_usize(&params, "start", 0),
+                    page_length: frappe_page_size(&params, "page_length", 50, 100),
+                };
+                state
+                    .read
+                    .search_customers(&auth, &req)
+                    .await
+                    .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false)))
+            }
         }
         HotRoute::GetCounterContext => {
             // Fail closed to Oracle if non-default mode/query/start params are supplied (#32 §5b).
+            // Any non-empty customer query (untrimmed) falls back since the cache cannot
+            // reproduce SQL `LIKE`/collation filtering for arbitrary values.
             let mode = param_nonempty_str(&params, "mode").unwrap_or_else(|| "sales".to_string());
-            let customer_query = param_nonempty_str(&params, "customer_query");
             let customer_start = param_usize(&params, "customer_start", 0);
-            if mode != "sales" || customer_query.is_some() || customer_start > 0 {
+            if mode != "sales"
+                || param_nonempty_untrimmed(&params, "query")
+                || param_nonempty_untrimmed(&params, "customer_query")
+                || customer_start > 0
+            {
                 Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
             } else {
                 state
@@ -1181,6 +1255,10 @@ async fn internal_parity_handler(
         .is_some_and(|q| q.split('&').any(|p| p == "rollback=1" || p == "rollback=true"));
     let rollback = body_rollback || header_rollback || query_rollback;
 
+    if matches!(op.as_str(), "submit_sale" | "submit_transfer") && !rollback {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "internal voucher parity requires rollback"}))).into_response();
+    }
+
     let auth: AuthContext = match load_auth_context_for_user(
         &state.pool,
         &user,
@@ -1209,11 +1287,7 @@ async fn internal_parity_handler(
                         .into_response();
                 }
             };
-            if rollback {
-                parity_snapshot_result(state.ledger.submit_sale_parity_rollback(&auth, &parsed).await)
-            } else {
-                parity_json_result(state.ledger.submit_sale(&auth, &parsed).await)
-            }
+            parity_snapshot_result(state.ledger.submit_sale_parity_rollback(&auth, &parsed).await)
         }
         "submit_transfer" => {
             let parsed: SubmitTransferRequest = match serde_json::from_value(payload) {
@@ -1223,16 +1297,12 @@ async fn internal_parity_handler(
                         .into_response();
                 }
             };
-            if rollback {
-                parity_snapshot_result(
-                    state
-                        .ledger
-                        .submit_transfer_parity_rollback(&auth, &parsed)
-                        .await,
-                )
-            } else {
-                parity_json_result(state.ledger.submit_transfer(&auth, &parsed).await)
-            }
+            parity_snapshot_result(
+                state
+                    .ledger
+                    .submit_transfer_parity_rollback(&auth, &parsed)
+                    .await,
+            )
         }
         "search_items" => {
             let parsed: SearchItemsRequest = match serde_json::from_value(payload) {
@@ -1634,5 +1704,122 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("fallback")
         );
+    }
+
+    #[test]
+    fn frappe_page_size_mirrors_cint_semantics() {
+        let cases: [(Value, usize); 6] = [
+            (json!(0), 15),
+            (json!(-5), 1),
+            (json!("2.9"), 2),
+            (json!("bad"), 15),
+            (Value::Null, 15),
+            (json!(300), 25),
+        ];
+        for (input, expected) in cases {
+            let mut params = Map::new();
+            params.insert("limit".to_string(), input.clone());
+            assert_eq!(
+                frappe_page_size(&params, "limit", 15, 25),
+                expected,
+                "input: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn noncanonical_voucher_identifier_guard_triggers_only_on_outer_whitespace() {
+        let build = |pairs: &[(&str, &str)]| {
+            let mut params = Map::new();
+            for (k, v) in pairs {
+                params.insert((*k).to_string(), Value::String((*v).to_string()));
+            }
+            params
+        };
+        // Whitespace-only payment_mode and outer-space identifiers must fall back.
+        assert!(has_noncanonical_voucher_identifier(&build(&[
+            ("payment_mode", "  ")
+        ])));
+        assert!(has_noncanonical_voucher_identifier(&build(&[
+            ("customer", " KM-CUST-0001")
+        ])));
+        assert!(has_noncanonical_voucher_identifier(&build(&[
+            ("target_warehouse", "Shop 2 - KMD ")
+        ])));
+        // Interior spaces, a normal credit payment mode, and absent payment_mode stay fast.
+        assert!(!has_noncanonical_voucher_identifier(&build(&[
+            ("warehouse", "Shop 1 - KMD"),
+            ("customer", "Khit Me Customer"),
+            ("price_list", "Standard Selling"),
+            ("payment_mode", "Credit"),
+        ])));
+        assert!(!has_noncanonical_voucher_identifier(&build(&[
+            ("warehouse", "Shop 1 - KMD"),
+        ])));
+    }
+
+    #[tokio::test]
+    async fn internal_voucher_parity_without_rollback_is_rejected() {
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:3306/db")
+            .unwrap();
+        let cfg = Arc::new(EdgeConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
+            site_name: "bench-loadtest.localhost".to_string(),
+            db_name: "db".to_string(),
+            db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
+            redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
+            oracle_url: "http://127.0.0.1:1".to_string(),
+            sites_dir: std::path::PathBuf::from("."),
+            db_pool_max: 4,
+            stock_lock_protocol: StockLockProtocol::Legacy,
+            ignore_csrf: false,
+            scheduler_enabled: false,
+            scheduler_interval_secs: 60,
+            parity_internal_enabled: true,
+            parity_token: Some("test-parity".to_string()),
+            max_body_bytes: 1024 * 1024,
+        });
+        let state = AppState {
+            config: cfg,
+            pool: pool.clone(),
+            ledger: Arc::new(DirectLedgerEngine::new(
+                pool.clone(),
+                StockLockProtocol::Legacy,
+            )),
+            read: Arc::new(DirectReadEngine::new(pool.clone())),
+            profit: Arc::new(DirectProfitEngine::new(pool)),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
+        };
+
+        for op in ["submit_sale", "submit_transfer"] {
+            for body in [
+                r#"{"user":"Administrator"}"#,
+                r#"{"user":"Administrator","rollback":false}"#,
+            ] {
+                let req = Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/internal/parity/{op}"))
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .header("x-khitmee-parity-token", "test-parity")
+                    .body(Body::from(body))
+                    .unwrap();
+                let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+                assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+                let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+                let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(
+                    parsed["error"],
+                    "internal voucher parity requires rollback"
+                );
+            }
+        }
     }
 }

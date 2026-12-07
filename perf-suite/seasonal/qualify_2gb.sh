@@ -851,46 +851,17 @@ if [[ "$RUNTIME_PROFILE" == "radical-2gb" ]]; then
     python3 -B "$REPO_ROOT/tools/memory_summary.py" "$ARTIFACT_DIR/container-stats.csv" --json-out "$ARTIFACT_DIR/memory-summary.json" || true
   fi
   curl -fsS --max-time 5 "http://127.0.0.1:${PERF_EDGE_PORT:-18088}/metrics" >"$ARTIFACT_DIR/edge-metrics-after.json" 2>/dev/null || true
-  python3 - "$ARTIFACT_DIR" "$WORKLOAD_STATUS" "$RUN_ID" "$SEASONAL_PROFILE_VALUE" "${STEADY_RATE:-}" "$PREFLIGHT_ONLY" <<'PY_RADICAL_SUMMARY'
-import json, pathlib, sys
-art = pathlib.Path(sys.argv[1])
-workload_exit = int(sys.argv[2])
-run_id, profile, steady = sys.argv[3:6]
-preflight_only = int(sys.argv[6]) == 1
-def load_opt(name):
-    p = art / name
-    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
-ver = load_opt("seasonal-verification.json")
-res = load_opt("resource-proof-after.json")
-mem = load_opt("memory-summary.json")
-edge = load_opt("edge-metrics-after.json")
-verification_ok = True if preflight_only else (ver.get("passed") is True)
-passed = (workload_exit == 0) and bool(res.get("passed")) and verification_ok
-summary = {
-    "run_id": run_id,
-    "runtime_profile": "radical-2gb",
-    "seasonal_profile": profile,
-    "steady_rate": int(steady) if steady else None,
-    "workload_exit": workload_exit,
-    "verification_passed": ver.get("passed"),
-    "resource_proof_passed": res.get("passed"),
-    "fleet_memory": mem.get("fleet", {}),
-    "edge_metrics": edge,
-    "passed": passed,
-}
-(art / "radical-summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-print(json.dumps(summary, indent=2, sort_keys=True))
-sys.exit(0 if passed else 1)
-PY_RADICAL_SUMMARY
-else
-  DECISION_ARGS=()
-  if [[ "$PREFLIGHT_ONLY" == "1" ]]; then DECISION_ARGS+=(--preflight); fi
-  if [[ -n "$STEADY_RATE" ]]; then DECISION_ARGS+=(--steady-rate "$STEADY_RATE"); fi
-  if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 ]]; then DECISION_ARGS+=(--adr0006-large-sale-amendment); fi
-  python3 -B "$SCRIPT_DIR/qualification_decision.py" \
-    --artifact-dir "$ARTIFACT_DIR" \
-    --workload-exit "$WORKLOAD_STATUS" \
-    --run-id "$RUN_ID" \
-    --seasonal-profile "$SEASONAL_PROFILE_VALUE" \
-    "${DECISION_ARGS[@]}"
 fi
+
+# One qualification authority for every fleet. Resource diagnostics and a clean
+# workload do not establish Oracle parity or qualify a non-frozen envelope.
+DECISION_ARGS=()
+if [[ "$PREFLIGHT_ONLY" == "1" ]]; then DECISION_ARGS+=(--preflight); fi
+if [[ -n "$STEADY_RATE" ]]; then DECISION_ARGS+=(--steady-rate "$STEADY_RATE"); fi
+if [[ "$ADR0006_LARGE_SALE_AMENDMENT" == 1 ]]; then DECISION_ARGS+=(--adr0006-large-sale-amendment); fi
+python3 -B "$SCRIPT_DIR/qualification_decision.py" \
+  --artifact-dir "$ARTIFACT_DIR" \
+  --workload-exit "$WORKLOAD_STATUS" \
+  --run-id "$RUN_ID" \
+  --seasonal-profile "$SEASONAL_PROFILE_VALUE" \
+  "${DECISION_ARGS[@]}"

@@ -91,7 +91,7 @@ pub async fn run_scheduler_tick(
     let (site_dt, site_today) = site_now(pool).await?;
 
     let (run_minute, run_dirty_slices, run_cleanup, run_rollover, run_reconcile) = {
-        let mut guard = state.lock().await;
+        let guard = state.lock().await;
         let run_minute = guard
             .last_minute_check
             .is_none_or(|t| now_mono.duration_since(t) >= StdDuration::from_secs(60));
@@ -106,21 +106,6 @@ pub async fn run_scheduler_tick(
         let run_reconcile = guard.last_reconcile_date != Some(site_today)
             && (site_dt.hour() > 2 || (site_dt.hour() == 2 && site_dt.minute() >= 40));
 
-        if run_minute {
-            guard.last_minute_check = Some(now_mono);
-        }
-        if run_dirty_slices {
-            guard.last_dirty_expand = Some(now_mono);
-        }
-        if run_cleanup {
-            guard.last_export_cleanup = Some(now_mono);
-        }
-        if run_rollover {
-            guard.last_rollover_date = Some(site_today);
-        }
-        if run_reconcile {
-            guard.last_reconcile_date = Some(site_today);
-        }
         (
             run_minute,
             run_dirty_slices,
@@ -130,40 +115,107 @@ pub async fn run_scheduler_tick(
         )
     };
 
+    // Independent lanes: a failure in one lane neither blocks nor consumes the watermark of
+    // any other lane; the first error is reported after all due lanes have run.
+    let mut first_error: Option<EngineError> = None;
+
     if run_dirty_slices {
-        let (expanded, reset, rebuilt) = process_dirty_slices_scheduled_with_config(
-            pool,
-            Some(config),
-            site_today,
-            SCHEDULED_MAX_SLICES,
-            StdDuration::from_secs(SCHEDULED_TIME_BUDGET_SECONDS),
+        if let Some((expanded, reset, rebuilt)) = run_due_lane(
+            "dirty_slices",
+            &mut first_error,
+            process_dirty_slices_scheduled_with_config(
+                pool,
+                Some(config),
+                site_today,
+                SCHEDULED_MAX_SLICES,
+                StdDuration::from_secs(SCHEDULED_TIME_BUDGET_SECONDS),
+            ),
         )
-        .await?;
-        report.expanded_days = expanded;
-        report.expired_claims_reset = reset;
-        report.rebuilt_days = rebuilt;
+        .await
+        {
+            report.expanded_days = expanded;
+            report.expired_claims_reset = reset;
+            report.rebuilt_days = rebuilt;
+            state.lock().await.last_dirty_expand = Some(now_mono);
+        }
     }
 
     if run_cleanup {
-        report.expired_exports_cleaned = cleanup_expired_exports(pool, config, site_dt).await?;
+        if let Some(cleaned) =
+            run_due_lane("export_cleanup", &mut first_error, cleanup_expired_exports(pool, config, site_dt))
+                .await
+        {
+            report.expired_exports_cleaned = cleaned;
+            state.lock().await.last_export_cleanup = Some(now_mono);
+        }
     }
 
     if run_rollover {
-        let (companies, registered) = enqueue_yesterday_rollover(pool, site_today).await?;
-        report.rollover_companies = companies;
-        report.missing_history_days_registered = registered;
+        if let Some((companies, registered)) =
+            run_due_lane("rollover", &mut first_error, enqueue_yesterday_rollover(pool, site_today)).await
+        {
+            report.rollover_companies = companies;
+            report.missing_history_days_registered = registered;
+            state.lock().await.last_rollover_date = Some(site_today);
+        }
     }
 
     if run_reconcile {
-        report.reconciled_drifts = nightly_reconcile(pool, site_today).await?;
+        if let Some(drifts) =
+            run_due_lane("reconcile", &mut first_error, nightly_reconcile(pool, site_today)).await
+        {
+            report.reconciled_drifts = drifts;
+            state.lock().await.last_reconcile_date = Some(site_today);
+        }
     }
 
     if run_minute {
-        report.queued_reposts_seen = check_queued_reposts(pool, config, http_client).await?;
-        report.pending_sales_seen = check_pending_sales(pool, config, http_client).await?;
+        // Both minute jobs are attempted regardless of individual failures; the minute
+        // watermark is only consumed when BOTH succeed.
+        let reposts = run_due_lane(
+            "queued_reposts",
+            &mut first_error,
+            check_queued_reposts(pool, config, http_client),
+        )
+        .await;
+        let pending = run_due_lane(
+            "pending_sales",
+            &mut first_error,
+            check_pending_sales(pool, config, http_client),
+        )
+        .await;
+        if let Some(n) = reposts {
+            report.queued_reposts_seen = n;
+        }
+        if let Some(n) = pending {
+            report.pending_sales_seen = n;
+        }
+        if reposts.is_some() && pending.is_some() {
+            state.lock().await.last_minute_check = Some(now_mono);
+        }
     }
 
-    Ok(report)
+    first_error.map_or(Ok(report), Err)
+}
+
+/// Execute one independent scheduler lane: on success yield the result, on failure log the
+/// lane + error (never secrets or response bodies) and record the first error for the caller.
+async fn run_due_lane<T, Fut>(
+    lane: &'static str,
+    first_error: &mut Option<EngineError>,
+    work: Fut,
+) -> Option<T>
+where
+    Fut: std::future::Future<Output = Result<T, EngineError>>,
+{
+    match work.await {
+        Ok(result) => Some(result),
+        Err(e) => {
+            tracing::warn!(lane, error = %e, "scheduled work failed");
+            first_error.get_or_insert(e);
+            None
+        }
+    }
 }
 
 /// Spawn a standalone Tokio background loop driving `run_scheduler_tick` every 60s.
@@ -816,6 +868,7 @@ async fn compute_day_snapshot_in_tx(
             COALESCE(`sii`.`item_code`, '') AS `item_code`, \
             COALESCE(`sii`.`warehouse`, '') AS `warehouse`, \
             COALESCE(`sii`.`delivered_by_supplier`, 0) AS `delivered_by_supplier`, \
+            COALESCE(`sii`.`dn_detail`, '') AS `dn_detail`, \
             `sii`.`stock_qty`, \
             `sii`.`base_net_amount`, \
             COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item` \
@@ -860,6 +913,7 @@ async fn compute_day_snapshot_in_tx(
         item_code: String,
         warehouse: String,
         delivered_by_supplier: i8,
+        dn_detail: String,
         stock_qty: f64,
         base_net_amount: f64,
         is_stock_item: i8,
@@ -887,6 +941,7 @@ async fn compute_day_snapshot_in_tx(
             item_code: row.try_get("item_code").unwrap_or_default(),
             warehouse: row.try_get("warehouse").unwrap_or_default(),
             delivered_by_supplier: row.try_get("delivered_by_supplier").unwrap_or(0),
+            dn_detail: row.try_get("dn_detail")?,
             stock_qty: row
                 .try_get::<Decimal, _>("stock_qty")
                 .unwrap_or(Decimal::ZERO)
@@ -1020,7 +1075,7 @@ async fn compute_day_snapshot_in_tx(
         if packed_invoices.contains(invoice)
             || lines
                 .iter()
-                .any(|l| l.is_debit_note != 0 || l.is_stock_item != 1 || l.item_code.is_empty() || l.warehouse.is_empty())
+                .any(|l| l.is_debit_note != 0 || l.is_stock_item != 1 || l.item_code.is_empty() || l.warehouse.is_empty() || !l.dn_detail.is_empty())
         {
             replay_rows.insert(invoice.clone(), "request_dependent_valuation".to_string());
             continue;
@@ -1707,48 +1762,53 @@ pub async fn nightly_reconcile(
     Ok(total_drifts)
 }
 
-/// Invoke an explicitly configured authenticated Oracle scheduler hook, logging non-2xx
-/// HTTP responses or network failures (never silently dropping unauthenticated 403/417s).
+/// True only for an exact Frappe Oracle hook receipt envelope
+/// (`{"message": {"ok": true, "job": "<job>"}}`); type-strict, no truthy coercion.
+fn valid_hook_receipt(body: &serde_json::Value, job: &str) -> bool {
+    body["message"]["ok"].as_bool() == Some(true) && body["message"]["job"].as_str() == Some(job)
+}
+
+/// Invoke an explicitly configured authenticated Oracle scheduler hook and require the exact
+/// receipt envelope; fails closed on missing auth, unreachable Oracle, non-2xx, or a missing
+/// receipt. Never logs secrets or response bodies.
 async fn post_authenticated_hook(
     http_client: &reqwest::Client,
     config: &ProfitConfig,
     hook_name: &str,
     url: &str,
-) {
-    let mut req = http_client
+) -> Result<(), EngineError> {
+    let Some(ref auth) = config.oracle_auth_header else {
+        return Err(EngineError::Internal(format!(
+            "{hook_name}: Oracle auth header not configured"
+        )));
+    };
+    let req = http_client
         .post(url)
         .header("Host", &config.site_name)
         .header("X-Frappe-Site-Name", &config.site_name)
+        .header("Authorization", auth)
         .timeout(StdDuration::from_secs(15));
-    if let Some(ref auth) = config.oracle_auth_header {
-        req = req.header("Authorization", auth);
-    }
 
-    match req.send().await {
-        Ok(resp) if resp.status().is_success() => {
-            tracing::info!(hook = hook_name, status = %resp.status(), "Oracle scheduler hook succeeded");
-        }
-        Ok(resp) => {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            let preview: String = body.chars().take(200).collect();
-            tracing::warn!(
-                hook = hook_name,
-                url = %url,
-                status = %status,
-                body = %preview,
-                "Oracle scheduler hook returned non-2xx status"
-            );
-        }
-        Err(err) => {
-            tracing::warn!(
-                hook = hook_name,
-                url = %url,
-                error = %err,
-                "Oracle scheduler hook request failed"
-            );
-        }
+    let response = req
+        .send()
+        .await
+        .map_err(|_| EngineError::Internal(format!("{hook_name}: Oracle hook unreachable")))?;
+    if !response.status().is_success() {
+        return Err(EngineError::Internal(format!(
+            "{hook_name}: Oracle hook HTTP {}",
+            response.status()
+        )));
     }
+    let reply: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| EngineError::Internal(format!("{hook_name}: invalid Oracle hook receipt")))?;
+    if !valid_hook_receipt(&reply, hook_name) {
+        return Err(EngineError::Internal(format!(
+            "{hook_name}: missing Oracle hook receipt"
+        )));
+    }
+    Ok(())
 }
 
 /// `#22` §6: Monitor `tabRepost Item Valuation` for `Queued` rows and invoke configured
@@ -1766,45 +1826,100 @@ async fn check_queued_reposts(
     .await?;
 
     if queued > 0 {
-        if let Some(ref hook_url) = config.repost_hook_url {
-            post_authenticated_hook(http_client, config, "repost_entries", hook_url).await;
-        } else {
-            tracing::warn!(
-                queued,
-                "queued Repost Item Valuation entries detected; configure KHITMEE_REPOST_HOOK_URL + KHITMEE_ORACLE_AUTH to trigger Oracle repost_entries"
-            );
-        }
+        let Some(ref hook_url) = config.repost_hook_url else {
+            return Err(EngineError::Internal(
+                "repost_entries: queued Repost Item Valuation rows present but KHITMEE_REPOST_HOOK_URL is not configured".into(),
+            ));
+        };
+        post_authenticated_hook(http_client, config, "repost_entries", hook_url).await?;
     }
 
     Ok(queued.max(0) as u64)
 }
 
 /// Monitor `tabKhitmee Sale Posting Request` for pending background sales (`* * * * *`).
+///
+/// Returns a 0/1 signal (not a backlog size): the Python Oracle owns FIFO ordering and
+/// lease-clock eligibility, so this read-only probe only reports whether ANY row in
+/// `pending`/`posting` needs the Oracle dispatcher. NOTE: RQ consumer parity of the hook
+/// invocation path is unproven; the Python dispatch path and profiles are unchanged.
 async fn check_pending_sales(
     pool: &Pool<MySql>,
     config: &ProfitConfig,
     http_client: &reqwest::Client,
 ) -> Result<u64, EngineError> {
     let pending: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM `{}` \
-         WHERE `status` IN ('pending', 'failed') \
-           AND (`next_attempt_at` IS NULL OR `next_attempt_at` <= NOW(6))",
+        "SELECT EXISTS(SELECT 1 FROM `{}` WHERE `status` IN ('pending', 'posting'))",
         schema_catalog::TAB_KHITMEE_SALE_POSTING_REQUEST
     ))
     .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    .await?;
 
     if pending > 0 {
-        if let Some(ref hook_url) = config.sale_posting_hook_url {
-            post_authenticated_hook(http_client, config, "dispatch_pending_sales", hook_url).await;
-        } else {
-            tracing::warn!(
-                pending,
-                "pending background Sale Posting Requests detected; configure KHITMEE_SALE_POSTING_HOOK_URL + KHITMEE_ORACLE_AUTH"
-            );
-        }
+        let Some(ref hook_url) = config.sale_posting_hook_url else {
+            return Err(EngineError::Internal(
+                "dispatch_pending_sales: pending Sale Posting Requests present but KHITMEE_SALE_POSTING_HOOK_URL is not configured".into(),
+            ));
+        };
+        post_authenticated_hook(http_client, config, "dispatch_pending_sales", hook_url).await?;
     }
 
     Ok(pending.max(0) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hook_receipt_requires_exact_typed_envelope() {
+        let job = "dispatch_pending_sales";
+        // Actual Frappe Oracle receipt envelope is accepted.
+        assert!(valid_hook_receipt(
+            &json!({"message": {"ok": true, "job": job}}),
+            job
+        ));
+        // Bare `ok: true` without the job marker is rejected.
+        assert!(!valid_hook_receipt(&json!({"message": {"ok": true}}), job));
+        // Stringly "true" is not the boolean receipt.
+        assert!(!valid_hook_receipt(
+            &json!({"message": {"ok": "true", "job": job}}),
+            job
+        ));
+        // A receipt for a different job is rejected.
+        assert!(!valid_hook_receipt(
+            &json!({"message": {"ok": true, "job": "repost_entries"}}),
+            job
+        ));
+        // Missing message marker entirely.
+        assert!(!valid_hook_receipt(&json!({}), job));
+        assert!(!valid_hook_receipt(&json!(null), job));
+    }
+
+    #[tokio::test]
+    async fn due_lane_failure_preserves_later_success_and_first_error() {
+        let mut first_error: Option<EngineError> = None;
+
+        let failed = run_due_lane(
+            "failing_lane",
+            &mut first_error,
+            async { Err::<u64, EngineError>(EngineError::Internal("boom".into())) },
+        )
+        .await;
+        assert!(failed.is_none());
+
+        // The first lane's failure neither blocks nor consumes the later lane's success.
+        let succeeded = run_due_lane(
+            "succeeding_lane",
+            &mut first_error,
+            async { Ok::<u64, EngineError>(42) },
+        )
+        .await;
+        assert_eq!(succeeded, Some(42));
+
+        // The FIRST failure is the one surfaced after all lanes ran.
+        let err = first_error.expect("first error recorded");
+        assert!(matches!(err, EngineError::Internal(ref msg) if msg == "boom"));
+    }
 }

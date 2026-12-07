@@ -29,7 +29,7 @@ use crate::authz::{
     compute_unrestricted_permission_fingerprint,
 };
 use crate::invoice_detail::{
-    InvoiceFilters, InvoiceRenderedRow, LinkedReturnMode, build_invoice_total_row,
+    InvoiceFilters, InvoiceLineOrder, InvoiceRenderedRow, LinkedReturnMode, build_invoice_total_row,
     fetch_all_day_invoice_names, fetch_unabsorbed_phase0_linked_returns, parse_invoice_filters,
     render_invoice_batch_with_options,
 };
@@ -1288,7 +1288,10 @@ fn spawn_export_heartbeat(
     })
 }
 
-async fn stream_export_to_tmp(
+/// Stream a full invoice-detail CSV export into `tmp_path` inside one `REPEATABLE READ`
+/// snapshot. Exposed for **trusted offline verification only**: the caller must authorize
+/// the export itself and must reserve a fresh output path. Production job calls are unchanged.
+pub async fn stream_export_to_tmp(
     pool: &Pool<MySql>,
     config: &ProfitConfig,
     site: &str,
@@ -1538,11 +1541,19 @@ async fn stream_export_batches_in_snapshot(
                 {
                     dt.date()
                 } else {
-                    d.date()
+                    // Unresolved configured timezone: never certify segment bytes against a
+                    // guessed site date.
+                    return Err(EngineError::Internal(
+                        "cannot certify export site date".into(),
+                    ));
                 }
             }
         },
-        _ => filters.to_date,
+        _ => {
+            return Err(EngineError::Internal(
+                "cannot certify export site date".into(),
+            ));
+        }
     };
     let repost_sigs =
         build_cumulative_repost_signatures(&completed_reposts, filters.from_date, filters.to_date);
@@ -1639,8 +1650,12 @@ async fn stream_export_batches_in_snapshot(
                 }
                 row_count += totals.row_count;
                 has_any_child |= totals.has_any_child;
-                total_base_amount += totals.total_base_amount;
-                total_buying_amount += totals.total_buying_amount;
+                // Ordered float fold identical to the cold row loop: per child row in stored
+                // order, never the pre-summed day subtotal.
+                for [base, buying] in &totals.child_amounts {
+                    total_base_amount += base;
+                    total_buying_amount += buying;
+                }
                 segment_hits += 1;
                 days_processed += 1;
                 if days_processed.is_multiple_of(EXPORT_SYNC_INTERVAL_DAYS) {
@@ -1665,6 +1680,7 @@ async fn stream_export_batches_in_snapshot(
             let mut day_base = 0.0_f64;
             let mut day_buying = 0.0_f64;
             let mut day_qty = 0.0_f64;
+            let mut day_amounts: Vec<[f64; 2]> = Vec::new();
 
             let day_names = fetch_all_day_invoice_names(conn, filters, None, day).await?;
             for chunk in day_names.chunks(EXPORT_INVOICE_BATCH_SIZE) {
@@ -1680,6 +1696,7 @@ async fn stream_export_batches_in_snapshot(
                     flags,
                     currency,
                     LinkedReturnMode::SkipCertifiedClean,
+                    InvoiceLineOrder::Export,
                 )
                 .await?
                 {
@@ -1698,6 +1715,11 @@ async fn stream_export_batches_in_snapshot(
                         day_qty += row.qty.unwrap_or(0.0);
                         day_base += row.selling_amount;
                         day_buying += row.buying_amount;
+                        day_amounts.push([row.selling_amount, row.buying_amount]);
+                        // Ordered float fold matching Python's strict row-order summation:
+                        // grand totals accumulate per child row IN ROW ORDER, never per-day.
+                        total_base_amount += row.selling_amount;
+                        total_buying_amount += row.buying_amount;
                     }
                     write_invoice_row_csv_direct(
                         &mut day_csv_buf,
@@ -1728,6 +1750,7 @@ async fn stream_export_batches_in_snapshot(
                 Decimal::from_f64(day_base).unwrap_or(Decimal::ZERO),
                 Decimal::from_f64(day_buying).unwrap_or(Decimal::ZERO),
                 day_csv_buf.len() as u64,
+                std::mem::take(&mut day_amounts),
             );
             if let Err(err) = write_segment_atomic(&segment_dir, stamp, &seg_totals, day, &day_csv_buf)
             {
@@ -1740,8 +1763,6 @@ async fn stream_export_batches_in_snapshot(
 
             row_count += day_row_count;
             has_any_child |= day_has_child;
-            total_base_amount += day_base;
-            total_buying_amount += day_buying;
             segment_misses += 1;
             days_processed += 1;
             if days_processed.is_multiple_of(EXPORT_SYNC_INTERVAL_DAYS) {
@@ -1774,6 +1795,7 @@ async fn stream_export_batches_in_snapshot(
                     flags,
                     currency,
                     lr_mode,
+                    InvoiceLineOrder::Export,
                 )
                 .await?
                 {
@@ -1829,6 +1851,7 @@ async fn stream_export_batches_in_snapshot(
                 flags,
                 currency,
                 LinkedReturnMode::SkipCertifiedClean,
+                InvoiceLineOrder::Export,
             )
             .await?
             {

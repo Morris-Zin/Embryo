@@ -107,7 +107,7 @@ impl EdgeConfig {
             .unwrap_or(60u64)
             .max(5);
 
-        let parity_internal_enabled = env_bool("KHITMEE_PARITY_INTERNAL_ENABLED").unwrap_or(true);
+        let parity_internal_enabled = env_bool("KHITMEE_PARITY_INTERNAL_ENABLED").unwrap_or(false);
         let parity_token = std::env::var("KHITMEE_PARITY_TOKEN")
             .ok()
             .filter(|v| !v.trim().is_empty());

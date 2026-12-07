@@ -277,13 +277,14 @@ Must preserve **strict Item-before-Bin order** to stay deadlock-free with Desk `
    - Ordinary sales with existing Bins use `LOCK IN SHARE MODE` on `tabItem` (point queries in sorted order) + `FOR UPDATE` on `tabBin FORCE INDEX (unique_item_warehouse)` (point queries in sorted `(item_code, warehouse)` order), plus `LOCK IN SHARE MODE` on `tabSingles` (`allow_negative_stock`) and `tabCompany` (`valuation_method`).
 5. **Deadlock Retry**: Retry up to 3 times on MySQL error `1213` (deadlock) or `StockLockRestart` with full `ROLLBACK` + jittered exponential backoff (`20ms -> 40ms -> 80ms -> 160ms`, capped `250ms`).
 
-### 3.4 Exact `tabSeries` Naming & Autoname Rules (Verified Live)
-All series allocations run **inside the same atomic transaction** (zero gaps on rollback!):
+### 3.4 Naming at submit and after scheduled renaming
+Voucher series advance in the posting transaction. Do not confuse a DocType's configured
+final naming series with the name or counter state that the installed ERPNext v16
+controller actually produces during submission:
 - `Sales Invoice`: `ACC-SINV-.YYYY.-` -> `tabSeries.name = "ACC-SINV-{YYYY}-"`, 5-digit zero-padded (`ACC-SINV-2026-317830`, expands naturally past 99999).
 - `Stock Entry`: `MAT-STE-.YYYY.-` -> `tabSeries.name = "MAT-STE-{YYYY}-"`, 5-digit zero-padded (`MAT-STE-2026-08216`).
-- `Stock Ledger Entry`: `MAT-SLE-.YYYY.-.#####` -> `tabSeries.name = "MAT-SLE-{YYYY}-"`, 5-digit zero-padded! **Batch optimization**: For an `N`-row voucher, lock `tabSeries` ONCE (`SELECT current FROM tabSeries WHERE name = ? FOR UPDATE`), increment by `N` (`UPDATE tabSeries SET current = current + ? WHERE name = ?`), and assign `current+1 ..= current+N` in row order!
-- `GL Entry`: `ACC-GLE-.YYYY.-.#####` -> `tabSeries.name = "ACC-GLE-{YYYY}-"`, 5-digit zero-padded (single batched increment by `K` GL rows!).
-- `Payment Ledger Entry`: `ACC-PLE-.YYYY.-.#####` -> `tabSeries.name = "ACC-PLE-{YYYY}-"`, 5-digit zero-padded (single batched increment by `1` or `2`!).
+- `Stock Ledger Entry` and `GL Entry`: `StockLedgerEntry.autoname` and `GLEntry.autoname` assign a temporary 10-character hash. On the acceptance fixture both default `to_rename` to `1`. The ERPNext `30 * * * *` scheduler hook `rename_gle_sle_docs` later applies `MAT-SLE-.YYYY.-.#####` / `ACC-GLE-.YYYY.-.#####`. Do not allocate those final series on submit. Deployments that remove the Python scheduler must demonstrate the deferred work still completes.
+- `Payment Ledger Entry`: the installed DocType has no `autoname` series or `to_rename` field. Do not introduce an `ACC-PLE-` series delta to make a synthetic test pass.
 - Child/auxiliary tables (`Sales Invoice Item`, `Sales Invoice Payment`, `Stock Entry Detail`, `Bin`, `Khitmee Idempotency Log`): 10-character lowercase alphanumeric random hash (`[a-z0-9]{10}`), matching Frappe `generate_hash(length=10)`.
 
 ### 3.5 Exact Frappe Rounding (`flt()` — CRITICAL!)
@@ -331,7 +332,7 @@ Also support `"Banker's Rounding"` and `"Commercial Rounding"` per `frappe/utils
 Company defaults (`Khit Me Distribution`): `enable_perpetual_inventory = 1`, `debit_to = "Debtors - KMD"`, `income_account = "Sales - KMD"`, `expense_account = "Cost of Goods Sold - KMD"`, `cash_account = "Cash - KMD"` (via `tabMode of Payment Account`), `cost_center = "Main - KMD"`, `round_off_account = "Round Off - KMD"`, `stock_adjustment_account = "Stock Adjustment - KMD"`. Per-warehouse stock account: `COALESCE(tabWarehouse.account, tabCompany.default_inventory_account)` (e.g. `Stock - Shop 1 - KMD`).
 
 1. **Credit Sales Invoice (`is_pos = 0`, `update_stock = 1`) — 4 GL rows (+1 round-off if `rounding_adjustment != 0`) + 1 PLE row**:
-   - **GL #1 (Receivable)**: `account = debit_to`, `party_type = "Customer"`, `party = customer`, `debit = payable_total`, `credit = 0`, `against = income_account`, `against_voucher_type = "Sales Invoice"`, `against_voucher = si.name`, `cost_center = cost_center`.
+   - **GL #1 (Receivable)**: `account = debit_to`, `party_type = "Customer"`, `party = customer`, `debit = payable_total`, `credit = 0`, `against = income_account`, `against_voucher_type = "Sales Invoice"`, `against_voucher = si.name`. ERPNext `SalesInvoice.make_customer_gl_entry` uses `self.cost_center` (the invoice header, not necessarily the company/item cost center). Compare the persisted GL field against the Oracle.
    - **GL #2 (Income)**: `account = income_account`, `party_type = NULL`, `party = NULL`, `debit = 0`, `credit = base_net_total`, `against = customer`, `cost_center = cost_center`. (If multiple income accounts/cost centers across items, aggregate per `(account, cost_center)`).
    - **GL #3 (Round-Off, only if `base_rounding_adjustment != 0`)**: `account = round_off_account`, `cost_center = round_off_cost_center`, `debit`/`credit` balancing `payable_total - base_net_total`, `against = customer`.
    - **GL #4 (Inventory Credit)**: `account = warehouse_account`, `debit = 0`, `credit = sum(-stock_value_difference)`, `against = expense_account`, `cost_center = cost_center`.

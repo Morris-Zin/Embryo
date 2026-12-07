@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 _DEFAULT_TIMEOUT_S = 30.0
-_DEFAULT_SECTIONS = frozenset(("search", "gp", "voucher"))
+_DEFAULT_SECTIONS = frozenset(("search", "gp"))
 _DEFAULT_PARITY_TOKEN = "khitmee-local-parity"
 _FORBIDDEN_HOSTS = ("khitmee.localhost",)
 _FORBIDDEN_PORTS = (18085,)
@@ -52,7 +52,7 @@ def edge_enabled_for(section: str) -> bool:
 		return False
 	if section.lower() not in _enabled_sections():
 		return False
-	if section.lower() == "voucher" and (os.environ.get("KHITMEE_EDGE_VOUCHER_DISPATCH") or "").strip() != "1":
+	if section.lower() == "voucher":
 		return False
 	return True
 
@@ -413,80 +413,7 @@ def dispatch_fast_gross_profit(frappe_mod, filters: dict) -> tuple | None:
 	return columns, rows
 
 
-def dispatch_submit_sale(frappe_mod, payload: dict) -> dict | None:
-	"""Optionally dispatch submit_sale to khitmee-edge when explicitly enabled."""
-	if not edge_enabled_for("voucher") or _is_reentrant_request(frappe_mod):
-		return None
-	if _use_internal_parity_route(frappe_mod):
-		result = _http_call(
-			"POST",
-			"/internal/parity/submit_sale",
-			frappe_mod=frappe_mod,
-			include_parity_token=True,
-			json_body={"user": _session_user(frappe_mod), "rollback": False, "payload": payload},
-		)
-		if result is None:
-			return None
-		status, _headers, body = result
-		msg = _unwrap_internal_parity_result(frappe_mod, status, body)
-		if msg is None:
-			return None
-	else:
-		result = _http_call(
-			"POST",
-			"/api/method/khitmee_ops.api.vouchers.submit_sale",
-			frappe_mod=frappe_mod,
-			json_body=payload,
-		)
-		if result is None:
-			return None
-		status, _headers, body = result
-		if status == 202:
-			local = getattr(frappe_mod, "local", None)
-			if local is not None and hasattr(local, "response") and isinstance(local.response, dict):
-				local.response["http_status_code"] = 202
-			return body.get("message") if isinstance(body, dict) and "message" in body else body
-		_raise_frappe_error_if_needed(frappe_mod, status, body)
-		msg = body.get("message") if isinstance(body, dict) and "message" in body else body
-	if isinstance(msg, dict) and msg.get("voucher_no"):
-		return msg
-	if _strict_mode():
-		raise RuntimeError(f"Unexpected khitmee-edge submit_sale response: {msg!r}")
-	return None
-
-
-def dispatch_submit_transfer(frappe_mod, payload: dict) -> dict | None:
-	"""Optionally dispatch submit_transfer to khitmee-edge when explicitly enabled."""
-	if not edge_enabled_for("voucher") or _is_reentrant_request(frappe_mod):
-		return None
-	if _use_internal_parity_route(frappe_mod):
-		result = _http_call(
-			"POST",
-			"/internal/parity/submit_transfer",
-			frappe_mod=frappe_mod,
-			include_parity_token=True,
-			json_body={"user": _session_user(frappe_mod), "rollback": False, "payload": payload},
-		)
-		if result is None:
-			return None
-		status, _headers, body = result
-		msg = _unwrap_internal_parity_result(frappe_mod, status, body)
-		if msg is None:
-			return None
-	else:
-		result = _http_call(
-			"POST",
-			"/api/method/khitmee_ops.api.vouchers.submit_transfer",
-			frappe_mod=frappe_mod,
-			json_body=payload,
-		)
-		if result is None:
-			return None
-		status, _headers, body = result
-		_raise_frappe_error_if_needed(frappe_mod, status, body)
-		msg = body.get("message") if isinstance(body, dict) and "message" in body else body
-	if isinstance(msg, dict) and msg.get("voucher_no"):
-		return msg
-	if _strict_mode():
-		raise RuntimeError(f"Unexpected khitmee-edge submit_transfer response: {msg!r}")
-	return None
+def reject_external_voucher_dispatch() -> None:
+	"""A second connection cannot participate in Frappe's voucher transaction."""
+	if (os.environ.get("KHITMEE_EDGE_VOUCHER_DISPATCH") or "").strip() == "1" and edge_base_url():
+		raise RuntimeError("External voucher dispatch cannot share the Frappe transaction; use rust_oracle_diff.py --mode rollback")

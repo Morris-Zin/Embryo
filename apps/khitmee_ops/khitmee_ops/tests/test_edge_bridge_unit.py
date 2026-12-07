@@ -187,20 +187,20 @@ class TestEdgeBridge(unittest.TestCase):
 		self.assertEqual(cols, [{"fieldname": "warehouse"}])
 		self.assertEqual(rows, [{"warehouse": "Shop 1 - KMD"}])
 
-	def test_voucher_dispatch_requires_explicit_flag_and_maps_errors(self):
-		fake = _FakeFrappe()
+	def test_voucher_dispatch_always_disabled_and_opt_in_rejected(self):
 		with mock.patch.dict(os.environ, {"KHITMEE_EDGE_URL": f"http://127.0.0.1:{self.port}"}, clear=True):
 			self.assertFalse(edge_bridge.edge_enabled_for("voucher"))
-			self.assertIsNone(edge_bridge.dispatch_submit_sale(fake, {"client_voucher_id": "v1"}))
+			edge_bridge.reject_external_voucher_dispatch()
 
-		_StubEdgeHandler.routes[("POST", "/api/method/khitmee_ops.api.vouchers.submit_sale")] = lambda _p, _h, _r: (
-			403,
-			{"X-Khitmee-Edge-Handler": "rust"},
-			{"exc_type": "PermissionError", "exception": "denied"},
-		)
-		env = {"KHITMEE_EDGE_URL": f"http://127.0.0.1:{self.port}", "KHITMEE_EDGE_VOUCHER_DISPATCH": "1"}
-		with mock.patch.dict(os.environ, env, clear=True), self.assertRaises(_FakeFrappe.PermissionError):
-			edge_bridge.dispatch_submit_sale(fake, {"client_voucher_id": "v1"})
+		env = {
+			"KHITMEE_EDGE_URL": f"http://127.0.0.1:{self.port}",
+			"KHITMEE_EDGE_SECTIONS": "voucher",
+			"KHITMEE_EDGE_VOUCHER_DISPATCH": "1",
+		}
+		with mock.patch.dict(os.environ, env, clear=True):
+			self.assertFalse(edge_bridge.edge_enabled_for("voucher"))
+		with mock.patch.dict(os.environ, env, clear=True), self.assertRaisesRegex(RuntimeError, "Frappe transaction"):
+			edge_bridge.reject_external_voucher_dispatch()
 
 
 if __name__ == "__main__":

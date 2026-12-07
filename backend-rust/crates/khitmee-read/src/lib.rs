@@ -247,6 +247,14 @@ impl ReadEngine for DirectReadEngine {
         // fallback DB watermark detects a raw-SQL `tabItem` mutation.
         for attempt in 0..2 {
             let selected_indices: Vec<u32> = if let Some(ref a) = arena {
+                // Fail closed when the cached arena does not contain every allowlisted item
+                // (`index_of` is an exact binary search): a stale/partial cache could otherwise
+                // silently hide permitted items the Oracle would return.
+                if let ItemPermissionFilter::AllowList { allowed_items } = &perm_filter
+                    && allowed_items.iter().any(|code| a.index_of(code).is_none())
+                {
+                    return Ok(EngineOutcome::fallback(FallbackReason::RestrictedUserPermissions));
+                }
                 Self::select_ranked_candidates(a, &perm_filter, &folded_term, limit)
             } else {
                 Vec::new()

@@ -1,0 +1,1120 @@
+{
+  "format": "pr264-local-verification-v1",
+  "reviewed_head": "57b0b55de62438800ce00ce15182e9bf696d6420",
+  "run_folder": "pr264-20261207T054730Z",
+  "final_release_sha256": "b70ea92b6910aa2b573907e05a8fb186c62549cc7dc6b38daee3b044efee0428",
+  "final_rust_source_manifest_sha256": "0074e5617ff878e81252c815b949a65ad0a84adf2fae55372cb6ccd685a7503a",
+  "case_runs": {
+    "strict-native": {
+      "receipt_sha256": "5db34166836307b0c09fc8b00a6aa0a40cd8d37aec3928c3e3dcc4e9870dd27a",
+      "passed": false,
+      "claims": {
+        "native_match": 24,
+        "oracle_fallback": 3,
+        "boundary_check": 2
+      },
+      "case_count": 29,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "voucher",
+          "pos_cash_10L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_50L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_200L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "price_override_rounding_4L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "credit_sale_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "direct_transfer_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:KM-00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:%",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:_",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:definitely-no-such-item-xyz",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best Beverage 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Beverages",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:8850000000010",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:aNGKOR bEST bEVERAGE 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မရှိသောကုန်ပစ္စည်း",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မြန်မာ",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:၀၁၂",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:___no_such_item___",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0-page1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret1",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          1
+        ],
+        [
+          "sb",
+          "1d-Shop_1-Stock_Balance",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          1
+        ],
+        [
+          "permissions",
+          "guest_denied",
+          "boundary_check",
+          null,
+          0
+        ],
+        [
+          "permissions",
+          "bad_csrf_rejected",
+          "boundary_check",
+          null,
+          0
+        ]
+      ]
+    },
+    "checkout-native": {
+      "receipt_sha256": "021ed11910229a8aa73413122b813e250b2b40005c935c60734cc4ca4696f0fe",
+      "passed": true,
+      "claims": {
+        "native_match": 24
+      },
+      "case_count": 24,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "voucher",
+          "pos_cash_10L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_50L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_200L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "price_override_rounding_4L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "credit_sale_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "direct_transfer_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:KM-00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:%",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:_",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:definitely-no-such-item-xyz",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best Beverage 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Beverages",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:8850000000010",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:aNGKOR bEST bEVERAGE 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မရှိသောကုန်ပစ္စည်း",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မြန်မာ",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:၀၁၂",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:___no_such_item___",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:-3",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'2.9'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'invalid'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:99",
+          "native_match",
+          null,
+          0
+        ]
+      ]
+    },
+    "final-mixed": {
+      "receipt_sha256": "fb97badc499abe7aa4995e6687bd73352f73b053eb21a746de8d3baba290b639",
+      "passed": false,
+      "claims": {
+        "native_match": 24,
+        "oracle_fallback": 1,
+        "session_unverified": 7,
+        "boundary_check": 2
+      },
+      "case_count": 34,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "voucher",
+          "pos_cash_10L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_50L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_200L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "price_override_rounding_4L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "credit_sale_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "direct_transfer_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:KM-00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:%",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:_",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:definitely-no-such-item-xyz",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best Beverage 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Beverages",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:8850000000010",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:aNGKOR bEST bEVERAGE 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မရှိသောကုန်ပစ္စည်း",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မြန်မာ",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:၀၁၂",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:___no_such_item___",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:-3",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'2.9'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'invalid'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:99",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret0",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret0",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0-page1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "sb",
+          "1d-Shop_1-Stock_Balance",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "permissions",
+          "guest_denied",
+          "boundary_check",
+          null,
+          0
+        ],
+        [
+          "permissions",
+          "bad_csrf_rejected",
+          "boundary_check",
+          null,
+          0
+        ]
+      ]
+    },
+    "final-fresh-reports": {
+      "receipt_sha256": "73882c2515649dab8b2e3756de5244f21ec5e14d14984a13a9391be9247781d3",
+      "passed": true,
+      "claims": {
+        "oracle_fallback": 7,
+        "native_match": 1
+      },
+      "case_count": 8,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "gp",
+          "1d-Warehouse-ret0",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret1",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret0",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret1",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0-page1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret1",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          0
+        ],
+        [
+          "sb",
+          "1d-Shop_1-Stock_Balance",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          0
+        ]
+      ]
+    }
+  },
+  "full_year_csv": {
+    "csv-full-year-vs-baseline": {
+      "receipt_sha256": "cef3c215593cb45507d1b0b0a63d44fd14ec4a2fc1f7a0cd452891de43b5692e",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "0e03c51ca54d974d4f21b87b06a07dd925659a2394f6f81223a1f737d3a81f06",
+        "bytes": 211331752,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": false,
+      "logical_match": false,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "csv-repaired-cold": {
+      "receipt_sha256": "5b041e96dc66085795eefa8359932822c89f1b510a9c28ab982f27e1991badf8",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "cf1e6aa8b3f56e7537571d9add4bdbd564701ee4239075607e997b98b95cbdd6",
+        "bytes": 211340077,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": false,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "csv-repaired-warm": {
+      "receipt_sha256": "5b041e96dc66085795eefa8359932822c89f1b510a9c28ab982f27e1991badf8",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "cf1e6aa8b3f56e7537571d9add4bdbd564701ee4239075607e997b98b95cbdd6",
+        "bytes": 211340077,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": false,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "exact-cold": {
+      "receipt_sha256": "6acb7984f8f6f1ad9092dc0c1b0ce04cb62e4256ad764dd51c88318870253939",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": true,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "exact-warm": {
+      "receipt_sha256": "6acb7984f8f6f1ad9092dc0c1b0ce04cb62e4256ad764dd51c88318870253939",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": true,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    }
+  },
+  "search_crossover": {
+    "scope": "warm direct HTTP to services, not ingress",
+    "concurrent_stock_oracle": true,
+    "receipt_sha256": "9f57dc9444842c6d8b6acb7ff27c4bba85911a801e88b1a78ef9da295ae3096b",
+    "terms": {
+      "KM-00001": {
+        "items": 1,
+        "median_ms": {
+          "python": 6.851630999999999,
+          "rust": 3.5565405
+        },
+        "median_paired_speedup_by_first": {
+          "python": 1.8438939664185496,
+          "rust": 2.0679326815807495
+        },
+        "pairs": 32,
+        "ordered_timing_columns": [
+          "python_ms",
+          "rust_ms"
+        ],
+        "observed_pairs_ms": [
+          [
+            6.610912,
+            3.614922
+          ],
+          [
+            7.383608,
+            3.659593
+          ],
+          [
+            6.453738,
+            3.58026
+          ],
+          [
+            7.072681,
+            3.265415
+          ],
+          [
+            6.468198,
+            3.689141
+          ],
+          [
+            6.754731,
+            3.5096
+          ],
+          [
+            6.740178,
+            3.714616
+          ],
+          [
+            7.7846,
+            3.669439
+          ],
+          [
+            6.231653,
+            3.707713
+          ],
+          [
+            6.866681,
+            3.066071
+          ],
+          [
+            7.351926,
+            3.929553
+          ],
+          [
+            6.90508,
+            2.871542
+          ],
+          [
+            6.409111,
+            3.591119
+          ],
+          [
+            7.032159,
+            3.344786
+          ],
+          [
+            6.593268,
+            3.46354
+          ],
+          [
+            7.016539,
+            3.438058
+          ],
+          [
+            6.743874,
+            3.563038
+          ],
+          [
+            7.437417,
+            3.550043
+          ],
+          [
+            7.206506,
+            3.873882
+          ],
+          [
+            7.306367,
+            3.013084
+          ],
+          [
+            6.726087,
+            3.637001
+          ],
+          [
+            6.958466,
+            3.239626
+          ],
+          [
+            6.269014,
+            3.830142
+          ],
+          [
+            6.83885,
+            3.545549
+          ],
+          [
+            6.057457,
+            3.294893
+          ],
+          [
+            6.27178,
+            3.595094
+          ],
+          [
+            6.923534,
+            3.414939
+          ],
+          [
+            6.258574,
+            3.788676
+          ],
+          [
+            7.060983,
+            3.035264
+          ],
+          [
+            6.434022,
+            3.531682
+          ],
+          [
+            7.018551,
+            3.330459
+          ],
+          [
+            6.864412,
+            3.785532
+          ]
+        ]
+      },
+      "Beverages": {
+        "items": 15,
+        "median_ms": {
+          "python": 6.3682300000000005,
+          "rust": 2.7878235
+        },
+        "median_paired_speedup_by_first": {
+          "python": 2.252877239470506,
+          "rust": 2.222784782079775
+        },
+        "pairs": 32,
+        "ordered_timing_columns": [
+          "python_ms",
+          "rust_ms"
+        ],
+        "observed_pairs_ms": [
+          [
+            6.394037,
+            3.044171
+          ],
+          [
+            6.445562,
+            3.017121
+          ],
+          [
+            6.845591,
+            2.691203
+          ],
+          [
+            5.819593,
+            3.190424
+          ],
+          [
+            6.697463,
+            2.497715
+          ],
+          [
+            6.892554,
+            2.778611
+          ],
+          [
+            6.226184,
+            3.018725
+          ],
+          [
+            6.502643,
+            3.933497
+          ],
+          [
+            6.206964,
+            2.873598
+          ],
+          [
+            6.822831,
+            1.97827
+          ],
+          [
+            5.422536,
+            3.338829
+          ],
+          [
+            6.45903,
+            2.797036
+          ],
+          [
+            5.548944,
+            2.348358
+          ],
+          [
+            6.150726,
+            2.978653
+          ],
+          [
+            6.623689,
+            2.561955
+          ],
+          [
+            6.779136,
+            2.249205
+          ],
+          [
+            6.011829,
+            2.850711
+          ],
+          [
+            6.482941,
+            2.564178
+          ],
+          [
+            5.760603,
+            3.462324
+          ],
+          [
+            7.201348,
+            2.747616
+          ],
+          [
+            6.342423,
+            2.703785
+          ],
+          [
+            6.193137,
+            3.014715
+          ],
+          [
+            6.894151,
+            2.446771
+          ],
+          [
+            6.178619,
+            3.429355
+          ],
+          [
+            6.613578,
+            2.46572
+          ],
+          [
+            7.269201,
+            2.036987
+          ],
+          [
+            5.85252,
+            3.075097
+          ],
+          [
+            7.003509,
+            2.34883
+          ],
+          [
+            5.361339,
+            3.16847
+          ],
+          [
+            5.608749,
+            2.626996
+          ],
+          [
+            6.284589,
+            2.344031
+          ],
+          [
+            6.157369,
+            3.400871
+          ]
+        ]
+      }
+    }
+  }
+}

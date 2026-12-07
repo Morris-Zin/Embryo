@@ -2,6 +2,7 @@
 //! `apps/khitmee_ops/khitmee_ops/api/catalog.py`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write;
 
 use chrono::{Duration, NaiveDateTime};
 use khitmee_proto::wire::{CatalogSyncItem, SyncCatalogRequest, SyncCatalogResponse};
@@ -107,7 +108,18 @@ pub fn build_sync_token(
     );
     root.insert("since", Value::String(since.to_string()));
 
-    serde_json::to_string(&root).expect("sync_token serialization")
+    let json = serde_json::to_string(&root).expect("sync_token serialization");
+    let mut token = String::with_capacity(json.len());
+    for ch in json.chars() {
+        if ch <= '~' {
+            token.push(ch);
+        } else {
+            for unit in ch.encode_utf16(&mut [0; 2]) {
+                write!(token, "\\u{unit:04x}").expect("write to String");
+            }
+        }
+    }
+    token
 }
 
 /// Determine whether the incoming state requires a full reset (exact parity with `catalog.py`).
@@ -250,13 +262,9 @@ pub async fn handle_sync_catalog(
     let mut tombstoned_codes: Vec<String> = Vec::new();
     let mut complete = true;
     let changed_codes: Vec<String> = if reset {
-        let active_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM `tabItem` WHERE disabled = 0 AND has_variants = 0",
-        )
-        .fetch_one(pool)
-        .await?;
-        complete = (active_count as usize) <= MAX_CATALOG_ITEMS;
-        sqlx::query_scalar(
+        // One query instead of COUNT + SELECT: fetch at most MAX+1 codes, derive `complete`
+        // from the row count, and truncate the extra probe row.
+        let mut codes: Vec<String> = sqlx::query_scalar(
             r#"
             SELECT name
             FROM `tabItem`
@@ -265,9 +273,12 @@ pub async fn handle_sync_catalog(
             LIMIT ?
             "#,
         )
-        .bind(MAX_CATALOG_ITEMS as i64)
+        .bind(MAX_CATALOG_ITEMS as i64 + 1)
         .fetch_all(pool)
-        .await?
+        .await?;
+        complete = codes.len() <= MAX_CATALOG_ITEMS;
+        codes.truncate(MAX_CATALOG_ITEMS);
+        codes
     } else {
         let prev = previous_since.expect("non-reset always has previous_since");
         let cutoff = prev - Duration::seconds(SYNC_OVERLAP_SECONDS);
@@ -541,6 +552,25 @@ mod tests {
         );
         let parsed = parse_sync_state(Some(&Value::String(token)));
         assert_eq!(parsed.get("schema").and_then(Value::as_u64), Some(1));
+    }
+
+    #[test]
+    fn sync_token_escapes_non_ascii_like_python_ensure_ascii() {
+        // Golden exact bytes derived from Python
+        // `json.dumps(state, sort_keys=True, separators=(",", ":"))` (default ensure_ascii=True):
+        // U+1000 -> `\u1000`, U+1F600 -> UTF-16 surrogate pair `\ud83d\ude00`, DEL -> `\u007f`.
+        let token = build_sync_token(
+            1,
+            "2026-01-02 12:00:00.123456",
+            "plain:0:",
+            "Shop \u{1000} - KMD",
+            "Standard\\Selling",
+            "A\u{1F600}\u{7f}",
+        );
+        assert_eq!(
+            token,
+            r#"{"permission":"plain:0:","schema":1,"scope":{"customer":"A\ud83d\ude00\u007f","price_list":"Standard\\Selling","warehouse":"Shop \u1000 - KMD"},"since":"2026-01-02 12:00:00.123456"}"#
+        );
     }
 
     #[test]
