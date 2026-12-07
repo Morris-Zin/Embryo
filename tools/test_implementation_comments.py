@@ -2,7 +2,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import implementation_comments
 from implementation_comments import scan_changes, violations
 
 
@@ -53,3 +55,34 @@ nested /* invariant */ here */
 			(app / "new.py").write_text("# noqa: E402\n# skips parity\n", encoding="utf-8")
 			result = sorted((Path(name).name, n) for name, n in scan_changes(root, "HEAD"))
 			self.assertEqual(result, [("api.py", 2), ("new.py", 2)])
+
+	def test_adoption_intersection_grandfathers_prepolicy_lines_on_divergent_main(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			root = Path(tmp)
+			def git(*args):
+				subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+					"-c", "commit.gpgSign=false", *args], cwd=root, check=True, capture_output=True)
+			def head():
+				return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip()
+			git("init", "-q", "-b", "main")
+			app = root / "apps/khitmee_ops/khitmee_ops"
+			app.mkdir(parents=True)
+			(app / "seed.py").write_text("x = 1\n", encoding="utf-8")
+			git("add", ".")
+			git("commit", "-qm", "base")
+			git("checkout", "-qb", "topic")
+			(app / "topic_file.py").write_text("# pre-policy topic note\ny = 1\n", encoding="utf-8")
+			git("add", ".")
+			git("commit", "-qm", "topic")
+			commit_a = head()
+			git("checkout", "-q", "main")
+			(app / "main_file.py").write_text("# pre-policy main note\nz = 1\n", encoding="utf-8")
+			git("add", ".")
+			git("commit", "-qm", "main")
+			commit_b = head()
+			git("checkout", "-q", "topic")
+			git("merge", "-q", "--no-edit", "main")
+			(app / "topic_file.py").write_text("# pre-policy topic note\ny = 1  # fresh claim\n", encoding="utf-8")
+			with patch.object(implementation_comments, "ADOPTION_PARENT", commit_a):
+				result = sorted((Path(name).name, n) for name, n in scan_changes(root, commit_b))
+			self.assertEqual(result, [("topic_file.py", 2)])

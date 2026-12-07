@@ -53,12 +53,12 @@ def _session_user():
 @contextmanager
 def _bound_user(user):
 	frappe_obj = _require_frappe()
-	bound_user = user or _session_user()
+	previous = _session_user()
+	bound_user = user or previous
 	set_user = getattr(frappe_obj, "set_user", None)
-	if not callable(set_user):
+	if bound_user == previous or not callable(set_user):
 		yield bound_user
 		return
-	previous = _session_user()
 	set_user(bound_user)
 	try:
 		yield bound_user

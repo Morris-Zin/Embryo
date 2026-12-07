@@ -78,11 +78,12 @@ def git(root, *args):
 
 def scan_changes(root, base):
 	base = base or "HEAD"
+	revisions = [base]
 	if base != "HEAD" and subprocess.run(
 		["git", "-c", "safe.directory=" + root.as_posix(), "merge-base", "--is-ancestor", ADOPTION_PARENT, "HEAD"],
 		cwd=root, capture_output=True,
-	).returncode == 0 and git(root, "merge-base", base, ADOPTION_PARENT).decode().strip() == base:
-		base = ADOPTION_PARENT
+	).returncode == 0 and ADOPTION_PARENT != base:
+		revisions.append(ADOPTION_PARENT)
 	changed = git(root, "diff", "--name-only", "-z", "--diff-filter=ACMRT", base, "--", *SCOPES)
 	new = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *SCOPES)
 	untracked = set(new.decode().split("\0"))
@@ -94,11 +95,15 @@ def scan_changes(root, base):
 		if name in untracked:
 			added = range(1, len(source.splitlines()) + 1)
 		else:
-			diff = git(root, "diff", "--no-ext-diff", "--no-textconv", "-U0", base, "--", name)
-			added = set()
-			for row in diff.decode().splitlines():
-				if m := HUNK.match(row):
-					first = int(m[1])
-					added.update(range(first, first + int(m[2] or 1)))
+			line_sets = []
+			for revision in revisions:
+				diff = git(root, "diff", "--no-ext-diff", "--no-textconv", "-U0", revision, "--", name)
+				added_for_rev = set()
+				for row in diff.decode().splitlines():
+					if m := HUNK.match(row):
+						first = int(m[1])
+						added_for_rev.update(range(first, first + int(m[2] or 1)))
+				line_sets.append(added_for_rev)
+			added = set.intersection(*line_sets)
 		for line in violations(path, source, added):
 			yield name, line

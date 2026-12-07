@@ -1,5 +1,12 @@
 {
   "format": "pr264-local-verification-v1",
+  "reused_report_session_crossover": {
+    "directory": "pr264-merge-db-20261207T105543Z",
+    "binary_sha256": "66e62a401cee602218e053cae3b485aa54fa88248662fcf965fbd7258ca4f0b1",
+    "scope": "gp and sb; one Administrator login per suite, same perf fixture; only candidate web eligibility.py differed",
+    "before": {"exit": 1, "session_unverified": 7, "oracle_fallback": 1, "report_sha256": "6efe376dc1ec2f1e892c9c24ef43106317e87bcad4503a39acc1437a505eeef6"},
+    "after": {"exit": 0, "session_unverified": 0, "native_match": 1, "oracle_fallback": 7, "persisted_writes": 0, "report_sha256": "4599148f15562362db2e64c4abf33b51a899f1de34c9a9a822f9b864c19421b7"}
+  },
   "worker_backed_trial": {
     "date": "2026-12-07",
     "run_folder": "worker-pilot-20261207T082044Z",
