@@ -13,27 +13,14 @@
 |---|---|---|
 | **`khitmee-core`** (43/43 tests) | 4-RTT pipelined `raw_sql` write engine (0 `COM_STMT_PREPARE`s, down from 13–31), clustered 7+3 InnoDB PK locality (`generate_clustered_hashes`), zero-filesort `tabBin` lock + `eq_ref` `JOIN` update, Frappe `Asia/Kolkata` (`+05:30`) default TZ parity | `sale_10L` **`12.65 ms`** (**17.4×** HTTP / **133×** sidecar), `sale_50L` **`23.73 ms`** (**30× / 85×**), `sale_200L` **`74.82 ms`** (**33× / 101×**), `transfer_50L` **`30.43 ms`** (**94×**); **`rust_oracle_diff` voucher 6/6 PASS (`diffs=0`)** |
 | **`khitmee-read`** (38/38 tests) | `35.4 KiB` zero-stale `CustomerArena`, SQLi-safe `raw_sql` `COM_QUERY`, 1-query `UNION ALL` `get_counter_context`, Rust-side `PriceCandidate` sort (0 MariaDB temp tables), `0 unsafe` | `search_customers` **`1.33 ms`** (**3.26×**), `search_items` **`1.67 ms`** (**3.38×**), `get_counter_context` **`1.89 ms`** (**3.3×**); **`rust_oracle_diff` search 13/13 PASS (`diffs=0`)** |
-| **`khitmee-profit`** (29/29 tests) | 1-batch multi-stmt `summary.rs`, 3-batch `invoice_detail.rs`, pure-Rust `lz4_flex` Zero-Drift Clean-Day Segment Store (`SEGMENT_SCHEMA_VERSION=2`), `EXPORT_INVOICE_BATCH_SIZE=400` (below MariaDB `1000` TVC threshold), instant `Notify` heartbeat shutdown, `fetch_all_day_invoice_names` + `row_naive_time` (`#146` fix for `VAR_STRING` `time_key` truncation) | `Fast GP` Monthly **`5.90 ms`** (**8.26×**), Invoice p1 **`7.86 ms`** (**6.92×**), Warehouse **`8.07 ms`** (**6.48×**); **`rust_oracle_diff` gp 7/7 PASS (`diffs=0`)**; `1y_WARM` LZ4 stream proved **`~1.1–2.5s`** at **`8.64 MiB`** anon RSS (re-verify full `1,346,850` rows + `$36,204,046.34` Total after rebuilding `#146`) |
+| **`khitmee-profit`** (29/29 tests) | 1-batch multi-stmt `summary.rs`, 3-batch `invoice_detail.rs`, pure-Rust `lz4_flex` Zero-Drift Clean-Day Segment Store (`SEGMENT_SCHEMA_VERSION=2`), `EXPORT_INVOICE_BATCH_SIZE=400`, instant `Notify` heartbeat shutdown, `fetch_all_day_invoice_names` + `row_naive_time` | `Fast GP` Monthly **`5.90 ms`** (**8.26×**), Invoice p1 **`7.86 ms`** (**6.92×**), Warehouse **`8.07 ms`** (**6.48×**); **`rust_oracle_diff` gp 7/7 PASS (`diffs=0`)**; **LIVE 1y 1,346,850-row (`201.54 MiB`) CSV export PASSED**: Warm **`1.86s` gen / `2.54s` total (`154×` faster vs `391.9s` baseline!)** at **`9.38 MiB` anon RSS**, **Cold == Warm SHA-256 (`0e03c51ca54d974d`)**, **Oracle Total `diff = 0.0000`** (`36,204,046.34 / 26,925,710.03 / 9,278,336.31`), `364` v2 segments = `59.57 MiB` (`3.38×`), `0` restarts! |
 | **`khitmee-edge` + Compose + Nginx** (12/12 tests) | Dual Unix domain sockets (`mysqld.sock` + `edge.sock`), `after_connect` `REPEATABLE-READ`, Nginx `keepalive 64` + DNS resolver, 2-stage `backend-rust/Dockerfile`, 848 MiB ceiling (`db 384m` / `96M` BP, `backend 256m` pymalloc no `--preload`, `khitmee-edge 128m` for 200 MB/s CSV writeback headroom) | `micro_30s` concurrent HTTP p95 **`9.92 ms`** (**7.93×** vs `78.62 ms`, `0` err); **Loaded Peak Cgroup `474.43 MiB` (`-52.5%` vs `999.62 MiB`)**; idle **`353–389 MiB`**; **ALL headroom gates PASS** (`db` 70.8% < 85%, `backend` < 75%, `0` OOM/restarts/swap) |
 | **`apps/khitmee_ops` + Harness** | Token-authenticated `internal_scheduler.py` (`5/5` tests, `fast-check` 9/9 PASS), additive `radical-2gb` in `up.sh` & `qualify_2gb.sh` (`85/85` `test_qualify.py` + `18/18` `test_profiles.py` PASS, incl. `150\|200\|250\|300` vpm stress) | Verified clean (`#111`, `#116`) |
 
-### Exact 3 Final Live Runs Remaining Next Session (Rebuild `#146` First!)
-Commit includes `#146` (`khitmee-profit` `row_naive_time` + single-day invoice fetch + `SEGMENT_SCHEMA_VERSION=2`), which is unit-tested (`29/29 PASS`) on disk and just needs a `20s` Linux release hot-swap before running the last 3 live gates:
-```powershell
-# 0. Rebuild & hot-swap #146 onto khitmee-perf (~20s) + clear old v1 .kps segments
-wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && bash tools/dev_fast_sync.sh rust --profile release && docker exec khitmee-perf-khitmee-edge-1 rm -rf /home/frappe/frappe-bench/sites/bench-loadtest.localhost/private/files/khitmee_profit_segments"
-
-# 1. Re-verify live 1d Oracle CSV diff + 1y (2025-11-27..2026-11-26) Cold & Warm LZ4 CSV export
-#    Assert exact 1,346,850 rows and Total selling=36,204,046.34 / buying=26,925,710.03 / GP=9,278,336.31
-#    (Bonus polish noted in #144: 2 adjacent product-bundle child rows KM-00093/KM-00113 order vs Python export_service)
-
-# 2. Run real mixed seasonal qualification (smoke, then 100/125/250+ vpm)
-wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && bash perf-suite/seasonal/qualify_2gb.sh --runtime-profile radical-2gb --seasonal-profile smoke --skip-restore"
-
-# 3. Run Tier-2 Verification Kernel (~4.7 min on khitmee-verify) + full perf_parity (--gp-1y warehouse, ~60 min)
-wsl -d KhitmeeERPNext -- bash -lc "cd /mnt/e/Khitmee-ERPNext && python3 -m verify run --pack verify.packs.erpnext --tier pr"
-python tools/perf_parity.py --require-db
-```
+### Remaining Live Runs (Milestone 1 DONE — 2 Milestones Left)
+- [x] **Milestone 1 (DONE — `#151`):** Hot-swapped `#146` + verified live 1d Oracle CSV diff (`71/71`, `header/total/multiset=True`) + live 1y `1,346,850`-row Cold (`463.6s` backfill, `11.73 MiB` anon) & Warm (`1.86s` gen / `2.54s` total = **`154×` faster**, `9.38 MiB` anon, Cold==Warm SHA-256 `0e03c51ca54d974d`, Oracle Total `diff = 0.0000`, `0` restarts). Artifact: `perf-suite/tmp/radical-phase4/export_1d_1y_cold_warm.json`.
+- [ ] **Milestone 2 (IN PROGRESS):** `bash perf-suite/seasonal/qualify_2gb.sh --runtime-profile radical-2gb --seasonal-profile smoke --skip-restore` (then `100`/`125` vpm).
+- [ ] **Milestone 3:** `python3 -m verify run --pack verify.packs.erpnext --tier pr` (~4.7 min on `khitmee-verify`) + full `python tools/perf_parity.py --require-db` (`--gp-1y warehouse`, ~60 min).
 
 ---
 
