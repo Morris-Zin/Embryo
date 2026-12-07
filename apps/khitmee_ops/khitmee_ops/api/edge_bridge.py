@@ -8,6 +8,7 @@ the live Rust khitmee-edge service without modifying ERPNext/Frappe core.
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import urllib.error
@@ -277,6 +278,59 @@ def _raise_frappe_error_if_needed(frappe_mod, status: int, body: dict) -> None:
 	raise RuntimeError(f"khitmee-edge returned HTTP {status}: {message}")
 
 
+_PILOT_ITEM_FIELDS = frozenset(("item_code", "item_name", "stock_uom", "barcode", "rate", "actual_qty"))
+
+
+def _search_pilot_enabled() -> bool:
+	return (os.environ.get("KHITMEE_EDGE_SEARCH_PILOT") or "").strip() == "1"
+
+
+def _pilot_request_sid_matches(frappe_mod) -> bool:
+	req = getattr(frappe_mod, "request", None) or getattr(getattr(frappe_mod, "local", None), "request", None)
+	cookies = getattr(req, "cookies", None)
+	if cookies is None:
+		return False
+	try:
+		cookie_sid = cookies.get("sid")
+	except Exception:
+		return False
+	session_sid = _session_sid(frappe_mod)
+	if not session_sid:
+		return False
+	return isinstance(cookie_sid, str) and cookie_sid == session_sid
+
+
+def _pilot_arguments_canonical(q, warehouse, price_list, customer, uom) -> bool:
+	if not isinstance(q, str):
+		return False
+	for value in (warehouse, price_list, customer, uom):
+		if value is None:
+			continue
+		if not isinstance(value, str) or value != value.strip():
+			return False
+	return True
+
+
+def _pilot_items_shape_valid(payload) -> bool:
+	if not isinstance(payload, dict) or set(payload.keys()) != {"items"} or not isinstance(payload["items"], list):
+		return False
+	for item in payload["items"]:
+		if not isinstance(item, dict) or set(item.keys()) != _PILOT_ITEM_FIELDS:
+			return False
+		for field in ("item_code", "item_name", "stock_uom"):
+			if not isinstance(item[field], str):
+				return False
+		if item["barcode"] is not None and not isinstance(item["barcode"], str):
+			return False
+		for field in ("rate", "actual_qty"):
+			value = item[field]
+			if isinstance(value, bool) or not isinstance(value, (int, float)):
+				return False
+			if isinstance(value, float) and not math.isfinite(value):
+				return False
+	return True
+
+
 def dispatch_search_items(
 	frappe_mod,
 	*,
@@ -291,6 +345,15 @@ def dispatch_search_items(
 	"""Optionally dispatch search_items to khitmee-edge when KHITMEE_EDGE_URL is set."""
 	if not edge_enabled_for("search") or _is_reentrant_request(frappe_mod) or _has_uncommitted_db_writes(frappe_mod):
 		return None
+
+	pilot = _search_pilot_enabled()
+	if pilot:
+		if _session_user(frappe_mod) != "Administrator":
+			return None
+		if not _pilot_request_sid_matches(frappe_mod):
+			return None
+		if not _pilot_arguments_canonical(q, warehouse, price_list, customer, uom):
+			return None
 
 	if _use_internal_parity_route(frappe_mod):
 		result = _http_call(
@@ -340,7 +403,15 @@ def dispatch_search_items(
 	)
 	if result is None:
 		return None
-	status, _headers, body = result
+	status, headers, body = result
+	if pilot:
+		handler = (headers.get("x-khitmee-edge-handler") or "").strip().lower()
+		if status != 200 or handler != "rust":
+			return None
+		if not isinstance(body, dict) or "message" not in body:
+			return None
+		payload = body["message"]
+		return payload if _pilot_items_shape_valid(payload) else None
 	_raise_frappe_error_if_needed(frappe_mod, status, body)
 	payload = body.get("message") if isinstance(body, dict) and "message" in body else body
 	if isinstance(payload, dict) and isinstance(payload.get("items"), list):

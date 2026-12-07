@@ -1,15 +1,3 @@
-//! Compact version-validated in-memory Item catalog arena (<5 MiB for 15k–20k SKUs).
-//!
-//! Design goals:
-//! - Single flat string pool + interned UOM/Item Group/Brand tables so 20k SKUs occupy <5 MiB.
-//! - Exact Pass-3 flat-blob 3-tier ranking matching `khitmee_ops.api.search._ranked_item_codes`:
-//!   1. Exact folded barcode match (first item in `name ASC` order)
-//!   2. Prefix match on `(name, item_name, item_group, brand)` up to `limit` distinct items
-//!   3. Substring match on `(name, item_code, item_name, item_group, brand, barcode_text)` up to `max(limit * 4, limit)`
-//! - Zero-stale invalidation: validates BOTH Redis `{db_name}|khitmee_ops:item_search_version`
-//!   AND MariaDB `tabItem` / `tabItem Barcode` / `tabKhitmee Catalog Tombstone` watermarks,
-//!   rebuilding atomically behind an `Arc` swap with single-flight deduplication.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
@@ -127,6 +115,7 @@ pub struct CatalogArena {
     search_blob: String,
     search_starts: Vec<u32>,
     fallback_entries: Vec<FallbackSearchEntry>,
+    rank_cache: std::sync::Mutex<HashMap<(String, usize), Arc<[u32]>>>,
 }
 
 struct StringInterner {
@@ -355,6 +344,7 @@ impl CatalogArena {
             search_blob,
             search_starts,
             fallback_entries,
+            rank_cache: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -471,10 +461,6 @@ impl CatalogArena {
 
     /// Exact 3-tier ranking algorithm matching `khitmee_ops.api.search._ranked_item_codes`.
     ///
-    /// Micro-optimized hot path:
-    /// - Zero `HashSet` allocation for `cap <= 128` (covers all `search_items` calls since
-    ///   `limit <= 25` -> `cap <= 100`; linear L1 scan over <=100 `u32`s beats hashing by ~5x).
-    /// - Stack buffer `[u8; 256]` for `prefix_needle` on short queries (zero heap alloc).
     pub fn ranked_indices(&self, folded_term: &str, limit: usize) -> Vec<u32> {
         let cap = (limit.saturating_mul(4)).max(limit);
         if cap == 0 || self.entries.is_empty() {
@@ -598,6 +584,30 @@ impl CatalogArena {
         }
 
         ordered
+    }
+
+    pub fn search_ranking(&self, term: &str, limit: usize) -> Arc<[u32]> {
+        let cacheable = !term.is_empty() && term.len() <= 128 && (1..=25).contains(&limit);
+        if !cacheable {
+            return self.ranked_indices(term, limit).into();
+        }
+
+        let key = (term.to_string(), limit);
+        if let Ok(guard) = self.rank_cache.try_lock()
+            && let Some(hit) = guard.get(&key)
+        {
+            return hit.clone();
+        }
+
+        let computed: Arc<[u32]> = self.ranked_indices(term, limit).into();
+
+        if let Ok(mut guard) = self.rank_cache.try_lock() {
+            if guard.len() >= 128 {
+                guard.clear();
+            }
+            guard.insert(key, computed.clone());
+        }
+        computed
     }
 
     /// Convenience wrapper returning item codes in exact ranked order.
@@ -769,13 +779,6 @@ impl CatalogStore {
         self.current.read().ok().and_then(|g| g.clone())
     }
 
-    /// Fast-path version-validated catalog lookup:
-    /// - When Redis `{db_name}|khitmee_ops:item_search_version` is live and matches the
-    ///   cached snapshot, returns immediately in **0 MariaDB queries** (~0.1ms Redis GET;
-    ///   `search_items` also piggybacks O(1) `MAX(modified)` on `tabItem` inside its single
-    ///   price/bin `UNION ALL` to catch even direct-SQL edits bypassing Frappe hooks!).
-    /// - When Redis is unavailable, validates against the O(1) indexed `DbCatalogWatermark`
-    ///   (`MAX(modified)` on `tabItem` + `tabKhitmee Catalog Tombstone`, zero `COUNT(*)` scans).
     pub async fn get_or_refresh(&self, pool: &MySqlPool) -> Result<Arc<CatalogArena>, EngineError> {
         let redis_version = self.fetch_redis_version(pool).await;
 

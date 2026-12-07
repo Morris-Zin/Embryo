@@ -627,6 +627,66 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		self.assertEqual(result[1].rate, 0)
 		self.assertEqual(result[1].actual_qty, 4)
 
+class TestRankCache(unittest.TestCase):
+	def setUp(self):
+		search._ITEM_CATALOG_CACHE.clear()
+
+	def tearDown(self):
+		search.frappe.session.user = "counter@example.com"
+
+	def _run_search(self, catalog, user, permitted_codes, rate, qty):
+		def permitted(item_codes):
+			return [code for code in item_codes if code in permitted_codes]
+
+		def fetch_rates(rows, warehouse, price_list, customer=None, uom=None):
+			for item in rows:
+				item.rate = rate
+				item.actual_qty = qty
+			return rows
+
+		search.frappe.session.user = user
+		with (
+			patch.object(search, "_get_item_catalog", return_value=catalog),
+			patch.object(search, "_require_counter_user", return_value=None),
+			patch.object(search, "_validate_warehouse", return_value="W"),
+			patch.object(search, "_validate_price_list", return_value="PL"),
+			patch.object(search, "_item_permission_restrictions_active", return_value=True),
+			patch.object(search, "_permitted_item_codes", side_effect=permitted),
+			patch.object(search, "_fetch_rates_and_quantities", side_effect=fetch_rates),
+		):
+			return search.search_items("red", "W", "PL", limit=2)
+
+	def test_shared_rank_cache_serves_distinct_restricted_actors_with_live_per_request_values(self):
+		catalog = search._build_item_catalog(catalog_rows())
+		catalog["rank"]("red", 2)
+
+		first = self._run_search(catalog, "actor-one@example.com", {"A-PREFIX"}, 11.0, 5)
+		hits_after_first = catalog["rank"].cache_info().hits
+		second = self._run_search(catalog, "actor-two@example.com", {"B-SUBSTRING"}, 22.0, 9)
+
+		self.assertGreaterEqual(catalog["rank"].cache_info().hits, hits_after_first)
+		self.assertGreater(hits_after_first, 0)
+		self.assertEqual([row["item_code"] for row in first["items"]], ["A-PREFIX"])
+		self.assertEqual([row["item_code"] for row in second["items"]], ["B-SUBSTRING"])
+		self.assertEqual((first["items"][0]["rate"], first["items"][0]["actual_qty"]), (11.0, 5))
+		self.assertEqual((second["items"][0]["rate"], second["items"][0]["actual_qty"]), (22.0, 9))
+
+	def test_rank_cache_is_scoped_to_snapshot_and_renamed_item_reranks(self):
+		catalog_v1 = search._build_item_catalog(catalog_rows())
+		renamed_rows = [dict(row) for row in catalog_rows()]
+		renamed_rows[0]["item_name"] = "Small Hammer"
+		catalog_v2 = search._build_item_catalog(renamed_rows)
+
+		self.assertIsNot(catalog_v1["rank"], catalog_v2["rank"])
+
+		first = self._run_search(catalog_v1, "actor-one@example.com", {"A-PREFIX", "B-SUBSTRING", "C-EXACT"}, 1.0, 1)
+		second = self._run_search(catalog_v2, "actor-one@example.com", {"A-PREFIX", "B-SUBSTRING", "C-EXACT"}, 1.0, 1)
+
+		self.assertIn("A-PREFIX", [row["item_code"] for row in first["items"]])
+		self.assertNotIn("A-PREFIX", [row["item_code"] for row in second["items"]])
+		self.assertEqual([row["item_code"] for row in second["items"]], ["C-EXACT", "B-SUBSTRING"])
+
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -48,10 +48,20 @@ pub struct AppState {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let mut router = Router::new()
+    let router = Router::new()
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics_handler));
 
+    if state.config.search_only {
+        return router
+            .route(
+                "/api/method/khitmee_ops.api.search.search_items",
+                get(dispatch_request).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+            )
+            .with_state(state);
+    }
+
+    let mut router = router;
     if state.config.parity_internal_enabled {
         router = router.route("/internal/parity/{op}", post(internal_parity_handler));
     }
@@ -72,6 +82,7 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
         "service": "khitmee-edge",
         "site": state.config.site_name,
         "db_ok": db_ok,
+        "search_only": state.config.search_only,
         "db_transport": state.db_transport,
         "edge_socket": state.config.edge_socket,
         "handled_fastpath_total": snap.handled_fastpath_total,
@@ -1093,6 +1104,24 @@ async fn proxy_fallback(
     started: Instant,
 ) -> (Response, &'static str, Option<&'static str>) {
     let code = reason.code();
+    if state.config.search_only {
+        let mut resp = Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .body(Body::empty())
+            .unwrap();
+        if let Ok(hv) = HeaderValue::from_str(code) {
+            resp.headers_mut().insert("X-Khitmee-Fallback-Reason", hv.clone());
+            resp.headers_mut().insert("X-Khitmee-Edge-Fallback-Reason", hv);
+        }
+        resp.headers_mut().insert(
+            "X-Khitmee-Edge-Handler",
+            HeaderValue::from_static("fallback"),
+        );
+        state
+            .metrics
+            .record_fallback(code, started.elapsed().as_micros() as u64);
+        return (resp, "oracle-proxy", Some(code));
+    }
     let mut resp = forward_to_oracle(
         &state.http_client,
         &state.config.oracle_url,
@@ -1530,6 +1559,7 @@ mod tests {
             parity_internal_enabled: true,
             parity_token: Some("secret-parity".to_string()),
             max_body_bytes: 1024 * 1024,
+            search_only: false,
         });
         let state = AppState {
             config: cfg,
@@ -1633,6 +1663,7 @@ mod tests {
             parity_internal_enabled: true,
             parity_token: Some("secret-parity".to_string()),
             max_body_bytes: 1024 * 1024,
+            search_only: false,
         });
         let state = AppState {
             config: cfg,
@@ -1781,6 +1812,7 @@ mod tests {
             parity_internal_enabled: true,
             parity_token: Some("test-parity".to_string()),
             max_body_bytes: 1024 * 1024,
+            search_only: false,
         });
         let state = AppState {
             config: cfg,
@@ -1822,4 +1854,93 @@ mod tests {
             }
         }
     }
+
+    #[tokio::test]
+    async fn search_only_mode_exposes_only_get_search_items_without_db() {
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:3306/db")
+            .unwrap();
+        pool.close().await;
+        let cfg = Arc::new(EdgeConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
+            site_name: "bench-loadtest.localhost".to_string(),
+            db_name: "db".to_string(),
+            db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
+            redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
+            oracle_url: "http://127.0.0.1:1".to_string(),
+            sites_dir: std::path::PathBuf::from("."),
+            db_pool_max: 4,
+            stock_lock_protocol: StockLockProtocol::Legacy,
+            ignore_csrf: false,
+            scheduler_enabled: false,
+            scheduler_interval_secs: 60,
+            parity_internal_enabled: false,
+            parity_token: None,
+            max_body_bytes: 1024 * 1024,
+            search_only: true,
+        });
+        let state = AppState {
+            config: cfg,
+            pool: pool.clone(),
+            ledger: Arc::new(DirectLedgerEngine::new(
+                pool.clone(),
+                StockLockProtocol::Legacy,
+            )),
+            read: Arc::new(DirectReadEngine::new(pool.clone())),
+            profit: Arc::new(DirectProfitEngine::new(pool)),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
+        };
+
+        for (method, path) in [
+            (Method::POST, "/api/method/khitmee_ops.api.vouchers.submit_sale"),
+            (Method::POST, "/api/method/khitmee_ops.api.vouchers.submit_transfer"),
+            (Method::POST, "/internal/parity/search_items"),
+            (Method::GET, "/api/method/frappe.desk.query_report.run"),
+            (Method::GET, "/api/method/khitmee_ops.api.search.get_counter_context"),
+        ] {
+            let req = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/method/khitmee_ops.api.search.search_items")
+            .body(Body::empty())
+            .unwrap();
+        let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/metrics")
+            .body(Body::empty())
+            .unwrap();
+        let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/healthz")
+            .body(Body::empty())
+            .unwrap();
+        let resp = build_router(state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["db_ok"], false);
+        assert_eq!(parsed["search_only"], true);
+    }
+
 }

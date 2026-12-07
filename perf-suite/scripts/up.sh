@@ -8,7 +8,7 @@ DEFAULT_PROFILE="2gb"
 
 usage() {
   cat <<'EOF_USAGE'
-Usage: bash perf-suite/scripts/up.sh [--profile 2gb|2gb-adr|2gb-guest|2gb-radical|4gb] [--with-khitmee-ops] [--with-optimus] [--with-binlog]
+Usage: bash perf-suite/scripts/up.sh [--profile 2gb|2gb-adr|2gb-guest|2gb-radical|4gb] [--with-khitmee-ops] [--with-optimus] [--with-binlog] [--with-edge-search]
 
 Starts the disposable khitmee-perf benchmark stack on http://127.0.0.1:18086
 (or PERF_HTTP_PORT from the env file).
@@ -20,6 +20,8 @@ Options:
   --with-write-admission  Select the ADR 0009 candidate (requires --with-sale-posting).
   --with-sale-posting  Run one dedicated sale consumer on 2gb-guest with khitmee_ops.
                        The site routing flag stays independent for draining accepted work.
+  --with-edge-search  Run the hardened search-only Rust pilot behind the cashier worker
+                       (requires 2gb-guest + khitmee-ops + sale-posting, no write-admission).
   --with-optimus      Install the Optimus profiler app into the isolated bench
   --with-binlog       Enable MariaDB ROW binlogging for CDC overhead experiments
   --skip-asset-precompress  Skip optional static gzip precompression for API-only benchmark runs
@@ -40,6 +42,7 @@ WITH_OPTIMUS=0
 WITH_SALE_POSTING=0
 WITH_WRITE_ADMISSION=0
 WITH_BINLOG=0
+WITH_EDGE_SEARCH=0
 SKIP_ASSET_PRECOMPRESS=0
 
 while (($#)); do
@@ -71,6 +74,10 @@ while (($#)); do
       ;;
     --with-binlog)
       WITH_BINLOG=1
+      shift
+      ;;
+    --with-edge-search)
+      WITH_EDGE_SEARCH=1
       shift
       ;;
     --skip-asset-precompress)
@@ -116,6 +123,21 @@ fi
 if [[ "$WITH_WRITE_ADMISSION" == "1" && "$WITH_SALE_POSTING" != "1" ]]; then
   echo "--with-write-admission requires --with-sale-posting" >&2
   exit 2
+fi
+
+if [[ "$WITH_EDGE_SEARCH" == "1" ]]; then
+  if [[ "$PROFILE" != "2gb-guest" || "$WITH_KHITMEE_OPS" != "1" || "$WITH_SALE_POSTING" != "1" ]]; then
+    echo "--with-edge-search requires --profile 2gb-guest --with-khitmee-ops --with-sale-posting" >&2
+    exit 2
+  fi
+  if [[ "$WITH_WRITE_ADMISSION" == "1" ]]; then
+    echo "--with-edge-search is incompatible with --with-write-admission" >&2
+    exit 2
+  fi
+  if [[ ! -x "/srv/khitmee-perf/bin/khitmee-edge" ]]; then
+    echo "--with-edge-search requires executable /srv/khitmee-perf/bin/khitmee-edge (build via: bash tools/dev_fast_sync.sh rust --profile release)" >&2
+    exit 2
+  fi
 fi
 
 if [[ "$WITH_BINLOG" == "1" && "$PROFILE" != "2gb" ]]; then
@@ -221,6 +243,10 @@ fi
 
 if [[ "$WITH_WRITE_ADMISSION" == "1" ]]; then
   COMPOSE_FILE_ARGS+=( -f "$DOCKER_DIR/khitmee-write-admission-guest.yaml" )
+fi
+
+if [[ "$WITH_EDGE_SEARCH" == "1" ]]; then
+  COMPOSE_FILE_ARGS+=( -f "$DOCKER_DIR/khitmee-edge-search-guest.yaml" )
 fi
 
 if [[ "$WITH_BINLOG" == "1" ]]; then
@@ -646,6 +672,77 @@ PY
   compose exec -T sale-posting /home/frappe/frappe-bench/env/bin/python -c "import khitmee_ops" < /dev/null
 fi
 
+verify_posting_workers() {
+  echo "Verifying scheduler and deployed worker registration..."
+  local workers_ready=0
+  for ((attempt=1; attempt<=8; attempt++)); do
+    if compose exec -T -w /home/frappe/frappe-bench/sites backend /home/frappe/frappe-bench/env/bin/python - "$SITE_NAME" <<'PY_WORKER_PROBE'
+import sys
+
+import frappe
+from frappe.utils.background_jobs import get_queue, get_workers
+from frappe.utils.scheduler import is_scheduler_inactive
+
+frappe.init(site=sys.argv[1], sites_path="/home/frappe/frappe-bench/sites")
+frappe.connect()
+try:
+    if is_scheduler_inactive(verbose=False):
+        raise SystemExit("scheduler is inactive")
+    expected_jobs = {
+        'khitmee_ops.api.sale_posting.dispatch_pending_sales': ('Cron', '* * * * *'),
+        'erpnext.accounts.doctype.gl_entry.gl_entry.rename_gle_sle_docs': ('Cron', '30 * * * *'),
+        'erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries': ('Hourly Maintenance', None),
+    }
+    for method, (freq, cron) in expected_jobs.items():
+        job = frappe.db.get_value('Scheduled Job Type', {'method': method}, ['frequency', 'cron_format', 'stopped'], as_dict=True)
+        if not job or job.stopped or job.frequency != freq or (cron is not None and job.cron_format != cron):
+            raise SystemExit('missing, stopped, or misconfigured scheduled job: ' + method)
+    for qtype in ("sale-posting", "default", "short", "long"):
+        if not get_workers(get_queue(qtype)):
+            raise SystemExit('no worker listening on queue: ' + qtype)
+finally:
+    frappe.destroy()
+PY_WORKER_PROBE
+    then
+      workers_ready=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$workers_ready" != "1" ]]; then
+    echo "scheduler/worker registration probe failed; refusing to report healthy" >&2
+    exit 1
+  fi
+}
+
+verify_edge_search_pilot() {
+  compose up -d --no-deps --force-recreate edge-search
+  wait_for_service_running edge-search 120
+
+  echo "Waiting for edge-search healthz db_ok + search_only..."
+  local edge_ready=0
+  for ((attempt=1; attempt<=30; attempt++)); do
+    if compose exec -T edge-search python -c '
+import json, sys, urllib.request
+try:
+    with urllib.request.urlopen("http://127.0.0.1:8088/healthz", timeout=2) as resp:
+        body = json.load(resp)
+        sys.exit(0 if body.get("db_ok") is True and body.get("search_only") is True else 1)
+except Exception:
+    sys.exit(1)
+' < /dev/null >/dev/null 2>&1; then
+      edge_ready=1
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$edge_ready" != "1" ]]; then
+    echo "edge-search health check failed" >&2
+    compose logs --tail 40 edge-search >&2 || true
+    exit 1
+  fi
+}
+
 if [[ "$WITH_OPTIMUS" == "1" ]]; then
   for service in "${python_services[@]}"; do
     echo "Installing Optimus Python code and requirements in isolated service $service..."
@@ -682,6 +779,13 @@ compose exec -T backend bench --site "$SITE_NAME" execute frappe.db.set_single_v
 compose exec -T backend bench --site "$SITE_NAME" execute frappe.db.set_single_value --args "('Global Defaults','enable_item_search_index',1)" < /dev/null
 compose exec -T backend bench --site "$SITE_NAME" scheduler enable < /dev/null
 compose exec -T backend bench --site "$SITE_NAME" scheduler resume < /dev/null
+
+if [[ "$WITH_SALE_POSTING" == "1" ]]; then
+  verify_posting_workers
+fi
+if [[ "$WITH_EDGE_SEARCH" == "1" ]]; then
+  verify_edge_search_pilot
+fi
 
 if [[ "$SKIP_ASSET_PRECOMPRESS" == "1" ]]; then
   echo "Skipping optional static asset precompression for this API-only benchmark run."
@@ -727,7 +831,7 @@ warmup_read_only_http
 
 if [[ "$PROFILE" == "2gb-guest" ]]; then
   echo "Verifying whole-guest cgroup limits and container process membership..."
-  EXPECT_SALE_POSTING="$WITH_SALE_POSTING" EXPECT_WRITE_ADMISSION="$WITH_WRITE_ADMISSION" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
+  EXPECT_SALE_POSTING="$WITH_SALE_POSTING" EXPECT_WRITE_ADMISSION="$WITH_WRITE_ADMISSION" EXPECT_EDGE_SEARCH="$WITH_EDGE_SEARCH" bash "$SCRIPT_DIR/verify_guest_cgroup.sh"
 elif [[ "$PROFILE" == "2gb-radical" ]]; then
   echo "Verifying 6-service radical topology inside khitmeeperf.slice..."
   python3 - "$PROJECT_NAME" <<'PY_RADICAL_CHECK'

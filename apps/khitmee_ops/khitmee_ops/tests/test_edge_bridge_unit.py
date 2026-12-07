@@ -35,7 +35,7 @@ class _FakeFrappe:
 		self.local = SimpleNamespace(site=site, response={})
 		self.site = site
 		self.db = SimpleNamespace(transaction_writes=tx_writes)
-		self.request = SimpleNamespace(headers=dict(req_headers or {}))
+		self.request = SimpleNamespace(headers=dict(req_headers or {}), cookies={"sid": sid} if sid else {})
 
 	def throw(self, message, exc=None):
 		raise (exc or self.ValidationError)(message)
@@ -201,6 +201,135 @@ class TestEdgeBridge(unittest.TestCase):
 			self.assertFalse(edge_bridge.edge_enabled_for("voucher"))
 		with mock.patch.dict(os.environ, env, clear=True), self.assertRaisesRegex(RuntimeError, "Frappe transaction"):
 			edge_bridge.reject_external_voucher_dispatch()
+
+	def test_search_pilot_requires_admin_http_cookie_and_canonical_args(self):
+		def handle_ok(_path, _headers, _raw):
+			return 200, {"X-Khitmee-Edge-Handler": "rust"}, {"message": {"items": []}}
+
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = handle_ok
+		env = {"KHITMEE_EDGE_URL": f"http://127.0.0.1:{self.port}", "KHITMEE_EDGE_SEARCH_PILOT": "1"}
+
+		with mock.patch.dict(os.environ, env, clear=True):
+			cashier = _FakeFrappe(user="cashier@example.com")
+			self.assertIsNone(
+				edge_bridge.dispatch_search_items(cashier, q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling")
+			)
+
+		with mock.patch.dict(os.environ, env, clear=True):
+			no_cookie = _FakeFrappe()
+			no_cookie.request.cookies = {}
+			self.assertIsNone(
+				edge_bridge.dispatch_search_items(no_cookie, q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling")
+			)
+			mismatched = _FakeFrappe()
+			mismatched.request.cookies = {"sid": "different-sid"}
+			self.assertIsNone(
+				edge_bridge.dispatch_search_items(mismatched, q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling")
+			)
+
+		with mock.patch.dict(os.environ, env, clear=True):
+			for bad_kwargs in (
+				{"q": None},
+				{"q": 42},
+				{"q": "KM", "customer": " KM-CUST-0001"},
+				{"q": "KM", "uom": "Nos "},
+				{"q": "KM", "warehouse": " Shop 1 - KMD"},
+			):
+				kwargs = {"warehouse": "Shop 1 - KMD", "price_list": "Standard Selling", **bad_kwargs}
+				self.assertIsNone(
+					edge_bridge.dispatch_search_items(_FakeFrappe(), **kwargs),
+					bad_kwargs,
+				)
+
+	def test_search_pilot_admin_native_success_and_shape_validation(self):
+		item = {
+			"item_code": "KM-00001",
+			"item_name": "Red Hammer",
+			"stock_uom": "Nos",
+			"barcode": "111",
+			"rate": 6250.0,
+			"actual_qty": 3,
+		}
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = lambda *_: (
+			200,
+			{"X-Khitmee-Edge-Handler": "rust"},
+			{"message": {"items": [item]}},
+		)
+		env = {"KHITMEE_EDGE_URL": f"http://127.0.0.1:{self.port}", "KHITMEE_EDGE_SEARCH_PILOT": "1"}
+		with mock.patch.dict(os.environ, env, clear=True):
+			res = edge_bridge.dispatch_search_items(
+				_FakeFrappe(), q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling"
+			)
+		self.assertEqual(res, {"items": [item]})
+
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = lambda *_: (
+			200,
+			{},
+			{"message": {"items": [item]}},
+		)
+		with mock.patch.dict(os.environ, env, clear=True):
+			self.assertIsNone(
+				edge_bridge.dispatch_search_items(_FakeFrappe(), q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling")
+			)
+
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = lambda *_: (
+			500,
+			{"X-Khitmee-Edge-Handler": "rust"},
+			{"exception": "boom"},
+		)
+		with mock.patch.dict(os.environ, env, clear=True):
+			self.assertIsNone(
+				edge_bridge.dispatch_search_items(_FakeFrappe(), q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling")
+			)
+
+		def rust_payload(payload):
+			return lambda *_: (200, {"X-Khitmee-Edge-Handler": "rust"}, {"message": payload})
+
+		bad_payloads = [
+			{"items": [{**item, "valuation_rate": 1}]},
+			{"items": [{k: v for k, v in item.items() if k != "barcode"}]},
+			{"items": [], "extra": 1},
+			{"items": [{**item, "item_code": 5}]},
+			{"items": [{**item, "rate": True}]},
+			{"items": [{**item, "actual_qty": float("nan")}]},
+			{"items": [{**item, "barcode": 7}]},
+		]
+		for payload in bad_payloads:
+			_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = rust_payload(payload)
+			with mock.patch.dict(os.environ, env, clear=True):
+				self.assertIsNone(
+					edge_bridge.dispatch_search_items(_FakeFrappe(), q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling"),
+					payload,
+				)
+
+		nullable = {**item, "barcode": None}
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = rust_payload({"items": [nullable]})
+		with mock.patch.dict(os.environ, env, clear=True):
+			res = edge_bridge.dispatch_search_items(
+				_FakeFrappe(), q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling"
+			)
+		self.assertEqual(res, {"items": [nullable]})
+
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = lambda *_: (
+			503,
+			{"X-Khitmee-Edge-Handler": "fallback"},
+			{},
+		)
+		with mock.patch.dict(os.environ, env, clear=True):
+			self.assertIsNone(
+				edge_bridge.dispatch_search_items(_FakeFrappe(), q="KM", warehouse="Shop 1 - KMD", price_list="Standard Selling")
+			)
+
+		_StubEdgeHandler.routes[("GET", "/api/method/khitmee_ops.api.search.search_items")] = lambda *_: (
+			200,
+			{"X-Khitmee-Edge-Handler": "rust"},
+			{"message": {"items": [{"item_code": "KM-00001"}]}},
+		)
+		with mock.patch.dict(os.environ, {"KHITMEE_EDGE_URL": f"http://127.0.0.1:{self.port}"}, clear=True):
+			res = edge_bridge.dispatch_search_items(
+				_FakeFrappe(user="cashier@example.com"), q=None, warehouse="Shop 1 - KMD", price_list="Standard Selling"
+			)
+		self.assertEqual(res, {"items": [{"item_code": "KM-00001"}]})
 
 
 if __name__ == "__main__":

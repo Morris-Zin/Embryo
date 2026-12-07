@@ -1,6 +1,8 @@
 # PR 264: what the evidence establishes
 
-**Merge verdict: hold.** Reviewed remote head `57b0b55de62438800ce00ce15182e9bf696d6420`
+**Ready for a worker-backed pilot; hold the six-service production replacement.**
+The tested path uses the optimized Python search with the general worker,
+dedicated sale-posting worker and scheduler intact. Reviewed remote head `57b0b55de62438800ce00ce15182e9bf696d6420`
 and subsequent local corrections. The published head, locally built test binary,
 and retained baseline are distinct subjects. Passing tests against one does not
 certify the others. Measurements here were made on `khitmee-perf`, not the live site.
@@ -33,6 +35,7 @@ The window is 2025-11-27 through 2026-11-26 for Khit Me Distribution, Invoice gr
 - Correcting Sales Invoice Item order gave identical cold/warm SHA-256 `cf1e6aa8...`, zero multiset differences across 1,346,849 detail rows, and the same total at precision 3. It was still **not exact**: 41,539 component records appeared in different positions and three fields of the final Total differed before rounding. The first differing record was 28. Rust used packed display index; the Python query has no explicit packed-item ordering. Treat the observed order as a fixture property, not a universal SQL guarantee.
 - **Final v4 result: exact for both cold and warm.** The renderer also orders packed children by the observed key. Day segments store the ordered pairs of child selling/buying amounts, so summation across a day boundary follows the same sequence as Python. Both files are 211,340,076 bytes with SHA-256 `d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70`, including the header, 1,346,849 details and the Total. Combined replay generation took 524.42 s; it is not a warm HTTP latency measurement.
 - `tools/replay_perf_export.py` checks the independent baseline digest before connecting to the fixture. Its exit gate requires **exact bytes for both arms**, not just the seasonal logical comparator.
+- Three later renders with the retained v4 segments supplied read-only took **1.219, 0.888 and 0.498 seconds** inside the renderer. Each produced the same 211,340,076 bytes and 1,346,850 data rows. These times exclude enqueue, download, hashing and cache construction. The historical 391.9-second Python run did not have this cache state; dividing those numbers is not a paired speedup.
 
 ### Search timing
 
@@ -114,7 +117,48 @@ those roles; it is not the six-service candidate. Do not deploy the six-service
 replacement on the strength of these receipts.
 
 **Required database gate:** the uncached `perf_parity.py --require-db --gp-1y
-warehouse` run reached 24 passing GP cases through the two-month window, but had
-not emitted a final verdict at handoff. `full-python-oracle.log` is the live log.
-Do not count it as a pass, use the retained CSV as a substitute, or launch a
-second copy over the same fixture while it runs.
+warehouse` run finished: 42 executed, none failed or skipped, zero watched
+table-count deltas. This was the previous Python checkout. On the optimized
+Python checkout the affected search section passed separately: ten terms, no
+differences, and the restricted user received the allowed item but not the
+denied one. Neither result implies that Python fallbacks ran in Rust.
+
+**Worker-backed trial (2026-12-07).** `bash tools/verify/bench/worker_pilot.sh`
+boots a fresh private network and empty database from the verify template. It
+does not reset the source bench. The scheduler tick is five seconds. For the
+two hourly jobs the drill makes the registered job due rather than waiting an
+hour; it does not call the repost or rename implementation directly.
+
+| Scenario | Durable result |
+| --- | --- |
+| Lost wake or ordinary 100-line sale | Both reached posted. Each replay returned the original invoice, stock fell by 100 units and 400 in value, and GL debit and credit were each 1,400. |
+| Posting process exits after the final DB commit, before returning | A fresh process redelivered the wake and replayed the request: one invoice, one attempt, identical receipt, no second deduction. This exercises an unknown outcome at the caller, not a MariaDB crash. |
+| Two distinct sales for the last unit | Independent connections met at a barrier after reserving different keys. One committed, the other received ERPNext's negative-stock error. One submitted invoice, one unit deducted, balanced GL. |
+| Backdated receipt at a different cost | The actual queued item/warehouse repost completed. The already-posted sale's cost changed from 4 to 8, debit and credit from 24 to 28, and the Bin ended at 18 units worth 72. |
+| Deferred ledger naming | The scheduled job replaced the temporary names on four GL rows and one SLE with series names. The account and stock movements were unchanged. |
+| Cashier through guest Nginx and Gunicorn | A non-admin with Accounts User and Sales User got 202 without a receipt, then 200 with a committed receipt. A retry returned that receipt. Bad CSRF was rejected (400), a user lacking price-list access was denied (403), and a different user could not read the sale (404). |
+
+For a **disposable perf pilot** use `bash perf-suite/scripts/up.sh --profile
+2gb-guest --with-khitmee-ops --with-sale-posting`. This starts the consumer;
+it does not enable new queued sales. `khitmee_background_sales=1` on the test
+site selects queued posting for baskets of 100 or more validated lines.
+Turning the flag off routes new sales synchronously; keep the scheduler and
+posting worker running to drain already accepted requests. Startup checks the
+three registered schedules and all four queue listeners. The slower
+`--with-edge-search` hop and the workerless `2gb-radical` profile are not part
+of this recommendation. These are functional drills, not a production load
+test, proof for Rust-native writes, or proof of a whole-fleet RAM reduction.
+
+**Which search path to use:** keep the new Python path for the worker-backed
+pilot. Its median time for a repeated exact search dropped from 6.67 to
+5.61 ms; a 15-item category search went from 6.09 to 5.82 ms. Direct Rust was
+faster, but adding a Python-to-Rust HTTP hop made both searches slower than
+optimized Python (6.64 and 6.95 ms). Leave `--with-edge-search` off. It exists
+only for an explicit Administrator experiment on `2gb-guest`.
+
+`tools/verify/bench/search_pilot_pair.sh OLD_BINARY NEW_BINARY NEW_OUTPUT_DIR`
+repeats the isolated crossover. Each arm saw the same logged-in actor, fixture
+and ordered Oracle responses; four warm-up blocks and 40 measured blocks per
+workload rotated request order. Python-only and direct-Rust services took the
+same TCP path within each comparison. No guest RAM or production throughput
+claim follows. See `worker_backed_trial` in the machine-readable evidence.

@@ -2,6 +2,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use khitmee_profit::ProfitConfig;
 use khitmee_profit::export::stream_export_to_tmp;
@@ -34,14 +35,25 @@ async fn emit_cold_and_warm_csv_for_independent_comparison() {
     let filters = parse_invoice_filters(filters.as_object().unwrap(), false).unwrap().unwrap();
     let output = Path::new("/evidence/replay");
     fs::create_dir(output).expect("must use a fresh evidence directory");
+    let (segments, arms): (_, &[&str]) = if std::env::var_os("KHITMEE_REPLAY_RETAINED_SEGMENTS").is_some() {
+        let segments = Path::new("/fixture/segments");
+        assert!(fs::read_dir(segments).unwrap().any(|e| e.is_ok()));
+        (segments.to_owned(), &["warm-1", "warm-2", "warm-3"])
+    } else {
+        (output.join("segments"), &["cold", "warm"])
+    };
     let cfg = ProfitConfig {
-        segment_dir_override: Some(output.join("segments")),
+        segment_dir_override: Some(segments),
         ..Default::default()
     };
-    for arm in ["cold", "warm"] {
+    for arm in arms {
         let path = output.join(format!("{arm}.csv"));
+        let started = Instant::now();
         let count = stream_export_to_tmp(&pool, &cfg, "bench-loadtest.localhost", &filters,
             &path, &AtomicBool::new(false)).await.unwrap();
+        let elapsed_ns = started.elapsed().as_nanos() as u64;
         assert_eq!(count, 1_346_850);
+        fs::write(output.join(format!("{arm}.json")),
+            serde_json::to_vec(&json!({"arm":arm, "rows":count, "stream_ns":elapsed_ns})).unwrap()).unwrap();
     }
 }

@@ -3,6 +3,8 @@ import threading
 import time
 from array import array
 from bisect import bisect_right
+from functools import lru_cache
+from itertools import islice
 
 import frappe
 from frappe import _
@@ -300,7 +302,7 @@ def _build_item_catalog(rows):
 
 	if sep is None:
 		catalog["fallback_entries"] = prepared
-		return catalog
+		return _with_rank_cache(catalog)
 
 	search_parts = []
 	prefix_parts = []
@@ -325,6 +327,17 @@ def _build_item_catalog(rows):
 	catalog["search_starts"] = search_starts
 	catalog["prefix_blob"] = "".join(prefix_parts)
 	catalog["prefix_starts"] = prefix_starts
+	return _with_rank_cache(catalog)
+
+
+def _with_rank_cache(catalog):
+	rank_view = catalog.copy()
+
+	@lru_cache(maxsize=128)
+	def rank(term, limit):
+		return tuple(_rank_snapshot(rank_view, term, limit))
+
+	catalog["rank"] = rank
 	return catalog
 
 
@@ -371,7 +384,7 @@ def _catalog_item_matches_term(catalog, item_code, folded_term):
 		starts = catalog["search_starts"]
 		blob = catalog["search_blob"]
 		end = starts[index + 1] if index + 1 < len(starts) else len(blob)
-		return needle in blob[starts[index] : end]
+		return blob.find(needle, starts[index], end) >= 0
 
 	entry = catalog["fallback_entries"][index]
 	return any(needle in value for value in entry[2])
@@ -688,6 +701,12 @@ def _fts_item_candidates(term):
 def _ranked_item_codes(term, limit, catalog=None, folded_term=None):
 	catalog = catalog if catalog is not None else _get_item_catalog()
 	folded_term = _fold_search_text(term) if folded_term is None else folded_term
+	if folded_term and len(folded_term) <= 128 and 1 <= limit <= 25 and "rank" in catalog:
+		return list(catalog["rank"](folded_term, limit))
+	return _rank_snapshot(catalog, folded_term, limit)
+
+
+def _rank_snapshot(catalog, folded_term, limit):
 	cap = max(limit * 4, limit)
 	if not folded_term:
 		return catalog["names"][:cap]
@@ -776,11 +795,12 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 	candidate_codes = _permitted_catalog_item_codes(
 		_ranked_item_codes(term, limit, catalog=catalog, folded_term=folded_term)
 	)
-	metadata = [
-		row
-		for row in _catalog_item_metadata(catalog, candidate_codes)
-		if _catalog_item_matches_term(catalog, row.item_code, folded_term)
-	][:limit]
+	visible = (
+		code
+		for code in candidate_codes
+		if _catalog_item_matches_term(catalog, code, folded_term)
+	)
+	metadata = _catalog_item_metadata(catalog, islice(visible, limit))
 	if include_rates:
 		_fetch_rates_and_quantities(metadata, warehouse, price_list, customer=customer, uom=uom)
 	else:

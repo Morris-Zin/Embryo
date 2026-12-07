@@ -1,18 +1,3 @@
-//! `khitmee-read`: Ultra-fast catalog search, incremental sync, counter context,
-//! and purchase recovery read engine.
-//!
-//! Key guarantees:
-//! - Byte-for-byte `fold_text` parity (ASCII fast path + NFKD + kana + combining-mark
-//!   stripping + Unicode/Myanmar digit folding + Unicode casefold).
-//! - Compact `<5 MiB` in-memory catalog arena (for 15k–20k SKUs), atomically `Arc`-swapped
-//!   and validated against BOTH Redis `{db_name}|khitmee_ops:item_search_version` AND
-//!   MariaDB `tabItem`/`tabItem Barcode`/`tabKhitmee Catalog Tombstone` watermarks.
-//! - Live authoritative MariaDB `UNION ALL` price (`tabItem Price`) + stock (`tabBin`)
-//!   fetches on every search and catalog sync (zero stale prices or quantities!).
-//! - Strict 6-field public allowlist on `search_items` (never leaks cost/valuation/supplier).
-//! - Fail-closed fallback to ERPNext Oracle on restricted `User Permission` trees,
-//!   custom hooks, `if_owner` rules, or Set B preview edge cases.
-
 pub mod arena;
 pub mod catalog_sync;
 pub mod counter;
@@ -161,8 +146,9 @@ impl DirectReadEngine {
         limit: usize,
     ) -> Vec<u32> {
         arena
-            .ranked_indices(folded_term, limit)
-            .into_iter()
+            .search_ranking(folded_term, limit)
+            .iter()
+            .copied()
             .filter(|&idx| perm_filter.permits(arena, idx))
             .filter(|&idx| arena.item_matches_term(idx, folded_term))
             .take(limit)
@@ -236,7 +222,6 @@ impl ReadEngine for DirectReadEngine {
             req.limit.clamp(1, 25)
         };
 
-        // Fast-path catalog lookup: 1 Redis GET (~0.1ms), 0 MariaDB watermark queries when warm!
         let mut arena = if folded_term.is_empty() {
             None
         } else {
@@ -502,6 +487,46 @@ mod tests {
         let selected =
             DirectReadEngine::select_ranked_candidates(&arena, &filter, &fold_text("red"), 10);
         let codes: Vec<&str> = selected.iter().map(|&i| arena.item_code(i)).collect();
+        assert_eq!(codes, vec!["A-PREFIX"]);
+    }
+
+    #[test]
+    fn search_ranking_cache_is_limit_keyed_snapshot_scoped_and_permission_safe() {
+        let arena = sample_arena();
+        let folded = fold_text("red");
+
+        let wide = arena.search_ranking(&folded, 10);
+        let narrow = arena.search_ranking(&folded, 1);
+        assert!(wide.len() >= narrow.len());
+        let wide_again = arena.search_ranking(&folded, 10);
+        assert!(std::sync::Arc::ptr_eq(&wide, &wide_again));
+        let none1 = arena.search_ranking(&fold_text("zzz-no-such-item"), 10);
+        let none2 = arena.search_ranking(&fold_text("zzz-no-such-item"), 10);
+        assert!(none1.is_empty() && std::sync::Arc::ptr_eq(&none1, &none2));
+
+        let arena2 = sample_arena();
+        let wide2 = arena2.search_ranking(&folded, 10);
+        assert!(!std::sync::Arc::ptr_eq(&wide, &wide2));
+        assert_eq!(wide, wide2, "identical catalog content ranks identically");
+
+        let warm = DirectReadEngine::select_ranked_candidates(
+            &arena,
+            &ItemPermissionFilter::Unrestricted,
+            &folded,
+            10,
+        );
+        assert!(warm.len() > 1, "unrestricted warmup sees multiple red items");
+        let mut allowed = std::collections::HashSet::new();
+        allowed.insert("A-PREFIX".to_string());
+        let restricted = DirectReadEngine::select_ranked_candidates(
+            &arena,
+            &ItemPermissionFilter::AllowList {
+                allowed_items: allowed,
+            },
+            &folded,
+            10,
+        );
+        let codes: Vec<&str> = restricted.iter().map(|&i| arena.item_code(i)).collect();
         assert_eq!(codes, vec!["A-PREFIX"]);
     }
 }

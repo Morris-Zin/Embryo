@@ -63,6 +63,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Arc::new(EdgeConfig::from_env()?);
+    let search_only_sessions = config.search_only;
     let (connect_opts, db_transport) = build_mysql_connect_options(&config).await?;
 
     let pool = MySqlPoolOptions::new()
@@ -70,10 +71,13 @@ async fn main() -> anyhow::Result<()> {
         .min_connections(4)
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(300))
-        .after_connect(|conn, _meta| {
+        .after_connect(move |conn, _meta| {
             Box::pin(async move {
                 conn.execute("SET SESSION transaction_isolation = 'REPEATABLE-READ'")
                     .await?;
+                if search_only_sessions {
+                    conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
+                }
                 Ok(())
             })
         })
@@ -259,6 +263,7 @@ mod tests {
             parity_internal_enabled: false,
             parity_token: None,
             max_body_bytes: 50 * 1024 * 1024,
+            search_only: false,
         };
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();
         assert_eq!(transport, "tcp");

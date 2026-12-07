@@ -31,6 +31,7 @@ pub struct EdgeConfig {
     pub parity_internal_enabled: bool,
     pub parity_token: Option<String>,
     pub max_body_bytes: usize,
+    pub search_only: bool,
 }
 
 impl EdgeConfig {
@@ -100,14 +101,16 @@ impl EdgeConfig {
         let ignore_csrf = env_bool("KHITMEE_IGNORE_CSRF")
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
 
-        let scheduler_enabled = env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true);
+        let search_only = env_bool("KHITMEE_SEARCH_ONLY").unwrap_or(false);
+        let scheduler_enabled = env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true) && !search_only;
         let scheduler_interval_secs = std::env::var("KHITMEE_SCHEDULER_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(60u64)
             .max(5);
 
-        let parity_internal_enabled = env_bool("KHITMEE_PARITY_INTERNAL_ENABLED").unwrap_or(false);
+        let parity_internal_enabled =
+            env_bool("KHITMEE_PARITY_INTERNAL_ENABLED").unwrap_or(false) && !search_only;
         let parity_token = std::env::var("KHITMEE_PARITY_TOKEN")
             .ok()
             .filter(|v| !v.trim().is_empty());
@@ -135,6 +138,7 @@ impl EdgeConfig {
             parity_internal_enabled,
             parity_token,
             max_body_bytes,
+            search_only,
         })
     }
 }
