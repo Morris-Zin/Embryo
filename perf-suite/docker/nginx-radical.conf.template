@@ -5,13 +5,6 @@ upstream edge-server {
 	keepalive_timeout 65s;
 }
 
-upstream backend-server {
-	server ${BACKEND} fail_timeout=0;
-	keepalive 16;
-	keepalive_requests 10000;
-	keepalive_timeout 65s;
-}
-
 # Radical admission zones: khitmee-edge handles async Rust I/O with near-zero lock holds,
 # removing the old Python cap-2 write starvation while keeping Oracle routes bounded.
 limit_conn_zone $server_name zone=rad_edge_write:1m;
@@ -32,6 +25,7 @@ server {
 	listen ${NGINX_LISTEN_PORT};
 	server_name ${FRAPPE_SITE_NAME_HEADER};
 	resolver 127.0.0.11 valid=10s ipv6=off;
+	set $oracle_backend ${BACKEND};
 	tcp_nodelay on;
 	absolute_redirect off;
 	root /home/frappe/frappe-bench/sites;
@@ -186,7 +180,7 @@ server {
 		proxy_request_buffering on;
 		proxy_next_upstream off;
 		proxy_redirect off;
-		proxy_pass http://backend-server;
+		proxy_pass http://$oracle_backend;
 	}
 
 	# Login -> consolidated ERPNext Oracle.
@@ -206,7 +200,7 @@ server {
 		proxy_request_buffering on;
 		proxy_next_upstream off;
 		proxy_redirect off;
-		proxy_pass http://backend-server;
+		proxy_pass http://$oracle_backend;
 	}
 
 	location / {
@@ -237,7 +231,7 @@ server {
 		proxy_request_buffering on;
 		proxy_next_upstream off;
 		proxy_redirect off;
-		proxy_pass http://backend-server;
+		proxy_pass http://$oracle_backend;
 	}
 
 	sendfile on;

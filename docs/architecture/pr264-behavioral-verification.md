@@ -11,6 +11,29 @@ case classifications, file identities and paired timings, including failed probe
 
 ## Observations
 
+**Manager access through Nginx.** Before the role fix, the export manager got
+HTTP 403 from Rust and HTTP 200 (Queued) from ERPNext using the same login and
+filters. Frappe gives a System User the `Desk User` role even though it is not
+stored on that user's `Has Role` rows. On the corrected binary the manager's
+enqueue returned 200 via the restricted-permissions fallback. A detail manager
+received the same 3,684 ordered report rows as ERPNext; a cashier received 403
+from both. These are permission and routing results, not native report timings.
+Keep the general Python worker: this fallback puts exports on its `long` queue.
+
+**Cold download, not just rendering.** On a fresh private copy of the pinned
+fixture, the Administrator's native enqueue, poll and download matched the
+retained Python file byte for byte (211,340,076 bytes). With empty segment and
+export directories the full request took 402.43 seconds, including polling and
+client comparison. It used the pre-role-fix binary; neither this observation nor
+the warm renderer-only numbers establish a cold speedup.
+
+**Operational checks.** The production Dockerfile builds the actual locked
+workspace and starts as UID 1000. Its health endpoint can return 200 with
+`db_ok: false`; that smoke check alone is not database readiness. The radical
+Nginx test (`bash perf-suite/scripts/test_radical_backend_dns.sh`) replaces the
+Python backend at a different IP and checks real GET and POST forwarding without
+restarting ingress. Neither check qualifies the six-service fleet.
+
 | Subject | Result | Boundary |
 | --- | --- | --- |
 | Previously installed edge, 29-case rollback run | 24 native matches, 3 matching fallbacks, 2 boundary checks | The two unpaged Invoice cases and Stock Balance were served by fallback. The historical all-native claim fails. |

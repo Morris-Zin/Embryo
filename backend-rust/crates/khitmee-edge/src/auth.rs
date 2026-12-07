@@ -322,6 +322,11 @@ pub async fn load_auth_context_for_user(
          FROM `tabHas Role` AS hr \
          INNER JOIN `tabRole` AS r ON r.`name` = hr.`role` AND r.`disabled` = 0 \
          WHERE hr.`parent` = ? AND hr.`parenttype` = 'User' \
+           AND hr.`role` NOT IN ('All', 'Guest', 'Desk User', 'Administrator') \
+         UNION ALL \
+         SELECT 'R', 'Desk User', NULL, NULL, NULL, NULL, NULL, NULL \
+         FROM `tabUser` \
+         WHERE `name` = ? AND `enabled` = 1 AND BINARY `user_type` = 'System User' \
          UNION ALL \
          SELECT 'P', up.`allow`, up.`for_value`, CAST(up.`is_default` AS CHAR), \
                 CAST(up.`apply_to_all_doctypes` AS CHAR), up.`applicable_for`, \
@@ -352,6 +357,7 @@ pub async fn load_auth_context_for_user(
          WHERE cp.`parent` IN ('Item', 'Sales Invoice', 'Stock Entry', 'Warehouse', 'Customer', 'Price List', 'Mode of Payment', 'Report') \
            AND cp.`if_owner` = 1",
     )
+    .bind(user)
     .bind(user)
     .bind(user)
     .bind(user)

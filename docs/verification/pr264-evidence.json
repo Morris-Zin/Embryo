@@ -1,5 +1,18 @@
 {
   "format": "pr264-local-verification-v1",
+  "public_ingress": {
+    "directory": "pr264-http-20261207T120149Z",
+    "fixture_sha256": "0e9188bff3dbbfca937ae88451e2738c8da4d8780308e657cf58eb9c8af8e3dd",
+    "before_release_sha256": "66e62a401cee602218e053cae3b485aa54fa88248662fcf965fbd7258ca4f0b1",
+    "before_manager_export": {"edge_http": 403, "oracle_http": 200, "oracle_job": "Queued"},
+    "before_admin_export": {"native_enqueue": true, "native_download": true, "cold": true, "seconds_including_comparison": 402.4296380309388, "polls_409": 399, "exact_bytes": 211340076, "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"},
+    "after_release_sha256": "056881304dfdf7b11d5aecbc6ba9dbb6eb297a9097714fab1f91663dc9e2275e",
+    "after_manager_export_enqueue": {"http": 200, "handler": "fallback", "reason": "restricted_user_permissions"},
+    "after_detail_report": {"manager_http": 200, "oracle_http": 200, "ordered_rows": 3684, "cashier_http": 403, "oracle_cashier_http": 403, "handler": "fallback"},
+    "packaged_image_id": "sha256:51a61151b12096ada1eb593fc804e5d5d8ca685c7c1f722541521770a491af4c",
+    "packaged_binary_sha256": "32cd137254708bd4a81a4f9dbf94c3faaec9a4d889b8dee0ad2d36c313f6b85a",
+    "qualification": {"guest_attestation": false, "off_guest_generator": false, "sustained_2gib": "not qualified"}
+  },
   "reused_report_session_crossover": {
     "directory": "pr264-merge-db-20261207T105543Z",
     "binary_sha256": "66e62a401cee602218e053cae3b485aa54fa88248662fcf965fbd7258ca4f0b1",
