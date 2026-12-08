@@ -19,6 +19,10 @@ DELETE_DOC = "/api/method/frappe.client.delete"
 
 LOGIN = "/api/method/login"
 GETDOC = "/api/method/frappe.desk.form.load.getdoc"
+TRANSACTION_PRICING = {
+    "/api/method/erpnext.stock.get_item_details.apply_price_list",
+    "/api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
+}
 REPLAY_PASSWORD = "oracle-tape-replay"
 SID = "oracle-tape-session"
 
@@ -44,6 +48,7 @@ class Replay:
         self.active = {}
         self.reads = {}
         self.documents = {}
+        self.transaction_sync_stamps = self.recorded_transaction_sync_stamps()
         self.written_documents = {}
         self.comments = {}
         self.record_miss = record_miss
@@ -54,6 +59,29 @@ class Replay:
         }
         self.bootstrap = {canonical_json(match_key(row["request"], self.fixture_id)): row["response"]
                           for row in tape["bootstrap"]}
+
+    def recorded_transaction_sync_stamps(self):
+        traffic = [row for step in self.tape["steps"] for row in step["traffic"]
+                   if "response" in row and not row.get("external")]
+        if not any(row["request"]["path"] in TRANSACTION_PRICING for row in traffic):
+            return {}
+        revisions, stamps = {}, {}
+        for row in traffic:
+            request, response = row["request"], row["response"]
+            if request["path"] in {GETDOC, SAVEDOCS, CANCEL} and response["status"] == 200:
+                loaded = json.loads(self.store.read("http", response["body"]))
+                for doc in loaded.get("docs", []):
+                    revisions[doc.get("doctype"), doc.get("name")] = doc.get("modified")
+            elif request["path"] in TRANSACTION_PRICING:
+                doc = request["args"].get("doc")
+                if isinstance(doc, dict) and doc.get("__last_sync_on") and not doc.get("__islocal"):
+                    identity = (doc.get("doctype"), doc.get("name"))
+                    revision = doc.get("modified")
+                    if revision == "[timestamp]":
+                        revision = revisions.get(identity)
+                    if revision is not None:
+                        stamps.setdefault((*identity, revision), doc["__last_sync_on"])
+        return stamps
 
     def begin(self, index, bootstrap=False):
         with self.lock:
@@ -102,7 +130,9 @@ class Replay:
                     self.reads[identity] = response
             elif written is not None:
                 self.log.append({"step": self.step, "request": key, "match": "write_readback"})
-                return 200, {"content-type": "application/json"}, canonical_json({"data": written})
+                return 200, {"content-type": "application/json"}, canonical_json({
+                    "data": self.transaction_document(written),
+                })
             elif is_read and identity in self.reads:
                 response, match = self.reads[identity], "repeated_read"
             elif is_read and (document := self.resource_document(key)) is not None:
@@ -122,6 +152,11 @@ class Replay:
             self.last_request = time.monotonic()
             if response is not None:
                 body = self.store.read("http", response["body"])
+                if key["path"] == GETDOC and response["status"] == 200 and self.transaction_sync_stamps:
+                    loaded = json.loads(body)
+                    if isinstance(loaded.get("docs"), list):
+                        loaded["docs"] = [self.transaction_document(doc) for doc in loaded["docs"]]
+                        body = canonical_json(loaded)
                 if match == "step" and not is_read and 200 <= response["status"] < 300:
                     self.apply_write(key, body)
                 if match == "native_extra":
@@ -181,7 +216,14 @@ class Replay:
         path = key["path"]
         if path.startswith("/api/resource/Comment/"):
             return self.comments.get(path.removeprefix("/api/resource/Comment/"))
-        return self.documents.get(path)
+        return self.transaction_document(self.documents.get(path))
+
+    def transaction_document(self, document):
+        if document is None or not self.transaction_sync_stamps:
+            return document
+        identity = (document.get("doctype"), document.get("name"), document.get("modified"))
+        stamp = self.transaction_sync_stamps.get(identity)
+        return {**document, "__last_sync_on": stamp} if stamp else document
 
 
 class ReplayHandler(BaseHTTPRequestHandler):

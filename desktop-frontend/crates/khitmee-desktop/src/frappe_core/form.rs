@@ -2581,6 +2581,9 @@ fn apply_frappe_form(
             ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
             ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
+            ("Item" | "Warehouse", false, _) if
+                super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
+                (&["Stock Balance"], &[], &[]),
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
@@ -2638,7 +2641,8 @@ fn apply_frappe_form(
     }));
     app.set_frappe_form_create_primary(
         (doctype == "Sales Invoice" && docstatus == 1)
-            || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note")),
+            || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
+            || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| label == "Purchase Return")),
     );
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
