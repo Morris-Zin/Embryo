@@ -2022,7 +2022,14 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else if dirty && pending.is_some() {
                 pending.unwrap_or_default()
             } else {
-                let document = khitmee_erp::views::retry_when_busy(|| client.get_document(&target, &name))
+                let load = || {
+                    if target == "Sales Order" {
+                        client.load_doc_with_info(&target, &name).map(|bundle| bundle.doc)
+                    } else {
+                        client.get_document(&target, &name)
+                    }
+                };
+                let document = khitmee_erp::views::retry_when_busy(load)
                     .or_else(|error| pending.ok_or(error))
                     .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
                 if !form_document_matches(&document, &target, &name) {
@@ -2612,6 +2619,13 @@ fn apply_frappe_form(
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     app.set_frappe_form_grouped_actions(strings(grouped_actions));
+    app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
+        && !is_unsaved_new && has_form_permission("submit")
+    {
+        super::integration::page_head::sales_order_status_labels(document).map(SharedString::from).collect()
+    } else {
+        Vec::new()
+    }));
     app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
         super::integration::page_head::item_sources(doctype)
             .iter()
@@ -3539,6 +3553,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_view_actions(Default::default());
     app.set_frappe_form_create_actions(Default::default());
     app.set_frappe_form_grouped_actions(Default::default());
+    app.set_frappe_form_status_actions(Default::default());
     app.set_frappe_form_source_actions(Default::default());
     app.set_frappe_form_new(false);
     app.set_frappe_form_single(false);

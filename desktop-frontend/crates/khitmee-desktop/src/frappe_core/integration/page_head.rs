@@ -167,6 +167,58 @@ fn selected_children(app: &AppWindow, doc: &Value) -> Value {
     selected
 }
 
+#[derive(Clone, Copy)]
+enum SalesOrderStatusAction {
+    Close,
+    Reopen,
+}
+
+impl SalesOrderStatusAction {
+    const ALL: [Self; 2] = [Self::Close, Self::Reopen];
+    const METHOD: &str = "erpnext.selling.doctype.sales_order.sales_order.update_status";
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Close => "Close",
+            Self::Reopen => "Re-open",
+        }
+    }
+
+    fn visible(self, doc: &Value) -> bool {
+        number(&doc["docstatus"]) == 1.0 && match self {
+            Self::Close => doc["status"] != "Closed"
+                && (number(&doc["per_delivered"]) < 100.0 || number(&doc["per_billed"]) < 100.0),
+            Self::Reopen => doc["status"] == "Closed",
+        }
+    }
+
+    fn args(self, name: &str) -> Value {
+        let status = match self {
+            Self::Close => "Closed",
+            Self::Reopen => "Draft",
+        };
+        json!({"name": name, "status": status})
+    }
+}
+
+pub(in crate::frappe_core) fn sales_order_status_labels(doc: &Value) -> impl Iterator<Item = &'static str> + '_ {
+    SalesOrderStatusAction::ALL.into_iter().filter(|action| action.visible(doc)).map(SalesOrderStatusAction::label)
+}
+
+fn change_sales_order_status(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, action: SalesOrderStatusAction) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let name = state.frappe_current_document.clone();
+    let args = action.args(&name);
+    spawn_form_write(app, desk, move || {
+        client.post_method(SalesOrderStatusAction::METHOD, &args)
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        Ok((("Sales Order".into(), name.clone()), name))
+    }, move |app, state, _, result| match result {
+        Ok(name) => crate::frappe_core::form::refresh_frappe_form(app, state, &name),
+        Err(message) => show_alert(message, "red"),
+    });
+}
+
 const ACCOUNT_VIEWS: &[&str] = &[
     "Chart of Cost Centers",
     "Opening Invoice Creation Tool",
@@ -343,6 +395,14 @@ pub(super) fn form_action(
     let Some(document) = state.frappe_current_document_payload.as_ref() else {
         return;
     };
+    if doctype == "Sales Order" {
+        if let Some(status_action) = SalesOrderStatusAction::ALL.into_iter().find(|entry| entry.label() == action) {
+            if !docname.is_empty() && status_action.visible(document) {
+                change_sales_order_status(app, state, desk, status_action);
+            }
+            return;
+        }
+    }
     let company = document["company"].as_str().unwrap_or_default();
     let ledger_filters = if doctype == "Customer" {
         // The report controller takes the party as filter text and splits it for MultiSelectList.
@@ -732,6 +792,49 @@ mod tests {
                 assert_eq!(serde_json::from_str::<Value>(&mapper[0].body).unwrap(), json!({
                     "method": method, "source_name": "SOURCE-1", "args": "", "selected_children": "{}"
                 }));
+            }
+        });
+    }
+
+    #[test]
+    fn sales_order_status_actions_send_desk_status_and_reload() {
+        run_ui(|events| {
+            for (label, before, after) in [("Close", "On Hold", "Closed"), ("Re-open", "Closed", "Draft")] {
+                const UPDATE: &str = "POST /api/method/erpnext.selling.doctype.sales_order.sales_order.update_status";
+                let result = json!({"name": "SO-1", "doctype": "Sales Order", "docstatus": 1, "status": after});
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    "POST /api/method/frappe.desk.form.load.getdoc" => DeskReply::json(json!({"docs": [result]})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: "Sales Order".into(), name: "SO-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Sales Order".into()];
+                    state.frappe_current_document = "SO-1".into();
+                    state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
+                        {"doctype": "DocType", "name": "Sales Order", "fields": []}
+                    ]}));
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": "Sales Order", "name": "SO-1", "docstatus": 1, "status": before
+                    }));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    assert_eq!(app.get_frappe_form_status_actions().row_count(), 0);
+                    state.frappe_boot = Some(json!({"user": {"name": "Administrator"}}));
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert_eq!(app.get_frappe_form_status_actions().row_data(0).unwrap(), label);
+                app.invoke_frappe_action_selected(label.into());
+                events.until(label, || fixture.state.borrow().frappe_current_document_payload
+                    .as_ref().is_some_and(|doc| doc["status"] == after));
+                let requests = server.requests.lock().unwrap();
+                let writes = requests.iter().filter(|request| request.route == UPDATE).collect::<Vec<_>>();
+                assert_eq!(writes.len(), 1);
+                assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(),
+                    json!({"name": "SO-1", "status": after}));
             }
         });
     }
