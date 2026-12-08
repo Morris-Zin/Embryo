@@ -1,4 +1,4 @@
-import { ComboBox } from "std-widgets.slint";
+import { CheckBox, ComboBox } from "std-widgets.slint";
 import { Design } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
 
@@ -923,6 +923,8 @@ export component FrappeConfirmDialog inherits Rectangle {
     in property <string> action-kind: "delete";
     in property <bool> destructive: true;
     in property <bool> busy: false;
+    in property <string> check-label: "";
+    in-out property <bool> checked: false;
     callback confirmed(string);
     callback cancelled();
 
@@ -961,12 +963,19 @@ export component FrappeConfirmDialog inherits Rectangle {
 
             Text {
                 vertical-stretch: 1;
+                visible: root.check-label == "";
                 text: root.message;
                 color: FrappeTokens.text;
                 font-family: Design.font-family;
                 font-size: 13px;
                 wrap: word-wrap;
                 vertical-alignment: top;
+            }
+
+            if root.check-label != "": CheckBox {
+                min-height: 24px;
+                text: root.check-label;
+                checked <=> root.checked;
             }
 
             HorizontalLayout {
