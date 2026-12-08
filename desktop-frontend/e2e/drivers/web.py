@@ -319,18 +319,21 @@ class WebDriver:
         )
 
     def boot_desk(self):
+        router_ready = "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())"
         try:
-            ready = self.page.evaluate(
-                "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())"
-            )
+            ready = self.page.evaluate(router_ready)
         except self.playwright_error:
             ready = False
         if ready:
             return
-        self.navigate("/app", wait_until="domcontentloaded")
-        self.page.wait_for_function(
-            "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000,
-        )
+        for attempt in range(2):
+            self.navigate("/app", wait_until="domcontentloaded")
+            try:
+                self.page.wait_for_function(router_ready, timeout=25000)
+                return
+            except self.timeout_error as error:
+                if attempt == 1:
+                    raise SetupError("Desk boot did not expose the router after two attempts") from error
 
     def navigate(self, route, wait_until="commit"):
         for attempt in range(5):

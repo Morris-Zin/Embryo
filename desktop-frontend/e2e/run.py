@@ -608,14 +608,16 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         payload["native_executable"] = metadata["native_executable"]
     if metadata.get("web_browser"):
         payload["web_browser"] = metadata["web_browser"]
+    if metadata.get("retests"):
+        payload["retests"] = metadata["retests"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Desktop/web parity matrix", "",
-        f"Run `{metadata['run']}`: {scenario_counts['both_pass']}/{scenario_counts['total']} scenarios pass on both targets; "
-        f"web {scenario_counts.get('web', {}).get('PASS', 0)}/{scenario_counts['total']}, "
-        f"native {scenario_counts.get('native', {}).get('PASS', 0)}/{scenario_counts['total']}.",
-        f"Coverage rows: {summary['both_pass']}/{summary['total']} both pass, "
-        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.",
+        f"In run `{metadata['run']}`, {scenario_counts['both_pass']}/{scenario_counts['total']} scenarios pass on both targets. "
+        f"Web passes {scenario_counts.get('web', {}).get('PASS', 0)}/{scenario_counts['total']} and "
+        f"native passes {scenario_counts.get('native', {}).get('PASS', 0)}/{scenario_counts['total']}.",
+        f"Both targets pass {summary['both_pass']}/{summary['total']} coverage rows. "
+        f"Web passes {summary['web_pass']}/{summary['total']} and native passes {summary['native_pass']}/{summary['total']}.",
     ]
     executable = metadata.get("native_executable")
     if executable:
@@ -625,6 +627,10 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         )
     if browser := metadata.get("web_browser"):
         lines.append(f"Web browser `{browser['channel']}` version `{browser['version']}`.")
+    if retests := metadata.get("retests"):
+        lines.extend(["", "Evidence includes targeted reruns of these scenarios after harness fixes.", ""])
+        for retest in retests:
+            lines.append(f"- `{retest['scenario']}` ({', '.join(retest['targets'])}), run `{retest['run']}`.")
     lines.extend([
         "",
         "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",

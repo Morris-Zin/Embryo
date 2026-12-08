@@ -426,7 +426,8 @@ class MatrixTests(unittest.TestCase):
                 },
             }
         }
-        metadata = {"run": "offline", "targets": ("web", "native")}
+        retest = {"scenario": "matrix_case", "targets": ["native"], "run": "retest"}
+        metadata = {"run": "offline", "targets": ("web", "native"), "retests": [retest]}
         with TemporaryDirectory() as temporary:
             matrix_directory = Path(temporary) / "matrix"
             payload = write_matrix(reports, metadata, matrix_directory)
@@ -439,7 +440,9 @@ class MatrixTests(unittest.TestCase):
         self.assertTrue(row["native"]["screenshot"].endswith("native.png"))
         self.assertEqual(payload["summary"]["total"], 1)
         self.assertEqual(payload["summary"]["archetypes"]["list"]["native_pass"], 0)
+        self.assertEqual(payload["retests"], [retest])
         self.assertEqual(written, payload)
+        self.assertIn("`matrix_case` (native), run `retest`", markdown)
         self.assertIn("| list | route/open_route | matrix_case | PASS | FAIL |", markdown)
 
     def test_write_matrix_expands_declared_coverage_entries(self):
@@ -557,6 +560,18 @@ class DriverTests(unittest.TestCase):
         driver.page.goto.return_value = SimpleNamespace(ok=False, status=500)
         with self.assertRaisesRegex(SetupError, "HTTP 500"):
             driver.navigate("/app")
+
+    def test_web_boot_reloads_when_the_router_fails_to_initialize(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        driver.timeout_error = TimeoutError
+        driver.page = Mock()
+        driver.page.evaluate.return_value = False
+        driver.page.wait_for_function.side_effect = [TimeoutError(), None]
+        with patch.object(driver, "navigate") as navigate:
+            driver.boot_desk()
+        self.assertEqual(navigate.call_count, 2)
+        self.assertEqual(driver.page.wait_for_function.call_count, 2)
 
     def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
         error = SimpleNamespace(headers={"Retry-After": "6"})
