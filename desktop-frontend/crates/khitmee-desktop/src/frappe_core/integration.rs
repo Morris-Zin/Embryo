@@ -8,6 +8,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+mod payment_outstanding;
 pub(super) mod update_items;
 
 use crate::frappe_core::{
@@ -1946,6 +1947,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
+    app.set_payment_outstanding_action("".into());
     update_items::close(app, desk);
     app.set_link_popup_open(false);
     app.set_child_modal_open(false);
@@ -4048,7 +4050,16 @@ pub fn bind_full_desk_callbacks(
     app.on_quick_entry_save_clicked({
         let app = app.as_weak();
         let desk = desk.clone();
-        move || desk_writes::start_quick_entry(&app.unwrap(), &mut desk.borrow_mut())
+        let state = state.clone();
+        move || {
+            let app = app.unwrap();
+            let mut desk = desk.borrow_mut();
+            if app.get_payment_outstanding_action().is_empty() {
+                desk_writes::start_quick_entry(&app, &mut desk);
+            } else {
+                payment_outstanding::submit(&app, &mut state.borrow_mut(), &mut desk);
+            }
+        }
     });
     app.on_quick_entry_edit_full_form_clicked({
         let app = app.as_weak();
@@ -4075,6 +4086,7 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             desk_ref.write.state.quick_entry.close();
+            app.set_payment_outstanding_action("".into());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
