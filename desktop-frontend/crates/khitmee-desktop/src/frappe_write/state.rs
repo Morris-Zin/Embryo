@@ -242,8 +242,21 @@ impl QuickEntryState {
         let Some(fields) = resolved.get("fields").and_then(Value::as_array) else {
             return Vec::new();
         };
-        fields
+        let prompt_name = resolved["autoname"]
+            .as_str()
+            .filter(|rule| rule.eq_ignore_ascii_case("prompt"))
+            .map(|_| {
+                let doctype = draft_doc["doctype"].as_str().unwrap_or_default();
+                serde_json::json!({
+                    "fieldname": "__newname",
+                    "fieldtype": "Data",
+                    "label": format!("{doctype} Name"),
+                    "reqd": 1
+                })
+            });
+        prompt_name
             .iter()
+            .chain(fields)
             .filter_map(|field| {
                 let fieldtype = field.get("fieldtype").and_then(Value::as_str).unwrap_or("");
                 if matches!(
@@ -547,6 +560,22 @@ mod tests {
         assert!(qe.validate_mandatory().is_ok());
         assert_eq!(qe.draft_doc["first_name"], "Aung");
         assert_eq!(qe.draft_doc["is_primary"], 1);
+    }
+
+    #[test]
+    fn quick_entry_prompt_name_is_required_and_written_to_draft() {
+        let mut state = QuickEntryState::default();
+        let meta = json!({
+            "name": "Stock Entry Type",
+            "quick_entry": 1,
+            "autoname": "Prompt",
+            "fields": []
+        });
+        assert!(state.open_from_meta("Stock Entry Type", &meta));
+        assert_eq!(state.validate_mandatory(), Err(vec!["Stock Entry Type Name".into()]));
+        state.update_field("__newname", "e2e-parity-transfer");
+        assert_eq!(state.validate_mandatory(), Ok(()));
+        assert_eq!(state.draft_doc["__newname"], "e2e-parity-transfer");
     }
 
     #[test]
