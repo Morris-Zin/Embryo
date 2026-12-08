@@ -2,13 +2,13 @@ use crate::frappe_core::boot::{frappe_boolish, frappe_fields, frappe_root_meta};
 use khitmee_erp::report::{BuilderAggregate, BuilderField, BuilderGroup, ReportColumn};
 use serde_json::{json, Value};
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct GroupOption {
     pub field: BuilderField,
     column: ReportColumn,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct GroupOptions {
     pub fields: Vec<GroupOption>,
     pub numbers: Vec<GroupOption>,
