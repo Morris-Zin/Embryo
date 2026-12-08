@@ -375,7 +375,7 @@ fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
             ]},
             {"name":"ToDo Item","doctype":"DocType","istable":1,"fields":[
                 {"fieldtype":"Data","fieldname":"item_name","label":"Item Name","reqd":1},
-                {"fieldtype":"Data","fieldname":"batch_no","label":"Batch No","mandatory_depends_on":"eval:parent.track_batch==1"}
+                {"fieldtype":"Data","fieldname":"batch_no","label":"Batch No","mandatory_depends_on":"eval:['ToDo'].includes(parent.doctype) && parent.track_batch==1"}
             ]}
         ]}));
         fixture.state.borrow_mut().frappe_current_document_payload = Some(doc.clone());

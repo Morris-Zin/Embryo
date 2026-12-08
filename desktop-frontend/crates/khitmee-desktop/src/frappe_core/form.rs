@@ -280,7 +280,11 @@ pub(crate) fn frappe_matching_bracket_end(expression: &str, open: char, close: c
     None
 }
 
-pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+fn frappe_array_values_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> Option<Vec<serde_json::Value>> {
     let end = frappe_matching_bracket_end(expression, '[', ']')?;
     if end != expression.len() - 1 {
         return None;
@@ -291,11 +295,19 @@ pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> 
     }
     Some(frappe_split_top_level(inner, ",")
         .into_iter()
-        .map(|part| frappe_condition_value(part, doc))
+        .map(|part| frappe_condition_value_with_parent(part, doc, parent))
         .collect())
 }
 
-pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn frappe_array_values(expression: &str, doc: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
+    frappe_array_values_with_parent(expression, doc, doc)
+}
+
+fn frappe_array_member_search_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> Option<serde_json::Value> {
     let end = frappe_matching_bracket_end(expression, '[', ']')?;
     let inner = &expression[1..end];
     let values = if inner.trim().is_empty() {
@@ -303,13 +315,13 @@ pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Val
     } else {
         frappe_split_top_level(inner, ",")
             .into_iter()
-            .map(|part| frappe_condition_value(part, doc))
+            .map(|part| frappe_condition_value_with_parent(part, doc, parent))
             .collect::<Vec<_>>()
     };
     let suffix = &expression[end + 1..];
     for (method, returns_index) in [(".includes(", false), (".indexOf(", true)] {
         if let Some(argument) = suffix.strip_prefix(method).and_then(|value| value.strip_suffix(')')) {
-            let needle = frappe_condition_value(argument, doc);
+            let needle = frappe_condition_value_with_parent(argument, doc, parent);
             let position = values.iter().position(|value| frappe_condition_equal(value, &needle, false));
             return Some(if returns_index {
                 serde_json::json!(position.map(|index| index as i64).unwrap_or(-1))
@@ -319,6 +331,10 @@ pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Val
         }
     }
     None
+}
+
+pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Value) -> Option<serde_json::Value> {
+    frappe_array_member_search_with_parent(expression, doc, doc)
 }
 
 fn frappe_condition_value_with_parent(
@@ -345,17 +361,27 @@ fn frappe_condition_value_with_parent(
         return serde_json::json!(number);
     }
     if expression.starts_with('[') {
-        if let Some(result) = frappe_array_member_search(expression, doc) {
+        if let Some(result) = frappe_array_member_search_with_parent(expression, doc, parent) {
             return result;
         }
-        if let Some(values) = frappe_array_values(expression, doc) {
+        if let Some(values) = frappe_array_values_with_parent(expression, doc, parent) {
             return serde_json::Value::Array(values);
         }
         return serde_json::Value::Null;
     }
+    if expression == "doc" {
+        return doc.clone();
+    }
+    if expression == "parent" {
+        return parent.clone();
+    }
     let (path, root) = if let Some(path) = expression.strip_prefix("parent.") {
         (path, parent)
+    } else if let Some(path) = expression.strip_prefix("parent?.") {
+        (path, parent)
     } else if let Some(path) = expression.strip_prefix("doc.") {
+        (path, doc)
+    } else if let Some(path) = expression.strip_prefix("doc?.") {
         (path, doc)
     } else {
         (expression, doc)
@@ -399,7 +425,11 @@ pub(crate) fn frappe_condition_equal(left: &serde_json::Value, right: &serde_jso
     frappe_compare_text(Some(left)) == frappe_compare_text(Some(right))
 }
 
-pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
+fn frappe_eval_in_list_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> Option<bool> {
     let inner = expression.strip_prefix("in_list(")?.strip_suffix(')')?;
     let parts = frappe_split_top_level(inner, ",");
     if parts.len() != 2 {
@@ -409,10 +439,14 @@ pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> 
     let values = frappe_split_top_level(list_text, ",")
         .into_iter()
         .filter(|part| !part.trim().is_empty())
-        .map(|part| frappe_condition_value(part, doc))
+        .map(|part| frappe_condition_value_with_parent(part, doc, parent))
         .collect::<Vec<_>>();
-    let needle = frappe_condition_value(parts[1], doc);
+    let needle = frappe_condition_value_with_parent(parts[1], doc, parent);
     Some(values.iter().any(|value| frappe_condition_equal(value, &needle, false)))
+}
+
+pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> Option<bool> {
+    frappe_eval_in_list_with_parent(expression, doc, doc)
 }
 
 pub(crate) fn frappe_eval_condition_expression_with_parent(
@@ -420,7 +454,9 @@ pub(crate) fn frappe_eval_condition_expression_with_parent(
     doc: &serde_json::Value,
     parent: &serde_json::Value,
 ) -> bool {
-    let normalized_source = frappe_normalize_js_idioms(expression, doc, &std::collections::HashMap::new());
+    let mut evaluation_locals = std::collections::HashMap::new();
+    evaluation_locals.insert("parent".to_owned(), parent.clone());
+    let normalized_source = frappe_normalize_js_idioms(expression, doc, &evaluation_locals);
     let expression = frappe_strip_outer_parens(&normalized_source).trim().trim_end_matches(';').trim();
     if expression.is_empty() {
         return false;
@@ -439,7 +475,7 @@ pub(crate) fn frappe_eval_condition_expression_with_parent(
         }
     }
     if expression.starts_with("in_list(") && expression.ends_with(')') {
-        return frappe_eval_in_list(expression, doc).unwrap_or(false);
+        return frappe_eval_in_list_with_parent(expression, doc, parent).unwrap_or(false);
     }
     if expression.contains(".every(") {
         static CHILD_FIELD_EVERY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -481,7 +517,7 @@ pub(crate) fn frappe_eval_condition_expression_with_parent(
             };
         }
     }
-    frappe_truthy(Some(&frappe_condition_value_with_parent(expression, doc, parent)))
+    frappe_js_truthy(&frappe_condition_value_with_parent(expression, doc, parent))
 }
 
 pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
@@ -492,7 +528,7 @@ fn frappe_js_direct_truthy(value: Option<&serde_json::Value>) -> bool {
     match value {
         Some(serde_json::Value::Bool(flag)) => *flag,
         Some(serde_json::Value::Number(number)) => number.as_f64().unwrap_or(0.0) != 0.0,
-        Some(serde_json::Value::String(text)) => !text.trim().is_empty(),
+        Some(serde_json::Value::String(text)) => !text.is_empty(),
         Some(serde_json::Value::Array(rows)) => !rows.is_empty(),
         Some(serde_json::Value::Object(_)) => true,
         Some(serde_json::Value::Null) | None => false,
@@ -607,9 +643,9 @@ pub(crate) fn frappe_missing_mandatory_lines(
             parent_missing.push(format!("{} is required.", frappe_docfield_label(field)));
         }
     }
-    if document.get("name").and_then(|value| value.as_str()).unwrap_or_default().is_empty()
+    if frappe_truthy(document.get("__islocal"))
         && meta.get("autoname").and_then(|value| value.as_str()) == Some("Prompt")
-        && document.get("__newname").and_then(|value| value.as_str()).unwrap_or_default().trim().is_empty()
+        && document.get("__newname").and_then(|value| value.as_str()).unwrap_or_default().is_empty()
     {
         parent_missing.insert(0, "Name is required.".to_owned());
     }
@@ -650,9 +686,10 @@ pub(crate) fn frappe_missing_mandatory_lines(
         }
         let table_label = frappe_docfield_label(table);
         for (field_label, row_numbers) in grouped {
-            if row_numbers.len() == rows.len() {
+            let row_count = row_numbers.len();
+            if row_count == rows.len() {
                 lines.push(format!("In {table_label}, {field_label} is required in every row."));
-            } else if row_numbers.len() == 1 {
+            } else if row_count == 1 {
                 lines.push(format!("In {table_label}, {field_label} is required in row {}.", row_numbers[0]));
             } else {
                 let ranges = frappe_row_ranges(row_numbers);
@@ -664,7 +701,7 @@ pub(crate) fn frappe_missing_mandatory_lines(
                 } else {
                     lines.push(format!(
                         "In {table_label}, {field_label} is required in {} rows.",
-                        row_numbers.len()
+                        row_count
                     ));
                 }
             }
@@ -4036,6 +4073,72 @@ mod form_layout_tests {
     use super::frappe_build_tab_layouts;
     use serde_json::json;
     use std::collections::HashSet;
+
+    #[test]
+    fn mandatory_prompt_name_follows_local_document_state() {
+        let metadata = json!({"docs": [{
+            "name": "Prompted",
+            "doctype": "DocType",
+            "autoname": "Prompt",
+            "fields": []
+        }]});
+        let draft = json!({"doctype": "Prompted", "name": "new-prompted-1", "__islocal": 1});
+        let lines = super::frappe_missing_mandatory_lines(&metadata, "Prompted", &draft);
+        assert_eq!(lines, ["Name is required."]);
+
+        let named = json!({"doctype": "Prompted", "name": "new-prompted-1", "__islocal": 1, "__newname": "e2e-parity-prompt"});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &named).is_empty());
+
+        let saved = json!({"doctype": "Prompted", "name": "PROMPT-0001"});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &saved).is_empty());
+    }
+
+    #[test]
+    fn mandatory_depends_on_evaluates_parent_scope_and_js_truthiness() {
+        let row = json!({"doctype": "Child", "flag": " "});
+        let parent = json!({"doctype": "ToDo", "track_batch": 1});
+        assert!(super::frappe_mandatory_depends_on(
+            "eval:['ToDo'].includes(parent.doctype) && parent.track_batch==1",
+            &row,
+            &parent,
+        ));
+        assert!(super::frappe_mandatory_depends_on(
+            "eval:in_list(['ToDo'], parent.doctype)",
+            &row,
+            &parent,
+        ));
+        assert!(super::frappe_mandatory_depends_on("flag", &row, &parent));
+
+        let inactive_parent = json!({"doctype": "ToDo", "track_batch": 0});
+        assert!(!super::frappe_mandatory_depends_on(
+            "eval:['ToDo'].includes(parent.doctype) && parent.track_batch==1",
+            &row,
+            &inactive_parent,
+        ));
+    }
+
+    #[test]
+    fn mandatory_child_rows_group_consecutive_row_numbers_like_web() {
+        let metadata = json!({"docs": [
+            {"name": "Parented", "doctype": "DocType", "fields": [
+                {"fieldtype": "Table", "fieldname": "items", "label": "Items", "options": "Parented Item"}
+            ]},
+            {"name": "Parented Item", "doctype": "DocType", "istable": 1, "fields": [
+                {"fieldtype": "Data", "fieldname": "item_name", "label": "Item Name", "reqd": 1}
+            ]}
+        ]});
+        let document = json!({"doctype": "Parented", "items": [
+            {"doctype": "Parented Item", "idx": 1, "item_name": ""},
+            {"doctype": "Parented Item", "idx": 2, "item_name": ""},
+            {"doctype": "Parented Item", "idx": 3, "item_name": ""},
+            {"doctype": "Parented Item", "idx": 4, "item_name": "Filled"},
+            {"doctype": "Parented Item", "idx": 5, "item_name": ""}
+        ]});
+        assert_eq!(
+            super::frappe_missing_mandatory_lines(&metadata, "Parented", &document),
+            ["In Items, Item Name is required in rows 1-3 and 5."],
+        );
+    }
 
     #[test]
     fn customer_specific_items_describe_configured_rules() {
