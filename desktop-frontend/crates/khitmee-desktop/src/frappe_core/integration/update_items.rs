@@ -562,6 +562,7 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
                     &target,
                     "",
                     &state,
+                    None,
                 );
             }
         }
