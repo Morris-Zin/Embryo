@@ -349,3 +349,100 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
         );
     });
 }
+
+#[test]
+fn empty_item_tax_template_response_keeps_the_link_empty() {
+    let server = DeskServer::new(|request| {
+        assert_eq!(
+            request.route,
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template"
+        );
+        DeskReply::json(json!({}))
+    });
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+    use serde_json::Value;
+
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let order = json!({
+        "doctype": "Purchase Order", "company": "Khitmee", "conversion_rate": 1,
+        "transaction_date": "2026-12-02",
+        "items": [{"doctype": "Purchase Order Item", "item_code": "ITEM", "qty": 3,
+                   "rate": 101, "price_list_rate": 125, "conversion_factor": 1}],
+    });
+    let result =
+        apply_item_trigger(Some(&client), &order, 0, "rate", &SysDefaults::default()).unwrap();
+    assert!(result["items"][0].get("item_tax_template").is_none());
+    assert_eq!(result["grand_total"].as_f64(), Some(303.0));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let args = serde_json::from_str::<Value>(&requests[0].body).unwrap();
+    assert_eq!(
+        args,
+        json!({"ctx": {"item_code": "ITEM", "company": "Khitmee",
+                                   "transaction_date": "2026-12-02", "base_net_rate": 101}})
+    );
+}
+
+#[test]
+fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
+    let remove = "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item";
+    let list = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
+    let price =
+        "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+    let server = DeskServer::new(move |request| {
+        let row = json!({"doctype": "Sales Order Item", "name": "row-1"});
+        let message = match request.route.as_str() {
+            path if path == remove => json!({"pricing_rules": ""}),
+            path if path == list => {
+                let mut row = row;
+                row["price_list_rate"] = json!(120);
+                json!({"children": [row], "parent": {"price_list_currency": "USD", "plc_conversion_rate": 1}})
+            }
+            path if path == price => json!([row]),
+            _ => panic!("Unexpected request: {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+    use serde_json::Value;
+
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({
+        "doctype": "Sales Order", "company": "Khitmee", "currency": "USD",
+        "conversion_rate": 1, "selling_price_list": "Standard Selling",
+        "items": [{
+            "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
+            "qty": 3, "price_list_rate": 100, "rate": 100, "conversion_factor": 2,
+            "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+        }],
+        "taxes": [],
+    });
+    let preview =
+        apply_item_trigger(Some(&client), &doc, 0, "qty", &SysDefaults::default()).unwrap();
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.route.as_str())
+            .collect::<Vec<_>>(),
+        [remove, list, price]
+    );
+    let args = requests
+        .iter()
+        .map(|request| serde_json::from_str::<Value>(&request.body).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        args[0]["item_details"],
+        json!({
+            "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
+            "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+            "price_list_rate": 100,
+        })
+    );
+    assert_eq!(args[1]["ctx"]["items"][0]["stock_qty"], 6);
+    assert_eq!(args[2]["doc"]["grand_total"], 360);
+    assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(60.0));
+    assert_eq!(preview["grand_total"].as_f64(), Some(360.0));
+}
