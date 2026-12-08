@@ -1293,6 +1293,18 @@ enum BrowserData {
     Single,
 }
 
+fn list_group_by_fields(user_settings: Option<&serde_json::Value>) -> Vec<String> {
+    let mut group_by_fields: Vec<String> = vec!["owner".into(), "assigned_to".into(), "tags".into()];
+    if let Some(configured) = user_settings.and_then(|settings| settings["group_by_fields"].as_array()) {
+        for field in configured.iter().filter_map(|row| row.as_str()) {
+            if !group_by_fields.iter().any(|existing| existing == field) {
+                group_by_fields.push(field.to_owned());
+            }
+        }
+    }
+    group_by_fields
+}
+
 #[derive(Clone, PartialEq)]
 struct ListPreferences {
     saved_filters: Option<Vec<serde_json::Value>>,
@@ -1346,14 +1358,7 @@ impl ListPreferences {
             Some(layout) => layout[layout_key].as_str(),
             None => settings.and_then(|list| list[default_key].as_str()),
         };
-        let mut group_by_fields: Vec<String> = vec!["owner".into(), "assigned_to".into(), "tags".into()];
-        if let Some(configured) = settings.and_then(|list| list["group_by_fields"].as_array()) {
-            for field in configured.iter().filter_map(|row| row.as_str()) {
-                if !group_by_fields.iter().any(|existing| existing == field) {
-                    group_by_fields.push(field.to_owned());
-                }
-            }
-        }
+        let group_by_fields = list_group_by_fields(user_settings.as_ref());
         Self {
             saved_filters: Some(saved_filters),
             layout_columns: layout.as_ref().map(|layout| list_json_rows(&layout["columns"]).unwrap_or_default()),
@@ -2604,5 +2609,16 @@ mod list_format_tests {
             frappe_list_scalar_text_with_type(Some(&serde_json::json!("2026-03-28")), "Date", 0, "", &defaults),
             "28-03-2026"
         );
+    }
+
+    #[test]
+    fn group_by_preferences_read_root_user_settings_fields() {
+        let settings = serde_json::json!({
+            "group_by_fields": ["status", "owner", "status"],
+            "List": {"group_by_fields": ["not_the_desk_key"]}
+        });
+        assert_eq!(list_group_by_fields(Some(&settings)), vec![
+            "owner".to_owned(), "assigned_to".to_owned(), "tags".to_owned(), "status".to_owned(),
+        ]);
     }
 }

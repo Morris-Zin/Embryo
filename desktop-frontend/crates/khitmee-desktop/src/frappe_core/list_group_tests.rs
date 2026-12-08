@@ -33,6 +33,8 @@ fn group_counts_are_lazy_and_use_desk_count_args_without_their_own_filter() {
             _ => DeskReply::json(json!({"message": {}})),
         });
         let fixture = DeskFixture::signed_in(&server.url, Route::List { doctype: DOCTYPE.into() });
+        fixture.app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+        fixture.app.show().unwrap();
         set_group_fields(&fixture.app, vec![assigned_group_field()]);
         fixture.state.borrow_mut().frappe_list_saved_filters = Some(vec![
             json!([DOCTYPE, "_assign", "like", format!("%{USER}%")]),
