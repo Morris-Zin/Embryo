@@ -2596,7 +2596,13 @@ fn apply_frappe_form(
         &[]
     };
     app.set_frappe_form_custom_buttons(strings(custom_buttons));
-    app.set_frappe_form_view_actions(strings(view_actions));
+    app.set_frappe_form_view_actions(if super::integration::page_head::stock_balance_filters(
+        doctype, document_name, document, boot.as_ref(),
+    ).is_some() {
+        strings(&["Stock Balance"])
+    } else {
+        strings(view_actions)
+    });
     app.set_frappe_form_create_actions(slint_model(visible_create));
     app.set_frappe_form_grouped_actions(strings(grouped_actions));
     app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {

@@ -154,6 +154,26 @@ pub(super) fn action(
     }
 }
 
+pub(in crate::frappe_core) fn stock_balance_filters(
+    doctype: &str,
+    name: &str,
+    doc: &Value,
+    boot: Option<&Value>,
+) -> Option<Value> {
+    if name.is_empty() {
+        return None;
+    }
+    match doctype {
+        "Item" if crate::frappe_core::form::frappe_truthy(doc.get("is_stock_item")) => {
+            Some(json!({"item_code": name}))
+        }
+        "Warehouse" if boot.and_then(|boot| boot["allowed_reports"].get("Stock Balance")).is_some() => {
+            Some(json!({"warehouse": name, "company": doc["company"]}))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn form_action(
     app: &AppWindow,
     state: &mut PilotState,
@@ -178,6 +198,11 @@ pub(super) fn form_action(
     match action {
         "Accounting Ledger" => report(app, state, desk, "General Ledger", ledger_filters),
         "Stock Ledger" => report(app, state, desk, "Stock Ledger", ledger_filters),
+        "Stock Balance" => {
+            if let Some(filters) = stock_balance_filters(&doctype, &docname, document, state.frappe_boot.as_ref()) {
+                report(app, state, desk, "Stock Balance", filters);
+            }
+        }
         "Accounts Receivable" => report(app, state, desk, action, ledger_filters),
         "Quotation" | "Sales Order" | "Opportunity" | "Payment Entry" | "Pricing Rule"
         | "Bank Account"
@@ -484,6 +509,69 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn stock_balance_form_views_run_the_report_with_desk_route_filters() {
+        const RUN: &str = "POST /api/method/frappe.desk.query_report.run";
+        run_ui(|events| {
+            for (doctype, doc_fields, boot) in [
+                ("Item", json!({"is_stock_item": 1}), json!({})),
+                ("Warehouse", json!({"company": "ACME"}), json!({"allowed_reports": {"Stock Balance": {}}})),
+            ] {
+                let server = DeskServer::new(|request| match request.route.as_str() {
+                    "POST /api/method/frappe.client.get" => DeskReply::json(json!({"message": {
+                        "name": "Stock Balance", "report_type": "Script Report", "ref_doctype": "Stock Ledger Entry",
+                        "filters": [
+                            {"fieldname": "company", "fieldtype": "Link", "options": "Company"},
+                            {"fieldname": "item_code", "fieldtype": "MultiSelectList", "options": "Item"},
+                            {"fieldname": "warehouse", "fieldtype": "MultiSelectList", "options": "Warehouse"}
+                        ]
+                    }})),
+                    RUN => DeskReply::json(json!({"message": {"result": [], "columns": []}})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: doctype.into(), name: "SOURCE-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec![doctype.into()];
+                    state.frappe_current_document = "SOURCE-1".into();
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                        {"doctype": "DocType", "name": doctype, "fields": []}
+                    ]}));
+                    state.frappe_current_document_payload = Some(json!({"doctype": doctype, "name": "SOURCE-1"}));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    assert_eq!(app.get_frappe_form_view_actions().row_count(), 0);
+                    state.frappe_boot = Some(boot);
+                    state.frappe_current_document_payload.as_mut().unwrap().as_object_mut().unwrap()
+                        .extend(doc_fields.as_object().unwrap().clone());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert_eq!(app.get_frappe_form_view_actions().row_data(0).unwrap(), "Stock Balance");
+                assert!(server.requests.lock().unwrap().is_empty());
+                app.invoke_frappe_action_selected("Stock Balance".into());
+                events.until("Stock Balance report request", || {
+                    server.requests.lock().unwrap().iter().any(|request| request.route == RUN)
+                });
+                assert!(matches!(fixture.desk.borrow().router.current(), Route::Report { name } if name == "Stock Balance"));
+                let requests = server.requests.lock().unwrap();
+                let run = requests.iter().find(|request| request.route == RUN).unwrap();
+                let expected = if doctype == "Item" {
+                    json!({"item_code": ["SOURCE-1"]})
+                } else {
+                    json!({"warehouse": ["SOURCE-1"], "company": "ACME"})
+                };
+                let body: Value = serde_json::from_str(&run.body).unwrap();
+                assert_eq!(body["report_name"], "Stock Balance");
+                assert_eq!(body["filters"], expected);
+            }
+        });
+    }
+
 
     #[test]
     fn a_saved_mapping_keeps_its_document_identity() {
