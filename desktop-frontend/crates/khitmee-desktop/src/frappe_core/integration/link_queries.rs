@@ -243,7 +243,7 @@ mod tests {
         let request = FormLink {
             doc: &doc, row: &Value::Null, boot: &boot, doctype: "Sales Invoice", table: "items",
             reference: "Sales Invoice Item", field: "item_code", target: "Item",
-            parent_fields: &parent_fields, ignore_user_permissions: None,
+            parent_fields: &parent_fields, fields: &[], ignore_user_permissions: None,
         }.request("probe").unwrap();
         assert_eq!(request["filters"],
             json!({"is_sales_item":1,"has_variants":0,"company":"Co","customer":"Buyer Ltd"}));
@@ -252,7 +252,7 @@ mod tests {
         let request = FormLink {
             doc: &doc, row: &Value::Null, boot: &boot, doctype: "Sales Invoice", table: "items",
             reference: "Sales Invoice Item", field: "item_code", target: "Item",
-            parent_fields: &parent_fields, ignore_user_permissions: None,
+            parent_fields: &parent_fields, fields: &[], ignore_user_permissions: None,
         }.request("probe").unwrap();
         assert_eq!(request["filters"], json!({"is_sales_item":1,"has_variants":0,"company":"Co"}));
     }
