@@ -19,6 +19,8 @@ export struct DeskSidebarModule {
     label: string,
     icon: image,
     active: bool,
+    link-type: string,
+    link-to: string,
 }
 
 component SidebarFocusTarget inherits ActionHitTarget {
@@ -99,7 +101,7 @@ export component DeskNavigation inherits FocusScope {
     in property <string> user-initial;
     in property <bool> show-panel;
     in-out property <bool> grid-open;
-    callback module-selected(string);
+    callback module-selected(string, string, string);
     callback row-selected(int, bool);
     callback search();
     callback logout();
@@ -157,7 +159,7 @@ export component DeskNavigation inherits FocusScope {
                 icon: module.icon;
                 centered: true;
                 active: module.active;
-                activated => { root.module-selected(module.name); }
+                activated => { root.module-selected(module.name, module.link-type, module.link-to); }
             }
         }
         SidebarButton {

@@ -23,7 +23,8 @@ from urllib.request import Request, urlopen
 from impact import APP, plan_impact, select_scenarios
 from record import LONG_ORACLE_REQUEST_MS, Traffic, optimized_png, prepare_fixture, retry_busy_request
 from ratchet import FORMAT, QUARANTINE_PATH, check_identity, compare, main as ratchet_main, read_evidence
-from replay import INVOCATION_ERROR, Mcp, SCENARIO_DIRS, load_scenarios, main as replay_main
+from replay import INVOCATION_ERROR, SCENARIO_DIRS, load_scenarios, main as replay_main
+from drivers.native import Mcp
 from replay import request_diff, run_repeated, scenario_archetype
 from native_extra import NativeExtraRecorder, substitute_fixture
 from replay_server import Replay, serve
