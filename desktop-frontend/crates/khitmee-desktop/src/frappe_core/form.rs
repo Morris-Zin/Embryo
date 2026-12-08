@@ -616,6 +616,10 @@ fn frappe_comma_and(parts: &[String]) -> String {
     }
 }
 
+fn frappe_mandatory_left_to_server(field: &serde_json::Value) -> bool {
+    frappe_boolish(field.get("read_only"))
+}
+
 pub(crate) fn frappe_missing_mandatory_lines(
     metadata_payload: &serde_json::Value,
     doctype: &str,
@@ -630,7 +634,9 @@ pub(crate) fn frappe_missing_mandatory_lines(
     let mut lines = Vec::new();
     let mut parent_missing = Vec::new();
     for field in frappe_fields(&meta) {
-        if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold") {
+        if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
+            || frappe_mandatory_left_to_server(field)
+        {
             continue;
         }
         let has_rule = frappe_boolish(field.get("reqd"))
@@ -664,7 +670,9 @@ pub(crate) fn frappe_missing_mandatory_lines(
         for (row_index, row) in rows.iter().enumerate() {
             let row_number = row.get("idx").and_then(|value| value.as_i64()).unwrap_or(row_index as i64 + 1);
             for field in frappe_fields(&child_meta) {
-                if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold") {
+                if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
+                    || frappe_mandatory_left_to_server(field)
+                {
                     continue;
                 }
                 let depends = field.get("mandatory_depends_on").and_then(|value| value.as_str());
@@ -4145,6 +4153,22 @@ mod form_layout_tests {
 
         let saved = json!({"doctype": "Prompted", "name": "PROMPT-0001"});
         assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &saved).is_empty());
+    }
+
+    #[test]
+    fn read_only_required_amounts_are_left_to_server_validation() {
+        let metadata = json!({"docs": [
+            {"name": "Payment Entry", "doctype": "DocType", "fields": [
+                {"fieldtype": "Currency", "fieldname": "paid_amount", "label": "Paid Amount", "reqd": 1},
+                {"fieldtype": "Currency", "fieldname": "base_paid_amount", "label": "Paid Amount (Company Currency)", "reqd": 1, "read_only": 1},
+                {"fieldtype": "Currency", "fieldname": "base_received_amount", "label": "Received Amount (Company Currency)", "reqd": 1, "read_only": 1}
+            ]}
+        ]});
+        let filled = json!({"doctype": "Payment Entry", "__islocal": 1, "paid_amount": 10});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &filled).is_empty());
+        let empty = json!({"doctype": "Payment Entry", "__islocal": 1});
+        assert_eq!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &empty),
+            vec!["Paid Amount is required.".to_owned()]);
     }
 
     #[test]
