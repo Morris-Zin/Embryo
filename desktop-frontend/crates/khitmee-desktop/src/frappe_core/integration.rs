@@ -2397,6 +2397,7 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_report_builder_page_size(page.map_or(20, |(size, ..)| size as i32));
     app.set_report_builder_ascending(page.is_some_and(|(_, ascending, _)| ascending));
     app.set_report_grouped_filters(desk.report.state().grouped_filters);
+    app.set_report_chart(desk.report.chart_plot());
     app.set_report_builder_has_more(page.is_some_and(|(_, _, more)| more));
     apply_report_filters(app, view.filters);
     app.set_report_summary_cards(slint_model(
@@ -5074,6 +5075,56 @@ mod tests {
     fn report_key_normalization_accepts_tab_prefixed_keys() {
         assert_eq!(normalized_report_key("`tabSales Invoice`.`name`"), "name");
         assert_eq!(normalized_report_key("name"), "name");
+    }
+
+    #[test]
+    fn query_report_chart_uses_only_the_run_response() {
+        use super::desktop_test_support::{DeskReply, DeskServer};
+        use serde_json::{json, Value};
+        use slint::Model;
+        const RUN: &str = "POST /api/method/frappe.desk.query_report.run";
+        let server = DeskServer::new(|request| {
+            let body = serde_json::from_str::<Value>(&request.body).unwrap();
+            if request.route != RUN {
+                return DeskReply::json(json!({"message": "Logged In"}));
+            }
+            let mut result = json!({"result": [{"creation_date": "2026-12-08", "first_response_time": 90}]});
+            match body["report_name"].as_str().unwrap() {
+                "Empty" => result["result"] = json!([]),
+                "First Response Time for Issues" => (),
+                kind => result["chart"] = json!({
+                    "type": kind,
+                    "data": {"labels": ["East", "West"], "datasets": [{"name": "Total", "values": [2, 3]}]}
+                }),
+            }
+            DeskReply::json(json!({"message": result}))
+        });
+        let client = khitmee_erp::ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
+        let mut report = crate::frappe_report::ReportController::new("USD");
+        for (index, (name, kind, labels)) in [
+            ("bar", "Bar", 2), ("line", "Line", 2), ("pie", "Pie", 2), ("donut", "Donut", 2),
+            ("First Response Time for Issues", "Line", 1), ("Empty", "", 0),
+        ].into_iter().enumerate() {
+            report.state_mut().report_name = name.into();
+            report.run_active_report(&client, true).unwrap();
+            let plot = report.chart_plot();
+            assert_eq!(plot.kind, kind);
+            assert_eq!(plot.labels.row_count(), labels);
+            if name == "line" {
+                let left = plot.samples.row_data(0).unwrap();
+                let right = plot.samples.row_data(1).unwrap();
+                assert_eq!((left.slot, right.slot), (0, 1));
+                assert_eq!(right.previous_ratio, left.ratio);
+                assert!(right.ratio > left.ratio);
+            }
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.len(), index + 2);
+            let request = requests.last().unwrap();
+            assert_eq!(request.route, RUN);
+            assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                "report_name": name, "filters": {}, "ignore_prepared_report": true, "are_default_filters": false
+            }));
+        }
     }
 
     #[test]
