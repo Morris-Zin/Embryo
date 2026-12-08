@@ -616,7 +616,6 @@ fn frappe_comma_and(parts: &[String]) -> String {
     }
 }
 
-// oracle save.js check_mandatory: validate the parent and every child row before savedocs.
 pub(crate) fn frappe_missing_mandatory_lines(
     metadata_payload: &serde_json::Value,
     doctype: &str,
