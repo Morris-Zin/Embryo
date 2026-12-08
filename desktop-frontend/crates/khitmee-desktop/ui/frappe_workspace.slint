@@ -75,6 +75,7 @@ export struct WorkspaceChartPoint {
 export struct WorkspaceChartCard {
     chart-name: string,
     label: string,
+    source-label: string,
     chart-type: string,
     summary-text: string,
     legend-text: string,
@@ -348,7 +349,7 @@ export component FrappeLoginView inherits Rectangle {
 
 component WorkspaceChartWidget inherits Rectangle {
     in property <WorkspaceChartCard> chart;
-    callback opened();
+    callback opened(bool);
 
     border-radius: 12px;
     border-width: 1px;
@@ -360,6 +361,11 @@ component WorkspaceChartWidget inherits Rectangle {
         text: root.chart.label;
         color: Theme.text; font-family: Theme.font-family;
         font-size: Theme.font-size-14; font-weight: 600; overflow: elide;
+    }
+    if root.chart.source-label != "": ActionHitTarget {
+        x: 12px; y: 8px; width: parent.width - 92px; height: 28px;
+        label: "Open " + root.chart.source-label;
+        activated => { root.opened(true); }
     }
     if root.chart.points.length > 0: Text {
         x: 16px; y: 34px;
@@ -373,7 +379,20 @@ component WorkspaceChartWidget inherits Rectangle {
             width: parent.width; height: parent.height; size: "sm";
             icon: index == 0 ? @image-url("icons/filter.svg") : @image-url("icons/more-horizontal.svg");
             accessible-name: control + " " + root.chart.label;
-            clicked => { root.opened(); }
+            clicked => {
+                if (index == 1 && root.chart.source-label != "") { source-menu.show(); }
+                else { root.opened(false); }
+            }
+            source-menu := PopupWindow {
+                x: parent.width - self.width; y: parent.height;
+                width: 230px; height: 32px;
+                DSButton {
+                    width: parent.width; height: parent.height;
+                    text: root.chart.source-label;
+                    variant: "secondary";
+                    clicked => { source-menu.close(); root.opened(true); }
+                }
+            }
         }
     }
     if root.chart.points.length == 0: Rectangle {
@@ -482,7 +501,7 @@ export component FrappeWorkspaceView inherits Rectangle {
     callback shortcut-clicked(int, string, string, string);
     callback number-card-clicked(string, string);
     callback link-clicked(string, string, string);
-    callback chart-clicked(string);
+    callback chart-clicked(string, bool);
     callback refresh-clicked();
 
     property <length> header-height: 49px;
@@ -582,7 +601,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                         if block.kind == "chart": WorkspaceChartWidget {
                             y: 0px; width: parent.width; height: block.height;
                             chart: root.charts[block.index];
-                            opened => { root.chart-clicked(root.charts[block.index].chart-name); }
+                            opened(source) => { root.chart-clicked(root.charts[block.index].chart-name, source); }
                         }
                         if block.kind == "shortcut": DeskShortcutCard {
                             property <WorkspaceShortcutTile> tile: root.shortcuts[block.index];

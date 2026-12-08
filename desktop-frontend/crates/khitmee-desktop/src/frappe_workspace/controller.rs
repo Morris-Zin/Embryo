@@ -75,6 +75,7 @@ pub struct WorkspaceChartPointViewModel {
 pub struct WorkspaceChartCardViewModel {
     pub chart_name: String,
     pub label: String,
+    pub source_label: String,
     pub chart_type: String,
     pub summary_text: String,
     pub legend_text: String,
@@ -398,6 +399,7 @@ impl WorkspaceController {
                     if let Some(value) = value { filters.insert(key, value); }
                 }
                 let filters = Value::Object(filters);
+                chart.source = khitmee_erp::workspace::WorkspaceChartSource::from_doc(doc, &filters);
                 let data = match doc["chart_type"].as_str() {
                     Some("Custom") => {
                         doc["source"].as_str().and_then(|source| workspace_chart_source(client, source)).and_then(|method| {
@@ -658,10 +660,9 @@ impl WorkspaceController {
         }
     }
 
-    pub fn handle_chart_click(&self, chart_name: &str) -> WorkspaceNavigationTarget {
-        WorkspaceNavigationTarget::Dashboard {
-            dashboard_name: chart_name.trim().to_owned(),
-        }
+    pub fn chart_source(&self, chart_name: &str) -> Option<khitmee_erp::workspace::WorkspaceChartSource> {
+        self.workspace.current_page.as_ref()?.charts.iter()
+            .find(|chart| chart.chart_name == chart_name)?.source.clone()
     }
 
     pub fn awesomebar_view_models(&self) -> Vec<AwesomebarItemViewModel> {
@@ -765,6 +766,7 @@ impl WorkspaceController {
                     .map(|c| WorkspaceChartCardViewModel {
                         chart_name: c.chart_name.clone(),
                         label: c.label.clone(),
+                        source_label: c.source.as_ref().map_or_else(String::new, |source| source.label()),
                         chart_type: c.chart_type.clone(),
                         summary_text: c.summary_text.clone(),
                         legend_text: if c.series_name.is_empty() { c.label.clone() } else { c.series_name.clone() },

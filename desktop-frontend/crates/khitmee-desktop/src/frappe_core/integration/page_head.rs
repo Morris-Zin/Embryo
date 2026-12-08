@@ -326,7 +326,7 @@ fn report(
         state,
         desk,
         name,
-        false,
+        ReportEntry::Query,
         filters.as_object().cloned().unwrap_or_default(),
     );
 }
@@ -388,6 +388,112 @@ pub(super) fn action(
     }
 }
 
+const PAYMENT_REQUEST: &str = "erpnext.accounts.doctype.payment_request.payment_request.make_payment_request";
+const AVAILABLE_PAYMENT_SCHEDULES: &str =
+    "erpnext.accounts.doctype.payment_request.payment_request.get_available_payment_schedules";
+
+pub(in crate::frappe_core) fn can_request_invoice_payment(doc: &Value, boot: Option<&Value>) -> bool {
+    doc["docstatus"] == 1
+        && !crate::frappe_core::form::frappe_truthy(doc.get("is_return"))
+        && doc["outstanding_amount"].as_f64().or_else(|| doc["outstanding_amount"].as_str()?.parse().ok())
+            .is_some_and(|amount| amount > 0.0)
+        && crate::frappe_core::boot::frappe_boot_user_can(boot, "in_create", "Payment Request")
+}
+
+fn request_invoice_payment(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    let Some(doc) = state.frappe_current_document_payload.clone() else { return };
+    let Some(client) = state.erp_client.clone() else { return };
+    let name = state.frappe_current_document.clone();
+    if doc["doctype"] != "Sales Invoice" || name.is_empty()
+        || !can_request_invoice_payment(&doc, state.frappe_boot.as_ref())
+    {
+        return;
+    }
+    spawn_form_operation(app, desk, move || {
+        let schedules = client.post_method(AVAILABLE_PAYMENT_SCHEDULES, &json!({
+            "reference_doctype": "Sales Invoice", "reference_name": name
+        }))?;
+        let schedules = schedules.as_array().cloned().unwrap_or_default();
+        if schedules.is_empty() {
+            return Ok(Vec::new());
+        }
+        let enabled = client.get_method("frappe.client.get_single_value", &[
+            ("doctype", "Accounts Settings"), ("field", "fetch_payment_schedule_in_payment_request"),
+        ])?;
+        Ok(if crate::frappe_core::form::frappe_truthy(Some(&enabled)) { schedules } else { Vec::new() })
+    }, move |app, state, desk, result: khitmee_erp::ErpResult<Vec<Value>>| match result {
+        Ok(schedules) if schedules.is_empty() => make_invoice_payment_request(app, state, desk, &doc, None),
+        Ok(schedules) => {
+            let schedules = schedules.into_iter().filter(Value::is_object).map(|mut row| {
+                row["__checked"] = json!(1);
+                row["currency"] = doc["currency"].clone();
+                row
+            }).collect::<Vec<_>>();
+            desk.payment_schedules = schedules;
+            project_payment_schedules(app, &desk.payment_schedules);
+            app.set_payment_schedule_dialog_open(true);
+        }
+        Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
+    });
+}
+
+fn project_payment_schedules(app: &AppWindow, schedules: &[Value]) {
+    let fields = schedules.iter().enumerate().map(|(index, row)| {
+        let text = |field| row[field].as_str().unwrap_or_default();
+        let amount = row["payment_amount"].as_f64().map(|n| format!("{n:.2}")).unwrap_or_default();
+        crate::FrappeDialogField {
+            key: index.to_string().into(),
+            label: [text("payment_term").to_owned(), text("due_date").to_owned(),
+                format!("{} {amount}", text("currency"))].join(" · ").into(),
+            fieldtype: "Check".into(),
+            checked: row["__checked"] == 1,
+            ..Default::default()
+        }
+    }).collect();
+    app.set_payment_schedule_fields(slint_model(fields));
+}
+
+pub(super) fn update_payment_schedule(app: &AppWindow, desk: &mut FullDeskControllers, key: &str, checked: bool) {
+    let Ok(index) = key.parse::<usize>() else { return };
+    if let Some(row) = desk.payment_schedules.get_mut(index) {
+        row["__checked"] = json!(u8::from(checked));
+        project_payment_schedules(app, &desk.payment_schedules);
+    }
+}
+
+pub(super) fn confirm_invoice_payment_schedules(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    let Some(doc) = state.frappe_current_document_payload.clone() else { return };
+    if !app.get_payment_schedule_dialog_open() {
+        return;
+    }
+    let selected = desk.payment_schedules.iter().filter(|row| row["__checked"] == 1).cloned().collect::<Vec<_>>();
+    if selected.is_empty() {
+        show_alert("Please select at least one schedule.", "orange");
+        return;
+    }
+    desk.payment_schedules.clear();
+    app.set_payment_schedule_dialog_open(false);
+    make_invoice_payment_request(app, state, desk, &doc, Some(selected));
+}
+
+fn make_invoice_payment_request(
+    app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, doc: &Value, schedules: Option<Vec<Value>>,
+) {
+    let text = |field| doc[field].as_str().unwrap_or_default();
+    let mut args = json!({
+        "dt": "Sales Invoice", "dn": text("name"), "recipient_id": text("contact_email"),
+        "payment_request_type": "Inward", "party_type": "Customer",
+        "party": text("customer"), "party_name": text("customer_name"),
+    });
+    if let Some(schedules) = schedules {
+        args["reference_doctype"] = json!("Sales Invoice");
+        args["reference_name"] = json!(text("name"));
+        args["schedules"] = json!(json!(schedules).to_string());
+    }
+    fetch_draft(app, state, desk, "Payment Request", PAYMENT_REQUEST, args);
+}
+
+
 pub(in crate::frappe_core) fn stock_balance_filters(
     doctype: &str,
     name: &str,
@@ -436,6 +542,13 @@ pub(super) fn form_action(
             let args = mapped_doc_args(mapped.mapper, &docname, &selected_children(app, doc));
             fetch_draft(app, state, desk, mapped.target, MAPPED_DOC, args);
         }
+        return;
+    }
+    if doctype == "Payment Entry" && super::payment_outstanding::open(app, state, desk, action) {
+        return;
+    }
+    if action == super::update_items::LABEL {
+        super::update_items::open(app, state, desk);
         return;
     }
     if create_from_transaction(app, state, desk, action) {
@@ -491,6 +604,7 @@ pub(super) fn form_action(
             }
             desk_writes::open_new_form(app, state, desk, action.into(), Some(draft));
         }
+        "Payment Request" if doctype == "Sales Invoice" => request_invoice_payment(app, state, desk),
         _ => show_alert(format!("{action} is available in web Desk"), "orange"),
     }
 }
@@ -925,6 +1039,87 @@ mod tests {
                 assert_eq!(writes.len(), 1);
                 assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(),
                     json!({"name": "SO-1", "status": after}));
+            }
+        });
+    }
+
+    #[test]
+    fn payment_request_uses_the_invoice_and_selected_payment_schedules() {
+        const LOOKUP: &str = "POST /api/method/erpnext.accounts.doctype.payment_request.payment_request.get_available_payment_schedules";
+        const MAKE: &str = "POST /api/method/erpnext.accounts.doctype.payment_request.payment_request.make_payment_request";
+        run_ui(|events| {
+            for mode in ["no schedules", "disabled", "selected"] {
+                let schedules = json!([
+                    {"name": "TERM-1", "payment_term": "Now", "payment_amount": 30, "due_date": "2026-12-09"},
+                    {"name": "TERM-2", "payment_term": "Later", "payment_amount": 70, "due_date": "2026-12-20"}
+                ]);
+                let rows = schedules.clone();
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    LOOKUP => DeskReply::json(json!({"message": if mode == "no schedules" { json!([]) } else { rows.clone() }})),
+                    "GET /api/method/frappe.client.get_single_value?doctype=Accounts+Settings&field=fetch_payment_schedule_in_payment_request" => {
+                        DeskReply::json(json!({"message": u8::from(mode == "selected")}))
+                    }
+                    MAKE => DeskReply::json(json!({"message": {
+                        "doctype": "Payment Request", "name": "new-request-1", "docstatus": 0, "__islocal": 1
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: "Sales Invoice".into(), name: "INV-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Sales Invoice".into(), "Payment Request".into()];
+                    state.frappe_current_document = "INV-1".into();
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": "Sales Invoice", "name": "INV-1", "docstatus": 1, "outstanding_amount": 100,
+                        "customer": "CUST-1", "customer_name": "Example", "contact_email": "accounts@example.test",
+                        "currency": "USD"
+                    }));
+                    for doctype in ["Sales Invoice", "Payment Request"] {
+                        state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                            {"doctype": "DocType", "name": doctype, "fields": []}
+                        ]}));
+                    }
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    assert_eq!(app.get_frappe_form_create_actions().row_count(), 0);
+                    state.frappe_boot = Some(json!({"user": {"in_create": ["Payment Request"]}}));
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert_eq!(app.get_frappe_form_create_actions().row_data(0).unwrap(), "Payment Request");
+                assert!(server.requests.lock().unwrap().iter().all(|request| !matches!(request.route.as_str(), LOOKUP | MAKE)));
+                app.invoke_frappe_action_selected("Payment Request".into());
+                if mode == "selected" {
+                    events.until("schedule selection", || app.get_payment_schedule_dialog_open());
+                    assert!(app.get_payment_schedule_fields().row_data(0).unwrap().checked);
+                    app.invoke_payment_schedule_toggled("0".into(), false);
+                    app.invoke_payment_schedule_confirmed();
+                }
+                events.until("Payment Request draft", || matches!(
+                    fixture.desk.borrow().router.current(), Route::NewForm { doctype } if doctype == "Payment Request"
+                ));
+                let requests = server.requests.lock().unwrap();
+                let lookup = requests.iter().find(|request| request.route == LOOKUP).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&lookup.body).unwrap(), json!({
+                    "reference_doctype": "Sales Invoice", "reference_name": "INV-1"
+                }));
+                let make = requests.iter().find(|request| request.route == MAKE).unwrap();
+                let mut expected = json!({
+                    "dt": "Sales Invoice", "dn": "INV-1", "recipient_id": "accounts@example.test",
+                    "payment_request_type": "Inward", "party_type": "Customer",
+                    "party": "CUST-1", "party_name": "Example"
+                });
+                if mode == "selected" {
+                    let mut row = schedules[1].clone();
+                    row["__checked"] = json!(1);
+                    row["currency"] = json!("USD");
+                    expected["reference_doctype"] = json!("Sales Invoice");
+                    expected["reference_name"] = json!("INV-1");
+                    expected["schedules"] = json!(json!([row]).to_string());
+                }
+                assert_eq!(serde_json::from_str::<Value>(&make.body).unwrap(), expected);
             }
         });
     }

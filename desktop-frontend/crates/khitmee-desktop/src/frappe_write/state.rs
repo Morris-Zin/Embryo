@@ -121,6 +121,25 @@ pub fn coerce_field_json_value(fieldtype: &str, raw_value: &str) -> Value {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridLinkCell {
+    pub table: String,
+    pub index: usize,
+    pub name: Option<String>,
+    pub revision: u64,
+}
+
+impl GridLinkCell {
+    pub fn row<'a>(&self, doc: &'a Value) -> Option<&'a Value> {
+        doc.get(&self.table)?.as_array()?.get(self.index)
+            .filter(|row| {
+                row["name"].as_str() == self.name.as_deref()
+                    && (self.name.is_some()
+                        || crate::frappe_write::child_table::child_rows_revision() == self.revision)
+            })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkAutocompleteState {
     pub open: bool,
@@ -132,6 +151,7 @@ pub struct LinkAutocompleteState {
     pub selected_index: usize,
     pub loading: bool,
     pub generation: u64,
+    pub grid_cell: Option<GridLinkCell>,
 }
 
 impl LinkAutocompleteState {
@@ -142,6 +162,7 @@ impl LinkAutocompleteState {
         target_doctype: &str,
         initial_query: &str,
     ) {
+        self.grid_cell = None;
         self.generation = self.generation.wrapping_add(1);
         self.open = true;
         self.field_key = field_key.to_owned();
@@ -180,6 +201,7 @@ impl LinkAutocompleteState {
     }
 
     pub fn dismiss(&mut self) {
+        self.grid_cell = None;
         self.open = false;
         self.loading = false;
         self.options.clear();
@@ -220,8 +242,21 @@ impl QuickEntryState {
         let Some(fields) = resolved.get("fields").and_then(Value::as_array) else {
             return Vec::new();
         };
-        fields
+        let prompt_name = resolved["autoname"]
+            .as_str()
+            .filter(|rule| rule.eq_ignore_ascii_case("prompt"))
+            .map(|_| {
+                let doctype = draft_doc["doctype"].as_str().unwrap_or_default();
+                serde_json::json!({
+                    "fieldname": "__newname",
+                    "fieldtype": "Data",
+                    "label": format!("{doctype} Name"),
+                    "reqd": 1
+                })
+            });
+        prompt_name
             .iter()
+            .chain(fields)
             .filter_map(|field| {
                 let fieldtype = field.get("fieldtype").and_then(Value::as_str).unwrap_or("");
                 if matches!(
@@ -463,6 +498,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unsaved_grid_link_cell_is_invalidated_by_row_structure_changes() {
+        let mut doc = json!({"doctype": "Sales Order", "items": []});
+        for _ in 0..2 {
+            crate::frappe_write::child_table::add_child_row(&mut doc, "items", "Sales Order Item", None);
+        }
+        let cell = GridLinkCell {
+            table: "items".into(), index: 0, name: None,
+            revision: crate::frappe_write::child_table::child_rows_revision(),
+        };
+        assert!(cell.row(&doc).is_some());
+        crate::frappe_write::child_table::delete_child_row(&mut doc, "items", 0);
+        assert!(cell.row(&doc).is_none());
+    }
+
+    #[test]
     fn link_autocomplete_keyboard_selection_bounds() {
         let mut popup = LinkAutocompleteState::default();
         popup.open_for("customer", "Customer", "Customer", "kh");
@@ -510,6 +560,22 @@ mod tests {
         assert!(qe.validate_mandatory().is_ok());
         assert_eq!(qe.draft_doc["first_name"], "Aung");
         assert_eq!(qe.draft_doc["is_primary"], 1);
+    }
+
+    #[test]
+    fn quick_entry_prompt_name_is_required_and_written_to_draft() {
+        let mut state = QuickEntryState::default();
+        let meta = json!({
+            "name": "Stock Entry Type",
+            "quick_entry": 1,
+            "autoname": "Prompt",
+            "fields": []
+        });
+        assert!(state.open_from_meta("Stock Entry Type", &meta));
+        assert_eq!(state.validate_mandatory(), Err(vec!["Stock Entry Type Name".into()]));
+        state.update_field("__newname", "e2e-parity-transfer");
+        assert_eq!(state.validate_mandatory(), Ok(()));
+        assert_eq!(state.draft_doc["__newname"], "e2e-parity-transfer");
     }
 
     #[test]
