@@ -83,6 +83,7 @@ impl DeskLoads {
         self.form_feedback = None;
         self.list_scroll_to_restore = None;
         self.list.bump();
+        self.group_by.bump();
         self.form.bump();
         self.report.bump();
         self.report_filter_search.bump();

@@ -175,12 +175,13 @@ impl ErpClient {
         Ok(body.get("message").cloned().unwrap_or(body))
     }
 
-    /// Frappe Desk lazy list group-by counts (`base_list.js get_group_by_count`).
     pub fn group_by_count(&self, doctype: &str, current_filters: &[Value], field: &str) -> ErpResult<Value> {
         let filter_field = if field == "assigned_to" { "_assign" } else { field };
-        let current_filters = current_filters.iter().filter(|row| {
-            !row.as_array().is_some_and(|parts| parts.get(1).and_then(|part| part.as_str()) == Some(filter_field))
-        }).cloned().collect::<Vec<_>>();
+        let current_filters = current_filters.iter()
+            .filter_map(Value::as_array)
+            .map(|row| &row[..row.len().min(4)])
+            .filter(|row| !row.iter().any(|part| part.as_str() == Some(filter_field)))
+            .collect::<Vec<_>>();
         self.post_method(
             "frappe.desk.listview.get_group_by_count",
             &json!({
@@ -191,9 +192,12 @@ impl ErpClient {
         )
     }
 
-    /// Frappe Desk lazy tag statistics (`base_list.js get_stats`).
     pub fn sidebar_stats(&self, doctype: &str, current_filters: &[Value]) -> ErpResult<Value> {
-        let filters = serde_json::to_string(current_filters)?;
+        let filters = current_filters.iter()
+            .filter_map(Value::as_array)
+            .map(|row| &row[..row.len().min(4)])
+            .collect::<Vec<_>>();
+        let filters = serde_json::to_string(&filters)?;
         self.get_method(
             "frappe.desk.reportview.get_sidebar_stats",
             &[("stats", "[\"_user_tags\"]"), ("doctype", doctype), ("filters", filters.as_str())],

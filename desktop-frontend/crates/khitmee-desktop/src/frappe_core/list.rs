@@ -1294,7 +1294,7 @@ enum BrowserData {
 }
 
 fn list_group_by_fields(user_settings: Option<&serde_json::Value>) -> Vec<String> {
-    let mut group_by_fields: Vec<String> = vec!["owner".into(), "assigned_to".into(), "tags".into()];
+    let mut group_by_fields: Vec<String> = vec!["owner".into(), "assigned_to".into()];
     if let Some(configured) = user_settings.and_then(|settings| settings["group_by_fields"].as_array()) {
         for field in configured.iter().filter_map(|row| row.as_str()) {
             if !group_by_fields.iter().any(|existing| existing == field) {
@@ -2124,13 +2124,14 @@ pub(crate) fn group_filter_value(filters: &[serde_json::Value], field: &str) -> 
 
 pub(crate) fn group_filter_row(doctype: &str, field: &str, value: &str) -> serde_json::Value {
     let key = group_filter_key(field);
-    if value.is_empty() {
+    if key == "_assign" {
+        let value = if value.is_empty() { "not set" } else { value };
+        return serde_json::json!([doctype, key, "like", format!("%{value}%")]);
+    }
+    if value.is_empty() || (key == "_user_tags" && value == "No Tags") {
         return serde_json::json!([doctype, key, "is", "not set"]);
     }
-    if key == "_user_tags" && value == "No Tags" {
-        return serde_json::json!([doctype, key, "is", "not set"]);
-    }
-    if key == "_assign" || key == "_user_tags" {
+    if key == "_user_tags" {
         return serde_json::json!([doctype, key, "like", format!("%{value}%")]);
     }
     serde_json::json!([doctype, key, "=", value])
@@ -2217,7 +2218,7 @@ pub(crate) fn load_group_by_options(
         } else if value == current_user {
             "Me".to_owned()
         } else if fieldtype == "Check" {
-            if value == "1" { "Yes".into() } else { "No".into() }
+            if value == "0" { "No".into() } else { "Yes".into() }
         } else {
             value.clone()
         };
@@ -2618,7 +2619,7 @@ mod list_format_tests {
             "List": {"group_by_fields": ["not_the_desk_key"]}
         });
         assert_eq!(list_group_by_fields(Some(&settings)), vec![
-            "owner".to_owned(), "assigned_to".to_owned(), "tags".to_owned(), "status".to_owned(),
+            "owner".to_owned(), "assigned_to".to_owned(), "status".to_owned(),
         ]);
     }
 }

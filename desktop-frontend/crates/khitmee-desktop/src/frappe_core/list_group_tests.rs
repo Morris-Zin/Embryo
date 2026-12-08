@@ -38,7 +38,8 @@ fn group_counts_are_lazy_and_use_desk_count_args_without_their_own_filter() {
         set_group_fields(&fixture.app, vec![assigned_group_field()]);
         fixture.state.borrow_mut().frappe_list_saved_filters = Some(vec![
             json!([DOCTYPE, "_assign", "like", format!("%{USER}%")]),
-            json!([DOCTYPE, "status", "=", "Open"]),
+            json!([DOCTYPE, "status", "=", "Open", true]),
+            json!([DOCTYPE, "description", "=", "_assign"]),
         ]);
 
         assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == COUNT));
