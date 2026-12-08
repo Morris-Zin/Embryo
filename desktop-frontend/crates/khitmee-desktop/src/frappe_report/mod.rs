@@ -1,5 +1,6 @@
 pub mod export;
 pub mod format;
+mod chart;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
@@ -269,6 +270,12 @@ impl ReportController {
 
     pub fn state(&self) -> &ReportViewState {
         &self.state
+    }
+
+    pub(crate) fn chart_plot(&self) -> crate::ReportChartPlot {
+        self.state.result.as_ref().and_then(|result| result.chart.as_ref())
+            .filter(|chart| !chart.labels.is_empty() && !chart.datasets.is_empty())
+            .map_or_else(Default::default, chart::project)
     }
 
     pub fn state_mut(&mut self) -> &mut ReportViewState {

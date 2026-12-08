@@ -3,6 +3,7 @@ import { DatePickerPopup, Date, ScrollView } from "std-widgets.slint";
 import { DeskCheck, DeskField } from "generated/desk_controls.slint";
 import { DateText, Design, Theme } from "theme.slint";
 import { FrappeTokens, FrappeShell, FrappeNavItem, FrappeDockItem } from "frappe.slint";
+import { QueryReportChart, ReportChartPlot } from "report_chart.slint";
 
 // Native Slint 1.19.1 Query Report, Script Report, and Report Builder primitives.
 // Uses shared flex column geometry (width-at / column-x) across headers, virtualized
@@ -229,6 +230,7 @@ export component FrappeReportPanel inherits Rectangle {
     in property <string> filter-choice-key;
     in property <[string]> filter-choices;
     in property <[ReportSummaryCard]> summary-cards: [];
+    in property <ReportChartPlot> chart;
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
     in property <int> row-count: 0;
@@ -728,6 +730,8 @@ export component FrappeReportPanel inherits Rectangle {
                 background: FrappeTokens.subtle-line;
             }
         }
+
+        if root.chart.kind != "": QueryReportChart { plot: root.chart; }
 
         // 5. Virtualized Scrollable Data Grid + Aligned Header + Sticky Total Row
         grid-host := Rectangle {
@@ -1305,6 +1309,7 @@ export component FrappeReportView inherits Rectangle {
     in property <string> filter-choice-key;
     in property <[string]> filter-choices;
     in property <[ReportSummaryCard]> summary-cards: [];
+    in property <ReportChartPlot> chart;
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
     in property <int> row-count: 0;
@@ -1374,6 +1379,7 @@ export component FrappeReportView inherits Rectangle {
             filter-choice-key: root.filter-choice-key;
             filter-choices: root.filter-choices;
             summary-cards: root.summary-cards;
+            chart: root.chart;
             columns: root.columns;
             rows: root.rows;
             row-count: root.row-count;

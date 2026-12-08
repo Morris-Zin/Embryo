@@ -1208,7 +1208,20 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     }
 
     let report_summary = parse_report_summary(payload.get("report_summary"));
-    let chart = parse_report_chart(payload.get("chart"));
+    let chart = if raw_rows.is_empty() {
+        None
+    } else if matches!(report_name, "First Response Time for Issues" | "First Response Time for Opportunity") {
+        Some(ReportChart {
+            chart_type: "line".into(),
+            labels: raw_rows.iter().map(|row| value_to_plain_string(&row["creation_date"])).collect(),
+            datasets: vec![ReportChartDataset {
+                name: "First Response Time".into(),
+                values: raw_rows.iter().map(|row| chart_number(&row["first_response_time"])).collect(),
+            }],
+        })
+    } else {
+        parse_report_chart(payload.get("chart"))
+    };
     let execution_time = payload.get("execution_time").and_then(Value::as_f64);
     let message = payload
         .get("message")
@@ -1403,12 +1416,7 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
                         .and_then(Value::as_array)
                         .map(|vals| {
                             vals.iter()
-                                .map(|v| {
-                                    v.as_f64()
-                                        .or_else(|| v.as_i64().map(|i| i as f64))
-                                        .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
-                                        .unwrap_or(0.0)
-                                })
+                                .map(chart_number)
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -1418,7 +1426,7 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         })
         .unwrap_or_default();
 
-    if labels.is_empty() && datasets.is_empty() {
+    if labels.is_empty() || datasets.is_empty() {
         return None;
     }
 
@@ -1432,6 +1440,13 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         labels,
         datasets,
     })
+}
+
+fn chart_number(value: &Value) -> f64 {
+    value.as_f64()
+        .or_else(|| value.as_str().and_then(|number| number.parse().ok()))
+        .filter(|number| number.is_finite())
+        .unwrap_or_default()
 }
 
 /// Formats a `ReportResult` as an RFC 4180 CSV string (UTF-8).

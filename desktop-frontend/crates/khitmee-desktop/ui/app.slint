@@ -12,6 +12,7 @@ import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
+import { ReportChartPlot } from "report_chart.slint";
 import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
@@ -297,6 +298,7 @@ export component AppWindow inherits Window {
     in property <[ReportFilterItem]> report-filters: [];
     in property <[ReportSummaryCard]> report-summary-cards: [];
     in property <[ReportGridColumn]> report-columns: [];
+    in property <ReportChartPlot> report-chart;
     in property <[ReportGridRow]> report-rows: [];
     in property <[ReportGridCell]> report-cells: [];
     in property <[ReportTotalCell]> report-total-cells: [];
@@ -1096,6 +1098,7 @@ export component AppWindow inherits Window {
         filter-choice-key: root.report-filter-choice-key;
         filter-choices: root.report-filter-choices;
         summary-cards: root.report-summary-cards;
+        chart: root.report-chart;
         columns: root.report-columns;
         rows: root.report-rows;
         cells: root.report-cells;

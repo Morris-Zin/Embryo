@@ -1,0 +1,134 @@
+import { ScrollView } from "std-widgets.slint";
+import { PieSlice } from "frappe_views.slint";
+import { Theme } from "theme.slint";
+
+export struct ReportChartSeries {
+    name: string,
+    line: string,
+}
+
+export struct ReportChartSample {
+    slot: int,
+    series: int,
+    label: string,
+    value: string,
+    detail: string,
+    ratio: float,
+    start: float,
+    end: float,
+}
+
+export struct ReportChartPlot {
+    kind: string,
+    zero: float,
+    ticks: [string],
+    labels: [string],
+    samples: [ReportChartSample],
+    series: [ReportChartSeries],
+}
+
+export component QueryReportChart inherits Rectangle {
+    in property <ReportChartPlot> plot;
+    property <string> hovered;
+    property <[color]> palette: Theme.dark
+        ? [#9bc7ff, #f3ac84, #79d8bc, #d3b4fd, #ffe182]
+        : [#1864ab, #a4441b, #1a7865, #7642a3, #866200];
+    pure function ink(index: int) -> color { return root.palette[mod(index, root.palette.length)]; }
+    height: 280px;
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: root.plot.kind + " report chart";
+
+    if root.plot.kind == "Pie": Rectangle {
+        x: 16px; y: 12px;
+        width: parent.width - 32px; height: parent.height - 24px;
+        property <length> size: min(self.height, self.width * 0.46);
+        for sample[index] in root.plot.samples: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: parent.size; height: parent.size;
+            if sample.end - sample.start >= 1: Rectangle {
+                border-radius: self.width / 2;
+                background: root.ink(index);
+            }
+            if sample.end > sample.start && sample.end - sample.start < 1: PieSlice {
+                width: parent.width; height: parent.height;
+                from: sample.start; to: sample.end;
+                fill: root.ink(index);
+            }
+        }
+        ScrollView {
+            x: parent.size + 16px; width: parent.width - self.x;
+            height: parent.height;
+            VerticalLayout {
+                for sample[index] in root.plot.samples: HorizontalLayout {
+                    height: 26px; spacing: 8px;
+                    Rectangle { width: 10px; height: 10px; background: root.ink(index); }
+                    Text { text: sample.label; color: Theme.text; overflow: elide; }
+                    Text { text: sample.value; color: Theme.text; }
+                }
+            }
+        }
+    }
+
+    if root.plot.kind != "Pie": Rectangle {
+        x: 60px; y: 25px;
+        width: parent.width - self.x - 24px; height: 195px;
+        property <length> slot: self.width / max(1, root.plot.labels.length);
+        property <length> bar: min(32px, self.slot * 0.7 / max(1, root.plot.series.length));
+        property <int> label-step: max(1, ceil(75px / self.slot));
+        for tick[index] in root.plot.ticks: Rectangle {
+            y: parent.height * (1 - index / max(1, root.plot.ticks.length - 1));
+            height: 1px; width: parent.width; background: Theme.border-strong;
+            Text {
+                x: -56px; y: -7px; width: 48px; height: 14px;
+                text: tick; color: Theme.text; font-size: 11px; horizontal-alignment: right;
+            }
+        }
+        for series[index] in root.plot.series: Path {
+            visible: series.line != "";
+            width: parent.width; height: parent.height;
+            viewbox-width: 1000; viewbox-height: 1000;
+            commands: series.line;
+            fill: transparent; stroke: root.ink(index); stroke-width: 2px;
+        }
+        for sample in root.plot.samples: Rectangle {
+            property <bool> line: root.plot.kind == "Line";
+            x: parent.slot * (sample.slot + 0.5) - (line ? 3px
+                : parent.bar * (root.plot.series.length / 2 - sample.series));
+            y: parent.height * (1 - (line ? sample.ratio : max(sample.ratio, root.plot.zero)))
+                - (line ? 3px : 0px);
+            width: line ? 6px : parent.bar;
+            height: line ? 6px : parent.height * abs(sample.ratio - root.plot.zero);
+            border-radius: line ? 3px : 0px;
+            background: root.ink(sample.series);
+        }
+        for label[index] in root.plot.labels: Text {
+            visible: mod(index, parent.label-step) == 0;
+            x: parent.slot * (index + 0.5) - self.width / 2;
+            y: parent.height + 6px; width: min(100px, parent.slot * parent.label-step);
+            text: label; overflow: elide; horizontal-alignment: center;
+            color: Theme.text; font-size: 11px;
+        }
+        for sample in root.plot.samples: TouchArea {
+            x: parent.slot * sample.slot + parent.slot * sample.series / max(1, root.plot.series.length);
+            width: parent.slot / max(1, root.plot.series.length); height: parent.height;
+            changed has-hover => {
+                if (self.has-hover) { root.hovered = sample.detail; }
+                else if (root.hovered == sample.detail) { root.hovered = ""; }
+            }
+        }
+        if root.hovered != "": Text {
+            x: 0; y: -22px; width: parent.width;
+            text: root.hovered; horizontal-alignment: center; overflow: elide;
+            color: Theme.text; font-size: 12px;
+        }
+        HorizontalLayout {
+            y: parent.height + 26px; height: 26px; spacing: 16px; alignment: center;
+            for series[index] in root.plot.series: HorizontalLayout {
+                spacing: 6px;
+                Rectangle { width: 10px; height: 10px; background: root.ink(index); }
+                Text { text: series.name; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+            }
+        }
+    }
+}
