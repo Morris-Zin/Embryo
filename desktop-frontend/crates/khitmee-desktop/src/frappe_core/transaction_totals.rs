@@ -612,7 +612,7 @@ mod tests {
         ]}]});
         let doc = json!({"doctype": "Sales Order", "company": "Branch", "currency": "USD", "conversion_rate": 2,
             "items": [{"doctype": "Sales Order Item", "qty": 1, "rate": 20.375}]});
-        let calculate = |boot| {
+        let calculate = |boot: &Value| {
             calculate_transaction_totals(
                 &doc,
                 &TransactionSettings {
