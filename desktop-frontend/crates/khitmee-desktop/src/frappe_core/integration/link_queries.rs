@@ -131,7 +131,6 @@ fn nonempty(value: &Value) -> Option<&str> {
     value.as_str().filter(|value| !value.is_empty())
 }
 
-/// Frappe `link.js` `set_custom_query` keeps a filter when its value is JavaScript-truthy.
 fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
