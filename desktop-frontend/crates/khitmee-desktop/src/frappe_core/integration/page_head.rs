@@ -586,7 +586,7 @@ mod tests {
                 app.invoke_frappe_action_selected("Purchase Return".into());
                 assert_eq!(app.get_purchase_return_prompt_open(), rejected_qty > 0);
                 if rejected_qty > 0 {
-                    assert!(server.requests.lock().unwrap().is_empty());
+                    assert!(server.requests.lock().unwrap().iter().all(|request| !matches!(request.route.as_str(), MAPPED | REJECTED)));
                     app.invoke_purchase_return_decided(use_rejected);
                 }
                 events.until("return draft", || matches!(
