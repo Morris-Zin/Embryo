@@ -417,3 +417,114 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
     assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(60.0));
     assert_eq!(preview["grand_total"].as_f64(), Some(360.0));
 }
+
+#[test]
+fn mandatory_prompt_name_edits_reach_savedocs() {
+    run_ui(|events| {
+        const NAME: &str = "e2e-parity-prompt";
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            SAVE => DeskReply::json(json!({"docs": [{"doctype": DOCTYPE, "name": NAME}]})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: DOCTYPE.into() });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_current_document.clear();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": DOCTYPE, "name": "new-todo-1", "__islocal": 1
+            }));
+            state.frappe_metadata.insert(DOCTYPE.into(), json!({"docs": [{
+                "name": DOCTYPE, "doctype": "DocType", "autoname": "Prompt", "fields": [
+                    {"fieldtype": "Tab Break", "label": "General"},
+                    {"fieldtype": "Data", "fieldname": "description", "label": "Description"}
+                ]
+            }]}));
+            state.frappe_boot.as_mut().unwrap()["user"]["can_create"] = json!([DOCTYPE]);
+            state.desk_loads.form_extras = Some(Default::default());
+            super::super::form::render_frappe_form(app, &mut state, false);
+        }
+
+        assert_eq!(app.get_frappe_form_tabs().row_data(0).unwrap().label, "General");
+        let field = app.get_frappe_form_fields().row_data(0).unwrap();
+        assert_eq!(field.key, "__newname");
+        assert_eq!(field.label, "Name");
+        assert!(field.required && !field.read_only);
+
+        let save = || super::super::form::save_frappe_form(
+            app,
+            &mut fixture.state.borrow_mut(),
+            &mut fixture.desk.borrow_mut(),
+        );
+        save();
+        assert_eq!(app.get_frappe_message_title(), "Missing Fields");
+        assert!(app.get_frappe_message_text().contains("Name is required."));
+        assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
+
+        app.set_frappe_message_open(false);
+        super::super::form::edit_frappe_form_field(
+            app, &mut fixture.state.borrow_mut(), field.key.as_str(), field.fieldtype.as_str(), NAME,
+        );
+        save();
+        events.until("named document saved", || app.get_frappe_banner_text() == "Saved");
+        let requests = server.requests.lock().unwrap();
+        let request = requests.iter().find(|request| request.route == SAVE).unwrap();
+        assert!(request.body.contains("%22__newname%22%3A%22e2e-parity-prompt%22"));
+    });
+}
+
+#[test]
+fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
+    run_ui(|events| {
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            SAVE => DeskReply::json(json!({"docs": [document()]})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        let mut doc = document();
+        doc["status"] = json!("Open");
+        doc["track_batch"] = json!(1);
+        doc["description"] = json!("");
+        doc["items"] = json!([
+            {"doctype":"ToDo Item","idx":1,"item_name":"","batch_no":""},
+            {"doctype":"ToDo Item","idx":2,"item_name":"Count","batch_no":"B-1"}
+        ]);
+        fixture.state.borrow_mut().frappe_metadata.insert(DOCTYPE.into(), json!({"docs": [
+            {"name": DOCTYPE, "doctype": "DocType", "fields": [
+                {"fieldtype":"Data","fieldname":"description","label":"Description","reqd":1},
+                {"fieldtype":"Data","fieldname":"reason","label":"Reason","mandatory_depends_on":"eval:doc.status=='Open'"},
+                {"fieldtype":"Table","fieldname":"items","label":"Items","options":"ToDo Item"}
+            ]},
+            {"name":"ToDo Item","doctype":"DocType","istable":1,"fields":[
+                {"fieldtype":"Data","fieldname":"item_name","label":"Item Name","reqd":1},
+                {"fieldtype":"Data","fieldname":"batch_no","label":"Batch No","mandatory_depends_on":"eval:['ToDo'].includes(parent.doctype) && parent.track_batch==1"}
+            ]}
+        ]}));
+        fixture.state.borrow_mut().frappe_current_document_payload = Some(doc.clone());
+        fixture.state.borrow_mut().frappe_form_dirty = true;
+        app.set_frappe_primary_action_text("Save".into());
+
+        super::super::form::save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
+
+        assert!(app.get_frappe_message_open());
+        assert_eq!(app.get_frappe_message_title(), "Missing Fields");
+        let message = app.get_frappe_message_text().to_string();
+        assert!(message.contains("Description is required."));
+        assert!(message.contains("Reason is required."));
+        assert!(message.contains("In Items, Item Name is required in row 1."));
+        assert!(message.contains("In Items, Batch No is required in row 1."));
+        assert!(app.get_frappe_form_save_failed());
+        assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
+
+        app.set_frappe_message_open(false);
+        doc["description"] = json!("Check the stock count");
+        doc["reason"] = json!("Recount");
+        doc["items"][0]["item_name"] = json!("Count");
+        doc["items"][0]["batch_no"] = json!("B-0");
+        fixture.state.borrow_mut().frappe_current_document_payload = Some(doc);
+        super::super::form::save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
+        events.until("successful save", || app.get_frappe_banner_text() == "Saved");
+        assert!(server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
+    });
+}

@@ -303,6 +303,26 @@ impl<'a> FrappeJsEvaluator<'a> {
                         if let Some(local) = self.locals.get(&identifier) {
                             return Some(local.clone());
                         }
+                        if identifier == "parent" {
+                            if let Some(parent) = self.locals.get("parent") {
+                                return Some(parent.clone());
+                            }
+                        }
+                        if let Some(path) = identifier.strip_prefix("parent.") {
+                            if let Some(parent) = self.locals.get("parent") {
+                                let mut current = parent;
+                                let mut resolved = true;
+                                for part in path.split('.') {
+                                    if let Some(next) = current.get(part) {
+                                        current = next;
+                                    } else {
+                                        resolved = false;
+                                        break;
+                                    }
+                                }
+                                return Some(if resolved { current.clone() } else { serde_json::Value::Null });
+                            }
+                        }
                         let path = identifier
                             .strip_prefix("frm.doc.")
                             .or_else(|| identifier.strip_prefix("doc."))
