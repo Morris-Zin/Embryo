@@ -808,6 +808,10 @@ export component AppWindow inherits Window {
         row-count: root.frappe-list-row-count;
         visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;
+        group-fields: root.frappe-group-fields;
+        group-options: root.frappe-group-options;
+        open-group-field: root.frappe-open-group-field;
+        group-options-loading: root.frappe-group-options-loading;
         applied-filters: root.frappe-applied-filters;
         filter-choices: root.frappe-list-filter-choices;
         filter-labels: root.frappe-list-filter-labels;

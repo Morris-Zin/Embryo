@@ -3606,7 +3606,7 @@ pub fn bind_full_desk_callbacks(
             };
             let selected = super::list::group_filter_value(&filters, field.as_str());
             filters.retain(|row| row[1].as_str() != Some(field_key));
-            if selected.as_deref() != Some(value.as_str()) {
+            if field.as_str() == "tags" || selected.as_deref() != Some(value.as_str()) {
                 filters.push(super::list::group_filter_row(&doctype, field.as_str(), value.as_str()));
             }
             state.frappe_filters.remove(field_key);
