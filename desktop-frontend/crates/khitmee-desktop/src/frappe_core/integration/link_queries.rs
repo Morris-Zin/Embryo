@@ -1,0 +1,278 @@
+use khitmee_erp::write_path::value_is_truthy;
+use serde_json::{json, Value};
+
+struct Context<'a> {
+    doc: &'a Value,
+    row: &'a Value,
+    boot: &'a Value,
+    field: &'a str,
+    target: &'a str,
+}
+
+enum Query {
+    Search(Option<&'static str>, Value),
+    Blocked(&'static str),
+}
+
+fn filtered(filters: Value) -> Query {
+    Query::Search(None, filters)
+}
+
+fn custom(method: &'static str, filters: Value) -> Query {
+    Query::Search(Some(method), filters)
+}
+
+struct Rule {
+    doctypes: &'static [&'static str],
+    table: &'static str,
+    field: &'static str,
+    resolve: fn(&Context<'_>) -> Query,
+}
+
+const fn rule(
+    doctypes: &'static [&'static str],
+    table: &'static str,
+    field: &'static str,
+    resolve: fn(&Context<'_>) -> Query,
+) -> Rule {
+    Rule { doctypes, table, field, resolve }
+}
+
+impl Rule {
+    fn matches(&self, doctype: &str, table: &str, field: &str, target: &str) -> bool {
+        self.doctypes.contains(&doctype)
+            && (self.table == table || self.table == "*")
+            && (self.field == field || self.field == "Link:Warehouse" && target == "Warehouse")
+    }
+}
+
+const SELLING: &[&str] = &["Quotation", "Sales Order", "Delivery Note", "Sales Invoice", "POS Invoice"];
+const BUYING: &[&str] = &[
+    "Request for Quotation", "Supplier Quotation", "Purchase Order", "Purchase Receipt",
+    "Purchase Invoice",
+];
+const CONTROLLER_QUERIES: &[Rule] = &[
+    rule(&["POS Invoice"], "items", "item_code", |c| custom(
+        "erpnext.accounts.doctype.pos_invoice.pos_invoice.item_query",
+        json!({"has_variants":["=",0],"is_sales_item":["=",1],"disabled":["=",0],
+            "is_fixed_asset":["=",0],"pos_profile":["=",c.doc.get("pos_profile")]}),
+    )),
+    rule(SELLING, "items", "item_code", selling_item),
+    rule(BUYING, "items", "item_code", buying_item),
+    rule(SELLING, "", "customer", |c| party(c.doc)),
+    rule(BUYING, "", "supplier", |c| party(c.doc)),
+    rule(&["Request for Quotation"], "suppliers", "supplier", |c| party(c.doc)),
+    rule(&["Sales Invoice", "Delivery Note", "Sales Order"], "items", "warehouse", item_warehouse),
+    rule(&["Quotation", "Supplier Quotation", "Request for Quotation"], "items", "warehouse", company_leaf),
+    rule(&["POS Invoice"], "", "set_warehouse", |c| filtered(json!({"company": string(&c.doc["company"])}))),
+    rule(&["Sales Invoice", "Delivery Note", "Sales Order", "Purchase Order", "Purchase Receipt",
+        "Purchase Invoice", "POS Profile", "Stock Reconciliation", "Stock Entry",
+        "Landed Cost Voucher", "Asset Capitalization"], "*", "Link:Warehouse", |c| {
+        filtered(warehouse_filters(c.doc))
+    }),
+];
+
+const ITEM_QUERY: &str = "erpnext.controllers.queries.item_query";
+
+fn selling_item(c: &Context<'_>) -> Query {
+    let customer = if c.doc["doctype"] == "Quotation" && c.doc["quotation_to"] == "Customer" {
+        &c.doc["party_name"]
+    } else {
+        &c.doc["customer"]
+    };
+    custom(ITEM_QUERY, json!({
+        "is_sales_item": 1, "customer": nonempty(customer), "has_variants": 0, "company": c.doc["company"]
+    }))
+}
+
+fn buying_item(c: &Context<'_>) -> Query {
+    let mut filters = json!({"supplier": c.doc["supplier"], "company": c.doc["company"]});
+    if value_is_truthy(c.doc.get("is_subcontracted")) {
+        if value_is_truthy(c.doc.get("is_old_subcontracting_flow")) {
+            filters["is_sub_contracted_item"] = json!(1);
+        } else {
+            filters["is_stock_item"] = json!(0);
+        }
+    } else {
+        filters["is_purchase_item"] = json!(1);
+        filters["has_variants"] = json!(0);
+    }
+    custom(ITEM_QUERY, filters)
+}
+
+fn party(doc: &Value) -> Query {
+    custom("erpnext.controllers.queries.party_query", json!({"disabled": 0, "company": doc["company"]}))
+}
+
+fn company_leaf(c: &Context<'_>) -> Query {
+    filtered(json!({"company": c.doc["company"], "is_group": 0}))
+}
+
+fn warehouse_filters(doc: &Value) -> Value {
+    json!([["Warehouse", "company", "in", ["", string(&doc["company"])]], ["Warehouse", "is_group", "=", 0]])
+}
+
+fn item_warehouse(c: &Context<'_>) -> Query {
+    let mut filters = warehouse_filters(c.doc);
+    if let Some(item) = nonempty(&c.row["item_code"]) {
+        filters.as_array_mut().unwrap().push(json!(["Bin", "item_code", "=", item]));
+        custom("erpnext.controllers.queries.warehouse_query", filters)
+    } else {
+        filtered(filters)
+    }
+}
+
+fn string(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn nonempty(value: &Value) -> Option<&str> {
+    value.as_str().filter(|value| !value.is_empty())
+}
+
+pub(super) struct FormLink<'a> {
+    pub doc: &'a Value,
+    pub row: &'a Value,
+    pub boot: &'a Value,
+    pub doctype: &'a str,
+    pub table: &'a str,
+    pub reference: &'a str,
+    pub field: &'a str,
+    pub target: &'a str,
+    pub parent_fields: &'a [Value],
+    pub ignore_user_permissions: Option<&'a Value>,
+}
+
+impl FormLink<'_> {
+    pub fn request(&self, text: &str) -> Result<Value, &'static str> {
+        let context = Context {
+            doc: self.doc, row: self.row, boot: self.boot, field: self.field, target: self.target,
+        };
+        let rule = CONTROLLER_QUERIES.iter()
+            .find(|rule| rule.matches(self.doctype, self.table, self.field, self.target));
+        let mut request = json!({
+            "txt": text, "doctype": self.target, "reference_doctype": self.reference,
+            "link_fieldname": self.field,
+            "page_length": self.boot["sysdefaults"]["link_field_results_limit"].as_i64()
+                .or_else(|| string(&self.boot["sysdefaults"]["link_field_results_limit"]).parse().ok())
+                .filter(|limit| *limit != 0).unwrap_or(10),
+        });
+        if let Some(ignore) = self.ignore_user_permissions {
+            request["ignore_user_permissions"] = ignore.clone();
+        }
+        if let Some(rule) = rule {
+            let (method, mut filters) = match (rule.resolve)(&context) {
+                Query::Search(method, filters) => (method, filters),
+                Query::Blocked(message) => return Err(message),
+            };
+            if let Some(method) = method {
+                request["query"] = json!(method);
+            }
+            if let Some(filters) = filters.as_object_mut() {
+                filters.retain(|key, value| !value.is_null() && (value_is_truthy(Some(value))
+                    || !self.parent_fields.iter().any(|field| field["fieldname"] == *key
+                        && matches!(field["fieldtype"].as_str(), Some("Link" | "Dynamic Link")))));
+            }
+            if !filters.is_null() {
+                request["filters"] = filters;
+            }
+        }
+        Ok(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frappe_core::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use crate::frappe_core::router::Route;
+
+    pub(super) fn assert_query(
+        doc: Value, row: Value, table: &str, field: &str, target: &str,
+        boot: Value, query: Option<&str>, filters: Value,
+    ) {
+        let doctype = doc["doctype"].as_str().unwrap();
+        let reference = if table.is_empty() { doctype } else { "Child" };
+        let mut expected = json!({
+            "txt":"probe","doctype":target,"reference_doctype":reference,"page_length":15,
+            "link_fieldname":field,"ignore_user_permissions":0,
+        });
+        if let Some(query) = query { expected["query"] = json!(query); }
+        if !filters.is_null() { expected["filters"] = filters; }
+        let request = FormLink {
+            doc: &doc, row: &row, boot: &boot, doctype, table, reference, field, target,
+            parent_fields: &[], ignore_user_permissions: Some(&json!(0)),
+        }.request("probe").unwrap();
+        assert_eq!(request, expected, "{doctype}.{table}.{field}");
+    }
+
+    #[test]
+    fn transaction_controller_requests_match_desk() {
+        let boot = json!({"sysdefaults":{"link_field_results_limit":"15"}});
+        for (doctype, table, field, target, doc, row, query, filters) in [
+            ("Sales Invoice", "items", "item_code", "Item", json!({"customer":"Buyer"}), Value::Null,
+                Some(ITEM_QUERY), json!({"is_sales_item":1,"has_variants":0,"company":"Co","customer":"Buyer"})),
+            ("Quotation", "items", "item_code", "Item", json!({"quotation_to":"Customer","party_name":"Buyer"}), Value::Null,
+                Some(ITEM_QUERY), json!({"is_sales_item":1,"has_variants":0,"company":"Co","customer":"Buyer"})),
+            ("POS Invoice", "items", "item_code", "Item", json!({"pos_profile":"Profile"}), Value::Null,
+                Some("erpnext.accounts.doctype.pos_invoice.pos_invoice.item_query"),
+                json!({"has_variants":["=",0],"is_sales_item":["=",1],"disabled":["=",0],"is_fixed_asset":["=",0],"pos_profile":["=","Profile"]})),
+            ("Purchase Invoice", "items", "item_code", "Item", json!({"supplier":"Vendor"}), Value::Null,
+                Some(ITEM_QUERY), json!({"is_purchase_item":1,"has_variants":0,"company":"Co","supplier":"Vendor"})),
+            ("Purchase Order", "items", "item_code", "Item", json!({"is_subcontracted":1}), Value::Null,
+                Some(ITEM_QUERY), json!({"is_stock_item":0,"company":"Co"})),
+            ("Purchase Receipt", "items", "item_code", "Item", json!({"is_subcontracted":1,"is_old_subcontracting_flow":1}), Value::Null,
+                Some(ITEM_QUERY), json!({"is_sub_contracted_item":1,"company":"Co"})),
+            ("Sales Invoice", "", "customer", "Customer", json!({}), Value::Null,
+                Some("erpnext.controllers.queries.party_query"), json!({"disabled":0,"company":"Co"})),
+            ("Purchase Order", "", "supplier", "Supplier", json!({}), Value::Null,
+                Some("erpnext.controllers.queries.party_query"), json!({"disabled":0,"company":"Co"})),
+            ("Request for Quotation", "suppliers", "supplier", "Supplier", json!({}), Value::Null,
+                Some("erpnext.controllers.queries.party_query"), json!({"disabled":0,"company":"Co"})),
+            ("Sales Order", "items", "warehouse", "Warehouse", json!({}), json!({"item_code":"SKU"}),
+                Some("erpnext.controllers.queries.warehouse_query"),
+                json!([["Warehouse","company","in",["","Co"]],["Warehouse","is_group","=",0],["Bin","item_code","=","SKU"]])),
+            ("Sales Invoice", "items", "warehouse", "Warehouse", json!({}), json!({}), None,
+                json!([["Warehouse","company","in",["","Co"]],["Warehouse","is_group","=",0]])),
+            ("Purchase Receipt", "", "set_warehouse", "Warehouse", json!({}), Value::Null, None,
+                json!([["Warehouse","company","in",["","Co"]],["Warehouse","is_group","=",0]])),
+            ("Quotation", "items", "warehouse", "Warehouse", json!({}), Value::Null, None,
+                json!({"company":"Co","is_group":0})),
+            ("POS Invoice", "", "set_warehouse", "Warehouse", json!({}), Value::Null, None, json!({"company":"Co"})),
+            ("Payment Entry", "", "custom_warehouse", "Warehouse", json!({}), Value::Null, None, Value::Null),
+        ] {
+            let mut doc = doc;
+            doc["doctype"] = json!(doctype);
+            doc["company"] = json!("Co");
+            assert_query(doc, row, table, field, target, boot.clone(), query, filters);
+        }
+    }
+
+    #[test]
+    fn sales_invoice_link_popup_sends_form_search() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":[{"value":"Buyer","description":""}]})));
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Sales Invoice".into(), name: "INV-1".into(),
+            });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Sales Invoice".to_owned();
+                state.frappe_current_document_payload = Some(json!({"doctype":"Sales Invoice","company":"Co"}));
+                state.frappe_metadata.insert("Sales Invoice".into(), json!({"fields": [
+                    {"fieldname":"customer","fieldtype":"Link","options":"Customer","ignore_user_permissions":0},
+                ]}));
+            }
+            fixture.app.invoke_frappe_link_search("customer".into(), "Customer".into(), "Customer".into(), "Buy".into());
+            events.until("customer search result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].route, "POST /api/method/frappe.desk.search.search_link");
+            assert_eq!(requests[0].body, concat!(
+                "doctype=Customer&filters=%7B%22company%22%3A%22Co%22%2C%22disabled%22%3A0%7D",
+                "&ignore_user_permissions=0&link_fieldname=customer&page_length=10",
+                "&query=erpnext.controllers.queries.party_query&reference_doctype=Sales+Invoice&txt=Buy",
+            ));
+        });
+    }
+}

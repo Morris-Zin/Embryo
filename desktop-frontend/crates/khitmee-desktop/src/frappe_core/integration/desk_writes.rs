@@ -1,4 +1,5 @@
 use super::*;
+use super::link_queries::FormLink;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::transaction_defaults;
 use crate::frappe_report::export::ExportOutcome;
@@ -594,11 +595,47 @@ pub(super) fn start_link_search(
     label: &str,
     target: &str,
     query: &str,
-    reference: String,
+    state: &PilotState,
 ) {
     if target.is_empty() {
         return;
     }
+    let doctype = active_frappe_doctype(state);
+    let quick = &desk.write.state.quick_entry;
+    let reference = quick.doctype.clone();
+    let request = if quick.open {
+        None
+    } else {
+        let child = &desk.write.state.child_row_modal;
+        let doc = state.frappe_current_document_payload.as_ref().unwrap_or(&Value::Null);
+        let (table, row, reference) = if child.open {
+            (child.table_fieldname.as_str(), &doc[&child.table_fieldname][child.row_index],
+                child.child_doctype.as_str())
+        } else {
+            ("", &Value::Null, doctype)
+        };
+        let metadata = state.frappe_metadata.get(doctype);
+        let parent_meta = metadata.and_then(|meta| extract_doctype_meta(meta, doctype));
+        let field_meta = metadata.and_then(|meta| extract_doctype_meta(meta, reference));
+        let ignore_user_permissions = field_meta.as_ref().and_then(|meta| frappe_fields(meta)
+            .iter().find(|field| field["fieldname"] == key))
+            .and_then(|field| field.get("ignore_user_permissions"));
+        let form = FormLink {
+            doc, row, doctype, table, reference, field: key, target,
+            boot: state.frappe_boot.as_ref().unwrap_or(&Value::Null),
+            parent_fields: parent_meta.as_ref().map(frappe_fields).unwrap_or_default(),
+            ignore_user_permissions,
+        };
+        match form.request(query) {
+            Ok(request) => Some(request),
+            Err(message) => {
+                desk.write.dismiss_link_popup();
+                sync_write_dialogs_to_ui(app, desk);
+                show_alert(message, "red");
+                return;
+            }
+        }
+    };
     let view = FormView::capture(desk, app.get_current_screen());
     let popup = &mut desk.write.state.link_popup;
     popup.open_for(key, label, target, query);
@@ -610,7 +647,11 @@ pub(super) fn start_link_search(
     spawn_erp(
         app.as_weak(),
         move || khitmee_erp::views::retry_when_busy(|| {
-            client.search_link(&target, &query, Some(&reference), None, 20)
+            if let Some(request) = &request {
+                client.search_form_link(request)
+            } else {
+                client.search_link(&target, &query, Some(&reference), None, 20)
+            }
         }).map_err(|err| friendly_message(err.as_ref())),
         move |app, result| {
             let Some((state, desk)) = active_session(view.session) else { return };
