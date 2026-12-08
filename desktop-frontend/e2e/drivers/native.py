@@ -742,14 +742,12 @@ class NativeDriver:
             ) != ("items", "item_code", self.context["document"]):
                 raise ActionError("Item selection requires a disposable Delivery Note")
             self.named_action("Save document", {"Button"}, timeout=20, require_enabled=True)
-            edit = f"Edit {label} row {row}"
+            edit = f"Edit Item Code row {row}"
             if not any(element.get("accessibleRole") == "Button" for element in self.named_controls(edit)):
                 self.click_form_control(label + " Add Row", "Button")
             self.click_form_control(edit, "Button")
-            self.click_current(lambda: self.named_action("Search Item Code", {"Button"}))
             self.input("Search Item", value)
             self.click_current(lambda: self.named_action(value, {"ListItem"}))
-            self.click_current(lambda: self.named_action("Done", {"Button"}, require_enabled=True))
         elif operation == "inline":
             field_label = {
                 "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",

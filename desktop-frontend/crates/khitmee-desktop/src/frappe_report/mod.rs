@@ -92,6 +92,17 @@ fn report_filter_env_overrides() -> Option<Map<String, Value>> {
         .cloned()
 }
 
+fn multiselect_parts(value: &str) -> (Option<Vec<String>>, String) {
+    let mut stream = serde_json::Deserializer::from_str(value).into_iter::<Vec<String>>();
+    if value.trim_start().starts_with('[') {
+        if let Some(Ok(selected)) = stream.next() {
+            let rest = value[stream.byte_offset()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+            return (Some(selected), rest.trim().to_owned());
+        }
+    }
+    (None, value.rsplit(',').next().unwrap_or_default().trim().to_owned())
+}
+
 fn apply_report_filter_overrides(filters: &mut [FilterState], overrides: &Map<String, Value>) {
     for filter in filters.iter_mut() {
         let Some(raw) = overrides.get(&filter.def.fieldname) else {
@@ -375,6 +386,25 @@ impl ReportController {
         report_name: &str,
         route_filters: &Map<String, Value>,
     ) -> Result<(), String> {
+        self.load_query_report(client, report_name, route_filters, false)
+    }
+
+    pub(crate) fn open_query_report_from_chart(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+        route_filters: &Map<String, Value>,
+    ) -> Result<(), String> {
+        self.load_query_report(client, report_name, route_filters, true)
+    }
+
+    fn load_query_report(
+        &mut self,
+        client: &ErpClient,
+        report_name: &str,
+        route_filters: &Map<String, Value>,
+        chart_source: bool,
+    ) -> Result<(), String> {
         self.state.is_loading = true;
         self.state.error_message = None;
         self.state.status_message = None;
@@ -396,7 +426,19 @@ impl ReportController {
             apply_report_filter_overrides(&mut self.state.filters, overrides);
         }
 
-        apply_report_filter_overrides(&mut self.state.filters, route_filters);
+        let mut filters = route_filters.clone();
+        if chart_source {
+            for filter in &self.state.filters {
+                let def = &filter.def;
+                let has_saved_date = filters.get(&def.fieldname)
+                    .is_some_and(|value| !value.is_null() && value.as_str() != Some(""));
+                if matches!(def.fieldtype.as_str(), "Date" | "DateRange") && !def.default_value.is_empty()
+                    && (def.mandatory || has_saved_date) {
+                    filters.remove(&def.fieldname);
+                }
+            }
+        }
+        apply_report_filter_overrides(&mut self.state.filters, &filters);
         if self.wait_for_required_filters() {
             return Ok(());
         }
@@ -406,7 +448,8 @@ impl ReportController {
             return Ok(());
         }
 
-        self.run_active_report(client, true)
+        self.run_active_report(client, route_filters.get("ignore_prepared_report")
+            .map_or(!chart_source, |value| crate::frappe_core::boot::frappe_boolish(Some(value))))
     }
 
     /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
@@ -668,7 +711,9 @@ impl ReportController {
             if filter.def.fieldtype == "Check" {
                 map.insert(filter.def.fieldname.clone(), json!(if filter.checked { 1 } else { 0 }));
             } else if matches!(filter.def.fieldtype.as_str(), "MultiSelect" | "MultiSelectList") {
-                let values = filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).collect::<Vec<_>>();
+                let values = serde_json::from_str::<Vec<String>>(&filter.value).unwrap_or_else(|_| {
+                    filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).collect()
+                });
                 if !values.is_empty() {
                     map.insert(filter.def.fieldname.clone(), json!(values));
                 }
@@ -866,9 +911,9 @@ impl ReportController {
             return None;
         }
         let query = if filter.def.fieldtype == "MultiSelectList" {
-            filter.value.rsplit(',').next().unwrap_or_default()
+            multiselect_parts(&filter.value).1
         } else {
-            &filter.value
+            filter.value.clone()
         };
         let filters: Map<String, Value> = filter.def.link_search_filters.iter().filter_map(|condition| {
             let dependency = self.state.filters.iter()
@@ -886,11 +931,17 @@ impl ReportController {
     pub(crate) fn choose_filter_link(&mut self, fieldname: &str, selected: &str) {
         let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
         let value = if filter.def.fieldtype == "MultiSelectList" {
-            let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
-            values.pop();
-            values.retain(|value| !value.is_empty() && *value != selected);
-            values.push(selected);
-            values.join(", ")
+            if let (Some(mut values), _) = multiselect_parts(&filter.value) {
+                values.retain(|value| value != selected);
+                values.push(selected.to_owned());
+                serde_json::to_string(&values).unwrap_or_default()
+            } else {
+                let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
+                values.pop();
+                values.retain(|value| !value.is_empty() && *value != selected);
+                values.push(selected);
+                values.join(", ")
+            }
         } else {
             selected.to_owned()
         };
@@ -1272,6 +1323,29 @@ mod tests {
         assert_eq!(filters[0].value, "2026-11-26");
         assert!(filters[1].checked);
         assert_eq!(filters[1].value, "1");
+    }
+
+    #[test]
+    fn chart_multiselect_override_stays_editable_in_the_filter_picker() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.state.filters = vec![FilterState::from_def(ReportFilterDef {
+            fieldname: "warehouse".to_owned(),
+            label: "Warehouse".to_owned(),
+            fieldtype: "MultiSelectList".to_owned(),
+            options: "Warehouse".to_owned(),
+            default_value: String::new(),
+            mandatory: false,
+            wildcard_filter: false,
+            hidden: false,
+            link_search_filters: Vec::new(),
+        })];
+        let overrides = json!({"warehouse": ["Warehouse A", "Store, North"]});
+        apply_report_filter_overrides(&mut ctrl.state.filters, overrides.as_object().unwrap());
+        ctrl.state.filters[0].value.push_str(", Ware");
+        assert_eq!(ctrl.filter_link_search("warehouse").unwrap().1, "Ware");
+        ctrl.choose_filter_link("warehouse", "Warehouse C");
+        assert_eq!(serde_json::from_str::<Vec<String>>(&ctrl.state.filters[0].value).unwrap(),
+            ["Warehouse A", "Store, North", "Warehouse C"]);
     }
 
     #[test]
