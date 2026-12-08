@@ -406,7 +406,8 @@ impl ReportController {
             return Ok(());
         }
 
-        self.run_active_report(client, true)
+        self.run_active_report(client, route_filters.get("ignore_prepared_report")
+            .map_or(true, |value| crate::frappe_core::boot::frappe_boolish(Some(value))))
     }
 
     /// Configures Report Builder mode and executes the query via `frappe.desk.reportview.get`.
@@ -668,7 +669,9 @@ impl ReportController {
             if filter.def.fieldtype == "Check" {
                 map.insert(filter.def.fieldname.clone(), json!(if filter.checked { 1 } else { 0 }));
             } else if matches!(filter.def.fieldtype.as_str(), "MultiSelect" | "MultiSelectList") {
-                let values = filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).collect::<Vec<_>>();
+                let values = serde_json::from_str::<Vec<String>>(&filter.value).unwrap_or_else(|_| {
+                    filter.value.split(',').map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).collect()
+                });
                 if !values.is_empty() {
                     map.insert(filter.def.fieldname.clone(), json!(values));
                 }

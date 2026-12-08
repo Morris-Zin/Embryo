@@ -1,0 +1,61 @@
+use super::desktop_test_support::*;
+use super::*;
+use khitmee_erp::workspace::{parse_workspace_page, WorkspaceChartSource};
+use serde_json::{json, Value};
+
+#[test]
+fn workspace_chart_source_routes_to_list_or_report_with_chart_filters() {
+    run_ui(|events| {
+        const LIST: &str = "POST /api/method/frappe.desk.reportview.get";
+        const REPORT: &str = "POST /api/method/frappe.desk.query_report.run";
+        const META: &str = "POST /api/method/frappe.client.get";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            LIST => DeskReply::json(json!({"message": {"keys": ["name"], "values": [["TASK-1"]]}})),
+            META => DeskReply::json(json!({"message": {
+                "name": "Task Activity", "report_type": "Query Report", "ref_doctype": "ToDo",
+                "filters": [
+                    {"fieldname": "status", "fieldtype": "Data"},
+                    {"fieldname": "owner", "fieldtype": "MultiSelectList"}
+                ]
+            }})),
+            REPORT => DeskReply::json(json!({"message": {"result": [["TASK-1"]], "columns": ["Task:Data:100"]}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let home = Route::Home { workspace: "Desk Fixture".into() };
+        let fixture = DeskFixture::signed_in(&server.url, home.clone());
+        let mut page = parse_workspace_page("Desk Fixture", &json!({
+            "charts": {"items": [
+                {"chart_name": "Tasks by Owner", "label": "Tasks by Owner"},
+                {"chart_name": "Task Activity by Owner", "label": "Task Activity by Owner"}
+            ]}
+        }));
+        let filters = json!({"status": "Open", "owner": ["Dz, Sam", "Mina"]});
+        page.charts[0].source = WorkspaceChartSource::from_doc(
+            &json!({"document_type": "ToDo", "chart_type": "Report", "report_name": "Task Activity"}), &filters);
+        page.charts[1].source = WorkspaceChartSource::from_doc(
+            &json!({"chart_type": "Report", "report_name": "Task Activity"}), &filters);
+        fixture.desk.borrow_mut().workspace.workspace.set_current_page(page);
+        assert!(server.requests.lock().unwrap().is_empty());
+
+        fixture.app.invoke_workspace_chart_clicked("Tasks by Owner".into(), true);
+        assert_eq!(fixture.desk.borrow().router.current(), &Route::List { doctype: "ToDo".into() });
+        events.until("chart source list", || server.requests.lock().unwrap().iter().any(|request| request.route == LIST));
+        {
+            let requests = server.requests.lock().unwrap();
+            let list: Value = serde_json::from_str(&requests.iter().find(|request| request.route == LIST).unwrap().body).unwrap();
+            assert_eq!(list["doctype"], "ToDo");
+            assert_eq!(list["view"], "List");
+            assert_eq!(list["filters"], json!([]));
+        }
+
+        fixture.app.invoke_workspace_chart_clicked("Task Activity by Owner".into(), true);
+        assert_eq!(fixture.desk.borrow().router.current(), &Route::Report { name: "Task Activity".into() });
+        events.until("chart source report", || fixture.desk.borrow().report.state().result.is_some());
+        let requests = server.requests.lock().unwrap();
+        let report = requests.iter().find(|request| request.route == REPORT).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&report.body).unwrap(), json!({
+            "report_name": "Task Activity", "filters": filters,
+            "ignore_prepared_report": false, "are_default_filters": false
+        }));
+    });
+}

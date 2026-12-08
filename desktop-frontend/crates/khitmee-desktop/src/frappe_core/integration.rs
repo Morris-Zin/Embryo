@@ -2262,6 +2262,7 @@ fn workspace_chart_card(chart: WorkspaceChartCardViewModel) -> WorkspaceChartCar
     WorkspaceChartCard {
         chart_name: chart.chart_name.into(),
         label: chart.label.into(),
+        source_label: chart.source_label.into(),
         chart_type: chart.chart_type.into(),
         summary_text: chart.summary_text.into(),
         legend_text: chart.legend_text.into(),
@@ -3473,12 +3474,27 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |chart_name| {
+        move |chart_name, open_source| {
+            use khitmee_erp::workspace::WorkspaceChartSource;
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let target = desk_ref.workspace.handle_chart_click(chart_name.as_str());
-            dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+            if !open_source {
+                dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref,
+                    WorkspaceNavigationTarget::Dashboard { dashboard_name: chart_name.to_string() });
+                return;
+            }
+            match desk_ref.workspace.chart_source(chart_name.as_str()) {
+                Some(WorkspaceChartSource::List { doctype }) => {
+                    navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::List { doctype });
+                }
+                Some(WorkspaceChartSource::Report { name, mut filters }) => {
+                    filters.entry("ignore_prepared_report").or_insert(false.into());
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Report { name: name.clone() });
+                    open_report_async(&app, &state_ref, &mut desk_ref, &name, false, filters);
+                }
+                None => (),
+            }
         }
     });
     app.on_frappe_select_row({
@@ -4680,6 +4696,9 @@ mod form_actions_tests;
 #[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
+#[cfg(test)]
+#[path = "workspace_chart_tests.rs"]
+mod workspace_chart_tests;
 #[cfg(test)]
 #[path = "kanban_move_tests.rs"]
 mod kanban_move_tests;
