@@ -625,3 +625,41 @@ fn transaction_triggers_header_price_list_resolves_the_tax_bracket_at_the_repric
         .collect();
     assert_eq!(routes, [PRICE, TEMPLATE, MAP]);
 }
+
+#[test]
+fn transaction_triggers_editing_return_serials_preserves_quantities_without_repricing() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let server = DeskServer::new(|request| panic!("Unexpected request {}", request.route));
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({
+        "doctype": "Sales Invoice", "is_return": 1, "conversion_rate": 1,
+        "grand_total": -200,
+        "items": [{
+            "doctype": "Sales Invoice Item", "item_code": "ITEM", "serial_no": "S1,S2",
+            "qty": -2, "stock_qty": -4, "conversion_factor": 2, "rate": 100, "amount": -200,
+        }],
+    });
+    let mut expected = doc.clone();
+    expected["items"][0]["serial_no"] = json!("S1\nS2");
+    expected["items"][0]["use_serial_batch_fields"] = json!(1);
+
+    let result = apply_item_trigger(
+        Some(&client),
+        &doc,
+        0,
+        "serial_no",
+        &settings,
+    )
+    .unwrap();
+
+    assert_eq!(result, expected);
+    assert!(server.requests.lock().unwrap().is_empty());
+}

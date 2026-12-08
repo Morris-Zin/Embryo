@@ -949,11 +949,21 @@ pub(crate) fn apply_item_trigger(
             }
         }
         "serial_no" => {
+            let is_return = value_is_truthy(doc.get("is_return"));
             if let Some(row) = item_mut(&mut doc, index) {
                 let serial = txt(row.get("serial_no")).replace(',', "\n");
+                if is_return && serial.is_empty() {
+                    return Ok(doc);
+                }
+                if !serial.is_empty() {
+                    row["use_serial_batch_fields"] = json!(1);
+                }
                 row["serial_no"] = json!(serial);
                 if num(row.get("conversion_factor")) == 0.0 {
                     row["conversion_factor"] = json!(1);
+                }
+                if is_return {
+                    return Ok(doc);
                 }
                 let count = serial
                     .lines()
