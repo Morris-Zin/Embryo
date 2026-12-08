@@ -155,9 +155,6 @@ pub struct ReportBuilderRequest {
     pub fields: Vec<String>,
     pub filters: Value,
     pub group_by: Option<String>,
-    pub aggregate_on_field: Option<String>,
-    pub aggregate_on_doctype: Option<String>,
-    pub aggregate_function: Option<String>,
     pub order_by: Option<String>,
     pub start: usize,
     pub page_length: usize,
@@ -171,9 +168,6 @@ impl ReportBuilderRequest {
             fields,
             filters: json!([]),
             group_by: None,
-            aggregate_on_field: None,
-            aggregate_on_doctype: None,
-            aggregate_function: None,
             order_by: None,
             start: 0,
             page_length: 500,
@@ -346,7 +340,29 @@ impl ErpClient {
         &self,
         request: &ReportBuilderRequest,
     ) -> ReportApiResult<ReportResult> {
-        let body = report_builder_body(request);
+        let formatted_fields = format_report_builder_fields(&request.doctype, &request.fields);
+        let mut body = json!({
+            "doctype": request.doctype,
+            "fields": formatted_fields,
+            "filters": request.filters,
+            "start": request.start,
+            "page_length": request.page_length.max(1),
+            "view": "Report",
+            "with_comment_count": 1,
+            "with_link_titles": 1,
+        });
+        // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
+        // server never appends a totals row; don't treat the last data row as one.
+        if let Some(group_by) = request.group_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let qualified = format_report_builder_fields(&request.doctype, &[group_by.to_owned()]);
+            let column = &qualified[0];
+            body["fields"] = json!([column, {"COUNT": "name", "as": "count"}]);
+            body["with_comment_count"] = json!(0);
+            body["group_by"] = json!(column);
+            body["order_by"] = json!(format!("{column} asc"));
+        } else if let Some(order_by) = request.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            body["order_by"] = Value::String(order_by.to_owned());
+        }
         let payload = self.post_method("frappe.desk.reportview.get", &body)?;
         Ok(parse_report_builder_response(
             &request.title(),
@@ -354,34 +370,6 @@ impl ErpClient {
             false,
         ))
     }
-}
-
-fn report_builder_body(request: &ReportBuilderRequest) -> Value {
-    let formatted_fields = format_report_builder_fields(&request.doctype, &request.fields);
-    let mut body = json!({
-        "doctype": request.doctype,
-        "fields": formatted_fields,
-        "filters": request.filters,
-        "start": request.start,
-        "page_length": request.page_length.max(1),
-        "view": "Report",
-        "with_comment_count": true,
-        "with_link_titles": 1,
-    });
-    // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
-    // server never appends a totals row; don't treat the last data row as one.
-    if let Some(group_by) = request.group_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let column = format_report_builder_fields(&request.doctype, &[group_by.to_owned()]).remove(0);
-        body["with_comment_count"] = json!(false);
-        body["aggregate_on_field"] = json!(request.aggregate_on_field.as_deref().unwrap_or("name"));
-        body["aggregate_on_doctype"] = json!(request.aggregate_on_doctype.as_deref().unwrap_or(request.doctype.as_str()));
-        body["aggregate_function"] = json!(request.aggregate_function.as_deref().unwrap_or("count"));
-        body["group_by"] = json!(column);
-        body["order_by"] = json!("_aggregate_column desc");
-    } else if let Some(order_by) = request.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        body["order_by"] = Value::String(order_by.to_owned());
-    }
-    body
 }
 
 fn format_report_builder_fields(doctype: &str, fields: &[String]) -> Vec<String> {
@@ -1619,30 +1607,6 @@ fn slugify_fieldname(label: &str, index: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn report_builder_group_body_matches_desk_args() {
-        let mut request = ReportBuilderRequest::new("ToDo", vec!["status".into()]);
-        request.group_by = Some("`tabToDo`.`status`".into());
-        request.aggregate_on_field = Some("name".into());
-        request.aggregate_on_doctype = Some("ToDo".into());
-        request.aggregate_function = Some("count".into());
-        request.filters = json!([["ToDo", "status", "=", "Open"]]);
-        request.page_length = 20;
-
-        let body = report_builder_body(&request);
-        assert_eq!(body["doctype"], json!("ToDo"));
-        assert_eq!(body["fields"], json!(["`tabToDo`.`status`"]));
-        assert_eq!(body["filters"], request.filters);
-        assert_eq!(body["group_by"], json!("`tabToDo`.`status`"));
-        assert_eq!(body["aggregate_on_field"], json!("name"));
-        assert_eq!(body["aggregate_on_doctype"], json!("ToDo"));
-        assert_eq!(body["aggregate_function"], json!("count"));
-        assert_eq!(body["order_by"], json!("_aggregate_column desc"));
-        assert_eq!(body["with_comment_count"], json!(false));
-        assert_eq!(body["with_link_titles"], json!(1));
-        assert_eq!(body["view"], json!("Report"));
-    }
 
     #[test]
     fn parses_legacy_string_and_object_columns() {

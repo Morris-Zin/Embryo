@@ -242,8 +242,6 @@ impl Default for ReportViewState {
 pub struct ReportController {
     state: ReportViewState,
     builder_metadata: Option<Value>,
-    builder_original_fields: Option<Vec<String>>,
-    builder_original_order_by: Option<String>,
 }
 
 impl ReportController {
@@ -266,8 +264,6 @@ impl ReportController {
                 ..ReportViewState::default()
             },
             builder_metadata: None,
-            builder_original_fields: None,
-            builder_original_order_by: None,
         }
     }
 
@@ -333,8 +329,6 @@ impl ReportController {
     pub(crate) fn for_run(&self) -> Self {
         Self {
             builder_metadata: self.builder_metadata.clone(),
-            builder_original_fields: self.builder_original_fields.clone(),
-            builder_original_order_by: self.builder_original_order_by.clone(),
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
                 report_type: self.state.report_type.clone(),
@@ -437,8 +431,6 @@ impl ReportController {
         self.state.error_message = None;
         self.state.status_message = None;
         self.builder_metadata = None;
-        self.builder_original_fields = None;
-        self.builder_original_order_by = None;
     }
 
     pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, settings: Option<&Value>) {
@@ -499,32 +491,6 @@ impl ReportController {
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
                     })
                 }).collect();
-            let ungrouped_fields = request.fields.clone();
-            self.builder_original_fields.get_or_insert(ungrouped_fields);
-            if let Some(order_by) = request.order_by.clone() {
-                self.builder_original_order_by.get_or_insert(order_by);
-            }
-            if let Some(group) = settings["group_by"].as_object() {
-                let (group_field, group_doctype) = group["group_by"].as_str()
-                    .map(|value| split_builder_table_field(value, &request.doctype))
-                    .unwrap_or_else(|| (String::new(), request.doctype.clone()));
-                if !group_field.is_empty() {
-                    let aggregate_function = group["aggregate_function"].as_str().unwrap_or("count").to_owned();
-                    let (aggregate_field, aggregate_doctype) = if aggregate_function == "count" {
-                        ("name".to_owned(), request.doctype.clone())
-                    } else {
-                        group["aggregate_on"].as_str()
-                            .map(|value| split_builder_table_field(value, &request.doctype))
-                            .unwrap_or_else(|| ("name".to_owned(), request.doctype.clone()))
-                    };
-                    request.fields = vec![group_field.clone()];
-                    request.group_by = Some(format!("`tab{group_doctype}`.`{group_field}`"));
-                    request.aggregate_on_field = Some(aggregate_field);
-                    request.aggregate_on_doctype = Some(aggregate_doctype);
-                    request.aggregate_function = Some(aggregate_function);
-                    request.order_by = Some("_aggregate_column desc".into());
-                }
-            }
             self.builder_metadata = Some(metadata);
         }
     }
@@ -562,22 +528,7 @@ impl ReportController {
         if !field.is_empty() && !self.state.filters.iter().any(|filter| filter.def.fieldname == field) {
             return false;
         }
-        if field.is_empty() {
-            request.group_by = None;
-            request.aggregate_on_field = None;
-            request.aggregate_on_doctype = None;
-            request.aggregate_function = None;
-            request.order_by = self.builder_original_order_by.clone()
-                .or_else(|| Some(format!("`tab{}`.`creation` desc", request.doctype)));
-            request.fields = self.builder_original_fields.clone().unwrap_or_else(|| vec!["name".into()]);
-            return true;
-        }
-        request.group_by = Some(format!("`tab{}`.`{field}`", request.doctype));
-        request.aggregate_on_field = Some("name".into());
-        request.aggregate_on_doctype = Some(request.doctype.clone());
-        request.aggregate_function = Some("count".into());
-        request.fields = vec![field.to_owned()];
-        request.order_by = Some("_aggregate_column desc".into());
+        request.group_by = (!field.is_empty()).then(|| field.to_owned());
         true
     }
 
@@ -1099,14 +1050,6 @@ fn builder_fieldname(column: &ReportColumn) -> &str {
     column.fieldname.rsplit('.').next().unwrap_or_default().trim_matches('`')
 }
 
-fn split_builder_table_field(value: &str, default_doctype: &str) -> (String, String) {
-    if let Some((table, field)) = value.split_once("`.`") {
-        let doctype = table.trim_start_matches("`tab").trim_matches('`');
-        return (field.trim_matches('`').to_owned(), doctype.to_owned());
-    }
-    (value.trim_matches('`').to_owned(), default_doctype.to_owned())
-}
-
 fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
     // Desk uses docstatus as an input to its indicator, rather than displaying its numeric value.
     if let Some(index) = result.columns.iter().position(|column| builder_fieldname(column) == "docstatus") {
@@ -1120,11 +1063,7 @@ fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
     let fields = metadata.and_then(|meta| meta["fields"].as_array());
     for column in &mut result.columns {
         let key = builder_fieldname(column);
-        if key == "_aggregate_column" {
-            column.label = "Count".into();
-            column.fieldtype = "Int".into();
-            column.width = 200.0;
-        } else if key == "name" {
+        if key == "name" {
             column.label = "ID".into();
         } else if let Some(field) = fields.and_then(|fields| {
             fields.iter().find(|field| field["fieldname"].as_str() == Some(key))
@@ -1206,49 +1145,7 @@ fn compute_sticky_totals(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use khitmee_erp::report::{parse_query_report_response, parse_report_builder_response};
-
-    #[test]
-    fn builder_group_rebuilds_request_fields_and_restores_them() {
-        let mut controller = ReportController::new("USD");
-        controller.configure_report_builder(ReportBuilderRequest::new(
-            "ToDo",
-            vec!["name".into(), "status".into()],
-        ));
-        let metadata = json!({
-            "name": "ToDo",
-            "sort_field": "creation",
-            "sort_order": "desc",
-            "fields": [
-                {"fieldname": "status", "label": "Status", "fieldtype": "Select", "in_standard_filter": 1, "options": "Open
-Closed"}
-            ]
-        });
-        controller.set_builder_columns(vec!["name".into(), "status".into()], metadata, None);
-
-        assert!(controller.set_builder_group("status"));
-        let ReportMode::ReportBuilder(request) = &controller.state.mode else { panic!("builder mode") };
-        assert_eq!(request.fields, vec!["status"]);
-        assert_eq!(request.group_by.as_deref(), Some("`tabToDo`.`status`"));
-        assert_eq!(request.aggregate_on_field.as_deref(), Some("name"));
-        assert_eq!(request.aggregate_on_doctype.as_deref(), Some("ToDo"));
-        assert_eq!(request.aggregate_function.as_deref(), Some("count"));
-        assert_eq!(request.order_by.as_deref(), Some("_aggregate_column desc"));
-
-        let result = parse_report_builder_response(
-            "Report: ToDo",
-            &json!({"keys": ["status", "_aggregate_column"], "values": [["Open", 2]]}),
-            false,
-        );
-        controller.apply_report_result(result);
-        let projected = controller.project_view();
-        assert_eq!(projected.columns.iter().map(|column| column.label.as_str()).collect::<Vec<_>>(), ["Status", "Count"]);
-
-        assert!(controller.set_builder_group(""));
-        let ReportMode::ReportBuilder(request) = &controller.state.mode else { panic!("builder mode") };
-        assert_eq!(request.fields, vec!["name", "status"]);
-        assert_eq!(request.group_by, None);
-    }
+    use khitmee_erp::report::parse_query_report_response;
 
     fn sample_metadata() -> ReportMetadata {
         ReportMetadata {
