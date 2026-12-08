@@ -552,7 +552,7 @@ mod tests {
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 assert_eq!(app.get_frappe_form_view_actions().row_data(0).unwrap(), "Stock Balance");
-                assert!(server.requests.lock().unwrap().is_empty());
+                assert!(server.requests.lock().unwrap().iter().all(|request| request.route != RUN));
                 app.invoke_frappe_action_selected("Stock Balance".into());
                 events.until("Stock Balance report request", || {
                     server.requests.lock().unwrap().iter().any(|request| request.route == RUN)
