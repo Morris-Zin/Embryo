@@ -337,7 +337,7 @@ pub(super) fn bind_grid(
                 app.set_frappe_primary_action_text("Save".into());
                 if field == "item_code" && !value.is_empty() {
                     process_grid_item(&app, &state, &desk.borrow(), key.to_string(), row);
-                } else if key == "items" && matches!(field.as_str(), "qty" | "rate") {
+                } else if key == "items" && (field == "qty" || manual_price_field(field.as_str())) {
                     refresh_transaction_item_edit(&app, &state, &desk.borrow(), row, field.to_string());
                 }
             }
@@ -456,10 +456,16 @@ fn refresh_transaction_item_edit(
         return;
     };
     let draft = original.clone();
+    let defaults = state.sysdefaults.clone();
     spawn_form_operation(
         app,
         desk,
         move || {
+            if manual_price_field(&field) {
+                return crate::frappe_core::transaction_triggers::apply_item_trigger(
+                    &draft, index, &field, &defaults,
+                );
+            }
             khitmee_erp::views::retry_when_busy(|| {
                 client.preview_transaction_item_edit(&draft, index + 1, &field)
             })
@@ -898,4 +904,12 @@ pub(super) fn show_export_outcome(result: Result<ExportOutcome, String>) {
         Ok(export) => show_alert(format!("Saved to {}", export.path.display()), "green"),
         Err(err) => show_alert(err, "red"),
     }
+}
+
+fn manual_price_field(field: &str) -> bool {
+    matches!(
+        field,
+        "rate" | "price_list_rate" | "discount_percentage" | "discount_amount"
+            | "margin_type" | "margin_rate_or_amount"
+    )
 }
