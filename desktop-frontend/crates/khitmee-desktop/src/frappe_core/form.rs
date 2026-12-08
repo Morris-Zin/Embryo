@@ -621,9 +621,19 @@ const SERVER_FILLED_MANDATORY: &[(&str, &str)] = &[
     ("Payment Entry", "target_exchange_rate"),
 ];
 
-fn frappe_mandatory_left_to_server(doctype: &str, field: &serde_json::Value) -> bool {
+fn frappe_payment_received_amount_follows_paid(document: &serde_json::Value) -> bool {
+    let text = |key: &str| document.get(key).and_then(|value| value.as_str()).unwrap_or_default();
+    text("payment_type") != "Internal Transfer"
+        && text("paid_from_account_currency") == text("paid_to_account_currency")
+}
+
+fn frappe_mandatory_left_to_server(doctype: &str, field: &serde_json::Value, document: &serde_json::Value) -> bool {
     let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
-    frappe_boolish(field.get("read_only")) || SERVER_FILLED_MANDATORY.contains(&(doctype, fieldname))
+    frappe_boolish(field.get("read_only"))
+        || SERVER_FILLED_MANDATORY.contains(&(doctype, fieldname))
+        || (doctype == "Payment Entry"
+            && fieldname == "received_amount"
+            && frappe_payment_received_amount_follows_paid(document))
 }
 
 pub(crate) fn frappe_missing_mandatory_lines(
@@ -641,7 +651,7 @@ pub(crate) fn frappe_missing_mandatory_lines(
     let mut parent_missing = Vec::new();
     for field in frappe_fields(&meta) {
         if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
-            || frappe_mandatory_left_to_server(doctype, field)
+            || frappe_mandatory_left_to_server(doctype, field, document)
         {
             continue;
         }
@@ -677,7 +687,7 @@ pub(crate) fn frappe_missing_mandatory_lines(
             let row_number = row.get("idx").and_then(|value| value.as_i64()).unwrap_or(row_index as i64 + 1);
             for field in frappe_fields(&child_meta) {
                 if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
-                    || frappe_mandatory_left_to_server(child_doctype, field)
+                    || frappe_mandatory_left_to_server(child_doctype, field, row)
                 {
                     continue;
                 }
@@ -4164,6 +4174,25 @@ mod form_layout_tests {
 
         let saved = json!({"doctype": "Prompted", "name": "PROMPT-0001"});
         assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &saved).is_empty());
+    }
+
+    #[test]
+    fn same_currency_payment_received_amount_is_left_to_server_set_received_amount() {
+        let metadata = json!({"docs": [
+            {"name": "Payment Entry", "doctype": "DocType", "fields": [
+                {"fieldtype": "Currency", "fieldname": "received_amount", "label": "Received Amount", "reqd": 1}
+            ]}
+        ]});
+        let same = json!({"doctype": "Payment Entry", "__islocal": 1, "payment_type": "Receive",
+            "paid_from_account_currency": "USD", "paid_to_account_currency": "USD"});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &same).is_empty());
+        let mut cross = same.clone();
+        cross["paid_to_account_currency"] = json!("EUR");
+        assert_eq!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &cross),
+            vec!["Received Amount is required.".to_owned()]);
+        let mut transfer = same.clone();
+        transfer["payment_type"] = json!("Internal Transfer");
+        assert_eq!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &transfer).len(), 1);
     }
 
     #[test]
