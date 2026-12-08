@@ -625,6 +625,8 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
             f"Native executable `{executable['path']}` built `{executable['mtime_utc']}`, "
             f"SHA-256 `{executable['sha256']}`."
         )
+        if revision := executable.get("source_revision"):
+            lines.append(f"Native source revision `{revision}`.")
     if browser := metadata.get("web_browser"):
         lines.append(f"Web browser `{browser['channel']}` version `{browser['version']}`.")
     if retests := metadata.get("retests"):

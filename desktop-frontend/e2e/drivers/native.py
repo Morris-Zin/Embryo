@@ -12,9 +12,9 @@ from tempfile import TemporaryDirectory
 import time
 from http.client import HTTPConnection, HTTPException
 from urllib.error import URLError
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
-from drivers import ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
+from drivers import PAGE_SLUGS, ActionError, SetupError, canonical_route, desk_slug, numeric_value, route_parts, until
 
 
 class Mcp:
@@ -164,13 +164,15 @@ def launch_environment(route):
         return env
 
     slug = parts[0]
-    if len(parts) == 1 and slug in WORKSPACE_SLUGS:
+    if len(parts) == 1 and slug in WORKSPACE_SLUGS | PAGE_SLUGS:
         return {**env, "route": canonical_route(route)}
     doctype = humanize_slug(slug)
     env["doctype"] = doctype
     if len(parts) >= 3 and parts[1] == "view":
         view = parts[2]
         env["screen"] = VIEW_SCREENS.get(view, "frappe-list")
+        if view == "kanban" and len(parts) > 3:
+            env["route"] = canonical_route(route)
     elif len(parts) >= 2:
         env["screen"] = "frappe-form"
         if parts[1] == "new":
@@ -303,7 +305,7 @@ class NativeDriver:
             "KHITMEE_STATE_DIR": self.scratch.name,
             "APPDATA": os.path.join(self.scratch.name, "appdata"),
         }
-        route = launch.get("route")
+        route = launch.get("route") or launch.get("new_route")
         if route:
             env.pop("KHITMEE_INITIAL_SCREEN", None)
         if launch["doctype"]:
@@ -313,12 +315,11 @@ class NativeDriver:
         if launch["report"]:
             env["KHITMEE_REPORT_NAME"] = launch["report"]
         argv = [str(self.executable)]
-        if launch.get("new_route"):
-            env.pop("KHITMEE_INITIAL_SCREEN", None)
-            argv.append(launch["new_route"])
+        if route:
+            argv.append(quote(route, safe="/?=&"))
         try:
             self.process = subprocess.Popen(
-                [*argv, *([route] if route and route not in argv else [])], env=env, cwd=self.executable.parent,
+                argv, env=env, cwd=self.executable.parent,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except OSError as error:
@@ -741,8 +742,10 @@ class NativeDriver:
             ) != ("items", "item_code", self.context["document"]):
                 raise ActionError("Item selection requires a disposable Delivery Note")
             self.named_action("Save document", {"Button"}, timeout=20, require_enabled=True)
-            self.click_form_control(label + " Add Row", "Button")
-            self.click_form_control(f"Edit {label} row {row}", "Button")
+            edit = f"Edit {label} row {row}"
+            if not any(element.get("accessibleRole") == "Button" for element in self.named_controls(edit)):
+                self.click_form_control(label + " Add Row", "Button")
+            self.click_form_control(edit, "Button")
             self.click_current(lambda: self.named_action("Search Item Code", {"Button"}))
             self.input("Search Item", value)
             self.click_current(lambda: self.named_action(value, {"ListItem"}))

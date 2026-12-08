@@ -219,6 +219,28 @@ class ScenarioTests(unittest.TestCase):
             "screen": "frappe-list", "doctype": "Item", "document": "", "report": "",
         })
 
+    def test_native_launch_keeps_system_page_and_kanban_board_paths(self):
+        for page in ("desktop", "modules", "user-profile"):
+            with self.subTest(page=page):
+                launch = launch_environment(f"/desk/{page}")
+                self.assertEqual(launch["route"], f"/app/{page}")
+                self.assertEqual(launch["doctype"], "")
+        route = "/app/issue/view/kanban/Issue Status"
+        self.assertEqual(launch_environment("/desk/support/issue/view/kanban/Issue%20Status")["route"], route)
+
+    def test_native_launch_encodes_named_board_in_the_process_arguments(self):
+        with TemporaryDirectory() as directory:
+            executable = Path(directory) / "test.exe"
+            executable.touch()
+            native = NativeDriver(Credentials("http://bench.invalid", "user", "test"), executable, CONTEXT)
+            with (patch("drivers.native.subprocess.Popen") as start, patch("drivers.native.connect_mcp"),
+                  patch.object(native, "wait_for_authenticated_window", return_value="window"),
+                  patch.object(native, "resize")):
+                native.launch(launch_environment("/app/issue/view/kanban/Issue%20Status"))
+            self.addCleanup(native.scratch.cleanup)
+            self.assertEqual(start.call_args.args, ([str(executable), "/app/issue/view/kanban/Issue%20Status"],))
+            self.assertNotIn("KHITMEE_INITIAL_SCREEN", start.call_args.kwargs["env"])
+
 
 class RunnerTests(unittest.TestCase):
     def setUp(self):
@@ -470,6 +492,24 @@ class MatrixTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_delivery_note_link_reuses_the_existing_mandatory_row(self):
+        native = NativeDriver(None, None, CONTEXT)
+        title = "Delivery Note Item"
+        for has_row in (False, True):
+            with (
+                self.subTest(has_row=has_row),
+                patch.object(native, "route", return_value="/app/delivery-note/new"),
+                patch.object(native, "named_controls", return_value=[{"accessibleRole": "Button"}] if has_row else []),
+                patch.object(native, "named_action"), patch.object(native, "click_current"),
+                patch.object(native, "input"), patch.object(native, "click_form_control") as click,
+            ):
+                native.grid_action("items", title, "link", field="item_code", value=CONTEXT["document"])
+                observed = [call.args for call in click.call_args_list]
+                expected = [(f"Edit {title} row 1", "Button")]
+                if not has_row:
+                    expected.insert(0, (f"{title} Add Row", "Button"))
+                self.assertEqual(observed, expected)
+
     def test_web_open_routes_translate_shared_vocabulary_to_frappe_router(self):
         self.assertEqual(desk_route_parts("/desk/selling/account/view/tree"), ["List", "Account", "Tree"])
         self.assertEqual(desk_route_parts("/desk/selling/stock-ledger-entry"),

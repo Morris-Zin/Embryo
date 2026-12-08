@@ -127,14 +127,13 @@ class HeadlessDriver(NativeDriver):
             raise SetupError("Only local Desk routes may be replayed")
         launch = launch_environment(route)
         self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
-        standalone = canonical_route(route) in {"/app/desktop", "/app/modules", "/app/user-profile"}
         if launch.get("new_route"):
             env.pop("KHITMEE_INITIAL_SCREEN", None)
         elif launch["screen"] in {"frappe-tree", "frappe-report"}:
             # The native router opens the canonical path directly, even on tapes
             # without a captured Desk boot response to resolve the sidebar shell.
             route = canonical_route(route)
-        elif not launch.get("route") and (not self.crawler or (launch["screen"] != "workspace" and not standalone)):
+        elif not launch.get("route") and (not self.crawler or launch["screen"] != "workspace"):
             env.update({
                 "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
                 "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],

@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from drivers import ActionError, SetupError, canonical_route, numeric_value, route_parts
+from drivers import PAGE_SLUGS, ActionError, SetupError, canonical_route, numeric_value, route_parts
 
 
 def desk_route(url):
@@ -16,7 +16,6 @@ WORKSPACE_SLUGS = {
     "accounting", "assets", "buying", "crm", "hr", "manufacturing", "payroll",
     "projects", "quality-management", "selling", "setup", "stock", "support", "users",
 }
-PAGE_SLUGS = {"desktop", "modules", "user-profile"}
 VIEW_NAMES = {
     "report": "Report", "dashboard": "Dashboard", "tree": "Tree",
     "kanban": "Kanban", "calendar": "Calendar", "list": "List",

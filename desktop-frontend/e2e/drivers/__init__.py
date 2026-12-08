@@ -10,6 +10,7 @@ MODULE_PREFIXES = {
     "hr", "manufacturing", "payroll", "projects", "quality-management",
     "selling", "setup", "stock", "support",
 }
+PAGE_SLUGS = {"desktop", "modules", "user-profile"}
 
 
 def desk_slug(value):
