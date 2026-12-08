@@ -92,6 +92,11 @@ pub fn add_child_row(
                 }
                 if let Some(default_val) = default_value_for_field(field) {
                     row.insert(fieldname.to_owned(), default_val);
+                } else if matches!(
+                    field.get("fieldtype").and_then(Value::as_str),
+                    Some("Int" | "Float" | "Currency" | "Percent" | "Duration")
+                ) {
+                    row.insert(fieldname.to_owned(), json!(0));
                 }
             }
         }
@@ -294,6 +299,7 @@ mod tests {
                 {"fieldname": "item_code", "label": "Item", "fieldtype": "Link", "options": "Item", "reqd": 1},
                 {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "default": "1"},
                 {"fieldname": "rate", "label": "Rate", "fieldtype": "Currency", "default": "0"},
+                {"fieldname": "no_default_qty", "label": "No Default Qty", "fieldtype": "Float"},
                 {"fieldname": "batch_no", "label": "Batch", "fieldtype": "Data", "no_copy": 1}
             ]
         });
@@ -307,6 +313,8 @@ mod tests {
         assert_eq!(idx0, 0);
         assert_eq!(doc["items"][0]["idx"], 1);
         assert_eq!(doc["items"][0]["qty"], 1.0);
+        assert_eq!(doc["items"][0]["rate"], 0.0);
+        assert_eq!(doc["items"][0]["no_default_qty"], 0.0);
 
         assert!(update_child_row_field(
             &mut doc,
@@ -352,7 +360,7 @@ mod tests {
         assert_eq!(doc["items"][0]["idx"], 1);
 
         let fields = extract_child_row_fields(&doc["items"][0], Some(&child_meta));
-        assert_eq!(fields.len(), 4);
+        assert_eq!(fields.len(), 5);
         assert_eq!(fields[0].key, "item_code");
         assert_eq!(fields[0].value, "ITEM-A");
         assert!(fields[0].required);
