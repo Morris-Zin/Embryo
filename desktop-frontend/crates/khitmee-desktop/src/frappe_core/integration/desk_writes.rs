@@ -624,6 +624,7 @@ pub(super) fn start_link_search(
             doc, row, doctype, table, reference, field: key, target,
             boot: state.frappe_boot.as_ref().unwrap_or(&Value::Null),
             parent_fields: parent_meta.as_ref().map(frappe_fields).unwrap_or_default(),
+            fields: field_meta.as_ref().map(frappe_fields).unwrap_or_default(),
             ignore_user_permissions,
         };
         match form.request(query) {

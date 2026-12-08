@@ -1,12 +1,24 @@
 use khitmee_erp::write_path::value_is_truthy;
 use serde_json::{json, Value};
 
+mod accounts;
+
 struct Context<'a> {
     doc: &'a Value,
     row: &'a Value,
     boot: &'a Value,
     field: &'a str,
     target: &'a str,
+    fields: &'a [Value],
+}
+
+impl Context<'_> {
+    fn company(&self) -> &Value {
+        let company = self.doc.get("company").or_else(|| self.row.get("company"));
+        self.boot["docs"].as_array().into_iter().flatten()
+            .find(|doc| doc["doctype"] == ":Company" && doc.get("name") == company)
+            .unwrap_or(&Value::Null)
+    }
 }
 
 enum Query {
@@ -140,15 +152,17 @@ pub(super) struct FormLink<'a> {
     pub field: &'a str,
     pub target: &'a str,
     pub parent_fields: &'a [Value],
+    pub fields: &'a [Value],
     pub ignore_user_permissions: Option<&'a Value>,
 }
 
 impl FormLink<'_> {
     pub fn request(&self, text: &str) -> Result<Value, &'static str> {
         let context = Context {
-            doc: self.doc, row: self.row, boot: self.boot, field: self.field, target: self.target,
+            doc: self.doc, row: self.row, boot: self.boot, field: self.field,
+            target: self.target, fields: self.fields,
         };
-        let rule = CONTROLLER_QUERIES.iter()
+        let rule = accounts::RULES.iter().chain(CONTROLLER_QUERIES)
             .find(|rule| rule.matches(self.doctype, self.table, self.field, self.target));
         let mut request = json!({
             "txt": text, "doctype": self.target, "reference_doctype": self.reference,
@@ -201,7 +215,7 @@ mod tests {
         if !filters.is_null() { expected["filters"] = filters; }
         let request = FormLink {
             doc: &doc, row: &row, boot: &boot, doctype, table, reference, field, target,
-            parent_fields: &[], ignore_user_permissions: Some(&json!(0)),
+            parent_fields: &[], fields: &[], ignore_user_permissions: Some(&json!(0)),
         }.request("probe").unwrap();
         assert_eq!(request, expected, "{doctype}.{table}.{field}");
     }

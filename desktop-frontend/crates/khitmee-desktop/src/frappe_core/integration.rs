@@ -3974,6 +3974,13 @@ pub fn bind_full_desk_callbacks(
             }
             let Some(field) = modal.fields.iter().find(|field| field.key == key.as_str()) else { return };
             let (label, query) = (field.label.clone(), field.value.clone());
+            let target = if field.fieldtype == "Dynamic Link" {
+                state.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| doc[&modal.table_fieldname][modal.row_index][&field.options].as_str())
+                    .unwrap_or_default().to_owned()
+            } else {
+                target.to_string()
+            };
             if let Some(client) = active_client(&mut state, &desk) {
                 desk_writes::start_link_search(&app, &mut desk, client, key.as_str(),
                     &label, target.as_str(), &query, &state);
