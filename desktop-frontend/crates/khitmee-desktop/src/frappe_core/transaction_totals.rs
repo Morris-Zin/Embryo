@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::write_path::value_is_truthy;
 use serde_json::{json, Map, Value};
@@ -19,17 +21,86 @@ fn put(row: &mut Value, field: &str, value: f64) {
     row[field] = json!(if value == 0.0 { 0.0 } else { value });
 }
 
+fn remove_field(row: &mut Value, field: &str) {
+    if let Some(object) = row.as_object_mut() {
+        object.remove(field);
+    }
+}
+
 pub(crate) fn round_js(value: f64, precision: usize) -> f64 {
     if !value.is_finite() {
         return 0.0;
     }
     let factor = 10_f64.powi(precision as i32);
     let rounded = (value * factor).round() / factor;
-    if rounded == 0.0 {
-        0.0
-    } else {
-        rounded
+    if rounded == 0.0 { 0.0 } else { rounded }
+}
+
+fn field_precision(field: &str, defaults: &SysDefaults) -> usize {
+    match field {
+        "conversion_rate" | "plc_conversion_rate" | "conversion_factor" => 9,
+        "qty" | "stock_qty" | "rejected_qty" | "total_qty" | "total_weight"
+        | "weight_per_unit" | "margin_rate_or_amount" | "discount_percentage"
+        | "additional_discount_percentage" => defaults.float_precision,
+        _ if field.ends_with("percentage") => defaults.float_precision,
+        "rate_with_margin" | "discount_amount" | "amount" | "net_rate" | "net_amount"
+        | "price_list_rate" | "tax_amount" | "tax_amount_after_discount_amount" | "total"
+        | "grand_total" | "total_taxes_and_charges" | "rounding_adjustment" | "rounded_total"
+        | "distributed_discount_amount" => defaults.currency_precision,
+        _ if field.starts_with("base_") => defaults.currency_precision,
+        _ => defaults.currency_precision,
     }
+}
+
+fn rounded_field(value: f64, field: &str, defaults: &SysDefaults) -> f64 {
+    round_js(value, field_precision(field, defaults))
+}
+
+fn money(value: f64, defaults: &SysDefaults) -> f64 {
+    round_js(value, defaults.currency_precision)
+}
+
+fn float(value: f64, defaults: &SysDefaults) -> f64 {
+    round_js(value, defaults.float_precision)
+}
+
+fn set_base(row: &mut Value, conversion_rate: f64, fields: &[&str], defaults: &SysDefaults) {
+    for field in fields {
+        let source = rounded_field(num(row.get(field)), field, defaults);
+        let base_field = format!("base_{field}");
+        put(row, &base_field, rounded_field(source * conversion_rate, &base_field, defaults));
+    }
+}
+
+pub(crate) fn apply_pricing_rule_on_item(item: &mut Value, defaults: &SysDefaults) {
+    let mut effective_rate = num(item.get("price_list_rate"));
+    if matches!(txt(item.get("parenttype")), "Sales Order" | "Quotation")
+        && num(item.get("blanket_order_rate")) != 0.0
+    {
+        let conversion = num(item.get("conversion_factor"));
+        effective_rate = num(item.get("blanket_order_rate")) * if conversion != 0.0 { conversion } else { 1.0 };
+    }
+    let margin = num(item.get("margin_rate_or_amount"));
+    let with_margin = if txt(item.get("margin_type")) == "Percentage" {
+        effective_rate * (1.0 + margin / 100.0)
+    } else {
+        effective_rate + margin
+    };
+    let with_margin = rounded_field(with_margin, "rate_with_margin", defaults);
+    put(item, "rate_with_margin", with_margin);
+    if num(item.get("discount_percentage")) != 0.0 {
+        let amount = rounded_field(
+            with_margin * num(item.get("discount_percentage")) / 100.0,
+            "discount_amount",
+            defaults,
+        );
+        put(item, "discount_amount", amount);
+    }
+    let mut rate = with_margin;
+    if num(item.get("discount_amount")) != 0.0 {
+        rate -= num(item.get("discount_amount"));
+    }
+    put(item, "rate", rounded_field(rate, "rate", defaults));
 }
 
 fn tax_map(value: &Value) -> Map<String, Value> {
@@ -43,46 +114,6 @@ fn tax_map(value: &Value) -> Map<String, Value> {
     }
 }
 
-fn money(value: f64, defaults: &SysDefaults) -> f64 {
-    round_js(value, defaults.currency_precision)
-}
-
-fn float(value: f64, defaults: &SysDefaults) -> f64 {
-    round_js(value, defaults.float_precision)
-}
-
-fn base(value: f64, doc: &Value, defaults: &SysDefaults) -> f64 {
-    money(value * num(doc.get("conversion_rate")).max(0.0), defaults)
-}
-
-fn set_base(row: &mut Value, doc: &Value, fields: &[&str], defaults: &SysDefaults) {
-    for field in fields {
-        let converted = base(num(row.get(field)), doc, defaults);
-        put(row, &format!("base_{field}"), converted);
-    }
-}
-
-pub(crate) fn apply_pricing_rule_on_item(item: &mut Value, defaults: &SysDefaults) {
-    let price = num(item.get("price_list_rate"));
-    let margin = num(item.get("margin_rate_or_amount"));
-    let with_margin = if txt(item.get("margin_type")) == "Percentage" {
-        price * (1.0 + margin / 100.0)
-    } else {
-        price + margin
-    };
-    let with_margin = money(with_margin, defaults);
-    put(item, "rate_with_margin", with_margin);
-    if num(item.get("discount_percentage")) != 0.0 {
-        let amount = money(
-            with_margin * num(item.get("discount_percentage")) / 100.0,
-            defaults,
-        );
-        put(item, "discount_amount", amount);
-    }
-    let rate = money(with_margin - num(item.get("discount_amount")), defaults);
-    put(item, "rate", rate);
-}
-
 fn tax_rate(tax: &Value, item_map: &Map<String, Value>, defaults: &SysDefaults) -> Option<f64> {
     let account = txt(tax.get("account_head"));
     if let Some(value) = item_map.get(account) {
@@ -91,82 +122,908 @@ fn tax_rate(tax: &Value, item_map: &Map<String, Value>, defaults: &SysDefaults) 
         }
         return Some(float(num(Some(value)), defaults));
     }
-    Some(num(tax.get("rate")))
+    Some(float(num(tax.get("rate")), defaults))
 }
 
-fn row_indexes(doc: &Value) -> Vec<usize> {
-    doc.get("items")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, item)| {
-                    (txt(doc.get("doctype")) != "Quotation"
-                        || !value_is_truthy(item.get("is_alternative")))
+fn tax_key(tax: &Value) -> i64 {
+    num(tax.get("idx")).round() as i64
+}
+
+fn tax_group_key(item_map: &Map<String, Value>) -> String {
+    let mut entries = item_map.iter().collect::<Vec<_>>();
+    entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+    entries
+        .into_iter()
+        .map(|(key, value)| format!("{key}={}", serde_json::to_string(value).unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn row_id(tax: &Value) -> usize {
+    let configured = num(tax.get("row_id")) as usize;
+    if configured != 0 {
+        configured
+    } else {
+        (num(tax.get("idx")) as usize).saturating_sub(1)
+    }
+}
+
+fn signed_tax_amount(amount: f64, tax: &Value) -> f64 {
+    let mut amount = amount;
+    if !txt(tax.get("category")).is_empty() {
+        if txt(tax.get("category")) == "Valuation" {
+            amount = 0.0;
+        }
+        if txt(tax.get("add_deduct_tax")) == "Deduct" {
+            amount *= -1.0;
+        }
+    }
+    amount
+}
+
+#[derive(Clone, Copy, Default)]
+struct ActualDistribution {
+    net_total: f64,
+    last_idx: usize,
+}
+
+struct TotalsCalculator<'a> {
+    doc: Value,
+    items: Vec<Value>,
+    taxes: Vec<Value>,
+    defaults: &'a SysDefaults,
+    discount_amount_applied: bool,
+    grand_total_diff: f64,
+    grand_total_for_distributing_discount: Option<f64>,
+    actual_tax_distribution: HashMap<i64, ActualDistribution>,
+    round_row_wise_tax: bool,
+}
+
+impl<'a> TotalsCalculator<'a> {
+    fn new(source: &Value, defaults: &'a SysDefaults) -> Self {
+        Self {
+            doc: source.clone(),
+            items: source.get("items").and_then(Value::as_array).cloned().unwrap_or_default(),
+            taxes: source.get("taxes").and_then(Value::as_array).cloned().unwrap_or_default(),
+            defaults,
+            discount_amount_applied: false,
+            grand_total_diff: 0.0,
+            grand_total_for_distributing_discount: None,
+            actual_tax_distribution: HashMap::new(),
+            round_row_wise_tax: false,
+        }
+    }
+
+    fn calculate(mut self) -> Value {
+        self.calculate_discounted_totals();
+        self.cleanup();
+        self.doc["items"] = Value::Array(self.items);
+        self.doc["taxes"] = Value::Array(self.taxes);
+        self.doc
+    }
+
+    fn ledger_indexes(&self) -> Vec<usize> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                (txt(self.doc.get("doctype")) != "Quotation" || !value_is_truthy(item.get("is_alternative")))
                     .then_some(index)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    fn conversion_rate(&self) -> f64 {
+        num(self.doc.get("conversion_rate"))
+    }
+
+    // Mirrors erpnext/public/js/controllers/taxes_and_totals.js calculate_discounted_totals.
+    fn calculate_discounted_totals(&mut self) {
+        self.discount_amount_applied = false;
+        self.grand_total_for_distributing_discount = None;
+        self.calculate_core();
+        self.calculate_discount_amount();
+        if txt(self.doc.get("apply_discount_on")) == "Grand Total"
+            && value_is_truthy(self.doc.get("is_cash_or_non_trade_discount"))
+        {
+            let discount = num(self.doc.get("discount_amount"));
+            let base_discount = num(self.doc.get("base_discount_amount"));
+            let grand_total = num(self.doc.get("grand_total")) - discount;
+            let base_grand_total = num(self.doc.get("base_grand_total")) - base_discount;
+            put(&mut self.doc, "grand_total", grand_total);
+            put(&mut self.doc, "base_grand_total", base_grand_total);
+            put(&mut self.doc, "rounding_adjustment", 0.0);
+            put(&mut self.doc, "base_rounding_adjustment", 0.0);
+            self.set_rounded_total();
+        }
+    }
+
+    fn calculate_core(&mut self) {
+        self.validate_conversion_rate();
+        self.calculate_item_values();
+        self.initialize_taxes();
+        self.determine_exclusive_rate();
+        self.apply_mapped_additional_discount();
+        self.calculate_net_total();
+        self.calculate_taxes();
+        self.adjust_grand_total_for_inclusive_tax();
+        self.calculate_totals();
+    }
+
+    fn validate_conversion_rate(&mut self) {
+        let conversion = rounded_field(num(self.doc.get("conversion_rate")), "conversion_rate", self.defaults);
+        put(&mut self.doc, "conversion_rate", conversion);
+        if conversion == 0.0 && txt(self.doc.get("currency")) == self.defaults.default_currency {
+            put(&mut self.doc, "conversion_rate", 1.0);
+        }
+    }
+
+    fn billed_qty(&self, item: &Value) -> f64 {
+        num(item.get("qty"))
+    }
+
+    fn calculate_item_values(&mut self) {
+        if self.discount_amount_applied {
+            return;
+        }
+        let conversion_rate = self.conversion_rate();
+        let is_return = value_is_truthy(self.doc.get("is_return"));
+        let is_debit_note = value_is_truthy(self.doc.get("is_debit_note"));
+        let doctype = txt(self.doc.get("doctype")).to_owned();
+        for item in &mut self.items {
+            item["_mapped_discount_inclusive_amount"] = json!(0.0);
+            item["net_rate"] = item.get("rate").cloned().unwrap_or(json!(0.0));
+            if item.get("qty").is_none() {
+                item["qty"] = json!(if is_return { -1.0 } else { 1.0 });
+            }
+            let amount = if !(is_return || is_debit_note) {
+                rounded_field(num(item.get("rate")) * num(item.get("qty")), "amount", self.defaults)
+            } else {
+                let mut qty = num(item.get("qty"));
+                if qty == 0.0 {
+                    qty = if is_debit_note { 1.0 } else { -1.0 };
+                    if doctype != "Purchase Receipt" && num(self.doc.get("is_return")) == 1.0 {
+                        qty = num(item.get("qty"));
+                    }
+                }
+                rounded_field(num(item.get("rate")) * qty, "amount", self.defaults)
+            };
+            put(item, "amount", amount);
+            put(item, "net_amount", amount);
+            put(item, "item_tax_amount", 0.0);
+            put(item, "total_weight", num(item.get("weight_per_unit")) * num(item.get("stock_qty")));
+            set_base(
+                item,
+                conversion_rate,
+                &["price_list_rate", "rate", "amount", "net_rate", "net_amount"],
+                self.defaults,
+            );
+        }
+    }
+
+    fn initialize_taxes(&mut self) {
+        for tax in &mut self.taxes {
+            if !value_is_truthy(tax.get("dont_recompute_tax")) {
+                tax["item_wise_tax_detail"] = json!({});
+            }
+            for field in [
+                "net_amount",
+                "total",
+                "tax_amount_after_discount_amount",
+                "tax_amount_for_current_item",
+                "grand_total_for_current_item",
+                "tax_fraction_for_current_item",
+                "grand_total_fraction_for_current_item",
+            ] {
+                put(tax, field, 0.0);
+            }
+            if txt(tax.get("charge_type")) != "Actual"
+                && !(self.discount_amount_applied && txt(self.doc.get("apply_discount_on")) == "Grand Total")
+            {
+                put(tax, "tax_amount", 0.0);
+            }
+        }
+    }
+
+    fn determine_exclusive_rate(&mut self) {
+        if !self.taxes.iter().any(|tax| value_is_truthy(tax.get("included_in_print_rate"))) {
+            return;
+        }
+        let mut net_totals: HashMap<String, (f64, f64)> = HashMap::new();
+        let conversion_rate = self.conversion_rate();
+        let discount_applied = self.discount_amount_applied;
+        let round_row_wise = self.round_row_wise_tax;
+        let doctype = txt(self.doc.get("doctype")).to_owned();
+        let taxes = &mut self.taxes;
+        for item in &mut self.items {
+            if !discount_applied {
+                item["_unrounded_net_amount"] = Value::Null;
+            }
+            let item_tax_map = tax_map(&item["item_tax_rate"]);
+            let mut total_tax_slope = 0.0;
+            let mut total_tax_intercept = 0.0;
+            for tax_index in 0..taxes.len() {
+                let (slope, intercept) = current_tax_fraction(taxes, tax_index, &item_tax_map, item, self.defaults);
+                put(taxes.get_mut(tax_index).expect("tax index"), "tax_fraction_for_current_item", slope);
+                put(taxes.get_mut(tax_index).expect("tax index"), "inclusive_amount_per_qty", intercept);
+                if tax_index == 0 {
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_fraction_for_current_item",
+                        1.0 + slope,
+                    );
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_amount_per_qty",
+                        intercept,
+                    );
+                } else {
+                    let previous = &taxes[tax_index - 1];
+                    let grand_fraction = num(previous.get("grand_total_fraction_for_current_item")) + slope;
+                    let grand_intercept = num(previous.get("grand_total_amount_per_qty")) + intercept;
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_fraction_for_current_item",
+                        grand_fraction,
+                    );
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_amount_per_qty",
+                        grand_intercept,
+                    );
+                }
+                total_tax_slope += slope;
+                total_tax_intercept += intercept * num(item.get("qty"));
+            }
+            let stock_qty = num(item.get("qty")) * {
+                let conversion = num(item.get("conversion_factor"));
+                if conversion != 0.0 { conversion } else { 1.0 }
+            };
+            put(
+                item,
+                "_mapped_discount_inclusive_amount",
+                num(item.get("mapped_additional_discount_amount")) * stock_qty * (1.0 + total_tax_slope),
+            );
+            if !discount_applied && num(item.get("qty")) != 0.0 && (total_tax_intercept != 0.0 || total_tax_slope != 0.0) {
+                let amount = num(item.get("amount")) - total_tax_intercept;
+                let unrounded = amount / (1.0 + total_tax_slope);
+                item["_unrounded_net_amount"] = json!(unrounded);
+                let mut net_amount = rounded_field(unrounded, "net_amount", self.defaults);
+                if !round_row_wise && !(doctype == "Quotation" && value_is_truthy(item.get("is_alternative"))) {
+                    let key = tax_group_key(&item_tax_map);
+                    let totals = net_totals.entry(key).or_default();
+                    totals.0 += unrounded;
+                    net_amount = rounded_field(rounded_field(totals.0, "net_amount", self.defaults) - totals.1, "net_amount", self.defaults);
+                    totals.1 += net_amount;
+                }
+                put(item, "net_amount", net_amount);
+                put(
+                    item,
+                    "net_rate",
+                    rounded_field(net_amount / num(item.get("qty")), "net_rate", self.defaults),
+                );
+                put(
+                    item,
+                    "discount_percentage",
+                    rounded_field(num(item.get("discount_percentage")), "discount_percentage", self.defaults),
+                );
+                set_base(item, conversion_rate, &["net_rate", "net_amount"], self.defaults);
+            }
+        }
+    }
+
+    fn has_mapped_discount(&self) -> bool {
+        !value_is_truthy(self.doc.get("is_consolidated"))
+            && self
+                .ledger_indexes()
+                .into_iter()
+                .any(|index| num(self.items[index].get("mapped_additional_discount_amount")) != 0.0)
+    }
+
+    fn apply_mapped_additional_discount(&mut self) {
+        if self.discount_amount_applied || !self.has_mapped_discount() {
+            return;
+        }
+        let conversion_rate = self.conversion_rate();
+        let mut discount = 0.0;
+        for index in self.ledger_indexes() {
+            let item = &mut self.items[index];
+            let conversion = num(item.get("conversion_factor"));
+            let stock_qty = num(item.get("qty")) * if conversion != 0.0 { conversion } else { 1.0 };
+            let distributed = rounded_field(
+                num(item.get("mapped_additional_discount_amount")) * stock_qty,
+                "distributed_discount_amount",
+                self.defaults,
+            );
+            put(item, "distributed_discount_amount", distributed);
+            if distributed == 0.0 {
+                continue;
+            }
+            discount += distributed;
+            let net_amount = rounded_field(num(item.get("net_amount")) - distributed, "net_amount", self.defaults);
+            put(item, "net_amount", net_amount);
+            put(
+                item,
+                "net_rate",
+                if num(item.get("qty")) != 0.0 {
+                    rounded_field(net_amount / num(item.get("qty")), "net_rate", self.defaults)
+                } else {
+                    0.0
+                },
+            );
+            item["_unrounded_net_amount"] = Value::Null;
+            set_base(item, conversion_rate, &["net_rate", "net_amount"], self.defaults);
+        }
+        self.doc["apply_discount_on"] = json!("Net Total");
+        put(&mut self.doc, "additional_discount_percentage", 0.0);
+        let discount = rounded_field(discount, "discount_amount", self.defaults);
+        put(&mut self.doc, "discount_amount", discount);
+        set_base(&mut self.doc, conversion_rate, &["discount_amount"], self.defaults);
+    }
+
+    fn calculate_net_total(&mut self) {
+        let mut total_qty = 0.0;
+        let mut total = 0.0;
+        let mut base_total = 0.0;
+        let mut net_total = 0.0;
+        let mut base_net_total = 0.0;
+        for index in self.ledger_indexes() {
+            let item = &self.items[index];
+            total += num(item.get("amount"));
+            total_qty += num(item.get("qty"));
+            base_total += num(item.get("base_amount"));
+            net_total += num(item.get("net_amount"));
+            base_net_total += num(item.get("base_net_amount"));
+        }
+        put(&mut self.doc, "total", rounded_field(total, "total", self.defaults));
+        put(&mut self.doc, "total_qty", total_qty);
+        put(&mut self.doc, "base_total", rounded_field(base_total, "base_total", self.defaults));
+        put(&mut self.doc, "net_total", rounded_field(net_total, "net_total", self.defaults));
+        put(&mut self.doc, "base_net_total", rounded_field(base_net_total, "base_net_total", self.defaults));
+    }
+
+    fn set_actual_tax_distribution(&mut self) {
+        self.actual_tax_distribution.clear();
+        let indexes = self.ledger_indexes();
+        let maps = indexes
+            .iter()
+            .map(|index| tax_map(&self.items[*index]["item_tax_rate"]))
+            .collect::<Vec<_>>();
+        for tax in &self.taxes {
+            if txt(tax.get("charge_type")) != "Actual" {
+                continue;
+            }
+            let mut distribution = ActualDistribution::default();
+            let mut found = false;
+            for (position, (index, item_map)) in indexes.iter().zip(&maps).enumerate() {
+                if tax_rate(tax, item_map, self.defaults).is_some() {
+                    distribution.net_total += num(self.items[*index].get("net_amount"));
+                    distribution.last_idx = position;
+                    found = true;
+                }
+            }
+            if !found {
+                distribution.last_idx = indexes.len().saturating_sub(1);
+            }
+            self.actual_tax_distribution.insert(tax_key(tax), distribution);
+        }
+    }
+
+    fn calculate_taxes(&mut self) {
+        self.grand_total_diff = 0.0;
+        if self.taxes.is_empty() {
+            return;
+        }
+        let mut actual_tax_dict = self
+            .taxes
+            .iter()
+            .filter(|tax| txt(tax.get("charge_type")) == "Actual")
+            .map(|tax| (tax_key(tax), rounded_field(num(tax.get("tax_amount")), "tax_amount", self.defaults)))
+            .collect::<HashMap<_, _>>();
+        self.set_actual_tax_distribution();
+        let indexes = self.ledger_indexes();
+        for (position, item_index) in indexes.iter().enumerate() {
+            let item = self.items[*item_index].clone();
+            let item_tax_map = tax_map(&item["item_tax_rate"]);
+            for tax_index in 0..self.taxes.len() {
+                let (mut current_net, mut current_tax) = current_tax_amount(
+                    &mut self.taxes,
+                    tax_index,
+                    &item,
+                    &item_tax_map,
+                    &self.actual_tax_distribution,
+                    self.defaults,
+                );
+                if self.round_row_wise_tax {
+                    current_tax = rounded_field(current_tax, "tax_amount", self.defaults);
+                    current_net = rounded_field(current_net, "net_amount", self.defaults);
+                }
+                let key = tax_key(&self.taxes[tax_index]);
+                if txt(self.taxes[tax_index].get("charge_type")) == "Actual" {
+                    let remainder = actual_tax_dict.get(&key).copied().unwrap_or_default() - current_tax;
+                    actual_tax_dict.insert(key, remainder);
+                    if position == self.actual_tax_distribution.get(&key).map(|distribution| distribution.last_idx).unwrap_or_default() {
+                        current_tax += remainder;
+                    }
+                }
+                if txt(self.taxes[tax_index].get("charge_type")) != "Actual"
+                    && !(self.discount_amount_applied && txt(self.doc.get("apply_discount_on")) == "Grand Total")
+                {
+                    let tax_amount = num(self.taxes[tax_index].get("tax_amount")) + current_tax;
+                    let net_amount = num(self.taxes[tax_index].get("net_amount")) + current_net;
+                    put(&mut self.taxes[tax_index], "tax_amount", tax_amount);
+                    put(&mut self.taxes[tax_index], "net_amount", net_amount);
+                }
+                put(&mut self.taxes[tax_index], "tax_amount_for_current_item", current_tax);
+                let after_discount = num(self.taxes[tax_index].get("tax_amount_after_discount_amount")) + current_tax;
+                put(&mut self.taxes[tax_index], "tax_amount_after_discount_amount", after_discount);
+                let signed = signed_tax_amount(current_tax, &self.taxes[tax_index]);
+                let grand = if tax_index == 0 {
+                    num(item.get("net_amount")) + signed
+                } else {
+                    num(self.taxes[tax_index - 1].get("grand_total_for_current_item")) + signed
+                };
+                put(&mut self.taxes[tax_index], "grand_total_for_current_item", grand);
+            }
+        }
+
+        if txt(self.doc.get("apply_discount_on")) == "Grand Total"
+            && (self.discount_amount_applied
+                || num(self.doc.get("discount_amount")) != 0.0
+                || num(self.doc.get("additional_discount_percentage")) != 0.0)
+        {
+            for index in 0..self.taxes.len() {
+                if self.discount_amount_applied {
+                    let rounded = rounded_field(
+                        num(self.taxes[index].get("tax_amount_after_discount_amount")),
+                        "tax_amount_after_discount_amount",
+                        self.defaults,
+                    );
+                    put(&mut self.taxes[index], "tax_amount_after_discount_amount", rounded);
+                }
+                self.set_cumulative_total(index);
+            }
+            if !self.discount_amount_applied {
+                self.grand_total_for_distributing_discount = self.taxes.last().map(|tax| num(tax.get("total")));
+            } else {
+                self.grand_total_diff = rounded_field(
+                    self.grand_total_for_distributing_discount.unwrap_or_default()
+                        - num(self.doc.get("discount_amount"))
+                        - self.taxes.last().map(|tax| num(tax.get("total"))).unwrap_or_default(),
+                    "grand_total",
+                    self.defaults,
+                );
+            }
+        }
+
+        for index in 0..self.taxes.len() {
+            for field in ["tax_amount", "net_amount", "tax_amount_after_discount_amount"] {
+                let rounded = rounded_field(num(self.taxes[index].get(field)), field, self.defaults);
+                put(&mut self.taxes[index], field, rounded);
+            }
+            let conversion_rate = self.conversion_rate();
+            set_base(
+                &mut self.taxes[index],
+                conversion_rate,
+                &["tax_amount", "tax_amount_after_discount_amount", "net_amount"],
+                self.defaults,
+            );
+            self.set_cumulative_total(index);
+            let conversion_rate = self.conversion_rate();
+            set_base(&mut self.taxes[index], conversion_rate, &["total"], self.defaults);
+        }
+    }
+
+    fn set_cumulative_total(&mut self, row_index: usize) {
+        let amount = signed_tax_amount(num(self.taxes[row_index].get("tax_amount_after_discount_amount")), &self.taxes[row_index]);
+        let base = if row_index == 0 {
+            num(self.doc.get("net_total"))
+        } else {
+            num(self.taxes[row_index - 1].get("total"))
+        };
+        put(
+            &mut self.taxes[row_index],
+            "total",
+            rounded_field(base + amount, "total", self.defaults),
+        );
+    }
+
+    fn adjust_grand_total_for_inclusive_tax(&mut self) {
+        if self.taxes.is_empty() || !self.taxes.iter().any(|tax| value_is_truthy(tax.get("included_in_print_rate"))) {
+            return;
+        }
+        let non_inclusive: f64 = self
+            .taxes
+            .iter()
+            .filter(|tax| !value_is_truthy(tax.get("included_in_print_rate")))
+            .map(|tax| {
+                let mut amount = if txt(tax.get("category")) == "Valuation" {
+                    0.0
+                } else {
+                    num(tax.get("tax_amount_after_discount_amount"))
+                };
+                if txt(tax.get("add_deduct_tax")) == "Deduct" {
+                    amount *= -1.0;
+                }
+                amount
+            })
+            .sum();
+        let last_total = rounded_field(
+            self.taxes.last().map(|tax| num(tax.get("total"))).unwrap_or_default(),
+            "grand_total",
+            self.defaults,
+        );
+        let mapped_inclusive: f64 = self
+            .ledger_indexes()
+            .into_iter()
+            .map(|index| num(self.items[index].get("_mapped_discount_inclusive_amount")))
+            .sum();
+        let mut diff = num(self.doc.get("total")) + non_inclusive - last_total - mapped_inclusive;
+        if self.discount_amount_applied && num(self.doc.get("discount_amount")) != 0.0 {
+            diff -= num(self.doc.get("discount_amount"));
+        }
+        let diff = rounded_field(diff, "rounding_adjustment", self.defaults);
+        let tolerance = 5.0 / 10_f64.powi(self.defaults.currency_precision as i32);
+        self.grand_total_diff = if diff != 0.0 && diff.abs() <= tolerance { diff } else { 0.0 };
+        if !self.discount_amount_applied {
+            if let Some(total) = self.grand_total_for_distributing_discount.as_mut() {
+                *total += self.grand_total_diff;
+            }
+        }
+    }
+
+    fn calculate_totals(&mut self) {
+        let grand = self
+            .taxes
+            .last()
+            .map(|tax| num(tax.get("total")) + self.grand_total_diff)
+            .unwrap_or_else(|| num(self.doc.get("net_total")));
+        put(&mut self.doc, "grand_total", grand);
+        let total_taxes = rounded_field(
+            num(self.doc.get("grand_total")) - num(self.doc.get("net_total")) - self.grand_total_diff,
+            "total_taxes_and_charges",
+            self.defaults,
+        );
+        put(&mut self.doc, "total_taxes_and_charges", total_taxes);
+        let conversion_rate = self.conversion_rate();
+        let selling = matches!(
+            txt(self.doc.get("doctype")),
+            "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice" | "POS Invoice"
+        );
+        if selling {
+            let base_grand = if total_taxes != 0.0 {
+                num(self.doc.get("grand_total")) * conversion_rate
+            } else {
+                num(self.doc.get("base_net_total"))
+            };
+            put(&mut self.doc, "base_grand_total", base_grand);
+        } else {
+            let mut charges_added = 0.0;
+            let mut charges_deducted = 0.0;
+            for tax in &self.taxes {
+                if matches!(txt(tax.get("category")), "Valuation and Total" | "Total") {
+                    let amount = num(tax.get("tax_amount_after_discount_amount"));
+                    if txt(tax.get("add_deduct_tax")) == "Add" {
+                        charges_added += amount;
+                    } else {
+                        charges_deducted += amount;
+                    }
+                }
+            }
+            put(&mut self.doc, "taxes_and_charges_added", money(charges_added, self.defaults));
+            put(&mut self.doc, "taxes_and_charges_deducted", money(charges_deducted, self.defaults));
+            let has_charges = num(self.doc.get("taxes_and_charges_added")) != 0.0
+                || num(self.doc.get("taxes_and_charges_deducted")) != 0.0;
+            let base_grand = if has_charges {
+                money(num(self.doc.get("grand_total")) * conversion_rate, self.defaults)
+            } else {
+                num(self.doc.get("base_net_total"))
+            };
+            put(&mut self.doc, "base_grand_total", base_grand);
+            set_base(
+                &mut self.doc,
+                conversion_rate,
+                &["taxes_and_charges_added", "taxes_and_charges_deducted"],
+                self.defaults,
+            );
+        }
+        set_base(&mut self.doc, conversion_rate, &["total_taxes_and_charges"], self.defaults);
+        put(&mut self.doc, "grand_total", money(num(self.doc.get("grand_total")), self.defaults));
+        put(
+            &mut self.doc,
+            "base_grand_total",
+            money(num(self.doc.get("base_grand_total")), self.defaults),
+        );
+        self.set_rounded_total();
+    }
+
+    fn set_rounded_total(&mut self) {
+        let disabled = value_is_truthy(self.doc.get("disable_rounded_total"));
+        if disabled {
+            put(&mut self.doc, "rounded_total", 0.0);
+            put(&mut self.doc, "rounding_adjustment", 0.0);
+        } else {
+            let rounded = round_based_on_smallest_currency_fraction(
+                num(self.doc.get("grand_total")),
+                self.defaults,
+            );
+            put(&mut self.doc, "rounded_total", rounded_field(rounded, "rounded_total", self.defaults));
+            put(
+                &mut self.doc,
+                "rounding_adjustment",
+                rounded_field(
+                    num(self.doc.get("rounded_total")) - num(self.doc.get("grand_total")),
+                    "rounding_adjustment",
+                    self.defaults,
+                ),
+            );
+        }
+        let conversion_rate = self.conversion_rate();
+        set_base(&mut self.doc, conversion_rate, &["rounding_adjustment", "rounded_total"], self.defaults);
+        if num(self.doc.get("rounding_adjustment")) != 0.0 {
+            put(
+                &mut self.doc,
+                "base_rounding_adjustment",
+                rounded_field(
+                    num(self.doc.get("base_rounded_total")) - num(self.doc.get("base_grand_total")),
+                    "base_rounding_adjustment",
+                    self.defaults,
+                ),
+            );
+        } else if num(self.doc.get("rounded_total")) != 0.0 {
+            put(
+                &mut self.doc,
+                "base_rounded_total",
+                rounded_field(
+                    num(self.doc.get("base_grand_total")) + num(self.doc.get("base_rounding_adjustment")),
+                    "base_rounded_total",
+                    self.defaults,
+                ),
+            );
+        }
+    }
+
+    fn calculate_discount_amount(&mut self) {
+        if self.has_mapped_discount() {
+            return;
+        }
+        if num(self.doc.get("additional_discount_percentage")) != 0.0 {
+            let base_field = if txt(self.doc.get("apply_discount_on")) == "Grand Total" {
+                "grand_total"
+            } else {
+                "net_total"
+            };
+            let discount = rounded_field(
+                num(self.doc.get(base_field)) * num(self.doc.get("additional_discount_percentage")) / 100.0,
+                "discount_amount",
+                self.defaults,
+            );
+            put(&mut self.doc, "discount_amount", discount);
+        }
+        self.apply_discount_amount();
+    }
+
+    fn apply_discount_amount(&mut self) {
+        put(&mut self.doc, "base_discount_amount", 0.0);
+        let discount = num(self.doc.get("discount_amount"));
+        if discount == 0.0 {
+            return;
+        }
+        put(
+            &mut self.doc,
+            "base_discount_amount",
+            rounded_field(discount * self.conversion_rate(), "base_discount_amount", self.defaults),
+        );
+        if txt(self.doc.get("apply_discount_on")) == "Grand Total"
+            && value_is_truthy(self.doc.get("is_cash_or_non_trade_discount"))
+        {
+            return;
+        }
+        let total = self.total_for_discount_amount();
+        if total == 0.0 {
+            return;
+        }
+        let use_unrounded = txt(self.doc.get("apply_discount_on")) == "Grand Total"
+            && !self.round_row_wise_tax
+            && self.taxes.iter().any(|tax| value_is_truthy(tax.get("included_in_print_rate")));
+        let mut net_totals: HashMap<String, (f64, f64)> = HashMap::new();
+        let conversion_rate = self.conversion_rate();
+        for index in self.ledger_indexes() {
+            let item = &mut self.items[index];
+            let item_map = tax_map(&item["item_tax_rate"]);
+            let key = if use_unrounded { tax_group_key(&item_map) } else { String::new() };
+            let net_amount = if use_unrounded && !item.get("_unrounded_net_amount").is_none_or(Value::is_null) {
+                num(item.get("_unrounded_net_amount"))
+            } else {
+                num(item.get("net_amount"))
+            };
+            let adjusted = net_amount - discount * net_amount / total;
+            if use_unrounded {
+                item["_unrounded_net_amount"] = json!(adjusted);
+            } else {
+                item["_unrounded_net_amount"] = Value::Null;
+            }
+            let totals = net_totals.entry(key).or_default();
+            totals.0 += adjusted;
+            let mut rounded_net = rounded_field(adjusted, "net_amount", self.defaults);
+            totals.1 += rounded_net;
+            let rounding_difference = rounded_field(totals.0 - totals.1, "net_total", self.defaults);
+            if rounding_difference != 0.0 {
+                rounded_net = rounded_field(rounded_net + rounding_difference, "net_amount", self.defaults);
+                totals.1 += rounding_difference;
+            }
+            put(item, "net_amount", rounded_net);
+            put(
+                item,
+                "net_rate",
+                if num(item.get("qty")) != 0.0 {
+                    rounded_field(rounded_net / num(item.get("qty")), "net_rate", self.defaults)
+                } else {
+                    0.0
+                },
+            );
+            set_base(item, conversion_rate, &["net_rate", "net_amount"], self.defaults);
+        }
+        self.discount_amount_applied = true;
+        self.calculate_core();
+    }
+
+    fn total_for_discount_amount(&self) -> f64 {
+        if txt(self.doc.get("apply_discount_on")) == "Net Total" || self.taxes.is_empty() {
+            return num(self.doc.get("net_total"));
+        }
+        let mut total_actual_tax = 0.0;
+        let mut actual_taxes: HashMap<i64, (f64, f64)> = HashMap::new();
+        for tax in &self.taxes {
+            let update = |amount: f64, total: &mut f64, values: &mut HashMap<i64, (f64, f64)>| {
+                let mut amount = amount;
+                if txt(tax.get("add_deduct_tax")) == "Deduct" {
+                    amount *= -1.0;
+                }
+                if txt(tax.get("category")) != "Valuation" {
+                    *total += amount;
+                }
+                values.insert(tax_key(tax), (amount, *total));
+            };
+            if matches!(txt(tax.get("charge_type")), "Actual" | "On Item Quantity") {
+                update(num(tax.get("tax_amount")), &mut total_actual_tax, &mut actual_taxes);
+                continue;
+            }
+            let Some(base) = actual_taxes.get(&(row_id(tax) as i64)).copied() else {
+                continue;
+            };
+            let base_amount = if txt(tax.get("charge_type")) == "On Previous Row Amount" {
+                base.0
+            } else {
+                base.1
+            };
+            update(base_amount * num(tax.get("rate")) / 100.0, &mut total_actual_tax, &mut actual_taxes);
+        }
+        self.grand_total_for_distributing_discount
+            .unwrap_or_else(|| num(self.doc.get("grand_total")))
+            - total_actual_tax
+    }
+
+    fn cleanup(&mut self) {
+        self.doc["base_in_words"] = json!("");
+        self.doc["in_words"] = json!("");
+        for item in &mut self.items {
+            if !matches!(txt(item.get("doctype")), "Purchase Invoice Item" | "Purchase Receipt Item") {
+                remove_field(item, "item_tax_amount");
+            }
+        }
+        for tax in &mut self.taxes {
+            for field in [
+                "tax_amount_for_current_item",
+                "grand_total_for_current_item",
+                "tax_fraction_for_current_item",
+                "grand_total_fraction_for_current_item",
+            ] {
+                remove_field(tax, field);
+            }
+        }
+    }
 }
 
-fn current_tax(
-    items: &[Value],
-    item_index: usize,
+fn current_tax_fraction(
     taxes: &[Value],
     tax_index: usize,
+    item_tax_map: &Map<String, Value>,
+    item: &Value,
     defaults: &SysDefaults,
 ) -> (f64, f64) {
-    let item = &items[item_index];
     let tax = &taxes[tax_index];
-    let map = tax_map(&item["item_tax_rate"]);
-    let Some(rate) = tax_rate(tax, &map, defaults) else {
+    if !value_is_truthy(tax.get("included_in_print_rate")) {
+        return (0.0, 0.0);
+    }
+    let Some(rate) = tax_rate(tax, item_tax_map, defaults) else {
         return (0.0, 0.0);
     };
-    let charge = txt(tax.get("charge_type"));
+    let (mut slope, mut intercept) = match txt(tax.get("charge_type")) {
+        "On Net Total" => (rate / 100.0, 0.0),
+        "On Previous Row Amount" => {
+            let row = taxes.get(row_id(tax).saturating_sub(1));
+            (
+                rate / 100.0 * row.map(|row| num(row.get("tax_fraction_for_current_item"))).unwrap_or_default(),
+                rate / 100.0 * row.map(|row| num(row.get("inclusive_amount_per_qty"))).unwrap_or_default(),
+            )
+        }
+        "On Previous Row Total" => {
+            let row = taxes.get(row_id(tax).saturating_sub(1));
+            (
+                rate / 100.0 * row.map(|row| num(row.get("grand_total_fraction_for_current_item"))).unwrap_or_default(),
+                rate / 100.0 * row.map(|row| num(row.get("grand_total_amount_per_qty"))).unwrap_or_default(),
+            )
+        }
+        "On Item Quantity" => (0.0, rate),
+        _ => {
+            let qty = num(item.get("qty"));
+            let qty = if qty != 0.0 { qty } else { 1.0 };
+            (0.0, rate / 100.0 * num(item.get("net_amount")) / qty)
+        }
+    };
+    if txt(tax.get("add_deduct_tax")) == "Deduct" {
+        slope *= -1.0;
+        intercept *= -1.0;
+    }
+    (slope, intercept)
+}
+
+fn current_tax_amount(
+    taxes: &mut [Value],
+    tax_index: usize,
+    item: &Value,
+    item_tax_map: &Map<String, Value>,
+    distributions: &HashMap<i64, ActualDistribution>,
+    defaults: &SysDefaults,
+) -> (f64, f64) {
+    let Some(rate) = tax_rate(&taxes[tax_index], item_tax_map, defaults) else {
+        return (0.0, 0.0);
+    };
+    let charge = txt(taxes[tax_index].get("charge_type"));
+    if matches!(charge, "On Previous Row Amount" | "On Previous Row Total")
+        && num(taxes[tax_index].get("row_id")) == 0.0
+    {
+        let fallback = (num(taxes[tax_index].get("idx")) as usize).saturating_sub(1);
+        taxes[tax_index]["row_id"] = json!(fallback);
+    }
     match charge {
         "Actual" => {
-            let applicable: f64 = items
-                .iter()
-                .filter(|candidate| {
-                    tax_rate(tax, &tax_map(&candidate["item_tax_rate"]), defaults).is_some()
-                })
-                .map(|candidate| num(candidate.get("net_amount")))
-                .sum();
-            let tax_amount = money(num(tax.get("tax_amount")), defaults);
-            (
-                num(item.get("net_amount")),
-                if applicable != 0.0 {
-                    num(item.get("net_amount")) / applicable * tax_amount
-                } else {
-                    0.0
-                },
-            )
+            let key = tax_key(&taxes[tax_index]);
+            let distribution = distributions.get(&key).copied().unwrap_or_default();
+            let actual = rounded_field(num(taxes[tax_index].get("tax_amount")), "tax_amount", defaults);
+            let amount = if distribution.net_total != 0.0 {
+                num(item.get("net_amount")) * actual / distribution.net_total
+            } else {
+                0.0
+            };
+            (num(item.get("net_amount")), amount)
         }
         "On Net Total" => {
-            let net = num(item.get("net_amount"));
-            (
-                if map.contains_key(txt(tax.get("account_head"))) {
-                    net
-                } else {
-                    0.0
-                },
-                rate / 100.0 * net,
-            )
+            let current_net = if item_tax_map.contains_key(txt(taxes[tax_index].get("account_head"))) {
+                num(item.get("net_amount"))
+            } else {
+                0.0
+            };
+            let use_unrounded = value_is_truthy(taxes[tax_index].get("included_in_print_rate"))
+                && !item.get("_unrounded_net_amount").is_none_or(Value::is_null);
+            let base = if use_unrounded {
+                num(item.get("_unrounded_net_amount"))
+            } else {
+                num(item.get("net_amount"))
+            };
+            (current_net, rate / 100.0 * base)
         }
         "On Previous Row Amount" => {
-            let row = num(tax.get("row_id")).max(1.0) as usize;
             let base = taxes
-                .get(row.saturating_sub(1))
+                .get(row_id(&taxes[tax_index]).saturating_sub(1))
                 .map(|row| num(row.get("tax_amount_for_current_item")))
                 .unwrap_or_default();
             (base, rate / 100.0 * base)
         }
         "On Previous Row Total" => {
-            let row = num(tax.get("row_id")).max(1.0) as usize;
             let base = taxes
-                .get(row.saturating_sub(1))
+                .get(row_id(&taxes[tax_index]).saturating_sub(1))
                 .map(|row| num(row.get("grand_total_for_current_item")))
                 .unwrap_or_default();
             (base, rate / 100.0 * base)
@@ -179,262 +1036,29 @@ fn current_tax(
     }
 }
 
-// Mirrors the exclusive-tax path of erpnext/public/js/controllers/taxes_and_totals.js.
-pub(crate) fn calculate_transaction_totals(source: &Value, defaults: &SysDefaults) -> Value {
-    let mut doc = source.clone();
-    if num(doc.get("conversion_rate")) == 0.0
-        && txt(doc.get("currency")) == defaults.default_currency
-    {
-        doc["conversion_rate"] = json!(1.0);
-    }
-    let mut items = doc
-        .get("items")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut taxes = doc
-        .get("taxes")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-
-    for item in &mut items {
-        if item.get("qty").is_none_or(Value::is_null) {
-            item["qty"] = json!(if value_is_truthy(doc.get("is_return")) {
-                -1.0
-            } else {
-                1.0
-            });
-        }
-        let amount = money(num(item.get("rate")) * num(item.get("qty")), defaults);
-        item["net_rate"] = item.get("rate").cloned().unwrap_or(json!(0.0));
-        put(item, "amount", amount);
-        put(item, "net_amount", amount);
-        put(
-            item,
-            "stock_qty",
-            float(
-                num(item.get("qty")) * num(item.get("conversion_factor")),
-                defaults,
-            ),
-        );
-        set_base(
-            item,
-            &doc,
-            &[
-                "price_list_rate",
-                "rate",
-                "amount",
-                "net_rate",
-                "net_amount",
-            ],
-            defaults,
-        );
-    }
-
-    for tax in &mut taxes {
-        for field in [
-            "net_amount",
-            "total",
-            "tax_amount",
-            "tax_amount_after_discount_amount",
-            "tax_amount_for_current_item",
-            "grand_total_for_current_item",
-        ] {
-            put(tax, field, 0.0);
-        }
-    }
-
-    for field in [
-        "total_qty",
-        "total",
-        "base_total",
-        "net_total",
-        "base_net_total",
-    ] {
-        put(&mut doc, field, 0.0);
-    }
-    for index in row_indexes(&doc) {
-        let item = &items[index];
-        for (target, source) in [
-            ("total", "amount"),
-            ("total_qty", "qty"),
-            ("base_total", "base_amount"),
-            ("net_total", "net_amount"),
-            ("base_net_total", "base_net_amount"),
-        ] {
-            let accumulated = num(doc.get(target)) + num(item.get(source));
-            put(&mut doc, target, accumulated);
-        }
-    }
-    for field in ["total", "base_total", "net_total", "base_net_total"] {
-        let rounded = money(num(doc.get(field)), defaults);
-        put(&mut doc, field, rounded);
-    }
-
-    // Additional discounts are distributed proportionally over net amounts, then taxes run again.
-    let mut discount = money(num(doc.get("discount_amount")), defaults);
-    let percentage = num(doc.get("additional_discount_percentage"));
-    if percentage != 0.0 {
-        let base_field = if txt(doc.get("apply_discount_on")) == "Grand Total" {
-            "grand_total"
+fn round_based_on_smallest_currency_fraction(value: f64, defaults: &SysDefaults) -> f64 {
+    if let Some(fraction) = defaults.smallest_currency_fraction_value.filter(|fraction| *fraction > 0.0) {
+        let precision = defaults.currency_precision;
+        let multiplier = 10_f64.powi(precision as i32);
+        let remainder = if precision != 0 {
+            ((value * multiplier) % (fraction * multiplier)) / multiplier
         } else {
-            "net_total"
+            value % fraction
         };
-        discount = money(num(doc.get(base_field)) * percentage / 100.0, defaults);
-        put(&mut doc, "discount_amount", discount);
-    }
-    if discount != 0.0
-        && txt(doc.get("apply_discount_on")) == "Net Total"
-        && num(doc.get("net_total")) != 0.0
-    {
-        let total = num(doc.get("net_total"));
-        let mut distributed = 0.0;
-        let indexes = row_indexes(&doc);
-        for (position, index) in indexes.iter().enumerate() {
-            let item = &mut items[*index];
-            let net = num(item.get("net_amount"));
-            let share = if position + 1 == indexes.len() {
-                discount - distributed
-            } else {
-                money(discount * net / total, defaults)
-            };
-            distributed += share;
-            let adjusted = money(net - share, defaults);
-            put(item, "net_amount", adjusted);
-            put(
-                item,
-                "net_rate",
-                if num(item.get("qty")) != 0.0 {
-                    money(adjusted / num(item.get("qty")), defaults)
-                } else {
-                    0.0
-                },
-            );
-            set_base(item, &doc, &["net_rate", "net_amount"], defaults);
-        }
-        let adjusted_net = money(num(doc.get("net_total")) - discount, defaults);
-        put(&mut doc, "net_total", adjusted_net);
-        let adjusted_base_net = base(num(doc.get("net_total")), &doc, defaults);
-        put(&mut doc, "base_net_total", adjusted_base_net);
-    }
-    let base_discount = base(discount, &doc, defaults);
-    put(&mut doc, "base_discount_amount", base_discount);
-
-    for item_index in row_indexes(&doc) {
-        for tax_index in 0..taxes.len() {
-            let previous_taxes = taxes.clone();
-            let (current_net, mut current_tax) =
-                current_tax(&items, item_index, &previous_taxes, tax_index, defaults);
-            taxes[tax_index]["tax_amount_for_current_item"] = json!(current_tax);
-            taxes[tax_index]["tax_amount"] =
-                json!(num(taxes[tax_index].get("tax_amount")) + current_tax);
-            taxes[tax_index]["tax_amount_after_discount_amount"] =
-                json!(num(taxes[tax_index].get("tax_amount_after_discount_amount")) + current_tax);
-            taxes[tax_index]["net_amount"] =
-                json!(num(taxes[tax_index].get("net_amount")) + current_net);
-            if txt(taxes[tax_index].get("category")) == "Valuation" {
-                current_tax = 0.0;
-            }
-            if txt(taxes[tax_index].get("add_deduct_tax")) == "Deduct" {
-                current_tax *= -1.0;
-            }
-            let item_net = num(items[item_index].get("net_amount"));
-            let grand = if tax_index == 0 {
-                item_net + current_tax
-            } else {
-                num(taxes[tax_index - 1].get("grand_total_for_current_item")) + current_tax
-            };
-            taxes[tax_index]["grand_total_for_current_item"] = json!(grand);
-        }
-    }
-    for index in 0..taxes.len() {
-        for field in [
-            "tax_amount",
-            "tax_amount_after_discount_amount",
-            "net_amount",
-        ] {
-            let rounded = money(num(taxes[index].get(field)), defaults);
-            put(&mut taxes[index], field, rounded);
-        }
-        let mut amount = num(taxes[index].get("tax_amount_after_discount_amount"));
-        if txt(taxes[index].get("category")) == "Valuation" {
-            amount = 0.0;
-        }
-        if txt(taxes[index].get("add_deduct_tax")) == "Deduct" {
-            amount *= -1.0;
-        }
-        let base_total = if index == 0 {
-            num(doc.get("net_total"))
-        } else {
-            num(taxes[index - 1].get("total"))
-        };
-        put(
-            &mut taxes[index],
-            "total",
-            money(base_total + amount, defaults),
-        );
-        set_base(
-            &mut taxes[index],
-            &doc,
-            &[
-                "tax_amount",
-                "tax_amount_after_discount_amount",
-                "net_amount",
-                "total",
-            ],
-            defaults,
-        );
-    }
-
-    let grand = taxes
-        .last()
-        .map(|tax| num(tax.get("total")))
-        .unwrap_or_else(|| num(doc.get("net_total")));
-    put(&mut doc, "grand_total", money(grand, defaults));
-    let total_taxes = money(
-        num(doc.get("grand_total")) - num(doc.get("net_total")),
-        defaults,
-    );
-    put(&mut doc, "total_taxes_and_charges", total_taxes);
-    let base_grand = if num(doc.get("total_taxes_and_charges")) != 0.0 {
-        base(num(doc.get("grand_total")), &doc, defaults)
-    } else {
-        num(doc.get("base_net_total"))
-    };
-    put(&mut doc, "base_grand_total", base_grand);
-    let base_taxes = base(num(doc.get("total_taxes_and_charges")), &doc, defaults);
-    put(&mut doc, "base_total_taxes_and_charges", base_taxes);
-
-    let rounded = if value_is_truthy(doc.get("disable_rounded_total")) {
-        0.0
-    } else if let Some(fraction) = defaults
-        .smallest_currency_fraction_value
-        .filter(|fraction| *fraction > 0.0)
-    {
-        let remainder = num(doc.get("grand_total")) % fraction;
+        let remainder = round_js(remainder, precision);
         if remainder > fraction / 2.0 {
-            num(doc.get("grand_total")) + fraction - remainder
+            value + fraction - remainder
         } else {
-            num(doc.get("grand_total")) - remainder
+            value - remainder
         }
     } else {
-        num(doc.get("grand_total")).round()
-    };
-    put(&mut doc, "rounded_total", money(rounded, defaults));
-    let adjustment = money(
-        num(doc.get("rounded_total")) - num(doc.get("grand_total")),
-        defaults,
-    );
-    put(&mut doc, "rounding_adjustment", adjustment);
-    let base_rounded = base(num(doc.get("rounded_total")), &doc, defaults);
-    put(&mut doc, "base_rounded_total", base_rounded);
-    let base_adjustment = base(num(doc.get("rounding_adjustment")), &doc, defaults);
-    put(&mut doc, "base_rounding_adjustment", base_adjustment);
+        value.round()
+    }
+}
 
-    doc["items"] = Value::Array(items);
-    doc["taxes"] = Value::Array(taxes);
-    doc
+// Mirrors the client-side calculation in erpnext/public/js/controllers/taxes_and_totals.js.
+pub(crate) fn calculate_transaction_totals(source: &Value, defaults: &SysDefaults) -> Value {
+    TotalsCalculator::new(source, defaults).calculate()
 }
 
 #[cfg(test)]
@@ -471,6 +1095,17 @@ mod tests {
         assert_eq!(out["items"][0]["net_amount"].as_f64(), Some(90.0));
         assert_eq!(out["items"][1]["net_amount"].as_f64(), Some(45.0));
         assert_eq!(out["grand_total"].as_f64(), Some(148.5));
+    }
+
+    #[test]
+    fn actual_tax_amount_is_preserved_and_added_to_totals() {
+        let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1,
+            "items":[{"doctype":"Sales Order Item", "qty":1, "rate":100, "conversion_factor":1}],
+            "taxes":[{"doctype":"Sales Taxes and Charges", "idx":1, "charge_type":"Actual", "account_head":"VAT", "tax_amount":30}]});
+        let out = calculate_transaction_totals(&doc, &defaults());
+        assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(30.0));
+        assert_eq!(out["taxes"][0]["total"].as_f64(), Some(130.0));
+        assert_eq!(out["grand_total"].as_f64(), Some(130.0));
     }
 
     #[test]
