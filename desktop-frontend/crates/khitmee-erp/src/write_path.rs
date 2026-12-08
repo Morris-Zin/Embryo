@@ -629,6 +629,23 @@ impl ErpClient {
         Ok(parse_link_search_results(&response))
     }
 
+    pub fn search_form_link(&self, payload: &Value) -> WriteResult<Vec<LinkSearchOption>> {
+        const METHOD: &str = "frappe.desk.search.search_link";
+        let filters_fit = payload.get("filters").is_none_or(|filters| {
+            filters.to_string().encode_utf16().count() * 13 <= 20_000
+        });
+        let args: Vec<_> = payload.as_object().into_iter().flatten().map(|(key, value)| {
+            (key, value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+        }).collect();
+        let pairs: Vec<_> = args.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
+        let response = if payload["txt"] == "" && filters_fit {
+            self.get_method(METHOD, &pairs)?
+        } else {
+            self.post_form_method(METHOD, &pairs)?
+        };
+        Ok(parse_link_search_results(&response))
+    }
+
     pub fn validate_link_and_fetch(
         &self,
         doctype: &str,

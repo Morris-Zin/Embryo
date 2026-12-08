@@ -9,12 +9,13 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import Credentials, rate_limit_delay
+from bench import Bench, Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
-from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
+from drivers.native import Mcp, NativeDriver, connect_mcp, launch_environment
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
-from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
+from run import (LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_native_viewport, check_step,
+                 execute, run_batch, run_target, scenario_archetype, write_matrix)
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -94,6 +95,15 @@ class FakeBench:
 
 
 class ScenarioTests(unittest.TestCase):
+    def test_item_cleanup_refuses_names_outside_fixture_patterns(self):
+        bench = Mock(spec=Bench)
+        bench.get.side_effect = lambda doctype, name: {"item_name": name}
+
+        with self.assertRaisesRegex(RuntimeError, "does not match the disposable fixture"):
+            Bench.cleanup(bench, "e2e-parity-unrelated", "comment")
+
+        bench.delete.assert_not_called()
+
     def test_all_owner_scenarios_load(self):
         scenarios = load_scenarios(ROOT / "scenarios")
         self.assertEqual(set(scenarios), {
@@ -189,6 +199,8 @@ class ScenarioTests(unittest.TestCase):
             "/app/query-report/Accounts Payable",
         )
         self.assertEqual(canonical_route("/app/selling"), "/app/selling")
+        self.assertEqual(canonical_route("/desk/build/todo/view/kanban/example"), "/app/todo/view/kanban/example")
+        self.assertEqual(canonical_route("/desk/build"), "/app/build")
         self.assertEqual(
             canonical_route("/desk/selling/journal-entry/view/list"),
             "/app/journal-entry",
@@ -207,6 +219,28 @@ class ScenarioTests(unittest.TestCase):
             "screen": "frappe-list", "doctype": "Item", "document": "", "report": "",
         })
 
+    def test_native_launch_keeps_system_page_and_kanban_board_paths(self):
+        for page in ("desktop", "modules", "user-profile"):
+            with self.subTest(page=page):
+                launch = launch_environment(f"/desk/{page}")
+                self.assertEqual(launch["route"], f"/app/{page}")
+                self.assertEqual(launch["doctype"], "")
+        route = "/app/issue/view/kanban/Issue Status"
+        self.assertEqual(launch_environment("/desk/support/issue/view/kanban/Issue%20Status")["route"], route)
+
+    def test_native_launch_encodes_named_board_in_the_process_arguments(self):
+        with TemporaryDirectory() as directory:
+            executable = Path(directory) / "test.exe"
+            executable.touch()
+            native = NativeDriver(Credentials("http://bench.invalid", "user", "test"), executable, CONTEXT)
+            with (patch("drivers.native.subprocess.Popen") as start, patch("drivers.native.connect_mcp"),
+                  patch.object(native, "wait_for_authenticated_window", return_value="window"),
+                  patch.object(native, "resize")):
+                native.launch(launch_environment("/app/issue/view/kanban/Issue%20Status"))
+            self.addCleanup(native.scratch.cleanup)
+            self.assertEqual(start.call_args.args, ([str(executable), "/app/issue/view/kanban/Issue%20Status"],))
+            self.assertNotIn("KHITMEE_INITIAL_SCREEN", start.call_args.kwargs["env"])
+
 
 class RunnerTests(unittest.TestCase):
     def setUp(self):
@@ -221,6 +255,52 @@ class RunnerTests(unittest.TestCase):
                          "web", self.directory, {}, timeout=0)
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(desk.events, ["open", "Selling"])
+
+    def test_live_tag_uses_same_prefixed_identifier_for_actions_and_readback(self):
+        desk = Mock(spec=WebDriver)
+        context = dict(CONTEXT, tag="e2e-parity-000000000001")
+        desk.route.return_value = f"/app/item/{context['document']}"
+        desk.title.return_value = context["document"]
+        bench = Mock()
+        bench.check.side_effect = [False, True, False]
+
+        result = execute(desk, bench, self.scenarios["form_tag"], context, "web", self.directory, {}, timeout=0)
+
+        self.assertEqual(result["status"], "PASS")
+        desk.add_tag.assert_called_once_with(tag=context["tag"])
+        self.assertEqual([call.args[1]["tag"] for call in bench.check.call_args_list], [context["tag"]] * 3)
+        self.assertEqual(self.scenarios["form_tag"]["steps"][4]["tag"], "e2e-test")
+
+    def test_wrong_native_viewport_blocks_and_preserves_evidence(self):
+        from PIL import Image
+
+        screenshot = self.directory / "native.png"
+        Image.new("RGB", (1920, 1009)).save(screenshot)
+        row = {"status": "FAIL", "screenshot": str(screenshot)}
+        result = {"status": "FAIL", "steps": [row]}
+
+        check_native_viewport(result, (1366, 768))
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("(1920, 1009)", result["viewport_error"])
+        self.assertTrue(Path(row["screenshot"]).is_file())
+
+    def test_view_settings_setup_failure_does_not_abort_the_matrix(self):
+        bench = Mock()
+        bench.view_settings.side_effect = RuntimeError("Oracle settings unavailable")
+        names = ("coverage_list_controls", "other")
+        args = SimpleNamespace(credentials=None, url="http://bench.invalid", headed=False)
+        with (patch("run.Credentials.load"), patch("run.Bench", return_value=bench),
+              patch("run.storage_state_from_bench"), patch("run.WebSession") as web,
+              patch("run.run_target", return_value={"status": "PASS", "steps": []}) as target):
+            web.return_value.browser.version = "test"
+            reports, _, status = run_batch(args, dict.fromkeys(names, {}), names, ("web",),
+                                           "offline", self.directory / "batch")
+        self.assertEqual(reports[names[0]]["web"]["status"], "BLOCKED")
+        self.assertEqual(reports[names[0]]["web"]["setup_error"], "Oracle settings unavailable")
+        self.assertEqual(reports[names[1]]["web"]["status"], "PASS")
+        self.assertEqual(status, 2)
+        target.assert_called_once()
 
     def test_crawler_route_scenario_replays_with_fake_driver(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
@@ -368,7 +448,8 @@ class MatrixTests(unittest.TestCase):
                 },
             }
         }
-        metadata = {"run": "offline", "targets": ("web", "native")}
+        retest = {"scenario": "matrix_case", "targets": ["native"], "run": "retest"}
+        metadata = {"run": "offline", "targets": ("web", "native"), "retests": [retest]}
         with TemporaryDirectory() as temporary:
             matrix_directory = Path(temporary) / "matrix"
             payload = write_matrix(reports, metadata, matrix_directory)
@@ -381,7 +462,9 @@ class MatrixTests(unittest.TestCase):
         self.assertTrue(row["native"]["screenshot"].endswith("native.png"))
         self.assertEqual(payload["summary"]["total"], 1)
         self.assertEqual(payload["summary"]["archetypes"]["list"]["native_pass"], 0)
+        self.assertEqual(payload["retests"], [retest])
         self.assertEqual(written, payload)
+        self.assertIn("`matrix_case` (native), run `retest`", markdown)
         self.assertIn("| list | route/open_route | matrix_case | PASS | FAIL |", markdown)
 
     def test_write_matrix_expands_declared_coverage_entries(self):
@@ -404,9 +487,29 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual([row["control_action"] for row in payload["rows"]], ["button/next", "button/previous"])
         self.assertEqual(payload["summary"]["total"], 2)
         self.assertEqual(payload["summary"]["archetypes"]["calendar"]["both_pass"], 2)
+        self.assertEqual(payload["summary"]["scenarios"]["total"], 1)
+        self.assertEqual(payload["summary"]["scenarios"]["both_pass"], 1)
 
 
 class DriverTests(unittest.TestCase):
+    def test_delivery_note_link_reuses_the_existing_mandatory_row(self):
+        native = NativeDriver(None, None, CONTEXT)
+        title = "Delivery Note Item"
+        for has_row in (False, True):
+            with (
+                self.subTest(has_row=has_row),
+                patch.object(native, "route", return_value="/app/delivery-note/new"),
+                patch.object(native, "named_controls", return_value=[{"accessibleRole": "Button"}] if has_row else []),
+                patch.object(native, "named_action"), patch.object(native, "click_current"),
+                patch.object(native, "input"), patch.object(native, "click_form_control") as click,
+            ):
+                native.grid_action("items", title, "link", field="item_code", value=CONTEXT["document"])
+                observed = [call.args for call in click.call_args_list]
+                expected = [(f"Edit {title} row 1", "Button")]
+                if not has_row:
+                    expected.insert(0, (f"{title} Add Row", "Button"))
+                self.assertEqual(observed, expected)
+
     def test_web_open_routes_translate_shared_vocabulary_to_frappe_router(self):
         self.assertEqual(desk_route_parts("/desk/selling/account/view/tree"), ["List", "Account", "Tree"])
         self.assertEqual(desk_route_parts("/desk/selling/stock-ledger-entry"),
@@ -469,6 +572,46 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(driver.page.router_calls, [["List", "Account", "Tree"]])
         wait.assert_called_once_with("/app/account/view/tree")
         self.assertEqual(driver.page.visible_waits, [(".tree:visible, .tree-node:visible", 20000)])
+
+    def test_web_route_wait_uses_browser_events_and_canonical_paths(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.page = Mock()
+        driver.wait_for_shared_route("/app/account/view/tree", timeout=3)
+        wait = driver.page.wait_for_url.call_args
+        self.assertEqual(wait.kwargs, {"wait_until": "commit", "timeout": 3000})
+        matches, = wait.args
+        self.assertTrue(matches("http://bench.invalid/desk/selling/account/view/tree"))
+        self.assertFalse(matches("http://bench.invalid/desk/selling/account/view/report"))
+
+    def test_web_navigation_retries_browser_resource_pressure(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        driver.timeout_error = TimeoutError
+        driver.page = Mock()
+        driver.page.goto.side_effect = [RuntimeError("net::ERR_INSUFFICIENT_RESOURCES"), None]
+        with patch("drivers.web.time.sleep") as sleep:
+            driver.navigate("/app")
+        self.assertEqual(driver.page.goto.call_count, 2)
+        sleep.assert_called_once_with(0.35)
+
+    def test_web_navigation_classifies_server_errors_as_blocked(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.page = Mock()
+        driver.page.goto.return_value = SimpleNamespace(ok=False, status=500)
+        with self.assertRaisesRegex(SetupError, "HTTP 500"):
+            driver.navigate("/app")
+
+    def test_web_boot_reloads_when_the_router_fails_to_initialize(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        driver.timeout_error = TimeoutError
+        driver.page = Mock()
+        driver.page.evaluate.return_value = False
+        driver.page.wait_for_function.side_effect = [TimeoutError(), None]
+        with patch.object(driver, "navigate") as navigate:
+            driver.boot_desk()
+        self.assertEqual(navigate.call_count, 2)
+        self.assertEqual(driver.page.wait_for_function.call_count, 2)
 
     def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
         error = SimpleNamespace(headers={"Retry-After": "6"})
@@ -634,23 +777,30 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(launch.call_count, 2)
         sleep.assert_called_once_with(1.0)
 
-    def test_tcp_port_wait_retries_with_backoff(self):
-        class Connection:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-        process = Mock()
+    def test_mcp_wait_retries_the_handshake_with_fresh_connections(self):
+        process, refused, slow, ready = Mock(), Mock(), Mock(), Mock()
         process.poll.return_value = None
-        with patch("drivers.native.socket.create_connection",
-                   side_effect=[OSError("refused"), OSError("refused"), Connection()]) as connect, patch(
+        refused.initialize.side_effect = ConnectionRefusedError()
+        slow.initialize.side_effect = TimeoutError()
+        with patch("drivers.native.Mcp", side_effect=[refused, slow, ready]) as connect, patch(
             "drivers.native.time.sleep"
         ) as sleep:
-            self.assertTrue(wait_for_tcp_port(49321, process, timeout=1))
+            self.assertIs(connect_mcp(49321, process, timeout=1), ready)
         self.assertEqual(connect.call_count, 3)
+        refused.close.assert_called_once_with()
+        slow.close.assert_called_once_with()
+        ready.close.assert_not_called()
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.05, 0.1])
+
+    def test_mcp_drag_uses_the_interaction_timeout(self):
+        mcp = Mcp(49321)
+        mcp.connection = Mock()
+        mcp.connection.getresponse.side_effect = TimeoutError()
+
+        with self.assertRaisesRegex(TimeoutError, "drag_element timed out"):
+            mcp.call("drag_element", elementHandle="drag", target={"x": 600, "y": 650})
+
+        self.assertEqual(mcp.connection.timeout, 12)
 
     def test_native_authenticated_window_accepts_user_and_rejects_guest_or_login(self):
         native = NativeDriver(Credentials("http://bench.invalid", "Administrator", "password"), None, CONTEXT)
