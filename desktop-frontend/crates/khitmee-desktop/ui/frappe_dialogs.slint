@@ -429,9 +429,10 @@ export component FrappeEmailDialog inherits Rectangle {
 export component FrappeQuickEntryDialog inherits Rectangle {
     in property <bool> open: false;
     in property <string> doctype: "";
-    in property <string> prompt-title;
-    in property <string> prompt-action;
     in property <[FrappeDialogField]> fields: [];
+    in property <string> title: "New " + root.doctype;
+    in property <string> primary-label: "Save";
+    in property <bool> selection-dialog: false;
     in property <string> error-message: "";
     in property <bool> busy: false;
     callback field-edited(string, string);
@@ -449,7 +450,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
         width: min(560px, parent.width - 48px);
-        height: min(root.prompt-action == "" ? 560px : 640px, parent.height - 64px);
+        height: min(root.selection-dialog ? 640px : 560px, parent.height - 64px);
         border-radius: 12px;
         border-width: 1px;
         border-color: FrappeTokens.border;
@@ -467,7 +468,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: root.prompt-title == "" ? "New " + root.doctype : root.prompt-title;
+                    text: root.title;
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
                     font-size: 17px;
@@ -482,7 +483,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     border-radius: 6px;
                     background: FrappeTokens.control-bg;
                     accessible-role: button;
-                    accessible-label: "Close Quick Entry";
+                    accessible-label: root.selection-dialog ? "Close " + root.title : "Close Quick Entry";
                     TouchArea { clicked => { root.cancelled(); } }
                     Text {
                         width: parent.width;
@@ -540,7 +541,13 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             overflow: elide;
                         }
 
-                        if field.fieldtype == "Check": HorizontalLayout {
+                        if field.fieldtype == "Check" && root.selection-dialog: CheckBox {
+                            min-height: 24px;
+                            text: field.label;
+                            checked: field.checked;
+                            toggled => { root.field-edited(field.key, self.checked ? "1" : "0"); }
+                        }
+                        if field.fieldtype == "Check" && !root.selection-dialog: HorizontalLayout {
                             spacing: 8px;
                             Rectangle {
                                 width: 16px;
@@ -611,7 +618,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
 
-                if root.prompt-action == "": DialogActionButton {
+                if !root.selection-dialog: DialogActionButton {
                     text: "Edit Full Form";
                     width: 124px;
                     enabled: !root.busy;
@@ -628,8 +635,8 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                 }
 
                 DialogActionButton {
-                    text: root.prompt-action != "" ? root.prompt-action : root.busy ? "Saving..." : "Save";
-                    width: root.prompt-action == "" ? 96px : 206px;
+                    text: root.busy ? "Saving..." : root.primary-label;
+                    width: root.selection-dialog ? 180px : 96px;
                     primary: true;
                     enabled: !root.busy;
                     clicked => { root.save-clicked(); }
