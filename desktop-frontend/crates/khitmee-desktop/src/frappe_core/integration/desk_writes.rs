@@ -1,6 +1,6 @@
 use super::*;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
-use super::super::transaction_defaults;
+use super::super::{transaction_defaults, transaction_triggers};
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
@@ -473,7 +473,7 @@ pub(super) fn refresh_transaction_item_edit(
                 Some(&client), &draft, index, &field, &defaults,
             )
         },
-        move |app, state, _, result| {
+        move |app, state, desk, result| {
             if state.frappe_current_document_payload.as_ref() != Some(&original) {
                 return;
             }
@@ -484,15 +484,32 @@ pub(super) fn refresh_transaction_item_edit(
                             preview[key] = value.clone();
                         }
                     }
-                    let name = state.frappe_current_document.clone();
-                    crate::frappe_core::form::refresh_frappe_form_with_document(
-                        app, state, &name, Some(preview),
-                    );
+                    show_transaction_item_result(app, state, desk, preview);
                 }
                 Err(error) => show_alert(error, "red"),
             }
         },
     );
+}
+
+fn show_transaction_item_result(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    doc: Value,
+) {
+    let name = state.frappe_current_document.clone();
+    state.frappe_current_document_payload = Some(doc.clone());
+    crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
+    let modal = &desk.write.state.child_row_modal;
+    if modal.open {
+        let index = modal.row_index;
+        let meta = grid_fields(state, &modal.table_fieldname).map(|(_, meta)| meta);
+        if let Some(doc) = &state.frappe_current_document_payload {
+            desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+            sync_write_dialogs_to_ui(app, desk);
+        }
+    }
 }
 
 pub(super) fn process_grid_item(
@@ -521,22 +538,7 @@ pub(super) fn process_grid_item(
             return;
         }
         match result {
-            Ok(Some(doc)) => {
-                let name = state.frappe_current_document.clone();
-                // Save can be clicked as soon as the item RPC completes.
-                state.frappe_current_document_payload = Some(doc.clone());
-                crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
-                let modal = &desk.write.state.child_row_modal;
-                if modal.open {
-                    let key = modal.table_fieldname.clone();
-                    let index = modal.row_index;
-                    let meta = grid_fields(state, &key).map(|(_, meta)| meta);
-                    if let Some(doc) = state.frappe_current_document_payload.as_ref() {
-                        desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
-                        sync_write_dialogs_to_ui(app, desk);
-                    }
-                }
-            }
+            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc),
             Ok(None) => {}
             Err(error) => show_alert(error, "red"),
         }
@@ -675,8 +677,12 @@ pub(super) fn choose_form_link(
 ) {
     let Some(client) = state.erp_client.clone() else { return };
     let reference = active_frappe_doctype(state).to_owned();
+    let transaction_header = transaction_item_doctype(&reference)
+        && transaction_triggers::header_triggers(&key);
+    let sysdefaults = state.sysdefaults.clone();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
-        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key)
+        transaction_header
+            || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
         .and_then(|payload| extract_doctype_meta(payload, &reference))
@@ -706,7 +712,11 @@ pub(super) fn choose_form_link(
                         draft[field] = value;
                     }
                 }
-                transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                if transaction_header {
+                    transaction_triggers::apply_header_trigger(&client, &mut draft, &key, &sysdefaults)?;
+                } else {
+                    transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                }
                 Some(draft)
             } else {
                 None
@@ -745,8 +755,11 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    let transaction_header = transaction_item_doctype(active_frappe_doctype(state))
+        && transaction_triggers::header_triggers(key);
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
-        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key)
+        transaction_header
+            || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
         return false;
     };
@@ -755,15 +768,22 @@ pub(crate) fn edit_transaction_header(
     }
     let Some(client) = state.erp_client.clone() else { return false };
     let boot = state.frappe_boot.clone().unwrap_or_default();
+    let sysdefaults = state.sysdefaults.clone();
     let key = key.to_owned();
-    spawn_form_operation(app, desk, move || {
-        transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key).map(|()| doc)
+    spawn_form_operation(app, desk, move || -> Result<Value, String> {
+        if transaction_header {
+            transaction_triggers::apply_header_trigger(&client, &mut doc, &key, &sysdefaults)?;
+        } else {
+            transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key)?;
+        }
+        Ok(doc)
     }, move |app, state, _, result| {
         match result {
             Ok(doc) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
-                refresh_frappe_form(app, state, "");
+                let name = state.frappe_current_document.clone();
+                refresh_frappe_form(app, state, &name);
             }
             Err(error) => {
                 repaint_frappe_form(app, state);
