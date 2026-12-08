@@ -8,6 +8,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+pub(super) mod update_items;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form,
@@ -1131,6 +1132,7 @@ pub struct FullDeskControllers {
     session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
     pub report: ReportController,
     pub write: FrappeWriteController,
+    update_items: Option<update_items::UpdateItems>,
     pub views: FrappeViewsController,
     report_window: std::cell::Cell<(usize, usize)>,
     pub active_doctype: String,
@@ -1191,6 +1193,7 @@ impl FullDeskControllers {
             session_store,
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
+            update_items: None,
             views: FrappeViewsController::new("Sales Invoice", today),
             report_window: std::cell::Cell::new((0, 24)),
             active_doctype: "Sales Invoice".to_owned(),
@@ -1930,6 +1933,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
+    update_items::close(app, desk);
     app.set_link_popup_open(false);
     app.set_child_modal_open(false);
 }
@@ -3876,6 +3880,7 @@ pub fn bind_full_desk_callbacks(
 
     // --- Shard 3: Write Path Dialogs & Collaboration ---
     desk_writes::bind_grid(app, state, desk);
+    update_items::bind(app, state, desk);
     app.on_frappe_link_search({
         let app = app.as_weak();
         let state = state.clone();
@@ -3924,7 +3929,16 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if let Some(cell) = grid_cell {
+                if desk_ref.update_items.is_some() {
+                    update_items::edit(
+                        &app,
+                        &state.borrow(),
+                        &mut desk_ref,
+                        &key,
+                        &chosen,
+                        update_items::EditOrigin::LinkPicker,
+                    );
+                } else if let Some(cell) = grid_cell {
                     desk_writes::choose_grid_link(&app, &mut state.borrow_mut(), &desk_ref, &cell, &key, &chosen);
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
