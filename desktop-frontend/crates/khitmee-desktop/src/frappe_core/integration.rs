@@ -3830,7 +3830,14 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
                 if desk_ref.update_items.is_some() {
-                    update_items::edit(&app, &state.borrow(), &mut desk_ref, &key, &chosen);
+                    update_items::edit(
+                        &app,
+                        &state.borrow(),
+                        &mut desk_ref,
+                        &key,
+                        &chosen,
+                        update_items::EditOrigin::LinkPicker,
+                    );
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);

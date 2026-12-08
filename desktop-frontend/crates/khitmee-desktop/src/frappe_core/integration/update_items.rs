@@ -256,7 +256,19 @@ impl UpdateItems {
     }
 }
 
-pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, key: &str, value: &str) {
+pub(super) enum EditOrigin {
+    TextInput,
+    LinkPicker,
+}
+
+pub(super) fn edit(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &mut FullDeskControllers,
+    key: &str,
+    value: &str,
+    origin: EditOrigin,
+) {
     if app.get_frappe_form_busy() {
         return;
     }
@@ -268,6 +280,9 @@ pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
         return;
     }
     let value = coerce_field_json_value(&field.fieldtype, value);
+    if matches!(origin, EditOrigin::LinkPicker) {
+        project_field_value(app, key, Some(&value));
+    }
     let name = row["name"].as_str().unwrap_or_default();
     for ((row_name, _), lookup) in &mut dialog.lookups {
         if row_name == name {
@@ -529,7 +544,9 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
     });
     app.on_update_items_edit({
         let (app, state, desk) = (app.as_weak(), state.clone(), desk.clone());
-        move |key, value| edit(&app.unwrap(), &state.borrow(), &mut desk.borrow_mut(), &key, &value)
+        move |key, value| {
+            edit(&app.unwrap(), &state.borrow(), &mut desk.borrow_mut(), &key, &value, EditOrigin::TextInput);
+        }
     });
     app.on_update_items_search({
         let (app, state, desk) = (app.as_weak(), state.clone(), desk.clone());
@@ -722,6 +739,39 @@ mod tests {
             let rows: Value = serde_json::from_str(args["trans_items"].as_str().unwrap()).unwrap();
             assert_eq!(rows[0]["qty"], 3.5);
             assert_eq!(rows[0]["rate"], 4.0);
+        });
+    }
+
+    #[test]
+    fn update_items_projects_warehouse_and_finished_good_picker_choices() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                assert_eq!(request.route, "POST /api/method/frappe.desk.search.search_link");
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                let value = if args["doctype"] == "Warehouse" {
+                    assert_eq!(args["filters"], json!({"company": "Khitmee", "is_group": 0, "disabled": 0}));
+                    "Stores"
+                } else {
+                    assert_eq!(args["doctype"], "Item");
+                    assert_eq!(args["query"], "erpnext.controllers.queries.subcontracted_item_query");
+                    "FG-1"
+                };
+                DeskReply::json(json!({"message": [{"value": value}]}))
+            });
+            let fixture = open_dialog(&server, json!({
+                "doctype": "Purchase Order", "name": "ORDER-1", "company": "Khitmee",
+                "docstatus": 1, "is_subcontracted": 1, "items": []
+            }), json!([{"fieldname": "warehouse", "label": "Warehouse"}]));
+            let app = &fixture.app;
+            app.invoke_update_items_add();
+            for (key, target, choice) in [("warehouse", "Warehouse", "Stores"), ("fg_item", "Item", "FG-1")] {
+                app.invoke_update_items_search(key.into(), target.into());
+                events.until(key, || app.get_link_popup_options().iter().any(|option| option.value == choice));
+                app.invoke_link_popup_option_selected(choice.into());
+                assert!(!app.get_link_popup_open());
+                assert_eq!(field_value(app, key), choice);
+            }
+            assert_eq!(app.get_update_items_rows().row_data(0).unwrap().warehouse, "Stores");
         });
     }
 
