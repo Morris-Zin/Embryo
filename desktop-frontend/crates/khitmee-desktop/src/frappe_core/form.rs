@@ -2896,13 +2896,36 @@ fn apply_frappe_form(
     });
     app.set_frappe_show_form_sidebar(!single_column_form && !is_unsaved_new);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
-    let all_form_fields = frappe_fields(&meta);
     let is_visible = |field: &serde_json::Value| {
         !frappe_boolish(field.get("hidden"))
             && !frappe_field_js_hidden(field, Some(&form_js_hidden_fields))
             && frappe_depends_visible(field, &document)
     };
     let is_tab = |field: &serde_json::Value| field["fieldtype"] == "Tab Break";
+    let layout_meta = (is_unsaved_new
+        && frappe_truthy(document.get("__islocal"))
+        && meta["autoname"].as_str().is_some_and(|rule| {
+            rule.eq_ignore_ascii_case("prompt") || rule.eq_ignore_ascii_case("name")
+        }))
+    .then(|| {
+        let mut fields = frappe_fields(meta).to_vec();
+        let index = fields
+            .iter()
+            .position(is_visible)
+            .filter(|&index| is_tab(&fields[index]))
+            .map_or(0, |index| index + 1);
+        fields.insert(index, serde_json::json!({
+            "fieldname": "__newname",
+            "fieldtype": "Data",
+            "label": "Name",
+            "reqd": 1
+        }));
+        let mut layout_meta = meta.clone();
+        layout_meta["fields"] = serde_json::Value::Array(fields);
+        layout_meta
+    });
+    let layout_meta = layout_meta.as_ref().unwrap_or(meta);
+    let all_form_fields = frappe_fields(layout_meta);
     let has_tabbed_layout = all_form_fields.iter().any(|field| is_tab(field) && is_visible(field));
     let first_visible_is_tab = all_form_fields.iter().find(|field| is_visible(field)).is_some_and(is_tab);
     let push_tab = |tabs: &mut Vec<FrappeFormTab>, label: &str| {
@@ -2956,7 +2979,7 @@ fn apply_frappe_form(
 
     let tab_labels = tabs.iter().map(|tab| tab.label.to_string()).collect::<Vec<_>>();
     let mut tab_layouts = frappe_build_tab_layouts(
-        &meta,
+        layout_meta,
         &document,
         &tab_labels,
         form_read_only,

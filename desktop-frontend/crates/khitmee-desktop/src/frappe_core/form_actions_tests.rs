@@ -351,6 +351,61 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
 }
 
 #[test]
+fn mandatory_prompt_name_edits_reach_savedocs() {
+    run_ui(|events| {
+        const NAME: &str = "e2e-parity-prompt";
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            SAVE => DeskReply::json(json!({"docs": [{"doctype": DOCTYPE, "name": NAME}]})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: DOCTYPE.into() });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_current_document.clear();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": DOCTYPE, "name": "new-todo-1", "__islocal": 1
+            }));
+            state.frappe_metadata.insert(DOCTYPE.into(), json!({"docs": [{
+                "name": DOCTYPE, "doctype": "DocType", "autoname": "Prompt", "fields": [
+                    {"fieldtype": "Tab Break", "label": "General"},
+                    {"fieldtype": "Data", "fieldname": "description", "label": "Description"}
+                ]
+            }]}));
+            state.frappe_boot.as_mut().unwrap()["user"]["can_create"] = json!([DOCTYPE]);
+            state.desk_loads.form_extras = Some(Default::default());
+            super::super::form::render_frappe_form(app, &mut state, false);
+        }
+
+        assert_eq!(app.get_frappe_form_tabs().row_data(0).unwrap().label, "General");
+        let field = app.get_frappe_form_fields().row_data(0).unwrap();
+        assert_eq!(field.key, "__newname");
+        assert_eq!(field.label, "Name");
+        assert!(field.required && !field.read_only);
+
+        let save = || super::super::form::save_frappe_form(
+            app,
+            &mut fixture.state.borrow_mut(),
+            &mut fixture.desk.borrow_mut(),
+        );
+        save();
+        assert_eq!(app.get_frappe_message_title(), "Missing Fields");
+        assert!(app.get_frappe_message_text().contains("Name is required."));
+        assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
+
+        app.set_frappe_message_open(false);
+        super::super::form::edit_frappe_form_field(
+            app, &mut fixture.state.borrow_mut(), field.key.as_str(), field.fieldtype.as_str(), NAME,
+        );
+        save();
+        events.until("named document saved", || app.get_frappe_banner_text() == "Saved");
+        let requests = server.requests.lock().unwrap();
+        let request = requests.iter().find(|request| request.route == SAVE).unwrap();
+        assert!(request.body.contains("%22__newname%22%3A%22e2e-parity-prompt%22"));
+    });
+}
+
+#[test]
 fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
     run_ui(|events| {
         let server = DeskServer::new(move |request| match request.route.as_str() {
