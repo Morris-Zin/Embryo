@@ -184,7 +184,7 @@ impl FormLink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frappe_core::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use crate::frappe_core::router::Route;
 
     pub(super) fn assert_query(
