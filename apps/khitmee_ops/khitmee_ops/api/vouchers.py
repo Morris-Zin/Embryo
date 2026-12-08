@@ -9,7 +9,7 @@ from frappe.utils import cint, cstr, flt, nowdate, nowtime, random_string
 from erpnext.stock.doctype.stock_entry.stock_entry import make_stock_in_entry
 from erpnext.stock.get_item_details import get_conversion_factor
 
-from khitmee_ops.api import sale_posting
+from khitmee_ops.api import edge_bridge, sale_posting
 from khitmee_ops.api.invoice_series import counter_series_reservation
 
 from khitmee_ops.api.payloads import (
@@ -768,6 +768,7 @@ def submit_sale(
 	override_rate is explicitly flagged AND the user may edit selling prices.
 	"""
 	_require_logged_in()
+	edge_bridge.reject_external_voucher_dispatch()
 	override_rate = _truthy(override_rate)
 	try:
 		client_voucher_id = normalize_client_voucher_id(client_voucher_id)
@@ -1119,6 +1120,7 @@ def submit_transfer(
 	printer_type="voucher",
 ):
 	_require_logged_in()
+	edge_bridge.reject_external_voucher_dispatch()
 	frappe.has_permission("Stock Entry", ptype="create", throw=True)
 	frappe.has_permission("Stock Entry", ptype="submit", throw=True)
 

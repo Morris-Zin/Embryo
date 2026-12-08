@@ -1,0 +1,34 @@
+[package]
+name = "khitmee-edge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "khitmee-edge"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+hex.workspace = true
+http.workspace = true
+khitmee-core.workspace = true
+khitmee-profit.workspace = true
+khitmee-proto.workspace = true
+khitmee-read.workspace = true
+redis.workspace = true
+reqwest.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

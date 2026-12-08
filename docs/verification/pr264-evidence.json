@@ -1,0 +1,1184 @@
+{
+  "format": "pr264-local-verification-v1",
+  "public_ingress": {
+    "directory": "pr264-http-20261207T120149Z",
+    "fixture_sha256": "0e9188bff3dbbfca937ae88451e2738c8da4d8780308e657cf58eb9c8af8e3dd",
+    "before_release_sha256": "66e62a401cee602218e053cae3b485aa54fa88248662fcf965fbd7258ca4f0b1",
+    "before_manager_export": {"edge_http": 403, "oracle_http": 200, "oracle_job": "Queued"},
+    "before_admin_export": {"native_enqueue": true, "native_download": true, "cold": true, "seconds_including_comparison": 402.4296380309388, "polls_409": 399, "exact_bytes": 211340076, "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"},
+    "after_release_sha256": "056881304dfdf7b11d5aecbc6ba9dbb6eb297a9097714fab1f91663dc9e2275e",
+    "after_manager_export_enqueue": {"http": 200, "handler": "fallback", "reason": "restricted_user_permissions"},
+    "after_detail_report": {"manager_http": 200, "oracle_http": 200, "ordered_rows": 3684, "cashier_http": 403, "oracle_cashier_http": 403, "handler": "fallback"},
+    "packaged_image_id": "sha256:51a61151b12096ada1eb593fc804e5d5d8ca685c7c1f722541521770a491af4c",
+    "packaged_binary_sha256": "32cd137254708bd4a81a4f9dbf94c3faaec9a4d889b8dee0ad2d36c313f6b85a",
+    "qualification": {"guest_attestation": false, "off_guest_generator": false, "sustained_2gib": "not qualified"}
+  },
+  "reused_report_session_crossover": {
+    "directory": "pr264-merge-db-20261207T105543Z",
+    "binary_sha256": "66e62a401cee602218e053cae3b485aa54fa88248662fcf965fbd7258ca4f0b1",
+    "scope": "gp and sb; one Administrator login per suite, same perf fixture; only candidate web eligibility.py differed",
+    "before": {"exit": 1, "session_unverified": 7, "oracle_fallback": 1, "report_sha256": "6efe376dc1ec2f1e892c9c24ef43106317e87bcad4503a39acc1437a505eeef6"},
+    "after": {"exit": 0, "session_unverified": 0, "native_match": 1, "oracle_fallback": 7, "persisted_writes": 0, "report_sha256": "4599148f15562362db2e64c4abf33b51a899f1de34c9a9a822f9b864c19421b7"}
+  },
+  "worker_backed_trial": {
+    "date": "2026-12-07",
+    "run_folder": "worker-pilot-20261207T082044Z",
+    "full_oracle_previous_checkout": {"executed": 42, "failed": 0, "skipped": 0, "watched_count_changes": 0, "log_sha256": "a23711e024734e51adae25319e386c79a09edf61d15fd2738642c41982d550d1"},
+    "new_python_search_only": {"terms": 10, "mismatches": 0, "allowed_returned": true, "denied_returned": false, "log_sha256": "5f9215c07e98dc1a6e91f5a291d2935a8bb1f77f9923d5a4dfbbd6513a79b455"},
+    "queue_drill": {
+      "command": "bash tools/verify/bench/worker_pilot.sh",
+      "scope": "private fresh verify template, Python API, Administrator, scheduler tick 5 seconds",
+      "cases": ["initial_wake_lost_and_redispatched_by_scheduler", "normal_after_commit_wake"],
+      "posted_invoices": 2, "input_rows_per_sale": 100, "replay_duplicates": 0,
+      "per_invoice": {"stock_qty_delta": -100, "stock_value_delta": -400, "debit": 1400, "credit": 1400},
+      "log_sha256": "c297ac0549bd838f39516a321039d362f89c5153691725a5fab041e52bf58f4b"
+    },
+    "search_http": {
+      "actor": "Administrator", "scope": "direct service HTTP, private khitmee-perf network, not ingress",
+      "warmup_blocks": 4, "measured_blocks": 40, "order": "five arms rotated and periodically reversed",
+      "oracle": "existing backend; equal full JSON responses with exact decimal numbers on every observation",
+      "old_release_sha256": "b70ea92b6910aa2b573907e05a8fb186c62549cc7dc6b38daee3b044efee0428",
+      "new_release_sha256": "66e62a401cee602218e053cae3b485aa54fa88248662fcf965fbd7258ca4f0b1",
+      "samples_sha256": "e51c091da33274aeec330859ab7fd0f7cac508875e920dbaabd4299898050978",
+      "columns": ["old_python", "new_python", "old_direct_rust", "new_direct_rust", "python_with_rust_hop"],
+      "median_ms": {"repeated_exact": [6.673, 5.606, 3.039, 2.046, 6.636], "repeated_category": [6.088, 5.820, 2.588, 2.367, 6.949], "distinct_miss": [5.741, 5.287, 3.395, 2.569, 6.724]},
+      "decision": "keep Python search optimization; leave the additional HTTP hop disabled"
+    },
+    "completion_drill": {
+      "log": "worker-final-20261207T093352Z/worker.log",
+      "sha256": "29113255174ebfe36955302b69f9e6b3691dba431fef59d9e32f78959dcd0a5e",
+      "exit": 0,
+      "implementation": "worker-backed Python; pinned private verify clone, no published ports",
+      "worker_died_after_commit": {"invoices": 1, "attempts": 1, "matching_receipt": true, "wake_redelivered": true},
+      "two_transactions_last_unit": {"posted": 1, "out_of_stock": 1, "final_qty": 0},
+      "scheduled_revaluation": {"cost_before": 4, "cost_after": 8, "gl_debit": 28, "gl_credit": 28, "bin_qty": 18, "bin_value": 72},
+      "scheduled_ledger_rename": {"gl": 4, "sle": 1, "economics_unchanged": true},
+      "cashier_http": {"login": "cookie", "actor_roles": ["Accounts User", "Sales User"], "accepted": 202, "posted": 200, "other_cashier": 404, "insufficient_roles": 403, "bad_csrf": 400, "receipt_replayed": true, "stock_delta": -100}
+    },
+    "retained_segment_timing": {
+      "log": "pr264-export-final-20261207T093601Z/run.log",
+      "log_sha256": "bef419aedc8984af081f40e8e5755a529fd063a485a3578fc17e5d4e8899346c",
+      "scope": "v4 segment directory mounted read-only; renderer including SQL and file flush, no enqueue, hash or download",
+      "stream_ns": [1219321287, 887819983, 497817319],
+      "each": {"bytes": 211340076, "rows": 1346850, "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70", "exact_bytes": true}
+    },
+    "not_qualified": ["six-service replacement", "Rust-native committed writes under contention or crash", "sustained 2 GiB capacity", "fleet RAM reduction"]
+  },
+  "reviewed_head": "57b0b55de62438800ce00ce15182e9bf696d6420",
+  "run_folder": "pr264-20261207T054730Z",
+  "final_release_sha256": "b70ea92b6910aa2b573907e05a8fb186c62549cc7dc6b38daee3b044efee0428",
+  "final_rust_source_manifest_sha256": "0074e5617ff878e81252c815b949a65ad0a84adf2fae55372cb6ccd685a7503a",
+  "case_runs": {
+    "strict-native": {
+      "receipt_sha256": "5db34166836307b0c09fc8b00a6aa0a40cd8d37aec3928c3e3dcc4e9870dd27a",
+      "passed": false,
+      "claims": {
+        "native_match": 24,
+        "oracle_fallback": 3,
+        "boundary_check": 2
+      },
+      "case_count": 29,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "voucher",
+          "pos_cash_10L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_50L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_200L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "price_override_rounding_4L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "credit_sale_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "direct_transfer_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:KM-00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:%",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:_",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:definitely-no-such-item-xyz",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best Beverage 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Beverages",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:8850000000010",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:aNGKOR bEST bEVERAGE 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မရှိသောကုန်ပစ္စည်း",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မြန်မာ",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:၀၁၂",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:___no_such_item___",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0-page1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret1",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          1
+        ],
+        [
+          "sb",
+          "1d-Shop_1-Stock_Balance",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          1
+        ],
+        [
+          "permissions",
+          "guest_denied",
+          "boundary_check",
+          null,
+          0
+        ],
+        [
+          "permissions",
+          "bad_csrf_rejected",
+          "boundary_check",
+          null,
+          0
+        ]
+      ]
+    },
+    "checkout-native": {
+      "receipt_sha256": "021ed11910229a8aa73413122b813e250b2b40005c935c60734cc4ca4696f0fe",
+      "passed": true,
+      "claims": {
+        "native_match": 24
+      },
+      "case_count": 24,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "voucher",
+          "pos_cash_10L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_50L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_200L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "price_override_rounding_4L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "credit_sale_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "direct_transfer_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:KM-00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:%",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:_",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:definitely-no-such-item-xyz",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best Beverage 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Beverages",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:8850000000010",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:aNGKOR bEST bEVERAGE 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မရှိသောကုန်ပစ္စည်း",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မြန်မာ",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:၀၁၂",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:___no_such_item___",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:-3",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'2.9'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'invalid'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:99",
+          "native_match",
+          null,
+          0
+        ]
+      ]
+    },
+    "final-mixed": {
+      "receipt_sha256": "fb97badc499abe7aa4995e6687bd73352f73b053eb21a746de8d3baba290b639",
+      "passed": false,
+      "claims": {
+        "native_match": 24,
+        "oracle_fallback": 1,
+        "session_unverified": 7,
+        "boundary_check": 2
+      },
+      "case_count": 34,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "voucher",
+          "pos_cash_10L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_50L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "pos_cash_200L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "price_override_rounding_4L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "credit_sale_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "voucher",
+          "direct_transfer_3L",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:KM-00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:%",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:_",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:definitely-no-such-item-xyz",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best Beverage 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Beverages",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:Angkor Best",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:8850000000010",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:aNGKOR bEST bEVERAGE 00001",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မရှိသောကုန်ပစ္စည်း",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:မြန်မာ",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:၀၁၂",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "search:___no_such_item___",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:0",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:-3",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'2.9'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:'invalid'",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "search",
+          "limit:99",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret0",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret0",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0-page1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret1",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "sb",
+          "1d-Shop_1-Stock_Balance",
+          "session_unverified",
+          "unauthenticated_or_session_miss",
+          1
+        ],
+        [
+          "permissions",
+          "guest_denied",
+          "boundary_check",
+          null,
+          0
+        ],
+        [
+          "permissions",
+          "bad_csrf_rejected",
+          "boundary_check",
+          null,
+          0
+        ]
+      ]
+    },
+    "final-fresh-reports": {
+      "receipt_sha256": "73882c2515649dab8b2e3756de5244f21ec5e14d14984a13a9391be9247781d3",
+      "passed": true,
+      "claims": {
+        "oracle_fallback": 7,
+        "native_match": 1
+      },
+      "case_count": 8,
+      "watched_table_count_check": true,
+      "cases": [
+        [
+          "gp",
+          "1d-Warehouse-ret0",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Warehouse-ret1",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret0",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Monthly-ret1",
+          "oracle_fallback",
+          "set_b_replay_required",
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret0-page1",
+          "native_match",
+          null,
+          0
+        ],
+        [
+          "gp",
+          "1d-Shop_1-Invoice-ret1",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          0
+        ],
+        [
+          "sb",
+          "1d-Shop_1-Stock_Balance",
+          "oracle_fallback",
+          "unsupported_endpoint",
+          0
+        ]
+      ]
+    }
+  },
+  "full_year_csv": {
+    "csv-full-year-vs-baseline": {
+      "receipt_sha256": "cef3c215593cb45507d1b0b0a63d44fd14ec4a2fc1f7a0cd452891de43b5692e",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "0e03c51ca54d974d4f21b87b06a07dd925659a2394f6f81223a1f737d3a81f06",
+        "bytes": 211331752,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": false,
+      "logical_match": false,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "csv-repaired-cold": {
+      "receipt_sha256": "5b041e96dc66085795eefa8359932822c89f1b510a9c28ab982f27e1991badf8",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "cf1e6aa8b3f56e7537571d9add4bdbd564701ee4239075607e997b98b95cbdd6",
+        "bytes": 211340077,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": false,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "csv-repaired-warm": {
+      "receipt_sha256": "5b041e96dc66085795eefa8359932822c89f1b510a9c28ab982f27e1991badf8",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "cf1e6aa8b3f56e7537571d9add4bdbd564701ee4239075607e997b98b95cbdd6",
+        "bytes": 211340077,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": false,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "exact-cold": {
+      "receipt_sha256": "6acb7984f8f6f1ad9092dc0c1b0ce04cb62e4256ad764dd51c88318870253939",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": true,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    },
+    "exact-warm": {
+      "receipt_sha256": "6acb7984f8f6f1ad9092dc0c1b0ce04cb62e4256ad764dd51c88318870253939",
+      "baseline": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "candidate": {
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+        "bytes": 211340076,
+        "data_rows": 1346850
+      },
+      "header_exact": true,
+      "row_count_exact": true,
+      "exact_bytes": true,
+      "logical_match": true,
+      "detail_rows": 1346849,
+      "currency_precision": 3
+    }
+  },
+  "search_crossover": {
+    "scope": "warm direct HTTP to services, not ingress",
+    "concurrent_stock_oracle": true,
+    "receipt_sha256": "9f57dc9444842c6d8b6acb7ff27c4bba85911a801e88b1a78ef9da295ae3096b",
+    "terms": {
+      "KM-00001": {
+        "items": 1,
+        "median_ms": {
+          "python": 6.851630999999999,
+          "rust": 3.5565405
+        },
+        "median_paired_speedup_by_first": {
+          "python": 1.8438939664185496,
+          "rust": 2.0679326815807495
+        },
+        "pairs": 32,
+        "ordered_timing_columns": [
+          "python_ms",
+          "rust_ms"
+        ],
+        "observed_pairs_ms": [
+          [
+            6.610912,
+            3.614922
+          ],
+          [
+            7.383608,
+            3.659593
+          ],
+          [
+            6.453738,
+            3.58026
+          ],
+          [
+            7.072681,
+            3.265415
+          ],
+          [
+            6.468198,
+            3.689141
+          ],
+          [
+            6.754731,
+            3.5096
+          ],
+          [
+            6.740178,
+            3.714616
+          ],
+          [
+            7.7846,
+            3.669439
+          ],
+          [
+            6.231653,
+            3.707713
+          ],
+          [
+            6.866681,
+            3.066071
+          ],
+          [
+            7.351926,
+            3.929553
+          ],
+          [
+            6.90508,
+            2.871542
+          ],
+          [
+            6.409111,
+            3.591119
+          ],
+          [
+            7.032159,
+            3.344786
+          ],
+          [
+            6.593268,
+            3.46354
+          ],
+          [
+            7.016539,
+            3.438058
+          ],
+          [
+            6.743874,
+            3.563038
+          ],
+          [
+            7.437417,
+            3.550043
+          ],
+          [
+            7.206506,
+            3.873882
+          ],
+          [
+            7.306367,
+            3.013084
+          ],
+          [
+            6.726087,
+            3.637001
+          ],
+          [
+            6.958466,
+            3.239626
+          ],
+          [
+            6.269014,
+            3.830142
+          ],
+          [
+            6.83885,
+            3.545549
+          ],
+          [
+            6.057457,
+            3.294893
+          ],
+          [
+            6.27178,
+            3.595094
+          ],
+          [
+            6.923534,
+            3.414939
+          ],
+          [
+            6.258574,
+            3.788676
+          ],
+          [
+            7.060983,
+            3.035264
+          ],
+          [
+            6.434022,
+            3.531682
+          ],
+          [
+            7.018551,
+            3.330459
+          ],
+          [
+            6.864412,
+            3.785532
+          ]
+        ]
+      },
+      "Beverages": {
+        "items": 15,
+        "median_ms": {
+          "python": 6.3682300000000005,
+          "rust": 2.7878235
+        },
+        "median_paired_speedup_by_first": {
+          "python": 2.252877239470506,
+          "rust": 2.222784782079775
+        },
+        "pairs": 32,
+        "ordered_timing_columns": [
+          "python_ms",
+          "rust_ms"
+        ],
+        "observed_pairs_ms": [
+          [
+            6.394037,
+            3.044171
+          ],
+          [
+            6.445562,
+            3.017121
+          ],
+          [
+            6.845591,
+            2.691203
+          ],
+          [
+            5.819593,
+            3.190424
+          ],
+          [
+            6.697463,
+            2.497715
+          ],
+          [
+            6.892554,
+            2.778611
+          ],
+          [
+            6.226184,
+            3.018725
+          ],
+          [
+            6.502643,
+            3.933497
+          ],
+          [
+            6.206964,
+            2.873598
+          ],
+          [
+            6.822831,
+            1.97827
+          ],
+          [
+            5.422536,
+            3.338829
+          ],
+          [
+            6.45903,
+            2.797036
+          ],
+          [
+            5.548944,
+            2.348358
+          ],
+          [
+            6.150726,
+            2.978653
+          ],
+          [
+            6.623689,
+            2.561955
+          ],
+          [
+            6.779136,
+            2.249205
+          ],
+          [
+            6.011829,
+            2.850711
+          ],
+          [
+            6.482941,
+            2.564178
+          ],
+          [
+            5.760603,
+            3.462324
+          ],
+          [
+            7.201348,
+            2.747616
+          ],
+          [
+            6.342423,
+            2.703785
+          ],
+          [
+            6.193137,
+            3.014715
+          ],
+          [
+            6.894151,
+            2.446771
+          ],
+          [
+            6.178619,
+            3.429355
+          ],
+          [
+            6.613578,
+            2.46572
+          ],
+          [
+            7.269201,
+            2.036987
+          ],
+          [
+            5.85252,
+            3.075097
+          ],
+          [
+            7.003509,
+            2.34883
+          ],
+          [
+            5.361339,
+            3.16847
+          ],
+          [
+            5.608749,
+            2.626996
+          ],
+          [
+            6.284589,
+            2.344031
+          ],
+          [
+            6.157369,
+            3.400871
+          ]
+        ]
+      }
+    }
+  }
+}

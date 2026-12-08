@@ -49,6 +49,22 @@ jobs:
       - name: Run offline fast-check gate
         run: python tools/khitmee_dev.py fast-check
 
+  edge-rust:
+    name: edge-rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Rust workspace tests
+        working-directory: backend-rust
+        run: cargo test --workspace --locked
+
   tools-integration:
     name: tools-integration
     runs-on: ubuntu-latest

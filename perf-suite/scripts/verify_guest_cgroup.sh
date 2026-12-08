@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_NAME="${PROJECT_NAME:-khitmee-perf}" EXPECTED_COUNT="${EXPECTED_COUNT:-}" EXPECT_WRITE_ADMISSION="${EXPECT_WRITE_ADMISSION:-0}" EXPECT_SALE_POSTING="${EXPECT_SALE_POSTING:-0}" python3 - <<'PY'
+PROJECT_NAME="${PROJECT_NAME:-khitmee-perf}" EXPECTED_COUNT="${EXPECTED_COUNT:-}" EXPECT_WRITE_ADMISSION="${EXPECT_WRITE_ADMISSION:-0}" EXPECT_SALE_POSTING="${EXPECT_SALE_POSTING:-0}" EXPECT_EDGE_SEARCH="${EXPECT_EDGE_SEARCH:-0}" python3 - <<'PY'
 import json
 import os
 from pathlib import Path
@@ -12,7 +12,8 @@ import time
 project_name = os.environ.get("PROJECT_NAME", "khitmee-perf")
 sale_posting = os.environ.get("EXPECT_SALE_POSTING") == "1"
 write_admission = os.environ.get("EXPECT_WRITE_ADMISSION") == "1"
-expected_count = int(os.environ.get("EXPECTED_COUNT") or (10 + sale_posting + write_admission))
+edge_search = os.environ.get("EXPECT_EDGE_SEARCH") == "1"
+expected_count = int(os.environ.get("EXPECTED_COUNT") or (10 + sale_posting + write_admission + edge_search))
 slice_name = "khitmeeperf.slice"
 slice_path = Path("/sys/fs/cgroup") / slice_name
 expected_cpu_max = "200000 100000"
@@ -36,6 +37,9 @@ expected_services = {
 
 if sale_posting:
     expected_services["sale-posting"] = {"memory_mib": 256, "weight": 100, "shares": 1024}
+
+if edge_search:
+    expected_services["edge-search"] = {"memory_mib": 96, "weight": 100, "shares": 1024}
 
 if write_admission:
     expected_services["db"]["memory_mib"] = 544

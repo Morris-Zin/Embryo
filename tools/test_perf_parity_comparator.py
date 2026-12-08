@@ -944,6 +944,23 @@ class OracleCacheAndTimingTests(unittest.TestCase):
             with self.assertRaises(perf_parity.OracleCacheDriftError):
                 cache.get(key)
 
+    def test_pinned_replay_rejects_a_self_consistent_replacement(self):
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td) / "cache"
+            manifest = Path(td) / "trust" / "manifest.json"
+            writer = perf_parity.ParityOracleCache(directory, manifest)
+            key = self._sample_key()
+            writer.put(key, WAREHOUSE_COLUMNS, warehouse_group_rows())
+            pin = perf_parity.compute_file_sha256(manifest)
+            reader = perf_parity.ParityOracleCache(directory, manifest, manifest_sha256=pin)
+            self.assertIsNotNone(reader.get(key))
+            with self.assertRaises(perf_parity.OracleCacheDriftError):
+                reader.put(key, WAREHOUSE_COLUMNS, [])
+            writer.put(key, WAREHOUSE_COLUMNS, [])
+            self.assertIsNotNone(writer.get(key))  # all internal hashes still agree
+            with self.assertRaises(perf_parity.OracleCacheDriftError):
+                reader.get(key)
+
     def test_capture_db_fingerprint_tracks_repost_sle_sums_and_table_watermarks(self):
         class FakeDB:
             def __init__(self, sle_val_sum=1000.0, repost_count=0):

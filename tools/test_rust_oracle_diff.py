@@ -1,0 +1,395 @@
+"""Offline unit tests for tools/rust_oracle_diff.py paired differential engine."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+	sys.path.insert(0, str(TOOLS_DIR))
+
+import rust_oracle_diff as rod
+
+
+def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.18", sle_queue="[[10.0, 26.46]]"):
+	return {
+		"tables": {
+			"sales_invoice": {
+				"company": "Khit Me Distribution",
+				"customer": "KM-CUST-0030",
+				"posting_date": "2026-12-05",
+				"currency": "USD",
+				"conversion_rate": "1.0",
+				"selling_price_list": "Standard Selling",
+				"price_list_currency": "USD",
+				"plc_conversion_rate": "1.0",
+				"is_pos": 1,
+				"update_stock": 1,
+				"set_warehouse": "Shop 1 - KMD",
+				"total_qty": "2.0",
+				"base_total": grand_total,
+				"total": grand_total,
+				"base_net_total": grand_total,
+				"net_total": grand_total,
+				"base_grand_total": grand_total,
+				"grand_total": grand_total,
+				"rounding_adjustment": "0",
+				"base_rounding_adjustment": "0",
+				"rounded_total": grand_total,
+				"base_rounded_total": grand_total,
+				"disable_rounded_total": 0,
+				"paid_amount": grand_total,
+				"base_paid_amount": grand_total,
+				"outstanding_amount": "0",
+				"change_amount": "0",
+				"base_change_amount": "0",
+				"discount_amount": "0",
+				"total_taxes_and_charges": "0",
+				"status": "Paid",
+				"debit_to": "Debtors - KMD",
+				"is_return": 0,
+				"docstatus": 1,
+			},
+			"sales_invoice_items": [
+				{
+					"idx": 1,
+					"item_code": "KM-00001",
+					"item_name": "Item 1",
+					"qty": "2",
+					"stock_qty": "2",
+					"uom": "Nos",
+					"stock_uom": "Nos",
+					"conversion_factor": "1",
+					"price_list_rate": "38.09",
+					"rate": "38.09",
+					"amount": grand_total,
+					"net_rate": "38.09",
+					"net_amount": grand_total,
+					"base_rate": "38.09",
+					"base_amount": grand_total,
+					"base_net_rate": "38.09",
+					"base_net_amount": grand_total,
+					"incoming_rate": "26.46",
+					"warehouse": "Shop 1 - KMD",
+					"income_account": "Sales - KMD",
+					"expense_account": "Cost of Goods Sold - KMD",
+					"cost_center": "Main - KMD",
+				}
+			],
+			"sales_invoice_payments": [
+				{"mode_of_payment": "Cash", "type": "Cash", "account": "Cash - KMD", "amount": grand_total, "base_amount": grand_total}
+			],
+			"stock_ledger_entries": [
+				{
+					"item_code": "KM-00001",
+					"warehouse": "Shop 1 - KMD",
+					"posting_date": "2026-12-05",
+					"voucher_type": "Sales Invoice",
+					"actual_qty": "-2",
+					"qty_after_transaction": "10",
+					"incoming_rate": "0",
+					"outgoing_rate": "0",
+					"valuation_rate": "26.46",
+					"stock_value": "264.6",
+					"stock_value_difference": "-52.92",
+					"stock_queue": sle_queue,
+					"is_cancelled": 0,
+					"fiscal_year": "2026",
+					"company": "Khit Me Distribution",
+				}
+			],
+			"bin_deltas": {
+				"KM-00001|Shop 1 - KMD": {
+					"actual_qty": "-2",
+					"projected_qty": "-2",
+					"reserved_qty": "0",
+					"valuation_rate": "0",
+					"stock_value": "-52.92",
+				}
+			},
+			"gl_entries": [
+				{
+					"account": "Debtors - KMD",
+					"party_type": "Customer",
+					"party": "KM-CUST-0030",
+					"debit": grand_total,
+					"credit": "0",
+					"debit_in_account_currency": grand_total,
+					"credit_in_account_currency": "0",
+					"account_currency": "USD",
+					"against": "Sales - KMD",
+					"against_voucher_type": "Sales Invoice",
+					"cost_center": "Main - KMD",
+					"fiscal_year": "2026",
+					"is_opening": "No",
+					"is_advance": "No",
+					"is_cancelled": 0,
+				},
+				{
+					"account": "Sales - KMD",
+					"party_type": None,
+					"party": None,
+					"debit": "0",
+					"credit": grand_total,
+					"debit_in_account_currency": "0",
+					"credit_in_account_currency": grand_total,
+					"account_currency": "USD",
+					"against": "KM-CUST-0030",
+					"against_voucher_type": None,
+					"cost_center": "Main - KMD",
+					"fiscal_year": "2026",
+					"is_opening": "No",
+					"is_advance": "No",
+					"is_cancelled": 0,
+				},
+			],
+			"payment_ledger_entries": [
+				{
+					"posting_date": "2026-12-05",
+					"account_type": "Receivable",
+					"account": "Debtors - KMD",
+					"party_type": "Customer",
+					"party": "KM-CUST-0030",
+					"voucher_type": "Sales Invoice",
+					"against_voucher_type": "Sales Invoice",
+					"amount": grand_total,
+					"account_currency": "USD",
+					"amount_in_account_currency": grand_total,
+					"delinked": 0,
+					"company": "Khit Me Distribution",
+					"cost_center": "Main - KMD",
+					"due_date": "2026-12-05",
+				}
+			],
+			"series_deltas": {"ACC-SINV-2026-": 1, "MAT-SLE-2026-": 1, "ACC-GLE-2026-": 2, "ACC-PLE-2026-": 1},
+			"idempotency_log": {
+				"idempotency_key": "Administrator:sale:v1",
+				"reference_doctype": "Sales Invoice",
+				"reference_name": voucher_no,
+				"request_fingerprint": "abc",
+			},
+			"profit_day_state": {
+				"company": "Khit Me Distribution",
+				"posting_date": "2026-12-05",
+				"status": "dirty",
+				"dirty_generation_delta": 1,
+			},
+		},
+		"http": {
+			"status_code": 200,
+			"body": {
+				"message": {
+					"voucher_no": voucher_no,
+					"doctype": "Sales Invoice",
+					"grand_total": float(grand_total),
+					"receipt_payload": {"voucher_no": voucher_no, "total": float(grand_total)},
+				}
+			},
+		},
+	}
+
+
+class TestRustOracleDiff(unittest.TestCase):
+	def test_refuses_live_stack_urls_and_sites(self):
+		for bad_url in ("http://khitmee.localhost:8080", "http://127.0.0.1:18085"):
+			with self.assertRaises(ValueError):
+				rod.assert_safe_url(bad_url)
+		with self.assertRaises(ValueError):
+			rod.assert_safe_site("khitmee.localhost")
+		with mock.patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": "khitmee-erpnext"}), self.assertRaises(SystemExit):
+			rod.main(["--edge-url", "http://127.0.0.1:18088"])
+
+	def test_live_http_requires_explicit_allow_writes(self):
+		with self.assertRaises(SystemExit):
+			rod.main(["--edge-url", "http://127.0.0.1:18088", "--mode", "live-http"])
+
+	def test_identical_sale_snapshots_pass_even_with_different_voucher_no(self):
+		rust = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317830", sle_queue="[[10, 26.46000000]]")
+		oracle = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317831", sle_queue="[[10.0, 26.46]]")
+		diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
+		self.assertEqual(diffs, [])
+
+	def test_detects_exact_decimal_stock_queue_and_gl_imbalance(self):
+		rust = _sample_sale_snapshot(grand_total="76.19", sle_queue="[[9.0, 26.46]]")
+		rust["tables"]["gl_entries"][0]["debit"] = "76.20"
+		oracle = _sample_sale_snapshot(grand_total="76.18", sle_queue="[[10.0, 26.46]]")
+		diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
+		kinds = {d["kind"] for d in diffs}
+		self.assertIn("decimal_exact", kinds)
+		self.assertIn("stock_queue_numeric", kinds)
+		self.assertIn("double_entry_violation", kinds)
+
+	def test_equal_money_is_not_proof_of_voucher_identity(self):
+		oracle = _sample_sale_snapshot()
+		for mutate, path in (
+			(lambda snap: snap["http"]["body"]["message"]["receipt_payload"].update(voucher_no="another-invoice"), "receipt_payload.voucher_no"),
+			(lambda snap: snap["tables"]["idempotency_log"].update(reference_name="another-invoice"), "reference_name"),
+			(lambda snap: snap.pop("http"), "http"),
+			(lambda snap: snap["tables"]["gl_entries"][1].pop("party_type"), "party_type"),
+		):
+			with self.subTest(path=path):
+				rust = _sample_sale_snapshot()
+				mutate(rust)
+				diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
+				self.assertTrue(any(d["path"].endswith(path) for d in diffs), diffs)
+
+	def test_wire_types_and_presence_survive_money_normalization(self):
+		oracle = _sample_sale_snapshot()
+		for value in ("76.18", True):
+			rust = _sample_sale_snapshot()
+			rust["http"]["body"]["message"]["grand_total"] = value
+			self.assertTrue(rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale"))
+		oracle["http"]["body"]["message"]["optional"] = None
+		self.assertTrue(rod.diff_voucher_snapshots(_sample_sale_snapshot(), oracle, voucher_kind="sale"))
+
+	def test_wire_comparison_does_not_unwrap_away_missing_or_extra_envelope(self):
+		oracle = _sample_sale_snapshot()["http"]
+		for body in (oracle["body"]["message"], {**oracle["body"], "exception": "broken"}, {"message": None}):
+			self.assertTrue(rod.diff_http_voucher_response({**oracle, "body": body}, oracle))
+
+	def test_rollback_does_not_allow_in_place_edits_even_with_identical_table_counts(self):
+		before = {"bins": {"item|wh": {"actual_qty": "2"}}, "series": {"INV-": 10}}
+		self.assertEqual(rod.diff_rollback_state(before, before), [])
+		after = {"bins": {"item|wh": {"actual_qty": "1"}}, "series": {"INV-": 11}}
+		self.assertEqual({d["path"] for d in rod.diff_rollback_state(before, after)}, {"rollback.bins", "rollback.series"})
+
+	def test_csv_equal_totals_do_not_prove_detail_and_absence_is_not_evidence(self):
+		oracle = "Party,Amount\nA,10\nB,20\nTotal,30\n"
+		for candidate in ("Party,Amount\nA,20\nB,10\nTotal,30\n", "Party,Amount\nA,10\nA,10\nTotal,30\n"):
+			self.assertTrue(rod.diff_csv_exports(candidate, oracle))
+		for truncated in ("", "Party,Amount\n", "Party,Amount\nA,10\n"):
+			self.assertTrue(rod.diff_csv_exports(truncated, truncated))
+		self.assertTrue(rod.diff_csv_exports("Party,Amount\nTotal,1,2\n", "Party,Amount\nTotal,1\n"))
+
+	def test_fallback_is_not_native_evidence_even_with_equal_report_rows(self):
+		for section in ("voucher", "search", "gp", "sb"):
+			case = {"section": section, "handled_by": "fallback", "fallback_reason": "unsupported_endpoint", "passed": True}
+			self.assertEqual(rod.execution_claim(case), "oracle_fallback")
+			self.assertTrue(rod.handler_diffs(case, require_rust=True))
+			self.assertEqual(rod.handler_diffs(case, require_rust=False), [])
+			for handler, reason in (("unknown", None), ("fallback", None), ("rust", "unsupported_endpoint")):
+				ambiguous = dict(case, handled_by=handler, fallback_reason=reason)
+				self.assertTrue(rod.handler_diffs(ambiguous, require_rust=False))
+			self.assertEqual(rod.execution_claim(dict(case, passed=False)), "failed")
+			missed_session = dict(case, fallback_reason="unauthenticated_or_session_miss")
+			self.assertTrue(rod.handler_diffs(missed_session, require_rust=False))
+
+	def test_search_diff_catches_sensitive_field_leak(self):
+		oracle = {"items": [{"item_code": "KM-00001", "item_name": "A", "stock_uom": "Nos", "barcode": "", "rate": 10.0, "actual_qty": 5.0}]}
+		rust = {"items": [{**oracle["items"][0], "valuation_rate": 4.2}]}
+		diffs = rod.diff_search_responses(rust, oracle)
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["kind"], "sensitive_field_leak")
+		self.assertEqual(diffs[0]["sensitive"], ["valuation_rate"])
+
+	def test_csv_diff_multiset_and_total_row(self):
+		oracle_csv = "Invoice,Qty,Profit\nINV-1,2,10.00\nINV-2,1,5.00\nTotal,3,15.00\n"
+		# Reordered detail rows pass Issue #28 multiset rule
+		rust_csv_ok = "Invoice,Qty,Profit\nINV-2,1,5.00\nINV-1,2,10.00\nTotal,3,15.00\n"
+		self.assertEqual(rod.diff_csv_exports(rust_csv_ok, oracle_csv), [])
+
+		# Total mismatch fails
+		rust_csv_bad = "Invoice,Qty,Profit\nINV-2,1,5.00\nINV-1,2,10.00\nTotal,3,15.50\n"
+		diffs = rod.diff_csv_exports(rust_csv_bad, oracle_csv)
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["path"], "csv.total[2]")
+		for changed in ("15.001", "15.0005"):
+			candidate = rust_csv_ok.replace("Total,3,15.00", f"Total,3,{changed}")
+			self.assertTrue(rod.diff_csv_exports(candidate, oracle_csv))
+		self.assertEqual(rod.diff_csv_exports(rust_csv_ok.replace("Total,3,15.00", "Total,3,15.0004"), oracle_csv), [])
+
+	def test_default_edge_url_and_parity_token_match_radical_profile(self):
+		with mock.patch.dict(os.environ, {}, clear=False):
+			os.environ.pop("KHITMEE_EDGE_URL", None)
+			os.environ.pop("KHITMEE_PARITY_TOKEN", None)
+			args = rod.parse_args([])
+			self.assertEqual(args.edge_url, "http://khitmee-edge:8088")
+			self.assertEqual(args.parity_token, "khitmee-local-parity")
+
+	def test_all_sections_exclude_unimplemented_and_zero_case_guard_fails_closed(self):
+		self.assertEqual(rod.ALL_SECTIONS, ("voucher", "search", "gp", "sb", "permissions"))
+		self.assertNotIn("export", rod.ALL_SECTIONS)
+		self.assertNotIn("returns", rod.ALL_SECTIONS)
+		missing = rod.validate_section_coverage({"voucher", "search", "gp"}, [{"section": "search"}])
+		self.assertEqual(missing, ["gp", "voucher"])
+		self.assertEqual(rod.validate_section_coverage({"search"}, [{"section": "search"}]), [])
+
+	def test_empty_rust_tables_and_missing_parent_fail_closed(self):
+		oracle = _sample_sale_snapshot()
+		rust_empty = {"tables": {}, "http": oracle["http"]}
+		diffs = rod.diff_voucher_snapshots(rust_empty, oracle, voucher_kind="sale")
+		kinds = {d["kind"] for d in diffs}
+		self.assertIn("empty_rust_tables", kinds)
+		self.assertIn("missing_parent_row", kinds)
+		self.assertIn("missing_idempotency_log", kinds)
+
+	def test_missing_idempotency_log_on_one_side_fails_closed(self):
+		oracle = _sample_sale_snapshot()
+		rust = _sample_sale_snapshot()
+		rust["tables"]["idempotency_log"] = None
+		diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["kind"], "missing_idempotency_log")
+		self.assertFalse(diffs[0]["rust_present"])
+		self.assertTrue(diffs[0]["oracle_present"])
+
+	def test_disable_edge_bridge_clears_and_restores_env(self):
+		with mock.patch.dict(
+			os.environ,
+			{"KHITMEE_EDGE_URL": "http://khitmee-edge:8088", "KHITMEE_EDGE_STRICT": "1"},
+			clear=False,
+		):
+			with rod._disable_edge_bridge():
+				self.assertNotIn("KHITMEE_EDGE_URL", os.environ)
+				self.assertNotIn("KHITMEE_EDGE_STRICT", os.environ)
+			self.assertEqual(os.environ.get("KHITMEE_EDGE_URL"), "http://khitmee-edge:8088")
+			self.assertEqual(os.environ.get("KHITMEE_EDGE_STRICT"), "1")
+
+	def test_extract_handler_and_fallback_reason(self):
+		handler, reason = rod._extract_handler_and_reason(
+			{"x-khitmee-edge-handler": "fallback", "x-khitmee-edge-fallback-reason": "set_b_dirty_day"}
+		)
+		self.assertEqual(handler, "fallback")
+		self.assertEqual(reason, "set_b_dirty_day")
+		handler2, reason2 = rod._extract_handler_and_reason(
+			{}, {"handled_by": "fallback", "fallback_reason": "repost_active"}
+		)
+		self.assertEqual(handler2, "fallback")
+		self.assertEqual(reason2, "repost_active")
+
+	def test_diff_paginated_invoice_page_handles_bundle_order_and_catches_column_or_value_diffs(self):
+		cols = [
+			{"fieldname": "sales_invoice", "fieldtype": "Link", "label": "Sales Invoice", "options": "Item", "width": 300},
+			{"fieldname": "brand", "fieldtype": "Link", "label": "Brand", "options": "Brand", "width": 100},
+		]
+		hdr = {"indent": 0.0, "sales_invoice": "ACC-SINV-1", "selling_amount": 100.0, "buying_amount": 45.26}
+		bnd = {"indent": 1.0, "parent_invoice": "ACC-SINV-1", "sales_invoice": "KM-BUNDLE-1", "selling_amount": 100.0, "buying_amount": 45.26}
+		c1 = {"indent": 2.0, "parent_invoice": "KM-BUNDLE-1", "sales_invoice": "KM-00093", "item_code": "KM-00093", "warehouse": "Shop 1 - KMD", "qty": 1.0, "buying_amount": 35.65}
+		c2 = {"indent": 2.0, "parent_invoice": "KM-BUNDLE-1", "sales_invoice": "KM-00113", "item_code": "KM-00113", "warehouse": "Shop 1 - KMD", "qty": 2.0, "buying_amount": 9.61}
+		oracle_rows = [hdr, bnd, c2, c1, {"sales_invoice": "Total", "selling_amount": 100.0, "buying_amount": 45.26}]
+
+		# Reordered indent=2.0 bundle components match on page_size=4
+		self.assertEqual(rod.diff_paginated_invoice_page(cols, [hdr, bnd, c1, c2], cols, oracle_rows, page_size=4), [])
+
+		# Missing column fieldname fails closed
+		bad_cols = [cols[0], {"fieldtype": "Link", "label": "Brand", "options": "Brand", "width": 100}]
+		col_diffs = rod.diff_paginated_invoice_page(bad_cols, [hdr, bnd, c1, c2], cols, oracle_rows, page_size=4)
+		self.assertEqual(len(col_diffs), 1)
+		self.assertEqual(col_diffs[0]["kind"], "column_metadata")
+
+		# Numeric drift fails closed
+		bad_c1 = {**c1, "buying_amount": 35.75}
+		val_diffs = rod.diff_paginated_invoice_page(cols, [hdr, bnd, bad_c1, c2], cols, oracle_rows, page_size=4)
+		self.assertTrue(any(d["kind"] == "float_tol" for d in val_diffs))
+
+		# Wrong row count fails closed
+		cnt_diffs = rod.diff_paginated_invoice_page(cols, [hdr, bnd], cols, oracle_rows, page_size=4)
+		self.assertEqual(cnt_diffs[0]["kind"], "row_count")
+
+
+if __name__ == "__main__":
+	unittest.main()

@@ -17,21 +17,28 @@ from __future__ import annotations
 
 import argparse
 import cProfile
+import http.client
+from http.cookies import SimpleCookie
 import json
 import math
+import os
 from pathlib import Path
 import pstats
 import random
 import re
+import shutil
 import subprocess
 import sys
 import time
 from typing import Any
+from urllib.parse import urlencode, urlparse
 
 from perf_gp_result import UnavailableGrossProfit, build_report_runner_source, classify_gross_profit_result
 
 PROJECT = "khitmee-perf"
 FORBIDDEN_PROJECT = "khitmee-erpnext"
+WSL_DOCKER_DISTRO = "KhitmeeERPNext"
+SIDECAR_LABEL = "khitmee.perf.bench-sidecar=1"
 BENCH_PYTHON = "/home/frappe/frappe-bench/env/bin/python"
 BENCH_SITES = "/home/frappe/frappe-bench/sites"
 SCHEMA_VERSION = "perf-bench-inner-v1"
@@ -72,11 +79,33 @@ def validate_db_host(db_host: str | None) -> str:
     return value
 
 
-def build_exec_command(project: str, inner_argv: list[str]) -> list[str]:
+def _docker_prefix(which: Any = shutil.which) -> list[str]:
+    if which("docker"):
+        return ["docker"]
+    if which("wsl.exe") or which("wsl"):
+        return ["wsl.exe", "-d", WSL_DOCKER_DISTRO, "--exec", "docker"]
+    raise SafetyGuardError("docker is unavailable on PATH and wsl.exe was not found")
+
+
+def validate_http_url(url: str | None) -> str:
+    value = str(url or "").strip().rstrip("/")
+    if not value:
+        raise SafetyGuardError("http url is required")
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise SafetyGuardError(f"invalid --http-url {value!r}")
+    host = parsed.hostname.lower()
+    if parsed.port == 18085 or host == "khitmee.localhost" or host.endswith(".khitmee.localhost"):
+        raise SafetyGuardError(f"refusing live-stack HTTP target {value!r}")
+    return value
+
+
+def build_exec_command(project: str, inner_argv: list[str], *, docker_prefix: list[str] | None = None) -> list[str]:
     validate_target_project(project)
     backend = f"{project}-backend-1"
+    prefix = list(docker_prefix) if docker_prefix is not None else ["docker"]
     return [
-        "docker",
+        *prefix,
         "exec",
         "-i",
         "-e",
@@ -89,6 +118,86 @@ def build_exec_command(project: str, inner_argv: list[str]) -> list[str]:
         "--inside-backend",
         *inner_argv,
     ]
+
+
+def build_sidecar_command(
+    backend: str,
+    image: str,
+    network: str,
+    memory: str,
+    inner_argv: list[str],
+    name: str,
+    env: tuple[str, ...] | list[str] = (),
+    *,
+    docker_prefix: list[str] | None = None,
+) -> list[str]:
+    """Ephemeral bounded container sharing the backend's image, volumes and network.
+
+    On the 2gb-guest profile, khitmee-perf-backend-1 has a 224 MiB cgroup cap
+    already occupied by Gunicorn, so `docker exec` OOM-kills (exit 137).
+    Running in a bounded sidecar keeps the benchmark isolated and rollback-safe.
+    """
+    prefix = list(docker_prefix) if docker_prefix is not None else ["docker"]
+    env_args: list[str] = []
+    for entry in env:
+        if entry.split("=", 1)[0] in ("HOSTNAME", "HOME"):
+            continue
+        env_args += ["-e", entry]
+    return [
+        *prefix,
+        "run",
+        "--rm",
+        "-i",
+        "--name",
+        name,
+        "--label",
+        SIDECAR_LABEL,
+        "--network",
+        network,
+        "--volumes-from",
+        backend,
+        "--memory",
+        memory,
+        "--memory-swap",
+        memory,
+        *env_args,
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "-w",
+        BENCH_SITES,
+        "--entrypoint",
+        BENCH_PYTHON,
+        image,
+        "-",
+        "--inside-backend",
+        *inner_argv,
+    ]
+
+
+def _strip_host_only_args(argv: list[str]) -> list[str]:
+    stripped: list[str] = []
+    skip_next = False
+    host_flags = (
+        "--output",
+        "--runner",
+        "--sidecar-memory",
+        "--http-url",
+        "--http-user",
+        "--http-password",
+    )
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in host_flags:
+            skip_next = True
+            continue
+        if token == "--allow-http-writes":
+            continue
+        if any(token.startswith(flag + "=") for flag in host_flags):
+            continue
+        stripped.append(token)
+    return stripped
 
 
 def build_sale_payload(
@@ -704,14 +813,194 @@ def run_inside_backend(args: argparse.Namespace) -> int:
             frappe.destroy()
 
 
+def _load_perf_env(repo_root: Path) -> dict[str, str]:
+    env_file = repo_root / "perf-suite/docker/.env"
+    entries: dict[str, str] = {}
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            entries[key.strip()] = val.strip().strip("'\"")
+    return entries
+
+
+def _http_request(
+    conn: http.client.HTTPConnection,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    body: str | bytes | None = None,
+) -> tuple[int, bytes, float]:
+    t0 = time.perf_counter()
+    conn.request(method, path, body=body, headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    return resp.status, raw, elapsed_ms
+
+
+def run_http_benchmarks(args: argparse.Namespace) -> int:
+    """Measure live HTTP endpoint latencies against khitmee-perf or khitmee-edge.
+
+    Read-only by default; write endpoints execute only when --allow-http-writes is set.
+    """
+    base_url = validate_http_url(args.http_url)
+    parsed = urlparse(base_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    repo_root = Path(__file__).resolve().parents[1]
+    env_entries = _load_perf_env(repo_root)
+    site = validate_target_site(args.site or env_entries.get("SITE_NAME") or "bench-loadtest.localhost")
+    user = args.http_user or os.environ.get("PERF_USER") or "Administrator"
+    password = (
+        args.http_password
+        or os.environ.get("PERF_PASSWORD")
+        or os.environ.get("ADMIN_PASSWORD")
+        or env_entries.get("ADMIN_PASSWORD")
+        or ""
+    )
+    if not password:
+        print("missing HTTP password: pass --http-password or set PERF_PASSWORD/ADMIN_PASSWORD", file=sys.stderr)
+        return 2
+
+    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(host, port, timeout=130)
+    base_headers = {
+        "Host": site,
+        "X-Frappe-Site-Name": site,
+        "Accept": "application/json",
+    }
+    try:
+        login_headers = {**base_headers, "Content-Type": "application/x-www-form-urlencoded"}
+        conn.request("POST", "/api/method/login", body=urlencode({"usr": user, "pwd": password}), headers=login_headers)
+        login_resp = conn.getresponse()
+        cookies = SimpleCookie()
+        for key, value in login_resp.getheaders():
+            if key.lower() == "set-cookie":
+                cookies.load(value)
+        login_resp.read()
+        if login_resp.status != 200 or "sid" not in cookies:
+            print(f"HTTP login failed against {base_url} (status={login_resp.status})", file=sys.stderr)
+            return 3
+        auth_headers = {**base_headers, "Cookie": "sid=" + cookies["sid"].value}
+
+        benchmarks: dict[str, Any] = {}
+        warehouse = "Shop 1 - KMD"
+        price_list = "Standard Selling"
+        company = "Khit Me Distribution"
+
+        # 1. Warm search_items HTTP latency
+        search_path = "/api/method/khitmee_ops.api.search.search_items?" + urlencode(
+            {"q": "KM-000", "warehouse": warehouse, "price_list": price_list, "limit": 15}
+        )
+        status, _, _ = _http_request(conn, "GET", search_path, auth_headers)
+        if status != 200:
+            raise RuntimeError(f"search_items warm-up returned HTTP {status}")
+        search_samples: list[float] = []
+        for _ in range(args.search_iterations):
+            status, _, ms = _http_request(conn, "GET", search_path, auth_headers)
+            if status != 200:
+                raise RuntimeError(f"search_items returned HTTP {status}")
+            search_samples.append(ms)
+        benchmarks["search_items_warm"] = compute_latency_stats(search_samples)
+
+        # 2. Counter context + customer search (warm)
+        ctx_path = "/api/method/khitmee_ops.api.search.get_counter_context?" + urlencode({"warehouse": warehouse})
+        _http_request(conn, "GET", ctx_path, auth_headers)
+        ctx_samples: list[float] = []
+        for _ in range(min(10, args.search_iterations)):
+            status, _, ms = _http_request(conn, "GET", ctx_path, auth_headers)
+            if status == 200:
+                ctx_samples.append(ms)
+        if ctx_samples:
+            benchmarks["get_counter_context_warm"] = compute_latency_stats(ctx_samples)
+
+        cust_path = "/api/method/khitmee_ops.api.search.search_customers?" + urlencode({"q": "Walk", "limit": 15})
+        _http_request(conn, "GET", cust_path, auth_headers)
+        cust_samples: list[float] = []
+        for _ in range(min(10, args.search_iterations)):
+            status, _, ms = _http_request(conn, "GET", cust_path, auth_headers)
+            if status == 200:
+                cust_samples.append(ms)
+        if cust_samples:
+            benchmarks["search_customers_warm"] = compute_latency_stats(cust_samples)
+
+        # 3. Fast Gross Profit HTTP endpoints (cold + warm)
+        gp_cases = (
+            ("fast_gp_warehouse", {"company": company, "from_date": args.from_date, "to_date": args.to_date, "group_by": "Warehouse"}),
+            ("fast_gp_monthly", {"company": company, "from_date": args.from_date, "to_date": args.to_date, "group_by": "Monthly"}),
+            (
+                "fast_gp_invoice_detail_50",
+                {
+                    "company": company,
+                    "from_date": args.from_date,
+                    "to_date": args.to_date,
+                    "warehouse": warehouse,
+                    "group_by": "Invoice",
+                    "invoice_page": 1,
+                },
+            ),
+        )
+        for label, flt in gp_cases:
+            query = urlencode({"report_name": "Fast Gross Profit", "filters": json.dumps(flt), "ignore_prepared_report": 1})
+            path = "/api/method/frappe.desk.query_report.run?" + query
+            status, raw, cold_ms = _http_request(conn, "GET", path, auth_headers)
+            if status != 200:
+                benchmarks[label] = unavailable_report_measurement(f"HTTP {status}", None, None)
+                continue
+            status2, raw2, warm_ms = _http_request(conn, "GET", path, auth_headers)
+            payload = json.loads(raw2 if status2 == 200 else raw)
+            msg = payload.get("message") if isinstance(payload, dict) else {}
+            rows = msg.get("result") if isinstance(msg, dict) else []
+            benchmarks[label] = {
+                "wall_ms": round(warm_ms, 3),
+                "cold_ms": round(cold_ms, 3),
+                "warm_ms": round(warm_ms, 3),
+                "row_count": len(rows) if isinstance(rows, list) else 0,
+                "payload_bytes": len(raw2 if status2 == 200 else raw),
+            }
+
+        result = {
+            "schema_version": SCHEMA_VERSION,
+            "mode": "http",
+            "target_url": base_url,
+            "read_only": not bool(args.allow_http_writes),
+            "project": PROJECT,
+            "site": site,
+            "company": company,
+            "from_date": args.from_date,
+            "to_date": args.to_date,
+            "benchmarks": benchmarks,
+        }
+        rendered = (json.dumps(result, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        if args.output:
+            Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.output).write_bytes(rendered)
+        sys.stdout.buffer.write(rendered)
+        return 0
+    finally:
+        conn.close()
+
+
+def _inspect_backend(backend: str, template: str, docker_prefix: list[str]) -> str:
+    return subprocess.check_output(
+        [*docker_prefix, "inspect", "-f", template, backend],
+        text=True,
+        stderr=subprocess.DEVNULL,
+    ).strip()
+
+
 def host_exec(args: argparse.Namespace, argv: list[str]) -> int:
+    docker_prefix = _docker_prefix()
     backend = f"{PROJECT}-backend-1"
     try:
-        project = subprocess.check_output(
-            ["docker", "inspect", "-f", '{{ index .Config.Labels "com.docker.compose.project" }}', backend],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
+        project = _inspect_backend(
+            backend,
+            '{{ index .Config.Labels "com.docker.compose.project" }}',
+            docker_prefix,
+        )
     except (OSError, subprocess.CalledProcessError):
         print(f"perf_bench_inner requires the isolated {backend} container", file=sys.stderr)
         return 3
@@ -721,26 +1010,42 @@ def host_exec(args: argparse.Namespace, argv: list[str]) -> int:
         print(str(exc), file=sys.stderr)
         return 3
 
-    inner_argv: list[str] = []
-    skip_next = False
-    for token in argv:
-        if skip_next:
-            skip_next = False
-            continue
-        if token in ("--output",):
-            skip_next = True
-            continue
-        if token.startswith("--output="):
-            continue
-        inner_argv.append(token)
-
-    command = build_exec_command(project, inner_argv)
+    inner_argv = _strip_host_only_args(argv)
+    if args.runner == "exec":
+        command = build_exec_command(project, inner_argv, docker_prefix=docker_prefix)
+    else:
+        try:
+            image = _inspect_backend(backend, "{{.Config.Image}}", docker_prefix)
+            networks_map = json.loads(
+                _inspect_backend(backend, "{{json .NetworkSettings.Networks}}", docker_prefix) or "{}"
+            )
+            networks = list(networks_map.keys()) if isinstance(networks_map, dict) else []
+            env = json.loads(_inspect_backend(backend, "{{json .Config.Env}}", docker_prefix) or "[]")
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            print(f"could not inspect {backend} image/network for the benchmark sidecar", file=sys.stderr)
+            return 3
+        network = f"{PROJECT}_default" if f"{PROJECT}_default" in networks else (networks[0] if networks else "")
+        if not image or not network or not network.startswith(PROJECT):
+            print(f"refusing sidecar: unexpected image {image!r} or network {network!r}", file=sys.stderr)
+            return 3
+        name = f"{PROJECT}-bench-{int(time.time())}"
+        command = build_sidecar_command(
+            backend,
+            image,
+            network,
+            args.sidecar_memory,
+            inner_argv,
+            name,
+            env=env,
+            docker_prefix=docker_prefix,
+        )
     source = build_report_runner_source(Path(__file__), ("perf_gp_result",))
     proc = subprocess.run(command, input=source, stdout=subprocess.PIPE, stderr=None)
     if proc.returncode != 0:
         sys.stdout.buffer.write(proc.stdout)
         return proc.returncode
     if args.output:
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_bytes(proc.stdout)
     sys.stdout.buffer.write(proc.stdout)
     return 0
@@ -753,6 +1058,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--from-date", default="2026-10-27")
     parser.add_argument("--to-date", default="2026-11-26")
     parser.add_argument("--search-iterations", type=int, default=15)
+    parser.add_argument(
+        "--runner",
+        choices=("sidecar", "exec"),
+        default="sidecar",
+        help="sidecar (default): bounded throwaway container so 2gb-guest backend-1 (224m) is never OOM-killed; exec: legacy docker exec",
+    )
+    parser.add_argument("--sidecar-memory", default="1536m", help="memory (and swap) cap for the benchmark sidecar")
+    parser.add_argument("--http-url", default=None, help="optional HTTP base URL (e.g. http://127.0.0.1:18086) for live HTTP endpoint timing")
+    parser.add_argument("--http-user", default=None, help="HTTP login user (default Administrator)")
+    parser.add_argument("--http-password", default=None, help="HTTP login password (or PERF_PASSWORD/ADMIN_PASSWORD)")
+    parser.add_argument("--allow-http-writes", action="store_true", help="opt-in flag for HTTP write benchmarks")
     parser.add_argument("--output", default=None, help="write JSON benchmark result to file")
     parser.add_argument("--compare", nargs=2, metavar=("BASELINE_JSON", "CANDIDATE_JSON"), help="render Markdown delta table")
     parser.add_argument("--inside-backend", action="store_true", help=argparse.SUPPRESS)
@@ -767,6 +1083,8 @@ def main(argv: list[str] | None = None) -> int:
         candidate = json.loads(Path(args.compare[1]).read_text(encoding="utf-8"))
         sys.stdout.write(render_comparison_markdown(baseline, candidate))
         return 0
+    if args.http_url:
+        return run_http_benchmarks(args)
     if args.inside_backend:
         return run_inside_backend(args)
     return host_exec(args, raw_argv)

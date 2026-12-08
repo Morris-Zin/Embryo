@@ -361,7 +361,8 @@ def decide(
     if not resource_budget_ok:
         evidence_problems.append('pre/post resource budget did not pass')
     if not resource_envelope_ok:
-        evidence_problems.append('qualification requires the frozen ADR 0004 resource profile and headroom; alternate profiles are diagnostic only')
+        profiles = [proof.get('runtime_profile', 'unknown') for proof in (before, after)]
+        evidence_problems.append(f'qualification requires the frozen ADR 0004 resource profile and headroom; alternate profiles are diagnostic only (observed: {profiles})')
     if not acceptance_profile_ok:
         evidence_problems.append('run is not the unmodified full-hour acceptance profile with managers enabled')
         evidence_problems.extend(acceptance_problems)
@@ -595,7 +596,9 @@ def main(argv=None):
     parser.add_argument('--seasonal-profile')
     parser.add_argument('--series-manifest', type=pathlib.Path)
     parser.add_argument('--preflight', action='store_true')
-    parser.add_argument('--steady-rate', type=int, choices=(100, 125))
+    # The runner also emits high-rate diagnostic results. acceptance_config_ok
+    # still rejects those rates for frozen qualification.
+    parser.add_argument('--steady-rate', type=int, choices=(100, 125, 150, 200, 250, 300))
     parser.add_argument('--adr0006-large-sale-amendment', action='store_true')
     args = parser.parse_args(argv)
     if args.series_manifest is not None:

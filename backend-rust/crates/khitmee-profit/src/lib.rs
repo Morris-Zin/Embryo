@@ -1,0 +1,183 @@
+//! `khitmee-profit`: Fast Gross Profit clean-day summary reader, paginated `Invoice` detail
+//! fast path, streaming full-year CSV export engine, and Tokio background scheduler.
+//!
+//! Strictly obeys ADR-0001:
+//! - Clean Set A past days read directly from `tabDaily Profit by Shop` via exact `rust_decimal`
+//!   arithmetic with full repost/dirty-range/replay/precision-envelope certification.
+//! - Any dirty/missing day, Set B replay candidate, blocking repost, precision breach, or
+//!   restricted user permission fails closed via `EngineOutcome::Fallback(...)` to ERPNext Oracle.
+
+pub mod authz;
+pub mod export;
+pub mod invoice_detail;
+mod python_json;
+pub mod rounding;
+pub mod scheduler;
+pub mod segment_store;
+pub mod sql_batch;
+pub mod summary;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use khitmee_proto::{
+    AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, ProfitEngine,
+    wire::{
+        EnqueueExportRequest, EnqueueExportResponse, ExportDownloadMeta, QueryReportRequest,
+        QueryReportResponse,
+    },
+};
+use sqlx::MySqlPool;
+use tokio::sync::Mutex;
+
+use crate::scheduler::SchedulerState;
+use crate::summary::{get_filter_str, normalize_filter_map};
+
+/// Runtime configuration for `DirectProfitEngine` (paths & Oracle URL for scheduler hooks).
+#[derive(Debug, Clone)]
+pub struct ProfitConfig {
+    pub sites_dir: String,
+    pub site_name: String,
+    pub oracle_url: String,
+    /// Optional `Authorization` header (e.g. `token <key>:<secret>`) for authenticated Oracle hooks.
+    pub oracle_auth_header: Option<String>,
+    /// Optional explicit whitelisted/internal hook URL for draining queued `Repost Item Valuation`.
+    pub repost_hook_url: Option<String>,
+    /// Optional explicit whitelisted/internal hook URL for draining pending background sales.
+    pub sale_posting_hook_url: Option<String>,
+    pub export_dir_override: Option<PathBuf>,
+    pub segment_dir_override: Option<PathBuf>,
+}
+
+impl Default for ProfitConfig {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl ProfitConfig {
+    pub fn from_env() -> Self {
+        let sites_dir = std::env::var("KHITMEE_SITES_DIR")
+            .unwrap_or_else(|_| "/home/frappe/frappe-bench/sites".to_string());
+        let site_name = std::env::var("KHITMEE_SITE_NAME")
+            .or_else(|_| std::env::var("FRAPPE_SITE_NAME_HEADER"))
+            .unwrap_or_else(|_| "bench-loadtest.localhost".to_string());
+        let oracle_url = std::env::var("KHITMEE_ORACLE_URL")
+            .unwrap_or_else(|_| "http://backend:8000".to_string());
+        let oracle_auth_header = std::env::var("KHITMEE_ORACLE_AUTH")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let repost_hook_url = std::env::var("KHITMEE_REPOST_HOOK_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let sale_posting_hook_url = std::env::var("KHITMEE_SALE_POSTING_HOOK_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let export_dir_override = std::env::var("KHITMEE_PROFIT_EXPORT_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let segment_dir_override = std::env::var("KHITMEE_PROFIT_SEGMENT_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        Self {
+            sites_dir,
+            site_name,
+            oracle_url,
+            oracle_auth_header,
+            repost_hook_url,
+            sale_posting_hook_url,
+            export_dir_override,
+            segment_dir_override,
+        }
+    }
+}
+
+/// Production `ProfitEngine` backed directly by MariaDB + Tokio streaming export & scheduler.
+#[derive(Clone)]
+pub struct DirectProfitEngine {
+    pub pool: MySqlPool,
+    pub config: ProfitConfig,
+    http_client: reqwest::Client,
+    scheduler_state: Arc<Mutex<SchedulerState>>,
+}
+
+impl DirectProfitEngine {
+    pub fn new(pool: MySqlPool) -> Self {
+        Self::with_config(pool, ProfitConfig::from_env())
+    }
+
+    pub fn with_config(pool: MySqlPool, config: ProfitConfig) -> Self {
+        Self {
+            pool,
+            config,
+            http_client: reqwest::Client::new(),
+            scheduler_state: Arc::new(Mutex::new(SchedulerState::default())),
+        }
+    }
+
+    /// Spawn the standalone 60-second Tokio scheduler loop replacing the Python `scheduler` container.
+    pub fn spawn_scheduler(&self) -> tokio::task::JoinHandle<()> {
+        scheduler::spawn_scheduler_loop(
+            self.pool.clone(),
+            self.config.clone(),
+            self.http_client.clone(),
+            Arc::clone(&self.scheduler_state),
+        )
+    }
+}
+
+#[async_trait]
+impl ProfitEngine for DirectProfitEngine {
+    async fn run_query_report(
+        &self,
+        auth: &AuthContext,
+        req: &QueryReportRequest,
+    ) -> EngineResult<QueryReportResponse> {
+        if req.report_name != authz::PROFIT_REPORT_NAME {
+            return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+        }
+
+        let filter_map = normalize_filter_map(&req.filters)?;
+        let group_by = get_filter_str(&filter_map, "group_by").unwrap_or_default();
+
+        match group_by.as_str() {
+            "Warehouse" | "Monthly" => {
+                summary::run_summary_report(&self.pool, auth, req, &filter_map).await
+            }
+            "Invoice" => {
+                invoice_detail::run_invoice_detail_page(&self.pool, auth, req, &filter_map).await
+            }
+            _ => Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint)),
+        }
+    }
+
+    async fn enqueue_export(
+        &self,
+        auth: &AuthContext,
+        req: &EnqueueExportRequest,
+    ) -> EngineResult<EnqueueExportResponse> {
+        export::enqueue_export(&self.pool, &self.config, auth, req).await
+    }
+
+    async fn prepare_export_download(
+        &self,
+        auth: &AuthContext,
+        export_log_name: &str,
+    ) -> EngineResult<ExportDownloadMeta> {
+        export::prepare_export_download(&self.pool, &self.config, auth, export_log_name).await
+    }
+
+    async fn tick_dirty_rebuilder(&self) -> Result<u64, EngineError> {
+        let report = scheduler::run_scheduler_tick(
+            &self.pool,
+            &self.config,
+            &self.http_client,
+            &self.scheduler_state,
+        )
+        .await?;
+        Ok(report.total_work_units())
+    }
+}

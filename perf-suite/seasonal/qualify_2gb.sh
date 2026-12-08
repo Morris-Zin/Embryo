@@ -35,6 +35,7 @@ SERIES_PLAN=""
 SERIES_SLOT=""
 ADR0006_LARGE_SALE_AMENDMENT=0
 WRITE_CAP=2
+SKIP_RESTORE=0
 
 usage() {
   cat <<'EOF'
@@ -46,11 +47,14 @@ Options:
   --seasonal-profile smoke|acceptance           Workload length (default smoke)
   --steady-rate 100|125                         One restored acceptance hour at this total voucher rate
                                                Five passing sealed runs at each rate are required for steady-series credit
+                                               (radical-2gb also accepts diagnostic stress rates 150|200|250|300)
   --series-plan PATH --series-slot 1..10        Use one original slot in an owner-controlled steady-series-plan.json
                                                The plan directory also receives the protected run artifacts
   --adr0006-large-sale-amendment                Diagnostic only: apply ≤4 s p95 for 200-line sales on both clocks
-  --runtime-profile adr-2gb-guest|adr0009-control|adr0009-write-admission
-                                               Only adr-2gb-guest can qualify under the frozen resource envelope
+  --runtime-profile adr-2gb-guest|adr0009-control|adr0009-write-admission|radical-2gb
+                                               Only adr-2gb-guest can qualify under the frozen resource envelope;
+                                               radical-2gb selects the 6-service Rust khitmee-edge profile
+  --skip-restore                                Diagnostic only (radical-2gb): skip cold fixture restore and reuse seeded volumes
   --write-cap 2|3                               Write slots for ADR 0009 admission (default 2)
   --fixture PATH                                Pinned cold-volume fixture archive
   --fixture-sha SHA256                          Expected archive digest for diagnostic alternate fixtures; qualification remains pinned
@@ -118,6 +122,7 @@ while (($#)); do
     --app-ref) APP_REF="${2:?}"; shift 2 ;;
     --app-ref=*) APP_REF="${1#*=}"; shift ;;
     --preflight) PREFLIGHT_ONLY=1; shift ;;
+    --skip-restore) SKIP_RESTORE=1; shift ;;
     --oracle-before-command) ORACLE_BEFORE_COMMAND="${2:?}"; shift 2 ;;
     --oracle-before-command=*) ORACLE_BEFORE_COMMAND="${1#*=}"; shift ;;
     --oracle-command) ORACLE_COMMAND="${2:?}"; shift 2 ;;
@@ -133,11 +138,21 @@ done
 
 case "$RUNTIME_PROFILE" in
   adr-2gb-guest|adr0009-control|adr0009-write-admission) ;;
+  radical-2gb)
+    if [[ ! -x "/srv/khitmee-perf/bin/khitmee-edge" ]]; then
+      echo "radical-2gb requires executable /srv/khitmee-perf/bin/khitmee-edge (build via: bash tools/dev_fast_sync.sh rust --profile release)" >&2
+      exit 2
+    fi
+    ;;
   gunicorn-1x12|gunicorn-2x1)
     echo "Gunicorn profiles are legacy topology overrides; select an ADR 0004/0009 guest profile" >&2
     exit 2 ;;
   *) echo "invalid runtime profile: $RUNTIME_PROFILE" >&2; exit 2 ;;
 esac
+if [[ "$SKIP_RESTORE" == 1 && "$RUNTIME_PROFILE" != "radical-2gb" ]]; then
+  echo "--skip-restore is diagnostic-only and requires --runtime-profile radical-2gb" >&2
+  exit 2
+fi
 case "$WRITE_CAP" in
   2) ;;
   3) [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]] || { echo "write cap 3 requires ADR 0009 write admission" >&2; exit 2; } ;;
@@ -154,6 +169,10 @@ if [[ -n "$STEADY_RATE" ]]; then
   case "$STEADY_RATE" in
     100) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=88 ;;
     125) SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=110 ;;
+    150|200|250|300)
+      [[ "$RUNTIME_PROFILE" == "radical-2gb" ]] || { echo "steady rate must be 100 or 125 total vouchers/min" >&2; exit 2; }
+      SEASONAL_REGULAR_VOUCHERS_PER_MINUTE=$(( STEADY_RATE * 88 / 100 ))
+      ;;
     *) echo "steady rate must be 100 or 125 total vouchers/min" >&2; exit 2 ;;
   esac
   if [[ "${SEASONAL_PREAUTHENTICATE_ACTORS:-0}" == 1 ]]; then
@@ -165,7 +184,12 @@ if [[ -n "$STEADY_RATE" ]]; then
     exit 2
   fi
   SEASONAL_PROFILE_VALUE=acceptance
-  export SEASONAL_REGULAR_VOUCHERS_PER_MINUTE SEASONAL_BASELINE_DURATION=60m SEASONAL_BASELINE_ONLY=1
+  if [[ "$RUNTIME_PROFILE" == "radical-2gb" ]]; then
+    SEASONAL_BASELINE_DURATION="${SEASONAL_BASELINE_DURATION:-60m}"
+  else
+    SEASONAL_BASELINE_DURATION=60m
+  fi
+  export SEASONAL_REGULAR_VOUCHERS_PER_MINUTE SEASONAL_BASELINE_DURATION SEASONAL_BASELINE_ONLY=1
   SEASONAL_STEADY_TARGET_RATE="$STEADY_RATE"
   SEASONAL_BACKGROUND_SALE_MIN_LINES=0
   export SEASONAL_EXPORT_TIMEOUT_SECONDS=3500
@@ -436,24 +460,32 @@ if [[ -n "$SERIES_PLAN" ]]; then
   SERIES_INPUTS_RECORDED=1
 fi
 
-# Refuse to touch the live project; down.sh performs its own live-state verification.
-run_bash_script "$PERF_ROOT/scripts/down.sh" >"$ARTIFACT_DIR/down.log" 2>&1
+if [[ "$RUNTIME_PROFILE" == "radical-2gb" && "$SKIP_RESTORE" == "1" ]]; then
+  echo "Skipping cold fixture restore (--skip-restore diagnostic mode for radical-2gb)"
+else
+  # Refuse to touch the live project; down.sh performs its own live-state verification.
+  run_bash_script "$PERF_ROOT/scripts/down.sh" >"$ARTIFACT_DIR/down.log" 2>&1
 
-echo "Restoring pinned fixture $FIXTURE_SHA"
-RESTORE_RUN_ARGS=()
-if [[ "$SERIES_INPUTS_RECORDED" == 1 ]]; then RESTORE_RUN_ARGS+=(--run-id "$RUN_ID"); fi
-python3 -B "$SCRIPT_DIR/fixture_restore.py" "$FIXTURE" \
-  --expected-sha256 "$FIXTURE_SHA" \
-  --fixture-manifest "$FIXTURE_MANIFEST" \
-  --docker-dir "$DOCKER_DIR" \
-  "${RESTORE_RUN_ARGS[@]}" \
-  --output "$ARTIFACT_DIR/fixture-restore.json" | tee "$ARTIFACT_DIR/fixture-restore.stdout"
+  echo "Restoring pinned fixture $FIXTURE_SHA"
+  RESTORE_RUN_ARGS=()
+  if [[ "$SERIES_INPUTS_RECORDED" == 1 ]]; then RESTORE_RUN_ARGS+=(--run-id "$RUN_ID"); fi
+  python3 -B "$SCRIPT_DIR/fixture_restore.py" "$FIXTURE" \
+    --expected-sha256 "$FIXTURE_SHA" \
+    --fixture-manifest "$FIXTURE_MANIFEST" \
+    --docker-dir "$DOCKER_DIR" \
+    "${RESTORE_RUN_ARGS[@]}" \
+    --output "$ARTIFACT_DIR/fixture-restore.json" | tee "$ARTIFACT_DIR/fixture-restore.stdout"
+fi
 
 echo "Starting isolated base stack; the selected candidate tree is deployed before migration"
-# Do not pass --with-khitmee-ops here: startup must not mount or migrate the
-# working checkout. deploy_candidate.py below mounts the exact materialized
-# tree, recreates the Python services, and performs the only khitmee_ops migration.
-run_bash_script "$PERF_ROOT/scripts/up.sh" --profile 2gb-guest >"$ARTIFACT_DIR/up.log" 2>&1
+if [[ "$RUNTIME_PROFILE" == "radical-2gb" ]]; then
+  run_bash_script "$PERF_ROOT/scripts/up.sh" --profile 2gb-radical --with-khitmee-ops --skip-asset-precompress >"$ARTIFACT_DIR/up.log" 2>&1
+else
+  # Do not pass --with-khitmee-ops here: startup must not mount or migrate the
+  # working checkout. deploy_candidate.py below mounts the exact materialized
+  # tree, recreates the Python services, and performs the only khitmee_ops migration.
+  run_bash_script "$PERF_ROOT/scripts/up.sh" --profile 2gb-guest >"$ARTIFACT_DIR/up.log" 2>&1
+fi
 
 SEASONAL_COMPOSE_FILES=(
   "$DOCKER_DIR/compose.base.yaml"
@@ -490,31 +522,185 @@ else:
 PY
 )"
 
-echo "Deploying candidate khitmee_ops tree and running required migration"
-python3 -B "$SCRIPT_DIR/deploy_candidate.py" \
-  --metadata "$APP_TREE_METADATA" \
-  --docker-dir "$DOCKER_DIR" \
-  --actors "$ACTORS" \
-  --artifact-dir "$ARTIFACT_DIR" \
-  --site "$SITE_NAME_VALUE" \
-  --compose-project "$PROJECT" \
-  --background-sale-min-lines "$SEASONAL_BACKGROUND_SALE_MIN_LINES" \
-  "${DEPLOY_COMPOSE_ARGS[@]}" "${DEPLOY_SERVICES[@]}" \
-  >"$ARTIFACT_DIR/candidate-deployment.stdout" 2>"$ARTIFACT_DIR/candidate-deployment.stderr" || {
+radical_resource_proof() {
+  local out_path="$1"
+  python3 - "$PROJECT" "$out_path" <<'PY_RADICAL_PROOF'
+import json, pathlib, subprocess, sys
+
+project, out_path = sys.argv[1], pathlib.Path(sys.argv[2])
+MIB = 1024 ** 2
+expected_running = {"db", "backend", "khitmee-edge", "redis-cache", "redis-queue", "frontend"}
+ids = [x for x in subprocess.check_output(
+    ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}"], text=True
+).splitlines() if x]
+infos = json.loads(subprocess.check_output(["docker", "inspect", *ids], text=True)) if ids else []
+by_svc = {}
+problems = []
+for info in infos:
+    svc = ((info.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
+    by_svc.setdefault(svc, []).append(info)
+    if (info.get("State") or {}).get("Running") and svc not in expected_running:
+        problems.append(f"unexpected running service: {svc}")
+
+rows = []
+workload_limit_bytes = 0
+for svc in sorted(expected_running | {"configurator"}):
+    matches = by_svc.get(svc, [])
+    if not matches:
+        if svc in expected_running:
+            problems.append(f"missing container for {svc}")
+        continue
+    info = sorted(matches, key=lambda x: x.get("Created") or "")[-1]
+    state = info.get("State") or {}
+    host = info.get("HostConfig") or {}
+    mem = int(host.get("Memory") or 0)
+    running = bool(state.get("Running"))
+    parent = host.get("CgroupParent") or ""
+    oom = bool(state.get("OOMKilled"))
+    restarts = int(info.get("RestartCount") or 0)
+    if svc in expected_running and not running:
+        problems.append(f"{svc} is not running")
+    if parent != "khitmeeperf.slice":
+        problems.append(f"{svc} cgroup_parent={parent!r} != khitmeeperf.slice")
+    if mem <= 0:
+        problems.append(f"{svc} has no memory limit")
+    if oom:
+        problems.append(f"{svc} was OOMKilled")
+    if restarts > 0:
+        problems.append(f"{svc} restarted {restarts} times")
+    if svc in expected_running:
+        workload_limit_bytes += mem
+    rows.append({
+        "service": svc,
+        "container": (info.get("Name") or "").lstrip("/"),
+        "running": running,
+        "memory_limit_bytes": mem,
+        "memory_limit_mib": round(mem / MIB, 2),
+        "cgroup_parent": parent,
+        "restart_count": restarts,
+        "oom_killed": oom,
+    })
+
+within_budget = (workload_limit_bytes / MIB) <= 1728.0
+if not within_budget:
+    problems.append(f"workload memory ceiling {workload_limit_bytes / MIB:.1f} MiB exceeds 1728 MiB")
+
+result = {
+    "passed": not problems,
+    "measurement_passed": not problems,
+    "within_budget": within_budget,
+    "project": project,
+    "runtime_profile": "radical-2gb",
+    "workload_memory_limit_total_bytes": workload_limit_bytes,
+    "workload_memory_limit_total_mib": round(workload_limit_bytes / MIB, 2),
+    "workload_memory_budget_mib": 1728,
+    "services": rows,
+    "problems": problems,
+}
+out_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+print(json.dumps(result, indent=2, sort_keys=True))
+sys.exit(0 if result["passed"] else 1)
+PY_RADICAL_PROOF
+}
+
+if [[ "$RUNTIME_PROFILE" == "radical-2gb" ]]; then
+  echo "Deploying materialized khitmee_ops tree and granting seasonal manager roles (radical-2gb)"
+  if ! python3 - "$APP_TREE_METADATA" "$ACTORS" "$SITE_NAME_VALUE" "$PROJECT" "$DOCKER_DIR" <<'PY_RADICAL_DEPLOY' >"$ARTIFACT_DIR/candidate-deployment.stdout" 2>"$ARTIFACT_DIR/candidate-deployment.stderr"
+import json, pathlib, shutil, subprocess, sys
+
+meta_path, actors_path, site, project, docker_dir = sys.argv[1:6]
+meta = json.loads(pathlib.Path(meta_path).read_text(encoding="utf-8"))
+src = pathlib.Path(meta["materialized_app_path"]) / "apps" / "khitmee_ops"
+dst = pathlib.Path("/srv/khitmee-perf/apps/khitmee_ops")
+if src.is_dir():
+    dst.mkdir(parents=True, exist_ok=True)
+    for child in list(dst.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+
+actors = json.loads(pathlib.Path(actors_path).read_text(encoding="utf-8"))
+managers = [actors[k] for k in (
+    "SEASONAL_MANAGER_WAREHOUSE_USER",
+    "SEASONAL_MANAGER_MONTHLY_USER",
+    "SEASONAL_MANAGER_DETAIL_USER",
+    "SEASONAL_MANAGER_EXPORT_USER",
+)]
+compose = [
+    "docker", "compose", "--project-name", project, "--project-directory", docker_dir,
+    "--env-file", str(pathlib.Path(docker_dir) / ".env"),
+    "-f", str(pathlib.Path(docker_dir) / "compose.base.yaml"),
+    "-f", str(pathlib.Path(docker_dir) / "profile-2gb-radical.yaml"),
+]
+subprocess.run(compose + ["exec", "-T", "backend", "bash", "-lc", "ls -1 apps > sites/apps.txt"], check=True)
+role_py = """
+import json, sys, frappe
+site, emails = sys.argv[1], json.loads(sys.argv[2])
+frappe.init(site=site, sites_path="/home/frappe/frappe-bench/sites")
+frappe.connect()
+try:
+    for email in emails:
+        user = frappe.get_doc("User", email)
+        user.add_roles("Accounts User", "Accounts Manager")
+    frappe.db.commit()
+finally:
+    frappe.destroy()
+"""
+subprocess.run(
+    compose + ["exec", "-T", "-w", "/home/frappe/frappe-bench/sites", "backend",
+               "/home/frappe/frappe-bench/env/bin/python", "-", site, json.dumps(managers)],
+    input=role_py, text=True, check=True,
+)
+subprocess.run(compose + ["exec", "-T", "backend", "bench", "--site", site, "clear-cache"], check=True)
+subprocess.run(compose + ["restart", "backend", "khitmee-edge"], check=True)
+subprocess.run(compose + ["exec", "-T", "frontend", "nginx", "-s", "reload"], check=False)
+print("RADICAL_DEPLOY_OK")
+PY_RADICAL_DEPLOY
+  then
     cat "$ARTIFACT_DIR/candidate-deployment.stderr" >&2
     exit 2
-  }
-
-for _ in $(seq 1 90); do
-  if curl -fsS --max-time 5 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null 2>&1; then
-    break
   fi
-  sleep 2
-done
-curl -fsS --max-time 10 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null
+  for _ in $(seq 1 60); do
+    if curl -fsS --max-time 5 "http://127.0.0.1:${PERF_EDGE_PORT:-18088}/healthz" 2>/dev/null | grep -q '"db_ok":true' &&
+       curl -fsS --max-time 5 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  curl -fsS --max-time 10 "http://127.0.0.1:${PERF_EDGE_PORT:-18088}/healthz" | grep -q '"db_ok":true'
+  curl -fsS --max-time 10 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null
 
-echo "Verifying effective container resource limits"
-python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-before.json" || true
+  echo "Verifying effective container resource limits (radical-2gb)"
+  radical_resource_proof "$ARTIFACT_DIR/resource-proof-before.json" || true
+else
+  echo "Deploying candidate khitmee_ops tree and running required migration"
+  python3 -B "$SCRIPT_DIR/deploy_candidate.py" \
+    --metadata "$APP_TREE_METADATA" \
+    --docker-dir "$DOCKER_DIR" \
+    --actors "$ACTORS" \
+    --artifact-dir "$ARTIFACT_DIR" \
+    --site "$SITE_NAME_VALUE" \
+    --compose-project "$PROJECT" \
+    --background-sale-min-lines "$SEASONAL_BACKGROUND_SALE_MIN_LINES" \
+    "${DEPLOY_COMPOSE_ARGS[@]}" "${DEPLOY_SERVICES[@]}" \
+    >"$ARTIFACT_DIR/candidate-deployment.stdout" 2>"$ARTIFACT_DIR/candidate-deployment.stderr" || {
+      cat "$ARTIFACT_DIR/candidate-deployment.stderr" >&2
+      exit 2
+    }
+
+  for _ in $(seq 1 90); do
+    if curl -fsS --max-time 5 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+  curl -fsS --max-time 10 -H "Host: $SITE_NAME_VALUE" http://127.0.0.1:18086/api/method/ping >/dev/null
+
+  echo "Verifying effective container resource limits"
+  python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-before.json" || true
+fi
 RESOURCE_MEASUREMENT_OK="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("measurement_passed") is True)' "$ARTIFACT_DIR/resource-proof-before.json" 2>/dev/null || printf False)"
 if [[ "$RESOURCE_MEASUREMENT_OK" != "True" ]]; then
   echo "NO-GO: cannot prove effective container resource limits; refusing workload" >&2
@@ -617,8 +803,13 @@ set -e
 stop_guest_sampler
 
 set +e
-python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-after.json"
-RESOURCE_PROOF_AFTER_STATUS=$?
+if [[ "$RUNTIME_PROFILE" == "radical-2gb" ]]; then
+  radical_resource_proof "$ARTIFACT_DIR/resource-proof-after.json"
+  RESOURCE_PROOF_AFTER_STATUS=$?
+else
+  python3 -B "$SCRIPT_DIR/resource_proof.py" --runtime-profile "$RUNTIME_PROFILE" --output "$ARTIFACT_DIR/resource-proof-after.json"
+  RESOURCE_PROOF_AFTER_STATUS=$?
+fi
 set -e
 printf '%s\n' "$RESOURCE_PROOF_AFTER_STATUS" >"$ARTIFACT_DIR/resource-proof-after.exit"
 python3 -B "$SCRIPT_DIR/guest_attestation.py" --parent "$CGROUP_PARENT" --project "$PROJECT" --output "$ARTIFACT_DIR/guest-attestation-after.json" >"$ARTIFACT_DIR/guest-attestation-after.stdout" 2>&1 || true
@@ -655,6 +846,15 @@ if [[ -n "$ORACLE_COMMAND" ]]; then
   fi
 fi
 
+if [[ "$RUNTIME_PROFILE" == "radical-2gb" ]]; then
+  if [[ -f "$ARTIFACT_DIR/container-stats.csv" && -f "$REPO_ROOT/tools/memory_summary.py" ]]; then
+    python3 -B "$REPO_ROOT/tools/memory_summary.py" "$ARTIFACT_DIR/container-stats.csv" --json-out "$ARTIFACT_DIR/memory-summary.json" || true
+  fi
+  curl -fsS --max-time 5 "http://127.0.0.1:${PERF_EDGE_PORT:-18088}/metrics" >"$ARTIFACT_DIR/edge-metrics-after.json" 2>/dev/null || true
+fi
+
+# One qualification authority for every fleet. Resource diagnostics and a clean
+# workload do not establish Oracle parity or qualify a non-frozen envelope.
 DECISION_ARGS=()
 if [[ "$PREFLIGHT_ONLY" == "1" ]]; then DECISION_ARGS+=(--preflight); fi
 if [[ -n "$STEADY_RATE" ]]; then DECISION_ARGS+=(--steady-rate "$STEADY_RATE"); fi

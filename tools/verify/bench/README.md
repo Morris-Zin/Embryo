@@ -1,5 +1,13 @@
 # Isolated ERPNext verification bench
 
+For the PR 264 worker-backed pilot, run `bash tools/verify/bench/worker_pilot.sh`
+from the repository root in KhitmeeERPNext WSL with `khitmee-verify-bench-1`
+available. It copies the existing template into a **new private database**;
+it does not reset that bench, restore over perf, or expose ports. Exit zero
+requires all scenarios, including the cashier HTTP receipt, to pass. Use
+`books` or `cashier` as the only argument for a focused diagnostic, not as a
+substitute for the full drill. [Results and rollout limits](../../../docs/architecture/pr264-behavioral-verification.md#release-criteria).
+
 Run these commands in Bash on Linux or WSL from the repository root, with Docker Compose v2, Git, OpenSSL, and `flock` available. Check host capacity first. The Compose memory limits total 2,176 MiB.
 
 ```bash

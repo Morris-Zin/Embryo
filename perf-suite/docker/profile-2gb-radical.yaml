@@ -1,0 +1,198 @@
+# Khitmee-Edge Radical 2 GiB / 2 vCPU Consolidated Profile (ADR-0004 cgroup-v2 envelope).
+# Consolidates 9-11 Python/Node/Redis containers down to 6 lean services inside
+# khitmeeperf.slice (steady-state ceilings sum to 848 MiB vs 1,728-1,984 MiB baseline;
+# loaded peak ~474 MiB, >52% reduction vs 999.6 MiB) while preserving unmodified
+# ERPNext Oracle (`backend`), Unix domain socket transport (db <-> khitmee-edge <-> frontend),
+# and ADR-0004 `noeviction` queue guarantees (`redis-queue`).
+#
+# Usage:
+#   docker compose -f compose.base.yaml -f profile-2gb-radical.yaml up -d
+services:
+  configurator:
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 64m
+    cpu_shares: 1024
+    environment:
+      PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
+
+  db:
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 384m
+    cpu_shares: 4050
+    environment:
+      LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libjemalloc.so.2
+    command:
+      - --socket=/run/mysqld/mysqld.sock
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --innodb-snapshot-isolation=OFF
+      - --innodb-buffer-pool-size=96M
+      - --innodb-adaptive-hash-index=OFF
+      - --innodb-log-file-size=128M
+      - --innodb-buffer-pool-dump-pct=100
+      - --innodb-buffer-pool-load-at-startup=ON
+      - --innodb-buffer-pool-dump-at-shutdown=ON
+      - --innodb-io-capacity=1000
+      - --innodb-io-capacity-max=2000
+      - --innodb-log-buffer-size=4M
+      - --aria-pagecache-buffer-size=2M
+      - --key-buffer-size=1M
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-flush-method=O_DIRECT
+      - --max-connections=18
+      - --thread-cache-size=8
+      - --table-open-cache=150
+      - --table-definition-cache=150
+      - --tmp-table-size=8M
+      - --max-heap-table-size=8M
+      - --sort-buffer-size=512K
+      - --join-buffer-size=256K
+      - --innodb-lock-wait-timeout=20
+      - --performance-schema=OFF
+      - --slow-query-log=ON
+      - --log-slow-query-file=/var/lib/mysql/mariadb-slow.log
+      - --long-query-time=1
+    volumes:
+      - perf-db-sock:/run/mysqld
+
+  # Single consolidated unmodified ERPNext Oracle (login, Desk, PR/PI savedocs, Set B fallback).
+  # Uses 1 worker x 2 gthread WITHOUT --preload: with --workers=1, omitting --preload keeps
+  # the Gunicorn master at ~18 MiB instead of duplicating a ~98 MiB Frappe heap (~80 MiB saved!),
+  # and default pymalloc stays ~23 MiB leaner than PYTHONMALLOC=malloc (~175 MiB vs ~198 MiB).
+  backend:
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 256m
+    cpu_shares: 1024
+    environment:
+      PYTHONPATH: /home/frappe/frappe-bench/apps/khitmee_ops
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
+    command:
+      - /home/frappe/frappe-bench/env/bin/gunicorn
+      - --chdir=/home/frappe/frappe-bench/sites
+      - --bind=0.0.0.0:8000
+      - --workers=1
+      - --threads=2
+      - --worker-class=gthread
+      - --worker-tmp-dir=/dev/shm
+      - --timeout=120
+      - --keep-alive=65
+      - --max-requests=1500
+      - --max-requests-jitter=300
+      - frappe.app:application
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:rw
+
+  # Unified Rust Edge Gateway + Direct-MariaDB Ledger/Read/Profit/Export/Scheduler.
+  # Uses python:3.12-slim (cached locally, exact Debian 13 GLIBC 2.41 matching khitmee-rust-builder:local;
+  # runs zero Python — executes only /usr/local/bin/khitmee-edge). Production builds can set
+  # KHITMEE_EDGE_IMAGE to the multi-stage backend-rust/Dockerfile image.
+  khitmee-edge:
+    image: ${KHITMEE_EDGE_IMAGE:-python:3.12-slim}
+    pull_policy: ${PULL_POLICY:-missing}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    platform: linux/amd64
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 128m
+    cpu_shares: 4050
+    user: "1000:1000"
+    environment:
+      KHITMEE_EDGE_BIND: "0.0.0.0:8088"
+      KHITMEE_EDGE_SOCKET: /run/khitmee-sock/edge.sock
+      KHITMEE_DB_SOCKET: /run/mysqld/mysqld.sock
+      KHITMEE_SITE_NAME: ${SITE_NAME:-bench-loadtest.localhost}
+      KHITMEE_SITES_DIR: /home/frappe/frappe-bench/sites
+      KHITMEE_ORACLE_URL: http://backend:8000
+      KHITMEE_REDIS_URL: redis://redis-cache:6379/0
+      KHITMEE_DB_POOL_MAX: ${KHITMEE_DB_POOL_MAX:-12}
+      KHITMEE_STOCK_LOCK_PROTOCOL: ${KHITMEE_STOCK_LOCK_PROTOCOL:-legacy}
+      KHITMEE_SCHEDULER_ENABLED: ${KHITMEE_SCHEDULER_ENABLED:-1}
+      KHITMEE_PARITY_INTERNAL_ENABLED: "1"
+      KHITMEE_PARITY_TOKEN: ${KHITMEE_PARITY_TOKEN:-khitmee-local-parity}
+      RUST_LOG: ${KHITMEE_EDGE_LOG:-info}
+    command: ["/usr/local/bin/khitmee-edge"]
+    ports:
+      - "127.0.0.1:${PERF_EDGE_PORT:-18088}:8088"
+    volumes:
+      - perf-sites:/home/frappe/frappe-bench/sites:rw
+      - /srv/khitmee-perf/bin/khitmee-edge:/usr/local/bin/khitmee-edge:ro
+      - perf-db-sock:/run/mysqld
+      - perf-edge-sock:/run/khitmee-sock
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+      backend:
+        condition: service_started
+
+  # Cache Redis (evictable LRU for Frappe cache + item_search_version + idempotency advisory locks).
+  redis-cache:
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 40m
+    cpu_shares: 1703
+    command:
+      - redis-server
+      - --maxmemory
+      - 16mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --tcp-keepalive
+      - "60"
+
+  # Tiny dedicated noeviction Queue Redis (~7-14 MiB live RSS) preserving ADR-0004 durability (#22 §6).
+  redis-queue:
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 24m
+    cpu_shares: 1024
+    command:
+      - redis-server
+      - --maxmemory
+      - 8mb
+      - --maxmemory-policy
+      - noeviction
+      - --tcp-keepalive
+      - "60"
+
+  # Disabled in radical profile: scheduler replaced by Tokio loop in khitmee-edge;
+  # websocket unused by khitmee_ops and k6 seasonal suite.
+  scheduler:
+    profiles: [legacy-disabled]
+
+  websocket:
+    profiles: [legacy-disabled]
+
+  # Thin Nginx static + attribution-log ingress routing hot paths to khitmee-edge over Unix socket.
+  frontend:
+    cgroup_parent: khitmeeperf.slice
+    mem_limit: 16m
+    cpu_shares: 1024
+    depends_on: !override
+      - backend
+      - khitmee-edge
+    volumes: !override
+      - perf-sites:/home/frappe/frappe-bench/sites
+      - /srv/khitmee-perf/apps/khitmee_ops:/home/frappe/frappe-bench/apps/khitmee_ops:ro
+      - ./nginx-guest.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-radical.conf.template:/templates/nginx/frappe.conf.template:ro
+      - perf-edge-sock:/run/khitmee-sock
+
+volumes:
+  perf-db-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=1777"
+  perf-edge-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=1777"
