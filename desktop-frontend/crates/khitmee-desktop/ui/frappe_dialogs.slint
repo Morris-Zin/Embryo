@@ -1280,15 +1280,16 @@ export component UpdateItemsDialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: min(1000px, parent.width - 48px);
-        height: min(550px, parent.height - 48px);
+        height: min(min(550px, parent.height - 48px), 144px + root.rows.length * 38px);
         background: FrappeTokens.surface;
         border-radius: 12px;
         TouchArea {}
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
-            Text { text: "Update Items"; color: FrappeTokens.text-strong; font-size: 17px; font-weight: 600; }
+            Text { height: 22px; text: "Update Items"; color: FrappeTokens.text-strong; font-size: 17px; font-weight: 600; }
             if root.rows.length > 0: HorizontalLayout {
+                height: 22px;
                 padding-left: 10px; padding-right: 10px; spacing: 8px;
                 for title in ["Item Code", "Item Name", "Warehouse", "Date", "Qty", "Rate"]: Text {
                     width: (panel.width - 96px) / 6; text: title;
@@ -1300,7 +1301,7 @@ export component UpdateItemsDialog inherits Rectangle {
                 content-width: self.width;
                 content-height: table.preferred-height;
                 table := VerticalLayout {
-                    width: parent.width; spacing: 4px;
+                    x: 0px; y: 0px; width: parent.width; height: self.preferred-height; spacing: 4px;
                     for row[index] in root.rows: Rectangle {
                         height: 34px;
                         background: FrappeTokens.control-bg;
