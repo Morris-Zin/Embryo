@@ -628,7 +628,7 @@ pub(super) fn start_link_search(
             ignore_user_permissions,
         };
         match form.request(query) {
-            Ok(request) => Some(request),
+            Ok(request) => Some((request, form.lookup())),
             Err(message) => {
                 desk.write.dismiss_link_popup();
                 sync_write_dialogs_to_ui(app, desk);
@@ -648,8 +648,15 @@ pub(super) fn start_link_search(
     spawn_erp(
         app.as_weak(),
         move || khitmee_erp::views::retry_when_busy(|| {
-            if let Some(request) = &request {
-                client.search_form_link(request)
+            if let Some((request, lookup)) = &request {
+                match lookup {
+                    Some(lookup) => {
+                        let mut request = request.clone();
+                        lookup.apply(&client, &mut request)?;
+                        client.search_form_link(&request)
+                    }
+                    None => client.search_form_link(request),
+                }
             } else {
                 client.search_link(&target, &query, Some(&reference), None, 20)
             }
