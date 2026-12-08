@@ -175,6 +175,35 @@ impl ErpClient {
         Ok(body.get("message").cloned().unwrap_or(body))
     }
 
+    pub fn group_by_count(&self, doctype: &str, current_filters: &[Value], field: &str) -> ErpResult<Value> {
+        let filter_field = if field == "assigned_to" { "_assign" } else { field };
+        let current_filters = current_filters.iter()
+            .filter_map(Value::as_array)
+            .map(|row| &row[..row.len().min(4)])
+            .filter(|row| !row.iter().any(|part| part.as_str() == Some(filter_field)))
+            .collect::<Vec<_>>();
+        self.post_method(
+            "frappe.desk.listview.get_group_by_count",
+            &json!({
+                "doctype": doctype,
+                "current_filters": serde_json::to_string(&current_filters)?,
+                "field": field,
+            }),
+        )
+    }
+
+    pub fn sidebar_stats(&self, doctype: &str, current_filters: &[Value]) -> ErpResult<Value> {
+        let filters = current_filters.iter()
+            .filter_map(Value::as_array)
+            .map(|row| &row[..row.len().min(4)])
+            .collect::<Vec<_>>();
+        let filters = serde_json::to_string(&filters)?;
+        self.get_method(
+            "frappe.desk.reportview.get_sidebar_stats",
+            &[("stats", "[\"_user_tags\"]"), ("doctype", doctype), ("filters", filters.as_str())],
+        )
+    }
+
     pub fn get_bytes(&self, path_and_query: &str) -> ErpResult<Vec<u8>> {
         let trimmed = path_and_query.trim_start_matches('/');
         let mut request = self
