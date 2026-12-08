@@ -1589,6 +1589,7 @@ pub(crate) fn append_frappe_child_table(
                         label: label.clone().into(),
                         value: crate::frappe_write::state::json_value_to_display_string(item.get(fieldname)).into(),
                         editable: *editable && cell_x + 24.0 <= grid_end,
+                        link: fieldtype == "Link" && !options.is_empty(),
                         row_index: row_index as i32,
                         x: cell_x,
                         y,
