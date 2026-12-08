@@ -652,8 +652,10 @@ pub(super) fn start_link_search(
     }
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
-    let reference = quick.doctype.clone();
-    let request = if quick.open {
+    let update_items = desk.update_items.as_ref();
+    let options = update_items.and_then(|dialog| dialog.search_options(key));
+    let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
+    let request = if quick.open || update_items.is_some() {
         None
     } else {
         let child = &desk.write.state.child_row_modal;
@@ -707,7 +709,12 @@ pub(super) fn start_link_search(
     let search = move || spawn_erp(
         weak,
         move || khitmee_erp::views::retry_when_busy(|| {
-            if let Some((request, lookup)) = &request {
+            if let Some(options) = &options {
+                client.post_method("frappe.desk.search.search_link", &serde_json::json!({
+                    "doctype": target, "txt": query, "page_length": 20, "filters": options["filters"],
+                    "query": options["query"],
+                })).map(|response| khitmee_erp::write_path::parse_link_search_results(&response))
+            } else if let Some((request, lookup)) = &request {
                 match lookup {
                     Some(lookup) => {
                         let mut request = request.clone();
@@ -734,7 +741,7 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
-            app.set_link_popup_allow_create(!desk.write.state.quick_entry.open
+            app.set_link_popup_allow_create(desk.update_items.is_none() && !desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
                 && desk.write.state.link_popup.grid_cell.is_none()
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
