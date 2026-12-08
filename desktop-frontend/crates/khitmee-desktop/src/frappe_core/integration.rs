@@ -1925,6 +1925,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_frappe_form_busy(false);
     app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
+    app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_link_popup_open(false);
@@ -4098,6 +4099,18 @@ pub fn bind_full_desk_callbacks(
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_purchase_return_decided({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |rejected| {
+            let app = app.unwrap();
+            if app.get_purchase_return_prompt_open() {
+                app.set_purchase_return_prompt_open(false);
+                page_head::make_purchase_return(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), rejected);
+            }
         }
     });
     app.on_confirm_dialog_cancelled({
