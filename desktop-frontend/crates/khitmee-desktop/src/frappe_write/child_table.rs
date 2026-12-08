@@ -5,6 +5,15 @@ use khitmee_erp::write_path::{
     collect_no_copy_fields, default_value_for_field, extract_doctype_meta, value_is_truthy,
 };
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
+
+thread_local! {
+    static CHILD_ROWS_REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn child_rows_revision() -> u64 {
+    CHILD_ROWS_REVISION.with(Cell::get)
+}
 
 const CHILD_SERVER_FIELDS: &[&str] = &[
     "name",
@@ -26,6 +35,7 @@ fn ensure_table_array<'a>(doc: &'a mut Value, table_fieldname: &str) -> Option<&
 }
 
 fn renumber_child_rows(rows: &mut [Value]) {
+    CHILD_ROWS_REVISION.with(|revision| revision.set(revision.get().wrapping_add(1)));
     for (index, row) in rows.iter_mut().enumerate() {
         if let Some(obj) = row.as_object_mut() {
             obj.insert("idx".to_owned(), json!(index + 1));
@@ -92,6 +102,11 @@ pub fn add_child_row(
                 }
                 if let Some(default_val) = default_value_for_field(field) {
                     row.insert(fieldname.to_owned(), default_val);
+                } else if matches!(
+                    field.get("fieldtype").and_then(Value::as_str),
+                    Some("Int" | "Float" | "Currency" | "Percent" | "Duration")
+                ) {
+                    row.insert(fieldname.to_owned(), json!(0));
                 }
             }
         }
@@ -293,6 +308,7 @@ mod tests {
                 {"fieldname": "item_code", "label": "Item", "fieldtype": "Link", "options": "Item", "reqd": 1},
                 {"fieldname": "qty", "label": "Qty", "fieldtype": "Float", "default": "1"},
                 {"fieldname": "rate", "label": "Rate", "fieldtype": "Currency", "default": "0"},
+                {"fieldname": "no_default_qty", "label": "No Default Qty", "fieldtype": "Float"},
                 {"fieldname": "batch_no", "label": "Batch", "fieldtype": "Data", "no_copy": 1}
             ]
         });
@@ -306,6 +322,8 @@ mod tests {
         assert_eq!(idx0, 0);
         assert_eq!(doc["items"][0]["idx"], 1);
         assert_eq!(doc["items"][0]["qty"], 1.0);
+        assert_eq!(doc["items"][0]["rate"], 0.0);
+        assert_eq!(doc["items"][0]["no_default_qty"], 0.0);
 
         assert!(update_child_row_field(
             &mut doc,
@@ -351,7 +369,7 @@ mod tests {
         assert_eq!(doc["items"][0]["idx"], 1);
 
         let fields = extract_child_row_fields(&doc["items"][0], Some(&child_meta));
-        assert_eq!(fields.len(), 4);
+        assert_eq!(fields.len(), 5);
         assert_eq!(fields[0].key, "item_code");
         assert_eq!(fields[0].value, "ITEM-A");
         assert!(fields[0].required);
