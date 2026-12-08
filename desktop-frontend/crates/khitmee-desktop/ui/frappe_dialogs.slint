@@ -450,7 +450,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
         width: min(560px, parent.width - 48px);
-        height: min(560px, parent.height - 64px);
+        height: min(root.selection-dialog ? 640px : 560px, parent.height - 64px);
         border-radius: 12px;
         border-width: 1px;
         border-color: FrappeTokens.border;
