@@ -175,6 +175,31 @@ impl ErpClient {
         Ok(body.get("message").cloned().unwrap_or(body))
     }
 
+    /// Frappe Desk lazy list group-by counts (`base_list.js get_group_by_count`).
+    pub fn group_by_count(&self, doctype: &str, current_filters: &[Value], field: &str) -> ErpResult<Value> {
+        let filter_field = if field == "assigned_to" { "_assign" } else { field };
+        let current_filters = current_filters.iter().filter(|row| {
+            !row.as_array().is_some_and(|parts| parts.get(1).and_then(|part| part.as_str()) == Some(filter_field))
+        }).cloned().collect::<Vec<_>>();
+        self.post_method(
+            "frappe.desk.listview.get_group_by_count",
+            &json!({
+                "doctype": doctype,
+                "current_filters": serde_json::to_string(&current_filters)?,
+                "field": field,
+            }),
+        )
+    }
+
+    /// Frappe Desk lazy tag statistics (`base_list.js get_stats`).
+    pub fn sidebar_stats(&self, doctype: &str, current_filters: &[Value]) -> ErpResult<Value> {
+        let filters = serde_json::to_string(current_filters)?;
+        self.get_method(
+            "frappe.desk.reportview.get_sidebar_stats",
+            &[("stats", "[\"_user_tags\"]"), ("doctype", doctype), ("filters", filters.as_str())],
+        )
+    }
+
     pub fn get_bytes(&self, path_and_query: &str) -> ErpResult<Vec<u8>> {
         let trimmed = path_and_query.trim_start_matches('/');
         let mut request = self

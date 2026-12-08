@@ -49,6 +49,7 @@ thread_local! {
 #[derive(Default)]
 pub(crate) struct DeskLoads {
     pub(super) list: RouteGeneration,
+    pub(super) group_by: RouteGeneration,
     pub(super) list_pages: std::collections::VecDeque<super::list::CachedListPage>,
     pub(super) list_grid: Option<super::list::ListGrid>,
     pub(super) list_window: Option<(usize, usize)>,
@@ -3524,6 +3525,100 @@ pub fn bind_full_desk_callbacks(
             refresh_frappe_list(&app, &mut state);
         }
     });
+    app.on_frappe_group_opened({
+        let weak = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |field| {
+            let Some(app) = weak.upgrade() else { return };
+            let request = {
+                let state = state.borrow();
+                let doctype = active_frappe_doctype(&state).to_owned();
+                let Some(client) = state.erp_client.clone() else { return };
+                let Some(group) = app.get_frappe_group_fields().iter().find(|group| group.key == field) else { return };
+                let Some(metadata) = state.frappe_metadata.get(&doctype) else { return };
+                let Some(meta) = super::boot::frappe_root_meta_ref(metadata, &doctype) else { return };
+                let list_js = super::list::frappe_parse_list_js(metadata);
+                let (filters, _) = super::list::list_query_filters(
+                    &doctype,
+                    meta,
+                    &list_js,
+                    state.frappe_list_route_filters.as_ref().or(state.frappe_list_saved_filters.as_ref()),
+                    &state.frappe_filters,
+                );
+                let current_user = desk.borrow().workspace.login.logged_user.clone()
+                    .unwrap_or_else(|| client.username().to_owned());
+                (
+                    client,
+                    doctype,
+                    group.key.to_string(),
+                    group.fieldtype.to_string(),
+                    filters,
+                    current_user,
+                    state.desk_loads.group_by.clone(),
+                )
+            };
+            let (client, doctype, field_key, fieldtype, filters, current_user, generation) = request;
+            app.set_frappe_open_group_field(field_key.as_str().into());
+            app.set_frappe_group_options(slint_model(Vec::new()));
+            app.set_frappe_group_options_loading(true);
+            let apply_key = field_key.clone();
+            spawn_desk_load(&app, &generation, move || {
+                super::list::load_group_by_options(&client, &doctype, &field_key, &fieldtype, &filters, &current_user)
+            }, move |app, _, _, result| {
+                if app.get_frappe_open_group_field() != apply_key {
+                    return;
+                }
+                let options = result.unwrap_or_default().into_iter().map(|option| crate::FrappeGroupByOption {
+                    value: option.value.into(),
+                    label: option.label.into(),
+                    count: option.count.into(),
+                    selected: option.selected,
+                }).collect::<Vec<_>>();
+                app.set_frappe_group_options(slint_model(options));
+                app.set_frappe_group_options_loading(false);
+            });
+        }
+    });
+
+    app.on_frappe_group_option_selected({
+        let weak = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |field, value| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let doctype = active_frappe_doctype(&state).to_owned();
+            let Some(metadata) = state.frappe_metadata.get(&doctype).cloned() else { return };
+            let Some(meta) = super::boot::frappe_root_meta_ref(&metadata, &doctype).cloned() else { return };
+            let list_js = super::list::frappe_parse_list_js(&metadata);
+            let (mut filters, _) = super::list::list_query_filters(
+                &doctype,
+                &meta,
+                &list_js,
+                state.frappe_list_route_filters.as_ref().or(state.frappe_list_saved_filters.as_ref()),
+                &state.frappe_filters,
+            );
+            let field_key = match field.as_str() {
+                "assigned_to" => "_assign",
+                "tags" => "_user_tags",
+                other => other,
+            };
+            let selected = super::list::group_filter_value(&filters, field.as_str());
+            filters.retain(|row| row[1].as_str() != Some(field_key));
+            if selected.as_deref() != Some(value.as_str()) {
+                filters.push(super::list::group_filter_row(&doctype, field.as_str(), value.as_str()));
+            }
+            state.frappe_filters.remove(field_key);
+            state.frappe_filters.remove(field.as_str());
+            apply_list_route_filters(&mut state, &mut desk.borrow_mut(), filters);
+            state.frappe_limit = state.frappe_page_size;
+            app.set_frappe_list_scroll_y(0.0);
+            super::list::save_list_preferences(&app, &mut state, super::list::ListPreferenceChange::Filters);
+            refresh_frappe_list(&app, &mut state);
+        }
+    });
+
     app.on_frappe_list_visible_rows({
         let weak = app.as_weak();
         let state = state.clone();
@@ -4677,6 +4772,10 @@ mod form_actions_tests;
 #[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
+
+#[cfg(test)]
+#[path = "list_group_tests.rs"]
+mod list_group_tests;
 #[cfg(test)]
 #[path = "kanban_move_tests.rs"]
 mod kanban_move_tests;

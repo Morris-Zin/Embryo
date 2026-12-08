@@ -1301,6 +1301,7 @@ struct ListPreferences {
     sort_ascending: bool,
     page_size: usize,
     limit: usize,
+    group_by_fields: Vec<String>,
 }
 
 impl ListPreferences {
@@ -1345,6 +1346,10 @@ impl ListPreferences {
             Some(layout) => layout[layout_key].as_str(),
             None => settings.and_then(|list| list[default_key].as_str()),
         };
+        let group_by_fields = settings
+            .and_then(|list| list["group_by_fields"].as_array())
+            .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
+            .unwrap_or_else(|| vec!["assigned_to".into(), "owner".into(), "tags".into()]);
         Self {
             saved_filters: Some(saved_filters),
             layout_columns: layout.as_ref().map(|layout| list_json_rows(&layout["columns"]).unwrap_or_default()),
@@ -1358,6 +1363,7 @@ impl ListPreferences {
                 .is_some_and(|order| order.eq_ignore_ascii_case("asc")),
             page_size,
             limit: page_size,
+            group_by_fields,
         }
     }
 
@@ -1369,6 +1375,7 @@ impl ListPreferences {
         state.frappe_sort_ascending = self.sort_ascending;
         state.frappe_page_size = self.page_size;
         state.frappe_limit = self.limit;
+        state.frappe_list_group_by_fields.clone_from(&self.group_by_fields);
     }
 }
 
@@ -1456,7 +1463,7 @@ pub(crate) fn save_list_preferences(app: &AppWindow, state: &mut PilotState, cha
     }
 }
 
-fn list_query_filters(
+pub(crate) fn list_query_filters(
     doctype: &str,
     meta: &serde_json::Value,
     list_js: &FrappeListJsConfig,
@@ -1518,6 +1525,7 @@ pub(crate) fn change_list_sort(app: &AppWindow, state: &mut PilotState, field: &
 }
 
 pub(crate) fn refresh_frappe_list(app: &AppWindow, state: &mut PilotState) {
+    state.desk_loads.group_by.bump();
     refresh_frappe_browser(app, state, false);
 }
 
@@ -1560,6 +1568,7 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
             limit: state.frappe_limit,
+            group_by_fields: state.frappe_list_group_by_fields.clone(),
         }),
     };
     let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().rev().find(|entry| {
@@ -2044,6 +2053,180 @@ fn apply_browser_chrome(
     crate::frappe_apply_list_add_permission(app, frappe_boot_user_can(boot, "can_create", doctype));
 }
 
+fn group_by_field_definitions(configured: &[String]) -> Vec<crate::FrappeGroupByField> {
+    let mut groups = Vec::new();
+    for (key, label) in [("owner", "Created By"), ("assigned_to", "Assigned To"), ("tags", "Tags")] {
+        if configured.iter().any(|field| field == key) {
+            groups.push(crate::FrappeGroupByField { key: key.into(), label: label.into(), fieldtype: "".into() });
+        }
+    }
+    groups
+}
+
+fn filter_definition_with_group_fields(
+    meta: &serde_json::Value,
+    configured: &[String],
+) -> Vec<(String, String, String)> {
+    const NO_VALUE_TYPES: &[&str] = &[
+        "Section Break", "Column Break", "Tab Break", "Attachment Gallery", "HTML",
+        "Table", "Table MultiSelect", "Button", "Image", "Fold", "Heading", "Vue Component",
+    ];
+    let mut filters = frappe_filter_definition(meta);
+    for field in frappe_fields(meta) {
+        let Some(fieldname) = field["fieldname"].as_str() else { continue };
+        let fieldtype = field["fieldtype"].as_str().unwrap_or_default();
+        if !configured.iter().any(|configured| configured == fieldname)
+            || NO_VALUE_TYPES.contains(&fieldtype)
+            || filters.iter().any(|(existing, _, _)| existing == fieldname)
+        {
+            continue;
+        }
+        filters.push((
+            fieldname.to_owned(),
+            field["label"].as_str().unwrap_or(fieldname).to_owned(),
+            fieldtype.to_owned(),
+        ));
+    }
+    let mut non_check: Vec<_> = filters.iter().filter(|(_, _, fieldtype)| fieldtype != "Check").cloned().collect();
+    non_check.extend(filters.iter().filter(|(_, _, fieldtype)| fieldtype == "Check").cloned());
+    non_check
+}
+
+fn group_filter_key(field: &str) -> &str {
+    match field {
+        "assigned_to" => "_assign",
+        "tags" => "_user_tags",
+        other => other,
+    }
+}
+
+pub(crate) fn group_filter_value(filters: &[serde_json::Value], field: &str) -> Option<String> {
+    let key = group_filter_key(field);
+    filters.iter().find_map(|row| {
+        let row = row.as_array()?;
+        if row.get(1).and_then(|value| value.as_str()) != Some(key) {
+            return None;
+        }
+        if row.get(2).and_then(|value| value.as_str()) == Some("is") {
+            return Some(String::new());
+        }
+        let mut value = row.get(3).map(|value| match value {
+            serde_json::Value::String(text) => text.clone(),
+            serde_json::Value::Null => String::new(),
+            other => other.to_string().trim_matches('"').to_owned(),
+        })?;
+        if row.get(2).and_then(|operator| operator.as_str()) == Some("like") {
+            value = value.strip_prefix('%').unwrap_or(&value).to_owned();
+            value = value.strip_suffix('%').unwrap_or(&value).to_owned();
+        }
+        Some(value)
+    })
+}
+
+pub(crate) fn group_filter_row(doctype: &str, field: &str, value: &str) -> serde_json::Value {
+    let key = group_filter_key(field);
+    if value.is_empty() {
+        return serde_json::json!([doctype, key, "is", "not set"]);
+    }
+    if key == "_user_tags" && value == "No Tags" {
+        return serde_json::json!([doctype, key, "is", "not set"]);
+    }
+    if key == "_assign" || key == "_user_tags" {
+        return serde_json::json!([doctype, key, "like", format!("%{value}%")]);
+    }
+    serde_json::json!([doctype, key, "=", value])
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroupByOptionData {
+    pub(crate) value: String,
+    pub(crate) label: String,
+    pub(crate) count: String,
+    pub(crate) selected: bool,
+}
+
+fn group_count_text(count: &serde_json::Value) -> String {
+    count.as_i64().map(|count| count.to_string())
+        .or_else(|| count.as_f64().map(|count| if count.fract() == 0.0 { format!("{count:.0}") } else { count.to_string() }))
+        .unwrap_or_else(|| count.as_str().unwrap_or("0").to_owned())
+}
+
+pub(crate) fn load_group_by_options(
+    client: &khitmee_erp::ErpClient,
+    doctype: &str,
+    field_key: &str,
+    fieldtype: &str,
+    filters: &[serde_json::Value],
+    current_user: &str,
+) -> Result<Vec<GroupByOptionData>, String> {
+    let applied = group_filter_value(filters, field_key);
+    if field_key == "tags" {
+        let payload = client.sidebar_stats(doctype, filters).map_err(|error| error.to_string())?;
+        let rows = payload.get("stats")
+            .and_then(|stats| stats.get("_user_tags"))
+            .and_then(|rows| rows.as_array())
+            .cloned()
+            .unwrap_or_default();
+        return Ok(rows.iter().filter_map(|row| {
+            let pair = row.as_array()?;
+            let value = pair.first().and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+            let count = pair.get(1).map(group_count_text).unwrap_or_else(|| "0".into());
+            Some(GroupByOptionData {
+                selected: applied.as_deref() == Some(value.as_str()),
+                label: value.clone(),
+                value,
+                count,
+            })
+        }).collect());
+    }
+
+    let payload = client.group_by_count(doctype, filters, field_key).map_err(|error| error.to_string())?;
+    let mut rows = payload.as_array().cloned().unwrap_or_default();
+    rows.retain(|row| row["count"].as_f64().unwrap_or(0.0) != 0.0);
+    rows.retain(|row| {
+        !matches!(row["name"].as_str(), Some("Administrator" | "Guest"))
+            && row["name"].as_str() != Some(current_user)
+    });
+    if let Some(me) = payload.as_array().and_then(|rows| rows.iter().find(|row| {
+        row["name"].as_str() == Some(current_user) && row["count"].as_f64().unwrap_or(0.0) != 0.0
+    }).cloned()) {
+        rows.insert(0, me);
+    }
+    let mut options = rows.iter().filter_map(|row| {
+        let raw_name = row.get("name")?;
+        let value = match raw_name {
+            serde_json::Value::Null => String::new(),
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string().trim_matches('"').to_owned(),
+        };
+        let mut label = if value.is_empty() {
+            "Not Set".to_owned()
+        } else if value == current_user {
+            "Me".to_owned()
+        } else if fieldtype == "Check" {
+            if value == "1" { "Yes".into() } else { "No".into() }
+        } else {
+            value.clone()
+        };
+        if fieldtype == "Link" && !value.is_empty() {
+            if let Some(title) = row["title"].as_str().filter(|title| !title.is_empty()) {
+                label = title.to_owned();
+            }
+        }
+        Some(GroupByOptionData {
+            selected: applied.as_deref() == Some(value.as_str()),
+            label,
+            value,
+            count: group_count_text(&row["count"]),
+        })
+    }).collect::<Vec<_>>();
+    if let Some(selected) = options.iter().position(|option| option.selected) {
+        let option = options.remove(selected);
+        options.insert(0, option);
+    }
+    Ok(options)
+}
+
 fn apply_frappe_list(
     app: &AppWindow,
     state: &mut PilotState,
@@ -2102,7 +2285,7 @@ fn apply_frappe_list(
     let mut filter_x = 296.0;
     let mut filter_y = 62.0;
     let mut filter_bottom: f32 = 84.0;
-    let filter_definition = frappe_filter_definition(&meta);
+    let filter_definition = filter_definition_with_group_fields(&meta, &state.frappe_list_group_by_fields);
     let filter_fields = filter_definition
         .iter()
         .map(|(key, label, fieldtype)| {
@@ -2163,6 +2346,8 @@ fn apply_frappe_list(
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
+    let group_fields = group_by_field_definitions(&state.frappe_list_group_by_fields);
+    app.set_frappe_group_fields(slint::ModelRc::new(slint::VecModel::from(group_fields)));
     app.set_frappe_table_top(100.0);
     // oracle architecture: DocField.width declarative metadata pins a column as
     // fixed flex-basis (`cint(col.df.width)` -> `flex: 0 0 <width>px`, clamped
