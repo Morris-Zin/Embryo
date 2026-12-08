@@ -99,7 +99,6 @@ pub(super) const RULES: &[Rule] = &[
         filtered(json!({"company":c.doc["company"],"is_group":0,"warehouse_type":"Transit"}))
     }),
     rule(&["Warehouse"], "", "account", |c| filtered(json!({"company":c.doc["company"],"is_group":0,"account_type":"Stock"}))),
-    rule(&["Item"], "", "item_group", |_| filtered(json!({"is_group":0}))),
     rule(&["Item"], "item_defaults", "default_warehouse", |c| filtered(json!({"company":c.row["company"],"is_group":0}))),
     rule(&["Item"], "reorder_levels", "warehouse_group", |c| custom(
         "erpnext.stock.doctype.warehouse.warehouse.get_warehouses_for_reorder", json!({"warehouse":c.row["warehouse"]}),
@@ -337,7 +336,6 @@ mod tests {
             ("Warehouse","","parent_warehouse","Warehouse",json!({}),None,json!({"company":"Co","is_group":1})),
             ("Warehouse","","default_in_transit_warehouse","Warehouse",json!({}),None,json!({"company":"Co","is_group":0,"warehouse_type":"Transit"})),
             ("Warehouse","","account","Account",json!({}),None,json!({"company":"Co","is_group":0,"account_type":"Stock"})),
-            ("Item","","item_group","Item Group",json!({}),None,json!({"is_group":0})),
             ("Item","item_defaults","default_warehouse","Warehouse",json!({}),None,json!({"company":"Row Co","is_group":0})),
             ("Item","reorder_levels","warehouse_group","Warehouse",json!({}),Some("erpnext.stock.doctype.warehouse.warehouse.get_warehouses_for_reorder"),json!({"warehouse":"Shop"})),
             ("Item","reorder_levels","warehouse","Warehouse",json!({}),None,json!({"is_group":0})),
