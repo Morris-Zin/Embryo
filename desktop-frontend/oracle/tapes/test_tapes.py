@@ -531,7 +531,8 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": cancelled})
 
     def test_transaction_sync_stamp_is_projected_without_relaxing_pricing_match(self):
-        document = {"doctype": "Sales Order", "name": "ORDER-1", "modified": "revision-1", "items": []}
+        document = {"doctype": "Sales Order", "name": "ORDER-1",
+                    "modified": "2026-12-02 22:00:09.265123", "items": []}
         stamp = "2026-12-02T16:30:12.383Z"
         expected = {**document, "__last_sync_on": stamp}
         getdoc = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")

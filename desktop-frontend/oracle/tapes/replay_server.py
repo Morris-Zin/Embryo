@@ -48,15 +48,7 @@ class Replay:
         self.active = {}
         self.reads = {}
         self.documents = {}
-        self.transaction_sync_stamps = {}
-        for step in tape["steps"]:
-            for row in step["traffic"]:
-                request = row["request"]
-                if request["path"] in TRANSACTION_PRICING and "response" in row and not row.get("external"):
-                    doc = request["args"].get("doc")
-                    if isinstance(doc, dict) and doc.get("__last_sync_on") and not doc.get("__islocal"):
-                        identity = (doc.get("doctype"), doc.get("name"), doc.get("modified"))
-                        self.transaction_sync_stamps.setdefault(identity, doc["__last_sync_on"])
+        self.transaction_sync_stamps = self.recorded_transaction_sync_stamps()
         self.written_documents = {}
         self.comments = {}
         self.record_miss = record_miss
@@ -67,6 +59,29 @@ class Replay:
         }
         self.bootstrap = {canonical_json(match_key(row["request"], self.fixture_id)): row["response"]
                           for row in tape["bootstrap"]}
+
+    def recorded_transaction_sync_stamps(self):
+        traffic = [row for step in self.tape["steps"] for row in step["traffic"]
+                   if "response" in row and not row.get("external")]
+        if not any(row["request"]["path"] in TRANSACTION_PRICING for row in traffic):
+            return {}
+        revisions, stamps = {}, {}
+        for row in traffic:
+            request, response = row["request"], row["response"]
+            if request["path"] in {GETDOC, SAVEDOCS, CANCEL} and response["status"] == 200:
+                loaded = json.loads(self.store.read("http", response["body"]))
+                for doc in loaded.get("docs", []):
+                    revisions[doc.get("doctype"), doc.get("name")] = doc.get("modified")
+            elif request["path"] in TRANSACTION_PRICING:
+                doc = request["args"].get("doc")
+                if isinstance(doc, dict) and doc.get("__last_sync_on") and not doc.get("__islocal"):
+                    identity = (doc.get("doctype"), doc.get("name"))
+                    revision = doc.get("modified")
+                    if revision == "[timestamp]":
+                        revision = revisions.get(identity)
+                    if revision is not None:
+                        stamps.setdefault((*identity, revision), doc["__last_sync_on"])
+        return stamps
 
     def begin(self, index, bootstrap=False):
         with self.lock:
