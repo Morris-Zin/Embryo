@@ -4094,6 +4094,30 @@ mod form_layout_tests {
     }
 
     #[test]
+    fn new_sales_invoice_required_totals_do_not_block_filled_document() {
+        let metadata = json!({"docs": [
+            {"name": "Sales Invoice", "doctype": "DocType", "fields": [
+                {"fieldtype": "Link", "fieldname": "customer", "label": "Customer", "reqd": 1},
+                {"fieldtype": "Table", "fieldname": "items", "label": "Items", "options": "Sales Invoice Item", "reqd": 1},
+                {"fieldtype": "Currency", "fieldname": "base_net_total", "label": "Net Total (Company Currency)", "reqd": 1, "read_only": 1},
+                {"fieldtype": "Currency", "fieldname": "grand_total", "label": "Grand Total", "reqd": 1, "read_only": 1},
+                {"fieldtype": "Currency", "fieldname": "base_grand_total", "label": "Grand Total (Company Currency)", "reqd": 1, "read_only": 1}
+            ]},
+            {"name": "Sales Invoice Item", "doctype": "DocType", "istable": 1, "fields": []}
+        ]});
+        let meta = super::frappe_root_meta(&metadata, "Sales Invoice").unwrap();
+        let client = khitmee_erp::ErpClient::from_session_sid("http://127.0.0.1:9", "fixture").unwrap();
+        let boot = json!({"user": {"defaults": {}}, "docs": []});
+        let mut doc = khitmee_erp::write_path::build_new_doc("Sales Invoice", &meta, None);
+
+        super::super::transaction_defaults::initialize(&client, &meta, &boot, None, &mut doc).unwrap();
+        doc["customer"] = json!("e2e-parity-customer");
+        doc["items"] = json!([{"doctype": "Sales Invoice Item", "idx": 1}]);
+
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Sales Invoice", &doc).is_empty());
+    }
+
+    #[test]
     fn mandatory_depends_on_evaluates_parent_scope_and_js_truthiness() {
         let row = json!({"doctype": "Child", "flag": " "});
         let parent = json!({"doctype": "ToDo", "track_batch": 1});
