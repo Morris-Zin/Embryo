@@ -611,6 +611,151 @@ fn remove_server_pricing_rule(
     Ok(())
 }
 
+// transaction.js: process_item_selection
+pub(super) fn select_item(
+    client: &ErpClient,
+    mut doc: Value,
+    table: &str,
+    index: usize,
+    legacy: bool,
+    settings: &TransactionSettings<'_>,
+) -> Result<Option<Value>, String> {
+    if !legacy {
+        return khitmee_erp::views::retry_when_busy(|| {
+            client.process_transaction_item(&doc, table, index + 1)
+        })
+        .map_err(|error| khitmee_erp::friendly_message(error.as_ref()));
+    }
+    if table != "items" {
+        return Ok(None);
+    }
+    let parent = doc["name"].as_str().unwrap_or_default().to_owned();
+    let Some(row) = item_mut(&mut doc, index) else {
+        return Err("Missing transaction item".into());
+    };
+    if row.get("name").is_none() {
+        row["name"] = json!(format!("new-item-{parent}-{}", index + 1));
+    }
+    row["weight_per_unit"] = json!(0);
+    row["weight_uom"] = json!("");
+    row["uom"] = Value::Null;
+    row["conversion_factor"] = json!(0);
+    row["barcode"] = Value::Null;
+    row["pricing_rules"] = json!("");
+    if num(row.get("mapped_additional_discount_amount")) != 0.0 {
+        row["mapped_additional_discount_amount"] = json!(0);
+    }
+    let row = row.clone();
+    let mut ctx = Map::new();
+    for field in [
+        "item_code",
+        "barcode",
+        "serial_no",
+        "batch_no",
+        "warehouse",
+        "base_net_rate",
+        "stock_qty",
+        "conversion_factor",
+        "weight_per_unit",
+        "uom",
+        "weight_uom",
+        "manufacturer",
+        "stock_uom",
+        "cost_center",
+        "item_tax_template",
+        "use_serial_batch_fields",
+        "serial_and_batch_bundle",
+    ] {
+        copy_present(&mut ctx, field, row.get(field));
+    }
+    for field in [
+        "set_warehouse",
+        "quotation_to",
+        "supplier",
+        "currency",
+        "is_internal_supplier",
+        "is_internal_customer",
+        "conversion_rate",
+        "price_list_currency",
+        "plc_conversion_rate",
+        "company",
+        "order_type",
+        "return_against",
+        "is_subcontracted",
+        "ignore_pricing_rule",
+        "doctype",
+        "name",
+        "tax_category",
+        "is_old_subcontracting_flow",
+    ] {
+        copy_present(&mut ctx, field, doc.get(field));
+    }
+    for (field, value) in [
+        (
+            "customer",
+            doc.get("customer")
+                .filter(|v| !txt(Some(v)).is_empty())
+                .or_else(|| doc.get("party_name")),
+        ),
+        (
+            "price_list",
+            doc.get("selling_price_list")
+                .filter(|v| !txt(Some(v)).is_empty())
+                .or_else(|| doc.get("buying_price_list")),
+        ),
+        (
+            "project",
+            row.get("project")
+                .filter(|v| !txt(Some(v)).is_empty())
+                .or_else(|| doc.get("project")),
+        ),
+        ("net_rate", row.get("rate")),
+        ("child_doctype", row.get("doctype")),
+        ("child_docname", row.get("name")),
+    ] {
+        copy_present(&mut ctx, field, value);
+    }
+    let qty = row
+        .get("qty")
+        .filter(|v| value_is_truthy(Some(v)))
+        .cloned()
+        .unwrap_or(json!(1));
+    ctx.insert("qty".into(), qty);
+    ctx.insert("is_return".into(), json!(cint(doc.get("is_return"))));
+    let pos = cint(doc.get("is_pos"));
+    ctx.insert("is_pos".into(), json!(pos));
+    if pos == 0 {
+        ctx.insert("pos_profile".into(), json!(""));
+    } else {
+        copy_present(&mut ctx, "pos_profile", doc.get("pos_profile"));
+    }
+    if matches!(
+        doc["doctype"].as_str(),
+        Some("Sales Invoice" | "Purchase Invoice")
+    ) {
+        copy_present(&mut ctx, "update_stock", doc.get("update_stock"));
+    } else {
+        ctx.insert("update_stock".into(), json!(0));
+    }
+    let fields = post(
+        client,
+        "erpnext.stock.get_item_details.get_item_details",
+        &json!({"ctx": ctx, "doc": doc}),
+    )?;
+    let conversion_rate = num(doc.get("conversion_rate"));
+    let precision = settings.precision(&doc);
+    if let Some(row) = item_mut(&mut doc, index) {
+        copy_response_fields(row, &fields);
+        apply_pricing_rule_on_item(row, &precision);
+        manual_rate(row, conversion_rate, &precision);
+    }
+    let tax_map = doc["items"][index]["item_tax_rate"].clone();
+    add_taxes_from_item_tax_template(&mut doc, &tax_map, settings);
+    conversion_factor_fields(&mut doc, index, &precision);
+    stock_uom_rate(&mut doc, index);
+    Ok(Some(calculate_transaction_totals(&doc, settings)))
+}
+
 fn conversion_factor_fields(doc: &mut Value, index: usize, precision: &TransactionPrecision<'_>) {
     let Some(item) = item_mut(doc, index) else {
         return;
@@ -840,6 +985,82 @@ pub(crate) fn apply_item_trigger(
                 manual_rate(row, conversion_rate, &precision);
             }
             stock_uom_rate(&mut doc, index);
+        }
+        "batch_no" => {
+            if let Some(client) = client.filter(|_| !txt(item.get("batch_no")).is_empty()) {
+                doc["items"][index]["use_serial_batch_fields"] = json!(1);
+                let item = doc["items"][index].clone();
+                let mut pctx = pricing_args(&doc, [&item]);
+                pctx["batch_no"] = item.get("batch_no").cloned().unwrap_or(Value::Null);
+                pctx["uom"] = item.get("uom").cloned().unwrap_or(Value::Null);
+                let response = post(
+                    client,
+                    "erpnext.stock.get_item_details.get_batch_based_item_price",
+                    &json!({
+                        "pctx": pctx,
+                        "item_code": item.get("item_code").cloned().unwrap_or(Value::Null),
+                    }),
+                )?;
+                if let Some(row) = item_mut(&mut doc, index) {
+                    if num(Some(&response)) != 0.0 {
+                        row["price_list_rate"] = response.clone();
+                        row["rate"] = response;
+                    }
+                }
+            }
+        }
+        "warehouse" => {
+            let buying = matches!(
+                txt(doc.get("doctype")),
+                "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice"
+            );
+            if let Some(client) = client.filter(|_| {
+                buying
+                    && !txt(item.get("item_code")).is_empty()
+                    && !txt(item.get("warehouse")).is_empty()
+            }) {
+                let item = doc["items"][index].clone();
+                let response = post(
+                    client,
+                    "erpnext.stock.get_item_details.get_bin_details",
+                    &json!({
+                        "item_code": item.get("item_code").cloned().unwrap_or(Value::Null),
+                        "warehouse": item.get("warehouse").cloned().unwrap_or(Value::Null),
+                        "company": doc.get("company").cloned().unwrap_or(Value::Null),
+                        "include_child_warehouses": true,
+                    }),
+                )?;
+                if let Some(row) = item_mut(&mut doc, index) {
+                    copy_response_fields(row, &response);
+                }
+            }
+        }
+        "serial_no" => {
+            let is_return = value_is_truthy(doc.get("is_return"));
+            if let Some(row) = item_mut(&mut doc, index) {
+                let serial = txt(row.get("serial_no")).replace(',', "\n");
+                if is_return && serial.is_empty() {
+                    return Ok(doc);
+                }
+                if !serial.is_empty() {
+                    row["use_serial_batch_fields"] = json!(1);
+                }
+                row["serial_no"] = json!(serial);
+                if num(row.get("conversion_factor")) == 0.0 {
+                    row["conversion_factor"] = json!(1);
+                }
+                if is_return {
+                    return Ok(doc);
+                }
+                let count = serial
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .count() as f64;
+                let conversion = num(row.get("conversion_factor")).max(1.0);
+                let qty = rounded_field(count / conversion, "qty", row, &precision);
+                put(row, "qty", qty);
+                put(row, "stock_qty", count);
+            }
         }
         _ => {}
     }
