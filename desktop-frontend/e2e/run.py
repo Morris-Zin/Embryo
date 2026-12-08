@@ -611,9 +611,12 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
     if metadata.get("retests"):
         payload["retests"] = metadata["retests"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    run_label = f"Run `{metadata['run']}`"
+    if metadata.get("retests"):
+        run_label += " with targeted reruns"
     lines = [
         "# Desktop/web parity matrix", "",
-        f"In run `{metadata['run']}`, {scenario_counts['both_pass']}/{scenario_counts['total']} scenarios pass on both targets. "
+        f"{run_label} shows {scenario_counts['both_pass']}/{scenario_counts['total']} scenarios passing on both targets. "
         f"Web passes {scenario_counts.get('web', {}).get('PASS', 0)}/{scenario_counts['total']} and "
         f"native passes {scenario_counts.get('native', {}).get('PASS', 0)}/{scenario_counts['total']}.",
         f"Both targets pass {summary['both_pass']}/{summary['total']} coverage rows. "
@@ -632,7 +635,10 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
     if retests := metadata.get("retests"):
         lines.extend(["", "Evidence includes targeted reruns of these scenarios after harness fixes.", ""])
         for retest in retests:
-            lines.append(f"- `{retest['scenario']}` ({', '.join(retest['targets'])}), run `{retest['run']}`.")
+            line = f"- `{retest['scenario']}` ({', '.join(retest['targets'])}), run `{retest['run']}`."
+            if note := retest.get("note"):
+                line += f" {note}"
+            lines.append(line)
     lines.extend([
         "",
         "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",
