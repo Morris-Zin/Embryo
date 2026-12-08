@@ -201,14 +201,21 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, defaults: &SysDefau
         };
         if let Some(price) = child.get("price_list_rate") {
             row["price_list_rate"] = price.clone();
-            if row["rate"] != *price {
+            if num(Some(price)) == 0.0 {
                 row["rate"] = price.clone();
-                manual_rate(row, conversion_rate, defaults);
             }
         }
         let Some(fields) = child.as_object() else {
             continue;
         };
+        if fields.contains_key("discount_percentage") {
+            put(row, "discount_amount", 0.0);
+        } else if fields.contains_key("discount_amount") {
+            put(row, "discount_percentage", 0.0);
+        }
+        if fields.contains_key("margin_type") && txt(child.get("margin_type")).is_empty() {
+            put(row, "margin_rate_or_amount", 0.0);
+        }
         for (key, value) in fields {
             if !matches!(
                 key.as_str(),
@@ -227,6 +234,7 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, defaults: &SysDefau
                 apply_pricing_rule_on_item(row, defaults);
             }
             manual_rate(row, conversion_rate, defaults);
+            set_stock_uom_rate(row);
         }
     }
 }
@@ -397,6 +405,7 @@ pub(super) fn apply_header_trigger(
             crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, None);
         let row = &mut doc["taxes"][index];
         copy_response_fields(row, tax);
+        canonicalize_wire_numbers(row);
         if txt(row.get("cost_center")).is_empty() {
             if let Some(center) = &cost_center {
                 row["cost_center"] = center.clone();
@@ -498,9 +507,12 @@ fn conversion_factor_fields(doc: &mut Value, index: usize, defaults: &SysDefault
 }
 
 fn stock_uom_rate(doc: &mut Value, index: usize) {
-    let Some(item) = item_mut(doc, index) else {
-        return;
-    };
+    if let Some(item) = item_mut(doc, index) {
+        set_stock_uom_rate(item);
+    }
+}
+
+fn set_stock_uom_rate(item: &mut Value) {
     let conversion = num(item.get("conversion_factor"));
     let rate = num(item.get("rate"));
     if rate != 0.0 && conversion != 0.0 {
@@ -765,5 +777,24 @@ mod tests {
         assert_eq!(out["grand_total"].as_f64(), Some(180.0));
     }
 
+    #[test]
+    fn repricing_preserves_a_manual_discount_unless_the_server_replaces_it() {
+        let mut doc = json!({"conversion_rate": 1, "items": [{
+            "doctype": "Sales Invoice Item", "name": "row-1", "conversion_factor": 1,
+            "price_list_rate": 125, "rate": 111.25, "discount_percentage": 11,
+            "discount_amount": 13.75, "rate_with_margin": 125,
+        }]});
+        let mut prices =
+            json!([{"doctype": "Sales Invoice Item", "name": "row-1", "price_list_rate": 130}]);
+        let defaults = SysDefaults::default();
+        apply_pricing_children(&mut doc, &prices, &defaults);
+        assert_eq!(doc["items"][0]["rate"].as_f64(), Some(115.7));
+        assert_eq!(doc["items"][0]["discount_amount"].as_f64(), Some(14.3));
+        assert_eq!(doc["items"][0]["stock_uom_rate"].as_f64(), Some(115.7));
 
+        prices[0]["discount_percentage"] = json!(0);
+        apply_pricing_children(&mut doc, &prices, &defaults);
+        assert_eq!(doc["items"][0]["rate"].as_f64(), Some(130.0));
+        assert_eq!(doc["items"][0]["discount_amount"].as_f64(), Some(0.0));
+    }
 }
