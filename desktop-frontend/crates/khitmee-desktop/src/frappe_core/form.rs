@@ -2884,6 +2884,10 @@ fn apply_frappe_form(
         ).filter(|_| !is_unsaved_new).map(SharedString::from)
     };
     let visible_create = create_actions.iter().filter_map(|&label| {
+        if label == "Payment Request" {
+            return super::integration::page_head::can_request_invoice_payment(document, boot.as_ref())
+                .then(|| SharedString::from(label));
+        }
         let target = match label {
             "Payment" => "Payment Entry",
             other => other,
