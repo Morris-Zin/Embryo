@@ -202,8 +202,10 @@ fn field_precision(field: &str, row: &Value, defaults: &TransactionPrecision<'_>
                 .find(|df| df["fieldname"] == field)
         })
     {
-        if value_is_truthy(df.get("precision")) {
-            return numeric_precision(&df["precision"]).unwrap_or(0);
+        let precision = &df["precision"];
+        if num(Some(precision)) != 0.0 || precision.as_str().is_some_and(|value| !value.is_empty())
+        {
+            return numeric_precision(precision).unwrap_or(0);
         }
         if df["fieldtype"] == "Currency" {
             return if df["options"] == "Company:company:default_currency" {
