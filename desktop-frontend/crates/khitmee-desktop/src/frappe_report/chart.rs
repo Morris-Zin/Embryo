@@ -7,7 +7,8 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
     let slots = chart.labels.len();
     let pie = matches!(chart.chart_type.as_str(), "pie" | "donut");
     let kind = match chart.chart_type.as_str() {
-        "pie" | "donut" => "Pie",
+        "pie" => "Pie",
+        "donut" => "Donut",
         "line" => "Line",
         _ => "Bar",
     };

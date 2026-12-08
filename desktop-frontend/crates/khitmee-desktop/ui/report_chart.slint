@@ -30,6 +30,7 @@ export struct ReportChartPlot {
 export component QueryReportChart inherits Rectangle {
     in property <ReportChartPlot> plot;
     property <string> hovered;
+    property <bool> circular: root.plot.kind == "Pie" || root.plot.kind == "Donut";
     property <[color]> palette: Theme.dark
         ? [#9bc7ff, #f3ac84, #79d8bc, #d3b4fd, #ffe182]
         : [#1864ab, #a4441b, #1a7865, #7642a3, #866200];
@@ -39,7 +40,7 @@ export component QueryReportChart inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: root.plot.kind + " report chart";
 
-    if root.plot.kind == "Pie": Rectangle {
+    if root.circular: Rectangle {
         x: 16px; y: 12px;
         width: parent.width - 32px; height: parent.height - 24px;
         property <length> size: min(self.height, self.width * 0.46);
@@ -56,6 +57,11 @@ export component QueryReportChart inherits Rectangle {
                 fill: root.ink(index);
             }
         }
+        if root.plot.kind == "Donut": Rectangle {
+            x: parent.size * 0.26; y: (parent.height - self.height) / 2;
+            width: parent.size * 0.48; height: self.width;
+            border-radius: self.width / 2; background: Theme.surface;
+        }
         ScrollView {
             x: parent.size + 16px; width: parent.width - self.x;
             height: parent.height;
@@ -70,7 +76,7 @@ export component QueryReportChart inherits Rectangle {
         }
     }
 
-    if root.plot.kind != "Pie": Rectangle {
+    if !root.circular: Rectangle {
         x: 60px; y: 25px;
         width: parent.width - self.x - 24px; height: 195px;
         property <length> slot: self.width / max(1, root.plot.labels.length);

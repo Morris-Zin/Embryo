@@ -4886,7 +4886,7 @@ mod tests {
         let client = khitmee_erp::ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
         let mut report = crate::frappe_report::ReportController::new("USD");
         for (index, (name, kind, labels)) in [
-            ("bar", "Bar", 2), ("line", "Line", 2), ("pie", "Pie", 2),
+            ("bar", "Bar", 2), ("line", "Line", 2), ("pie", "Pie", 2), ("donut", "Donut", 2),
             ("First Response Time for Issues", "Line", 1), ("Empty", "", 0),
         ].into_iter().enumerate() {
             report.state_mut().report_name = name.into();
