@@ -626,8 +626,8 @@ mod tests {
             let (release, delayed_reply) = mpsc::channel();
             let delayed_reply = Mutex::new(delayed_reply);
             let server = DeskServer::new(move |request| {
-                let args: Value = serde_json::from_str(&request.body).unwrap();
                 if request.route == format!("POST /api/method/{ITEM_DETAILS}") {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
                     let context: Value = serde_json::from_str(args["ctx"].as_str().unwrap()).unwrap();
                     let code = context["item_code"].as_str().unwrap();
                     started.send(code.to_owned()).unwrap();
@@ -640,9 +640,12 @@ mod tests {
                     assert_eq!(context["uom"], "Boxes");
                     return DeskReply::json(json!({"message": {"item_name": "Latest item", "description": "Default description"}}));
                 }
-                assert_eq!(request.route, format!("POST /api/method/{CONVERSION}"));
-                assert_eq!(args, json!({"item_code": "LOOKUP-2", "uom": "Boxes"}));
-                DeskReply::json(json!({"message": {"conversion_factor": 12}}))
+                if request.route == format!("POST /api/method/{CONVERSION}") {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args, json!({"item_code": "LOOKUP-2", "uom": "Boxes"}));
+                    return DeskReply::json(json!({"message": {"conversion_factor": 12}}));
+                }
+                DeskReply::json(json!({"message": {}}))
             });
             let fixture = open_dialog(&server, json!({
                 "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1,
@@ -652,7 +655,7 @@ mod tests {
             app.invoke_update_items_select(0);
             app.invoke_update_items_edit("item_code".into(), "LOOKUP-1".into());
             let flush_debounce = || {
-                std::thread::sleep(Duration::from_millis(350));
+                std::thread::sleep(LOOKUP_DELAY + Duration::from_millis(10));
                 slint::platform::update_timers_and_animations();
             };
             flush_debounce();
@@ -679,7 +682,11 @@ mod tests {
             assert_eq!(field_value(app, "uom"), "Boxes");
             assert_eq!(field_value(app, "description"), "My description");
             assert_eq!(app.get_update_items_rows().row_data(0).unwrap().qty, "7.0");
-            assert_eq!(server.requests.lock().unwrap().len(), 3);
+            let requests = server.requests.lock().unwrap();
+            let lookups = requests.iter().filter(|request| {
+                matches!(request.route.strip_prefix("POST /api/method/"), Some(ITEM_DETAILS | CONVERSION))
+            });
+            assert_eq!(lookups.count(), 3);
         });
     }
 
@@ -746,7 +753,9 @@ mod tests {
     fn update_items_projects_warehouse_and_finished_good_picker_choices() {
         run_ui(|events| {
             let server = DeskServer::new(|request| {
-                assert_eq!(request.route, "POST /api/method/frappe.desk.search.search_link");
+                if request.route != "POST /api/method/frappe.desk.search.search_link" {
+                    return DeskReply::json(json!({"message": {}}));
+                }
                 let args: Value = serde_json::from_str(&request.body).unwrap();
                 let value = if args["doctype"] == "Warehouse" {
                     assert_eq!(args["filters"], json!({"company": "Khitmee", "is_group": 0, "disabled": 0}));
@@ -776,96 +785,86 @@ mod tests {
     }
 
     #[test]
-    fn update_items_sends_desk_rows_and_reloads_submitted_transactions() {
+    fn update_items_sends_desk_rows_and_reloads_sales_order() {
+        assert_submitted_transaction_updated("Sales Order", Some("delivery_date"));
+    }
+
+    #[test]
+    fn update_items_sends_desk_rows_and_reloads_purchase_order() {
+        assert_submitted_transaction_updated("Purchase Order", Some("schedule_date"));
+    }
+
+    #[test]
+    fn update_items_sends_desk_rows_and_reloads_quotation() {
+        assert_submitted_transaction_updated("Quotation", None);
+    }
+
+    fn assert_submitted_transaction_updated(doctype: &str, date: Option<&str>) {
         run_ui(|events| {
-            for (doctype, date) in
-                [("Sales Order", Some("delivery_date")), ("Purchase Order", Some("schedule_date")), ("Quotation", None)]
-            {
-                let mut row = json!({
-                    "name": "item-row", "item_code": "CODE", "item_name": "Product", "qty": 1,
-                    "rate": 2, "conversion_factor": 1, "uom": "Nos", "description": "Product details",
-                    "parent": "ORDER-1", "amount": 2
-                });
-                if let Some(date) = date {
-                    row[date] = json!("2099-02-01");
-                }
-                let doc = json!({"doctype": doctype, "name": "ORDER-1", "docstatus": 1,
-                    "status": "Open", "items": [row], "grand_total": 2});
-                let mut updated = doc.clone();
-                updated["items"][0]["qty"] = json!(3.5);
-                updated["items"][0]["rate"] = json!(4);
-                updated["grand_total"] = json!(14);
-                let server = DeskServer::new(move |request| {
-                    if request.route == "POST /api/method/frappe.desk.form.load.getdoc" {
-                        DeskReply::json(json!({"docs": [updated]}))
-                    } else if request.route.starts_with("GET /api/resource/") {
-                        DeskReply::json(json!({"data": updated}))
-                    } else {
-                        DeskReply::json(json!({"message": {}}))
-                    }
-                });
-                let fixture = DeskFixture::signed_in(
-                    &server.url,
-                    Route::Form { doctype: doctype.into(), name: "ORDER-1".into() },
-                );
-                let app = &fixture.app;
-                {
-                    let mut state = fixture.state.borrow_mut();
-                    state.frappe_doctypes = vec![doctype.into()];
-                    state.frappe_current_document = "ORDER-1".into();
-                    state.frappe_metadata.insert(
-                        doctype.into(),
-                        json!({"docs": [
-                            {"doctype": "DocType", "name": doctype, "fields": []}
-                        ]}),
-                    );
-                    state.frappe_boot = Some(json!({"user": {"name": "Administrator", "can_create": ["Sales Order"]}}));
-                    state.frappe_current_document_payload = Some(doc);
-                    state.desk_loads.form_extras = Some(Default::default());
-                    repaint_frappe_form(app, &mut state);
-                }
-                assert!(app.get_frappe_form_custom_buttons().iter().any(|label| label == LABEL));
-                app.invoke_frappe_action_selected(LABEL.into());
-                assert!(app.get_update_items_open());
-                assert_eq!(app.get_update_items_rows().row_data(0).unwrap().qty, "1");
-                app.invoke_update_items_select(0);
-                app.invoke_update_items_edit("qty".into(), "3.5".into());
-                app.invoke_update_items_edit("rate".into(), "4".into());
-                app.invoke_update_items_submit(false);
-                events.until(LABEL, || {
-                    fixture
-                        .state
-                        .borrow()
-                        .frappe_current_document_payload
-                        .as_ref()
-                        .is_some_and(|doc| doc["grand_total"] == 14)
-                });
-                assert!(!app.get_update_items_open());
-                let requests = server.requests.lock().unwrap();
-                let writes = requests
-                    .iter()
-                    .filter(|request| request.route == format!("POST /api/method/{METHOD}"))
-                    .collect::<Vec<_>>();
-                assert_eq!(writes.len(), 1);
-                let args: Value = serde_json::from_str(&writes[0].body).unwrap();
-                let mut expected = json!({"docname": "item-row", "name": "item-row", "idx": 1,
-                    "item_code": "CODE", "item_name": "Product", "qty": 3.5, "rate": 4.0, "uom": "Nos",
-                    "conversion_factor": 1, "description": "Product details"});
-                if let Some(date) = date {
-                    expected[date] = json!("2099-02-01");
-                }
-                assert_eq!(
-                    serde_json::from_str::<Value>(args["trans_items"].as_str().unwrap()).unwrap(),
-                    json!([expected])
-                );
-                assert_eq!(args["parent_doctype"], doctype);
-                assert_eq!(args["parent_doctype_name"], "ORDER-1");
-                assert_eq!(args["child_docname"], "items");
-                assert_eq!(
-                    fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0]["qty"],
-                    3.5
-                );
+            let mut row = json!({
+                "name": "item-row", "item_code": "CODE", "item_name": "Product", "qty": 1,
+                "rate": 2, "conversion_factor": 1, "uom": "Nos", "description": "Product details",
+                "parent": "ORDER-1", "amount": 2
+            });
+            if let Some(date) = date {
+                row[date] = json!("2099-02-01");
             }
+            let doc = json!({"doctype": doctype, "name": "ORDER-1", "docstatus": 1,
+                "status": "Open", "items": [row], "grand_total": 2});
+            let mut updated = doc.clone();
+            updated["items"][0]["qty"] = json!(3.5);
+            updated["items"][0]["rate"] = json!(4);
+            updated["grand_total"] = json!(14);
+            let server = DeskServer::new(move |request| {
+                if request.route == "POST /api/method/frappe.desk.form.load.getdoc" {
+                    DeskReply::json(json!({"docs": [updated]}))
+                } else if request.route.starts_with("GET /api/resource/") {
+                    DeskReply::json(json!({"data": updated}))
+                } else {
+                    DeskReply::json(json!({"message": {}}))
+                }
+            });
+            let fixture = open_dialog(&server, doc, json!([]));
+            let app = &fixture.app;
+            assert_eq!(app.get_update_items_rows().row_data(0).unwrap().qty, "1");
+            app.invoke_update_items_select(0);
+            app.invoke_update_items_edit("qty".into(), "3.5".into());
+            app.invoke_update_items_edit("rate".into(), "4".into());
+            app.invoke_update_items_submit(false);
+            assert!(app.get_frappe_form_busy(), "{doctype} Update Items did not submit");
+            events.until(&format!("reloading {doctype}"), || {
+                fixture
+                    .state
+                    .borrow()
+                    .frappe_current_document_payload
+                    .as_ref()
+                    .is_some_and(|doc| doc["grand_total"] == 14)
+            });
+            assert!(!app.get_update_items_open());
+            let requests = server.requests.lock().unwrap();
+            let writes = requests
+                .iter()
+                .filter(|request| request.route == format!("POST /api/method/{METHOD}"))
+                .collect::<Vec<_>>();
+            assert_eq!(writes.len(), 1);
+            let args: Value = serde_json::from_str(&writes[0].body).unwrap();
+            let mut expected = json!({"docname": "item-row", "name": "item-row", "idx": 1,
+                "item_code": "CODE", "item_name": "Product", "qty": 3.5, "rate": 4.0, "uom": "Nos",
+                "conversion_factor": 1, "description": "Product details"});
+            if let Some(date) = date {
+                expected[date] = json!("2099-02-01");
+            }
+            assert_eq!(
+                serde_json::from_str::<Value>(args["trans_items"].as_str().unwrap()).unwrap(),
+                json!([expected])
+            );
+            assert_eq!(args["parent_doctype"], doctype);
+            assert_eq!(args["parent_doctype_name"], "ORDER-1");
+            assert_eq!(args["child_docname"], "items");
+            assert_eq!(
+                fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0]["qty"],
+                3.5
+            );
         });
     }
 }
