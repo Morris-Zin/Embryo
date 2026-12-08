@@ -544,6 +544,9 @@ pub(super) fn form_action(
         }
         return;
     }
+    if doctype == "Payment Entry" && super::payment_outstanding::open(app, state, desk, action) {
+        return;
+    }
     if action == super::update_items::LABEL {
         super::update_items::open(app, state, desk);
         return;
