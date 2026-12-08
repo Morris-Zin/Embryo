@@ -126,12 +126,17 @@ pub struct GridLinkCell {
     pub table: String,
     pub index: usize,
     pub name: Option<String>,
+    pub revision: u64,
 }
 
 impl GridLinkCell {
     pub fn row<'a>(&self, doc: &'a Value) -> Option<&'a Value> {
         doc.get(&self.table)?.as_array()?.get(self.index)
-            .filter(|row| row["name"].as_str() == self.name.as_deref())
+            .filter(|row| {
+                row["name"].as_str() == self.name.as_deref()
+                    && (self.name.is_some()
+                        || crate::frappe_write::child_table::child_rows_revision() == self.revision)
+            })
     }
 }
 
@@ -478,6 +483,21 @@ impl Default for FrappeWriteState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsaved_grid_link_cell_is_invalidated_by_row_structure_changes() {
+        let mut doc = json!({"doctype": "Sales Order", "items": []});
+        for _ in 0..2 {
+            crate::frappe_write::child_table::add_child_row(&mut doc, "items", "Sales Order Item", None);
+        }
+        let cell = GridLinkCell {
+            table: "items".into(), index: 0, name: None,
+            revision: crate::frappe_write::child_table::child_rows_revision(),
+        };
+        assert!(cell.row(&doc).is_some());
+        crate::frappe_write::child_table::delete_child_row(&mut doc, "items", 0);
+        assert!(cell.row(&doc).is_none());
+    }
 
     #[test]
     fn link_autocomplete_keyboard_selection_bounds() {

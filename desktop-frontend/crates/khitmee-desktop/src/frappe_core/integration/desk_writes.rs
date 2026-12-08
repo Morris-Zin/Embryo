@@ -345,6 +345,7 @@ pub(super) fn bind_grid(
             }
             let cell = GridLinkCell {
                 table: table.to_string(), index, name: row["name"].as_str().map(str::to_owned),
+                revision: crate::frappe_write::child_table::child_rows_revision(),
             };
             let query = row[field.as_str()].as_str().unwrap_or_default().to_owned();
             let mut desk = desk.borrow_mut();
