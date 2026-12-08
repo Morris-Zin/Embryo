@@ -1276,7 +1276,7 @@ export component UpdateItemsDialog inherits Rectangle {
 
     background: Design.text.with-alpha(0.35);
     TouchArea { clicked => { root.closed(); } }
-    Rectangle {
+    panel := Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: min(1000px, parent.width - 48px);
@@ -1291,7 +1291,7 @@ export component UpdateItemsDialog inherits Rectangle {
             if root.rows.length > 0: HorizontalLayout {
                 padding-left: 10px; padding-right: 10px; spacing: 8px;
                 for title in ["Item Code", "Item Name", "Warehouse", "Date", "Qty", "Rate"]: Text {
-                    width: (parent.width - 60px) / 6; text: title;
+                    width: (panel.width - 96px) / 6; text: title;
                     color: FrappeTokens.text-strong; font-weight: 600;
                 }
             }
@@ -1311,7 +1311,7 @@ export component UpdateItemsDialog inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 10px; padding-right: 10px; spacing: 8px;
                             for value in [row.code, row.name, row.warehouse, row.date, row.qty, row.rate]: Text {
-                                width: (parent.width - 60px) / 6; text: value; overflow: elide;
+                                width: (panel.width - 96px) / 6; text: value; overflow: elide;
                                 color: FrappeTokens.text-strong; vertical-alignment: center;
                             }
                         }
