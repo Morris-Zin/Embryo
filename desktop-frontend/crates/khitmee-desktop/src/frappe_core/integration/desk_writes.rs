@@ -520,19 +520,18 @@ pub(super) fn process_grid_item(
     index: usize,
 ) {
     let doctype = active_frappe_doctype(state);
-    if !transaction_item_doctype(doctype)
-        || value_is_truthy(state.frappe_boot.as_ref().and_then(|boot| {
-            boot["sysdefaults"].get("use_legacy_js_reactivity")
-        }))
-    {
+    if !transaction_item_doctype(doctype) {
         return;
     }
+    let legacy = value_is_truthy(state.frappe_boot.as_ref().and_then(|boot| {
+        boot["sysdefaults"].get("use_legacy_js_reactivity")
+    }));
+    let defaults = state.sysdefaults.clone();
     let (Some(client), Some(doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone())
     else { return };
     let original = doc.clone();
     spawn_form_operation(app, desk, move || {
-        khitmee_erp::views::retry_when_busy(|| client.process_transaction_item(&doc, &table, index + 1))
-            .map_err(|error| friendly_message(error.as_ref()))
+        transaction_triggers::select_item(&client, doc, &table, index, legacy, &defaults)
     }, move |app, state, desk, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) {
             return;

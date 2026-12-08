@@ -464,6 +464,148 @@ fn remove_server_pricing_rule(
     Ok(())
 }
 
+// transaction.js: process_item_selection
+pub(super) fn select_item(
+    client: &ErpClient,
+    mut doc: Value,
+    table: &str,
+    index: usize,
+    legacy: bool,
+    defaults: &SysDefaults,
+) -> Result<Option<Value>, String> {
+    if !legacy {
+        return khitmee_erp::views::retry_when_busy(|| {
+            client.process_transaction_item(&doc, table, index + 1)
+        })
+        .map_err(|error| khitmee_erp::friendly_message(error.as_ref()));
+    }
+    if table != "items" {
+        return Ok(None);
+    }
+    let parent = doc["name"].as_str().unwrap_or_default().to_owned();
+    let Some(row) = item_mut(&mut doc, index) else {
+        return Err("Missing transaction item".into());
+    };
+    if row.get("name").is_none() {
+        row["name"] = json!(format!("new-item-{parent}-{}", index + 1));
+    }
+    row["weight_per_unit"] = json!(0);
+    row["weight_uom"] = json!("");
+    row["uom"] = Value::Null;
+    row["conversion_factor"] = json!(0);
+    row["barcode"] = Value::Null;
+    row["pricing_rules"] = json!("");
+    if num(row.get("mapped_additional_discount_amount")) != 0.0 {
+        row["mapped_additional_discount_amount"] = json!(0);
+    }
+    let row = row.clone();
+    let mut ctx = Map::new();
+    for field in [
+        "item_code",
+        "barcode",
+        "serial_no",
+        "batch_no",
+        "warehouse",
+        "base_net_rate",
+        "stock_qty",
+        "conversion_factor",
+        "weight_per_unit",
+        "uom",
+        "weight_uom",
+        "manufacturer",
+        "stock_uom",
+        "cost_center",
+        "item_tax_template",
+        "use_serial_batch_fields",
+        "serial_and_batch_bundle",
+    ] {
+        copy_present(&mut ctx, field, row.get(field));
+    }
+    for field in [
+        "set_warehouse",
+        "quotation_to",
+        "supplier",
+        "currency",
+        "is_internal_supplier",
+        "is_internal_customer",
+        "conversion_rate",
+        "price_list_currency",
+        "plc_conversion_rate",
+        "company",
+        "order_type",
+        "return_against",
+        "is_subcontracted",
+        "ignore_pricing_rule",
+        "doctype",
+        "name",
+        "tax_category",
+        "is_old_subcontracting_flow",
+    ] {
+        copy_present(&mut ctx, field, doc.get(field));
+    }
+    for (field, value) in [
+        (
+            "customer",
+            doc.get("customer")
+                .filter(|v| value_is_truthy(Some(v)))
+                .or_else(|| doc.get("party_name")),
+        ),
+        (
+            "price_list",
+            doc.get("selling_price_list")
+                .filter(|v| value_is_truthy(Some(v)))
+                .or_else(|| doc.get("buying_price_list")),
+        ),
+        (
+            "project",
+            row.get("project")
+                .filter(|v| value_is_truthy(Some(v)))
+                .or_else(|| doc.get("project")),
+        ),
+        ("net_rate", row.get("rate")),
+        ("child_doctype", row.get("doctype")),
+        ("child_docname", row.get("name")),
+    ] {
+        copy_present(&mut ctx, field, value);
+    }
+    let qty = row
+        .get("qty")
+        .filter(|v| value_is_truthy(Some(v)))
+        .cloned()
+        .unwrap_or(json!(1));
+    ctx.insert("qty".into(), qty);
+    ctx.insert("is_return".into(), json!(cint(doc.get("is_return"))));
+    let pos = cint(doc.get("is_pos"));
+    ctx.insert("is_pos".into(), json!(pos));
+    if pos == 0 {
+        ctx.insert("pos_profile".into(), json!(""));
+    } else {
+        copy_present(&mut ctx, "pos_profile", doc.get("pos_profile"));
+    }
+    if matches!(
+        doc["doctype"].as_str(),
+        Some("Sales Invoice" | "Purchase Invoice")
+    ) {
+        copy_present(&mut ctx, "update_stock", doc.get("update_stock"));
+    } else {
+        ctx.insert("update_stock".into(), json!(0));
+    }
+    let fields = post(
+        client,
+        "erpnext.stock.get_item_details.get_item_details",
+        &json!({"ctx": ctx, "doc": doc}),
+    )?;
+    let conversion_rate = num(doc.get("conversion_rate"));
+    if let Some(row) = item_mut(&mut doc, index) {
+        copy_response_fields(row, &fields);
+        apply_pricing_rule_on_item(row, defaults);
+        manual_rate(row, conversion_rate, defaults);
+    }
+    conversion_factor_fields(&mut doc, index, defaults);
+    stock_uom_rate(&mut doc, index);
+    Ok(Some(calculate_transaction_totals(&doc, defaults)))
+}
+
 fn conversion_factor_fields(doc: &mut Value, index: usize, defaults: &SysDefaults) {
     let Some(item) = item_mut(doc, index) else {
         return;
@@ -777,10 +919,11 @@ pub(crate) fn apply_item_trigger(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frappe_core::desktop_test_support::{DeskReply, DeskServer};
 
     #[test]
     fn pricing_args_match_desk_shape() {
-        let doc = json!({"doctype":"Sales Order", "name":"new-sales-order-1", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "price_list":"Standard Selling", "plc_conversion_rate":1, "customer":"Cust", "transaction_date":"2026-05-12"});
+        let doc = json!({"doctype":"Sales Order", "name":"new-sales-order-1", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "selling_price_list":"Standard Selling", "plc_conversion_rate":1, "customer":"Cust", "transaction_date":"2026-05-12"});
         let item = json!({"doctype":"Sales Order Item", "name":"row-1", "item_code":"ITEM", "item_group":"Products", "qty":2, "uom":"Nos", "stock_uom":"Nos", "conversion_factor":1, "price_list_rate":100, "rate":100, "warehouse":"Stores"});
         let args = pricing_args(&doc, [&item]);
         assert_eq!(args["company"], "Khitmee");
@@ -789,6 +932,7 @@ mod tests {
         assert_eq!(args["items"][0]["item_code"], "ITEM");
         assert_eq!(args["items"][0]["warehouse"], "Stores");
         assert_eq!(args["items"][0]["child_docname"], "row-1");
+        assert_eq!(args["price_list"], "Standard Selling");
         assert_eq!(args["update_stock"].as_i64(), Some(0));
         assert!(args.get("taxes").is_none());
     }
@@ -829,24 +973,60 @@ mod tests {
 
     #[test]
     fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
-        let doc = json!({"doctype":"Sales Order", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "items":[{"doctype":"Sales Order Item", "name":"row-1", "item_code":"ITEM", "qty":2, "price_list_rate":100, "pricing_rules":"RULE-1", "parenttype":"Sales Order", "parent":"new-sales-order-1"}], "taxes":[]});
-        let item = doc["items"][0].clone();
-        let args = pricing_args(&doc, [&item]);
-        assert_eq!(args["items"][0]["child_docname"], "row-1");
-        assert_eq!(args["items"][0]["conversion_factor"].as_f64(), Some(1.0));
-        assert_eq!(args["update_stock"].as_i64(), Some(0));
-        assert_eq!(args["pos_profile"], "");
-
-        let item_details = json!({
-            "doctype": item.get("doctype").cloned().unwrap_or(Value::Null),
-            "name": item.get("name").cloned().unwrap_or(Value::Null),
-            "item_code": item.get("item_code").cloned().unwrap_or(Value::Null),
-            "pricing_rules": item.get("pricing_rules").cloned().unwrap_or(Value::Null),
-            "parenttype": item.get("parenttype").cloned().unwrap_or(Value::Null),
-            "parent": item.get("parent").cloned().unwrap_or(Value::Null),
-            "price_list_rate": item.get("price_list_rate").cloned().unwrap_or(json!(0)),
+        let remove = "/api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item";
+        let list = "/api/method/erpnext.stock.get_item_details.apply_price_list";
+        let price =
+            "/api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+        let server = DeskServer::new(move |request| {
+            let row = json!({"doctype": "Sales Order Item", "name": "row-1"});
+            let message = match request.route.as_str() {
+                path if path == remove => json!({"pricing_rules": ""}),
+                path if path == list => {
+                    let mut row = row;
+                    row["price_list_rate"] = json!(120);
+                    json!({"children": [row], "parent": {"price_list_currency": "USD", "plc_conversion_rate": 1}})
+                }
+                path if path == price => json!([row]),
+                _ => panic!("Unexpected request: {}", request.route),
+            };
+            DeskReply::json(json!({"message": message}))
         });
-        assert_eq!(item_details.as_object().unwrap().len(), 7);
-        assert!(item_details.get("qty").is_none());
+        let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+        let doc = json!({
+            "doctype": "Sales Order", "company": "Khitmee", "currency": "USD",
+            "conversion_rate": 1, "selling_price_list": "Standard Selling",
+            "items": [{
+                "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
+                "qty": 3, "price_list_rate": 100, "rate": 100, "conversion_factor": 2,
+                "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+            }],
+            "taxes": [],
+        });
+        let preview =
+            apply_item_trigger(Some(&client), &doc, 0, "qty", &SysDefaults::default()).unwrap();
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.route.as_str())
+                .collect::<Vec<_>>(),
+            [remove, list, price]
+        );
+        let args = requests
+            .iter()
+            .map(|request| serde_json::from_str::<Value>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            args[0]["item_details"],
+            json!({
+                "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
+                "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+                "price_list_rate": 100,
+            })
+        );
+        assert_eq!(args[1]["ctx"]["items"][0]["stock_qty"], 6);
+        assert_eq!(args[2]["doc"]["grand_total"], 360);
+        assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(60.0));
+        assert_eq!(preview["grand_total"].as_f64(), Some(360.0));
     }
 }

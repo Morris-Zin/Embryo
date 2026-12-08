@@ -2023,11 +2023,16 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else if dirty && pending.is_some() {
                 pending.unwrap_or_default()
             } else {
-                let document = khitmee_erp::views::retry_when_busy(|| client.get_document(&target, &name))
+                let mut document = khitmee_erp::views::retry_when_busy(|| client.get_document(&target, &name))
                     .or_else(|error| pending.ok_or(error))
                     .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
                 if !form_document_matches(&document, &target, &name) {
                     return Err("Desk returned a different document.".into());
+                }
+                if uses_transaction_controller(&meta) && document.get("__last_sync_on").is_none() {
+                    document["__last_sync_on"] = serde_json::json!(
+                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    );
                 }
                 document
             };
