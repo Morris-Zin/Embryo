@@ -359,6 +359,7 @@ fn empty_item_tax_template_response_keeps_the_link_empty() {
         );
         DeskReply::json(json!({}))
     });
+    use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::apply_item_trigger;
     use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
     use serde_json::Value;
@@ -370,8 +371,12 @@ fn empty_item_tax_template_response_keeps_the_link_empty() {
         "items": [{"doctype": "Purchase Order Item", "item_code": "ITEM", "qty": 3,
                    "rate": 101, "price_list_rate": 125, "conversion_factor": 1}],
     });
-    let result =
-        apply_item_trigger(Some(&client), &order, 0, "rate", &SysDefaults::default()).unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let result = apply_item_trigger(Some(&client), &order, 0, "rate", &settings).unwrap();
     assert!(result["items"][0].get("item_tax_template").is_none());
     assert_eq!(result["grand_total"].as_f64(), Some(303.0));
     let requests = server.requests.lock().unwrap();
@@ -404,6 +409,7 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         };
         DeskReply::json(json!({"message": message}))
     });
+    use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::apply_item_trigger;
     use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
     use serde_json::Value;
@@ -419,8 +425,12 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         }],
         "taxes": [],
     });
-    let preview =
-        apply_item_trigger(Some(&client), &doc, 0, "qty", &SysDefaults::default()).unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let preview = apply_item_trigger(Some(&client), &doc, 0, "qty", &settings).unwrap();
     let requests = server.requests.lock().unwrap();
     assert_eq!(
         requests
