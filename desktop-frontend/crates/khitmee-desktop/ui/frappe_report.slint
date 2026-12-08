@@ -27,6 +27,14 @@ export struct ReportSummaryCard {
     indicator: string,
 }
 
+export struct ReportGroupingControls {
+    fields: [string],
+    numbers: [string],
+    field: int,
+    function: int,
+    number: int,
+}
+
 export struct ReportGridColumn {
     fieldname: string,
     filter-value: string,
@@ -191,6 +199,7 @@ component ReportActionButton inherits Rectangle {
             font-weight: root.primary ? 500 : 420;
             horizontal-alignment: center;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
     touch := ActionHitTarget {
@@ -238,7 +247,8 @@ export component FrappeReportPanel inherits Rectangle {
 
     callback refresh-clicked();
     callback add-clicked();
-    callback group-chosen(string);
+    in property <ReportGroupingControls> grouping;
+    callback group-chosen(int, int, int);
     callback run-report-clicked();
     callback clear-filters-clicked();
     callback export-csv-clicked();
@@ -559,7 +569,7 @@ export component FrappeReportPanel inherits Rectangle {
             if root.builder: HorizontalLayout {
                 x: parent.width - self.width - 24px;
                 y: 13px;
-                width: 336px;
+                width: group-button.width + 232px;
                 height: 28px;
                 spacing: 8px;
                 ReportActionButton {
@@ -574,21 +584,51 @@ export component FrappeReportPanel inherits Rectangle {
                         ReportActionButton { text: "Clear Filters"; clicked => { root.clear-filters-clicked(); } }
                     }
                 }
-                ReportActionButton {
-                    width: 104px;
-                    text: "Add Group";
+                group-button := ReportActionButton {
+                    width: root.grouping.field >= 0 && root.grouping.fields.length > 0 ? 148px : 104px;
+                    text: root.grouping.fields.length > 0 && root.grouping.field >= 0
+                        ? "Grouped by " + root.grouping.fields[root.grouping.field] : "Add Group";
                     clicked => { groups.show(); }
                     groups := PopupWindow {
                         x: parent.width - self.width;
                         y: parent.height;
-                        width: 145px;
-                        height: min(8, root.filters.length + 1) * 28px;
-                        ScrollView {
-                            VerticalLayout {
-                                ReportActionButton { text: "No grouping"; clicked => { root.group-chosen(""); } }
-                                for filter in root.filters: ReportActionButton {
-                                    text: filter.label;
-                                    clicked => { root.group-chosen(filter.fieldname); }
+                        width: 608px;
+                        height: 52px;
+                        Rectangle {
+                            background: Theme.surface;
+                            border-color: Theme.control-border;
+                            border-width: 1px;
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+                                group-field := Select {
+                                    model: root.grouping.fields;
+                                    selected-index: root.grouping.field;
+                                    placeholder-text: "Group By";
+                                    accessible-name: "Group By";
+                                    horizontal-stretch: 1;
+                                    selected => { root.group-chosen(self.selected-index, aggregate.selected-index, source.selected-index); }
+                                }
+                                aggregate := Select {
+                                    width: 104px;
+                                    model: ["Count", "Sum", "Average"];
+                                    selected-index: root.grouping.function;
+                                    accessible-name: "Aggregate Function";
+                                    selected => { root.group-chosen(group-field.selected-index, self.selected-index, source.selected-index); }
+                                }
+                                source := Select {
+                                    visible: aggregate.selected-index > 0;
+                                    width: aggregate.selected-index > 0 ? 160px : 0px;
+                                    model: root.grouping.numbers;
+                                    selected-index: root.grouping.number;
+                                    placeholder-text: "Select Field…";
+                                    accessible-name: "Aggregate Field";
+                                    selected => { root.group-chosen(group-field.selected-index, aggregate.selected-index, self.selected-index); }
+                                }
+                                ReportActionButton {
+                                    width: 76px;
+                                    text: "Remove";
+                                    clicked => { root.group-chosen(-1, 0, -1); groups.close(); }
                                 }
                             }
                         }
@@ -1315,7 +1355,8 @@ export component FrappeReportView inherits Rectangle {
     callback nav-selected(int);
     callback refresh-clicked();
     callback add-clicked();
-    callback group-chosen(string);
+    in property <ReportGroupingControls> grouping;
+    callback group-chosen(int, int, int);
     callback run-report-clicked();
     callback clear-filters-clicked();
     callback export-csv-clicked();
@@ -1364,7 +1405,8 @@ export component FrappeReportView inherits Rectangle {
             builder-sort-label: root.builder-sort-label;
             builder-filter-count: root.builder-filter-count;
             add-clicked => { root.add-clicked(); }
-            group-chosen(field) => { root.group-chosen(field); }
+            grouping: root.grouping;
+            group-chosen(field, function, number) => { root.group-chosen(field, function, number); }
             builder-page-size: root.builder-page-size;
             builder-has-more: root.builder-has-more;
             builder-page-changed(size) => { root.builder-page-changed(size); }
