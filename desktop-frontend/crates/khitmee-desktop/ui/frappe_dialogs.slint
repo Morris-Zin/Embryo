@@ -1,4 +1,5 @@
 import { ComboBox } from "std-widgets.slint";
+import { ActionHitTarget, Button } from "design-system.slint";
 import { Design } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
 
@@ -1306,9 +1307,6 @@ export component UpdateItemsDialog inherits Rectangle {
                         height: 34px;
                         background: FrappeTokens.control-bg;
                         border-radius: 6px;
-                        accessible-role: button;
-                        accessible-label: "Edit item " + (index + 1);
-                        TouchArea { clicked => { root.select-row(index); } }
                         HorizontalLayout {
                             padding-left: 10px; padding-right: 10px; spacing: 8px;
                             for value in [row.code, row.name, row.warehouse, row.date, row.qty, row.rate]: Text {
@@ -1316,15 +1314,20 @@ export component UpdateItemsDialog inherits Rectangle {
                                 color: FrappeTokens.text-strong; vertical-alignment: center;
                             }
                         }
+                        ActionHitTarget {
+                            width: parent.width; height: parent.height;
+                            label: "Edit item " + (index + 1);
+                            activated => { root.select-row(index); }
+                        }
                     }
                 }
             }
             HorizontalLayout {
                 spacing: 8px;
-                DialogActionButton { text: "Add Row"; width: 100px; clicked => { root.add-row(); } }
+                Button { text: "Add Row"; variant: "secondary"; width: 100px; clicked => { root.add-row(); } }
                 Rectangle { horizontal-stretch: 1; }
-                DialogActionButton { text: "Cancel"; width: 90px; clicked => { root.closed(); } }
-                DialogActionButton { text: "Update"; width: 90px; primary: true; clicked => { root.submit(); } }
+                Button { text: "Cancel"; variant: "secondary"; width: 90px; clicked => { root.closed(); } }
+                Button { text: "Update"; width: 90px; clicked => { root.submit(); } }
             }
         }
     }
