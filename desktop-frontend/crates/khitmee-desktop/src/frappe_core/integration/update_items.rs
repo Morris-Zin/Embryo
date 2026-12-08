@@ -3,11 +3,13 @@ use crate::frappe_write::state::{coerce_field_json_value, json_value_to_display_
 use crate::frappe_core::form::frappe_truthy;
 use khitmee_erp::write_path::extract_doctype_meta;
 use serde_json::{json, Map, Value};
+use std::{collections::HashMap, time::Duration};
 
 pub(in crate::frappe_core) const LABEL: &str = "Update Items";
 const METHOD: &str = "erpnext.controllers.accounts_controller.update_child_qty_rate";
 const ITEM_DETAILS: &str = "erpnext.stock.get_item_details.get_item_details";
 const CONVERSION: &str = "erpnext.stock.get_item_details.get_conversion_factor";
+const LOOKUP_DELAY: Duration = Duration::from_millis(250);
 const COPY_FIELDS: &[&str] = &[
     "name",
     "item_code",
@@ -31,6 +33,25 @@ pub(super) struct UpdateItems {
     current: Option<usize>,
     next_key: usize,
     reserved: bool,
+    lookups: HashMap<(String, LookupField), PendingLookup>,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum LookupField {
+    ItemCode,
+    Uom,
+}
+
+#[derive(Default)]
+struct PendingLookup {
+    generation: RouteGeneration,
+    edited_fields: HashSet<String>,
+}
+
+impl Drop for PendingLookup {
+    fn drop(&mut self) {
+        self.generation.bump();
+    }
 }
 
 pub(in crate::frappe_core) fn visible(doc: &Value, onload: Option<&Value>, boot: Option<&Value>, write: bool) -> bool {
@@ -125,7 +146,15 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
         && !subcontracted
         && numeric(&doc["per_picked"]) == 0.0
         && frappe_truthy(onload.get("has_reserved_stock"));
-    desk.update_items = Some(UpdateItems { doc: doc.clone(), rows, fields, current: None, next_key: 1, reserved });
+    desk.update_items = Some(UpdateItems {
+        doc: doc.clone(),
+        rows,
+        fields,
+        current: None,
+        next_key: 1,
+        reserved,
+        lookups: HashMap::new(),
+    });
     app.set_update_items_open(true);
     project(app, desk, true);
 }
@@ -239,76 +268,124 @@ pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
         return;
     }
     let value = coerce_field_json_value(&field.fieldtype, value);
+    let name = row["name"].as_str().unwrap_or_default();
+    for ((row_name, _), lookup) in &mut dialog.lookups {
+        if row_name == name {
+            lookup.edited_fields.insert(key.to_owned());
+        }
+    }
     if row.get(key) == Some(&value) {
         return;
     }
-    row[key] = value.clone();
-    let key = key.to_owned();
-    if !matches!(key.as_str(), "item_code" | "uom") || !frappe_truthy(Some(&value)) {
-        project(app, desk, false);
-        return;
+    let lookup_field = match key {
+        "item_code" => Some(LookupField::ItemCode),
+        "uom" => Some(LookupField::Uom),
+        _ => None,
+    };
+    let name = name.to_owned();
+    let lookup_needed = frappe_truthy(Some(&value));
+    row[key] = value;
+    if let Some(lookup) = lookup_field.map(|field| (name, field)) {
+        if let Some(client) = state.erp_client.clone().filter(|_| lookup_needed) {
+            let generation = dialog.lookups.entry(lookup.clone()).or_default().generation.clone();
+            let token = generation.bump();
+            let app = app.as_weak();
+            slint::Timer::single_shot(LOOKUP_DELAY, move || {
+                if let Some(app) = app.upgrade().filter(|_| generation.is_current(token)) {
+                    with_desk_state(|_, desk| start_lookup(&app, desk, client, lookup));
+                }
+            });
+        } else {
+            dialog.lookups.remove(&lookup);
+        }
     }
-    let Some(client) = state.erp_client.clone() else { return };
-    let doc = dialog.doc.clone();
-    let row = row.clone();
     project(app, desk, false);
-    spawn_form_operation(
+}
+
+fn start_lookup(app: &AppWindow, desk: &mut FullDeskControllers, client: ErpClient, lookup: (String, LookupField)) {
+    let Some(dialog) = desk.update_items.as_mut() else { return };
+    let Some(row) = dialog.rows.iter().find(|row| row["name"] == lookup.0).cloned() else { return };
+    let Some(pending) = dialog.lookups.get_mut(&lookup) else { return };
+    pending.edited_fields.clear();
+    let doc = dialog.doc.clone();
+    let request_row = row.clone();
+    let is_uom = lookup.1 == LookupField::Uom;
+    spawn_desk_background(
         app,
-        desk,
-        move || {
-            let is_uom = key == "uom";
-            let mut updates = Map::new();
-            if is_uom {
-                let response = client
-                    .post_method(CONVERSION, &json!({"item_code": row["item_code"], "uom": value}))
-                    .map_err(|error| friendly_message(error.as_ref()))?;
-                if let Some(factor) = response.get("conversion_factor") {
-                    updates.insert("conversion_factor".into(), factor.clone());
+        &pending.generation,
+        move || fetch_lookup(&client, &doc, &request_row, is_uom),
+        move |app, _, desk, result| {
+            let Some(dialog) = desk.update_items.as_mut() else { return };
+            let Some(pending) = dialog.lookups.remove(&lookup) else { return };
+            let Some(index) = dialog.rows.iter().position(|row| row["name"] == lookup.0) else { return };
+            if is_uom && pending.edited_fields.contains("item_code") {
+                return;
+            }
+            let mut updates = match result {
+                Ok(updates) => updates,
+                Err(error) => {
+                    show_alert(error, "red");
+                    return;
+                }
+            };
+            let current = &mut dialog.rows[index];
+            updates.retain(|key, _| !pending.edited_fields.contains(key) && current.get(key) == row.get(key));
+            if updates.is_empty() {
+                return;
+            }
+            if dialog.current == Some(index) {
+                for (key, value) in &updates {
+                    project_field_value(app, key, Some(value));
                 }
             }
-            let existing = frappe_truthy(row.get("docname"));
-            if !is_uom || !existing {
-                let details = client
-                    .post_method(ITEM_DETAILS, &item_context(&doc, &row))
-                    .map_err(|error| friendly_message(error.as_ref()))?;
-                if is_uom {
-                    updates.extend(copy(&details, &["price_list_rate"]));
-                } else {
-                    updates.extend(copy(&details, &["price_list_rate", "item_name", "bom_no"]));
-                    for (dest, src) in [
-                        ("qty", "qty"),
-                        ("rate", "price_list_rate"),
-                        ("description", "description"),
-                        ("uom", "uom"),
-                        ("conversion_factor", "conversion_factor"),
-                        ("warehouse", "warehouse"),
-                    ] {
-                        if !(frappe_truthy(row.get(dest)) || dest == "warehouse" && existing) {
-                            if let Some(value) = details.get(src) {
-                                updates.insert(dest.into(), value.clone());
-                            }
-                        }
-                    }
-                }
-            }
-            Ok::<_, String>((row["name"].clone(), updates))
-        },
-        |app, _, desk, result| {
-            match result {
-                Ok((name, updates)) => {
-                    if let Some(row) = desk
-                        .update_items
-                        .as_mut()
-                        .and_then(|dialog| dialog.rows.iter_mut().find(|row| row["name"] == name))
-                    {
-                        row.as_object_mut().unwrap().extend(updates);
-                    }
-                }
-                Err(error) => show_alert(error, "red"),
-            }
-            project(app, desk, true);
+            current.as_object_mut().unwrap().extend(updates);
+            project(app, desk, false);
         },
     );
+}
+
+fn project_field_value(app: &AppWindow, key: &str, value: Option<&Value>) {
+    let model = app.get_update_items_fields();
+    if let Some((index, mut field)) = model.iter().enumerate().find(|(_, field)| field.key == key) {
+        field.value = json_value_to_display_string(value).into();
+        model.set_row_data(index, field);
+    }
+}
+
+fn fetch_lookup(client: &ErpClient, doc: &Value, row: &Value, is_uom: bool) -> Result<Map<String, Value>, String> {
+    let mut updates = Map::new();
+    if is_uom {
+        let response = client
+            .post_method(CONVERSION, &json!({"item_code": row["item_code"], "uom": row["uom"]}))
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        updates.extend(copy(&response, &["conversion_factor"]));
+    }
+    let existing = frappe_truthy(row.get("docname"));
+    if !is_uom || !existing {
+        let details = client
+            .post_method(ITEM_DETAILS, &item_context(doc, row))
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        if is_uom {
+            updates.extend(copy(&details, &["price_list_rate"]));
+        } else {
+            updates.extend(copy(&details, &["price_list_rate", "item_name", "bom_no"]));
+            for (dest, src) in [
+                ("qty", "qty"),
+                ("rate", "price_list_rate"),
+                ("description", "description"),
+                ("uom", "uom"),
+                ("conversion_factor", "conversion_factor"),
+                ("warehouse", "warehouse"),
+            ] {
+                if !(frappe_truthy(row.get(dest)) || dest == "warehouse" && existing) {
+                    if let Some(value) = details.get(src) {
+                        updates.insert(dest.into(), value.clone());
+                    }
+                }
+            }
+        }
+    }
+    Ok(updates)
 }
 
 fn item_context(doc: &Value, row: &Value) -> Value {
@@ -358,6 +435,10 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, c
         return;
     }
     let (Some(dialog), Some(client)) = (desk.update_items.as_ref(), state.erp_client.clone()) else { return };
+    if !dialog.lookups.is_empty() {
+        show_alert("Item details are still loading", "orange");
+        return;
+    }
     if dialog.reserved && !confirmed {
         app.set_update_items_confirm(true);
         return;
@@ -434,7 +515,8 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
             let mut desk = desk.borrow_mut();
             let Some(dialog) = desk.update_items.as_mut().filter(|_| !app.get_frappe_form_busy()) else { return };
             if let Some(index) = dialog.current.take() {
-                dialog.rows.remove(index);
+                let removed = dialog.rows.remove(index);
+                dialog.lookups.retain(|(name, _), _| removed["name"] != name.as_str());
                 for (idx, row) in dialog.rows.iter_mut().enumerate() {
                     row["idx"] = json!(idx + 1);
                 }
@@ -478,6 +560,103 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
 mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use super::*;
+
+    fn open_dialog(server: &DeskServer, doc: Value, child_fields: Value) -> DeskFixture {
+        let doctype = doc["doctype"].as_str().unwrap();
+        let name = doc["name"].as_str().unwrap();
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: doctype.into(), name: name.into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec![doctype.into()];
+            state.frappe_current_document = name.into();
+            state.frappe_metadata.insert(
+                doctype.into(),
+                json!({"docs": [
+                    {"doctype": "DocType", "name": doctype, "fields": []},
+                    {"doctype": "DocType", "name": format!("{doctype} Item"), "fields": child_fields},
+                ]}),
+            );
+            state.frappe_boot = Some(json!({"user": {"name": "Administrator", "can_create": ["Sales Order"]}}));
+            state.frappe_current_document_payload = Some(doc);
+            state.desk_loads.form_extras = Some(Default::default());
+            repaint_frappe_form(&fixture.app, &mut state);
+        }
+        assert!(fixture.app.get_frappe_form_custom_buttons().iter().any(|label| label == LABEL));
+        fixture.app.invoke_frappe_action_selected(LABEL.into());
+        assert!(fixture.app.get_update_items_open());
+        fixture
+    }
+
+    fn field_value(app: &AppWindow, key: &str) -> SharedString {
+        app.get_update_items_fields().iter().find(|field| field.key == key).unwrap().value
+    }
+
+    #[test]
+    fn update_items_keeps_edits_during_item_and_uom_lookups() {
+        use std::sync::{mpsc, Mutex};
+        use std::time::Duration;
+
+        run_ui(|events| {
+            let (started, first_request) = mpsc::channel();
+            let (release, delayed_reply) = mpsc::channel();
+            let delayed_reply = Mutex::new(delayed_reply);
+            let server = DeskServer::new(move |request| {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                if request.route == format!("POST /api/method/{ITEM_DETAILS}") {
+                    let context: Value = serde_json::from_str(args["ctx"].as_str().unwrap()).unwrap();
+                    let code = context["item_code"].as_str().unwrap();
+                    started.send(code.to_owned()).unwrap();
+                    let _ = delayed_reply.lock().unwrap().recv_timeout(Duration::from_secs(3));
+                    if code == "LOOKUP-1" {
+                        return DeskReply::json(json!({"message": {"item_name": "Stale item", "description": "Stale description"}}));
+                    }
+                    assert_eq!(context["item_code"], "LOOKUP-2");
+                    assert_eq!(context["qty"], 7.0);
+                    assert_eq!(context["uom"], "Boxes");
+                    return DeskReply::json(json!({"message": {"item_name": "Latest item", "description": "Default description"}}));
+                }
+                assert_eq!(request.route, format!("POST /api/method/{CONVERSION}"));
+                assert_eq!(args, json!({"item_code": "LOOKUP-2", "uom": "Boxes"}));
+                DeskReply::json(json!({"message": {"conversion_factor": 12}}))
+            });
+            let fixture = open_dialog(&server, json!({
+                "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1,
+                "items": [{"name": "item-row", "item_code": "OLD", "uom": "Nos", "conversion_factor": 1, "qty": 1}]
+            }), json!([]));
+            let app = &fixture.app;
+            app.invoke_update_items_select(0);
+            app.invoke_update_items_edit("item_code".into(), "LOOKUP-1".into());
+            let flush_debounce = || {
+                std::thread::sleep(Duration::from_millis(350));
+                slint::platform::update_timers_and_animations();
+            };
+            flush_debounce();
+            assert_eq!(first_request.recv_timeout(Duration::from_secs(2)).unwrap(), "LOOKUP-1");
+
+            for (key, value) in [
+                ("item_code", "LOOKUP-"), ("item_code", "LOOKUP-2"),
+                ("uom", "Bo"), ("uom", "Boxes"), ("qty", "7"),
+            ] {
+                app.invoke_update_items_edit(key.into(), value.into());
+            }
+            assert_eq!(app.get_update_items_rows().row_data(0).unwrap().code, "LOOKUP-2");
+            release.send(()).unwrap();
+            flush_debounce();
+            assert_eq!(first_request.recv_timeout(Duration::from_secs(2)).unwrap(), "LOOKUP-2");
+            app.invoke_update_items_edit("description".into(), "My description".into());
+            release.send(()).unwrap();
+            events.until("latest item details and conversion", || {
+                field_value(app, "item_name") == "Latest item" && field_value(app, "conversion_factor") == "12"
+            });
+            app.invoke_update_items_select(-1);
+            app.invoke_update_items_select(0);
+            assert_eq!(field_value(app, "item_code"), "LOOKUP-2");
+            assert_eq!(field_value(app, "uom"), "Boxes");
+            assert_eq!(field_value(app, "description"), "My description");
+            assert_eq!(app.get_update_items_rows().row_data(0).unwrap().qty, "7.0");
+            assert_eq!(server.requests.lock().unwrap().len(), 3);
+        });
+    }
 
     #[test]
     fn update_items_sends_desk_rows_and_reloads_submitted_transactions() {
