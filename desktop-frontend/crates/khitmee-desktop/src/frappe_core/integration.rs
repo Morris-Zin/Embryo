@@ -1870,6 +1870,7 @@ impl FormDraft {
     }
 }
 
+#[derive(Clone)]
 struct FormView {
     session: u64,
     generation: u64,

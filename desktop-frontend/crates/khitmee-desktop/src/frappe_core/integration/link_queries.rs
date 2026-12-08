@@ -64,6 +64,7 @@ const BUYING: &[&str] = &[
     "Purchase Invoice",
 ];
 const CONTROLLER_QUERIES: &[Rule] = &[
+    rule(&["Item"], "", "item_group", |_| filtered(json!({"is_group":0}))),
     rule(&["POS Invoice"], "items", "item_code", |c| custom(
         "erpnext.accounts.doctype.pos_invoice.pos_invoice.item_query",
         json!({"has_variants":["=",0],"is_sales_item":["=",1],"disabled":["=",0],
@@ -252,6 +253,7 @@ mod tests {
                 json!([["Warehouse","company","in",["","Co"]],["Warehouse","is_group","=",0]])),
             ("Quotation", "items", "warehouse", "Warehouse", json!({}), Value::Null, None,
                 json!({"company":"Co","is_group":0})),
+            ("Item", "", "item_group", "Item Group", json!({}), Value::Null, None, json!({"is_group":0})),
             ("POS Invoice", "", "set_warehouse", "Warehouse", json!({}), Value::Null, None, json!({"company":"Co"})),
             ("Payment Entry", "", "custom_warehouse", "Warehouse", json!({}), Value::Null, None, Value::Null),
         ] {
@@ -278,6 +280,8 @@ mod tests {
                 ]}));
             }
             fixture.app.invoke_frappe_link_search("customer".into(), "Customer".into(), "Customer".into(), "Buy".into());
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            slint::platform::update_timers_and_animations();
             events.until("customer search result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
             let requests = server.requests.lock().unwrap();
             let requests: Vec<_> = requests.iter().filter(|request| {

@@ -643,10 +643,13 @@ pub(super) fn start_link_search(
     let generation = popup.generation;
     let target = target.to_owned();
     let query = query.to_owned();
+    let debounced = request.is_some() && !query.is_empty();
     app.set_link_popup_allow_create(false);
     sync_write_dialogs_to_ui(app, desk);
-    spawn_erp(
-        app.as_weak(),
+    let weak = app.as_weak();
+    let (session, timer_view) = (view.session, view.clone());
+    let search = move || spawn_erp(
+        weak,
         move || khitmee_erp::views::retry_when_busy(|| {
             if let Some(request) = &request {
                 client.search_form_link(request)
@@ -675,6 +678,22 @@ pub(super) fn start_link_search(
             sync_write_dialogs_to_ui(&app, &desk);
         },
     );
+    if debounced {
+        let weak = app.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some((_, desk)) = active_session(session) else { return };
+            let desk = desk.borrow();
+            let popup = &desk.write.state.link_popup;
+            if popup.open && popup.generation == generation
+                && timer_view.is_current(&desk, app.get_current_screen())
+            {
+                search();
+            }
+        });
+    } else {
+        search();
+    }
 }
 
 pub(super) fn choose_child_link(
