@@ -222,7 +222,11 @@ mod tests {
         boot: Value, query: Option<&str>, filters: Value,
     ) {
         let doctype = doc["doctype"].as_str().unwrap();
-        let reference = if table.is_empty() { doctype } else { "Child" };
+        let reference = if table.is_empty() {
+            doctype
+        } else {
+            row["doctype"].as_str().unwrap_or("Child")
+        };
         let mut expected = json!({
             "txt":"probe","doctype":target,"reference_doctype":reference,"page_length":15,
             "link_fieldname":field,"ignore_user_permissions":0,
