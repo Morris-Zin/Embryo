@@ -144,6 +144,17 @@ fn nonempty(value: &Value) -> Option<&str> {
     value.as_str().filter(|value| !value.is_empty())
 }
 
+/// Frappe `link.js` `set_custom_query` keeps a filter when its value is JavaScript-truthy.
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 pub(super) struct FormLink<'a> {
     pub doc: &'a Value,
     pub row: &'a Value,
@@ -185,7 +196,7 @@ impl FormLink<'_> {
                 request["query"] = json!(method);
             }
             if let Some(filters) = filters.as_object_mut() {
-                filters.retain(|key, value| !value.is_null() && (value_is_truthy(Some(value))
+                filters.retain(|key, value| !value.is_null() && (js_truthy(value)
                     || !self.parent_fields.iter().any(|field| field["fieldname"] == *key
                         && matches!(field["fieldtype"].as_str(), Some("Link" | "Dynamic Link")))));
             }
@@ -224,6 +235,31 @@ mod tests {
             parent_fields: &[], fields: &[], ignore_user_permissions: Some(&json!(0)),
         }.request("probe").unwrap();
         assert_eq!(request, expected, "{doctype}.{table}.{field}");
+    }
+
+    #[test]
+    fn populated_link_filters_survive_and_empty_link_filters_are_dropped() {
+        let boot = json!({"sysdefaults":{"link_field_results_limit":"15"}});
+        let parent_fields = [
+            json!({"fieldname":"company","fieldtype":"Link","options":"Company"}),
+            json!({"fieldname":"customer","fieldtype":"Link","options":"Customer"}),
+        ];
+        let doc = json!({"doctype":"Sales Invoice","company":"Co","customer":"Buyer Ltd"});
+        let request = FormLink {
+            doc: &doc, row: &Value::Null, boot: &boot, doctype: "Sales Invoice", table: "items",
+            reference: "Sales Invoice Item", field: "item_code", target: "Item",
+            parent_fields: &parent_fields, fields: &[], ignore_user_permissions: None,
+        }.request("probe").unwrap();
+        assert_eq!(request["filters"],
+            json!({"is_sales_item":1,"has_variants":0,"company":"Co","customer":"Buyer Ltd"}));
+
+        let doc = json!({"doctype":"Sales Invoice","company":"Co","customer":""});
+        let request = FormLink {
+            doc: &doc, row: &Value::Null, boot: &boot, doctype: "Sales Invoice", table: "items",
+            reference: "Sales Invoice Item", field: "item_code", target: "Item",
+            parent_fields: &parent_fields, fields: &[], ignore_user_permissions: None,
+        }.request("probe").unwrap();
+        assert_eq!(request["filters"], json!({"is_sales_item":1,"has_variants":0,"company":"Co"}));
     }
 
     #[test]

@@ -173,10 +173,13 @@ fn party_account(c: &Context<'_>) -> Query {
     let currency = nonempty(&c.doc["default_currency"])
         .or_else(|| nonempty(&c.company()["default_currency"]))
         .or_else(|| nonempty(&c.boot["sysdefaults"]["currency"]));
-    filtered(json!({
-        "account_type":account_type,"root_type":root_type,"company":c.row["company"],
-        "is_group":0,"account_currency":currency,
-    }))
+    let mut filters = json!({
+        "account_type":account_type,"root_type":root_type,"company":c.row["company"],"is_group":0,
+    });
+    if c.field == "account" {
+        filters["account_currency"] = json!(currency);
+    }
+    filtered(filters)
 }
 
 fn profit_loss_account(c: &Context<'_>) -> Query {
@@ -236,7 +239,8 @@ mod tests {
             ("Journal Entry","accounts","reference_name","Sales Invoice",json!({}),json!({"account":"Debtors","party_type":"Customer","party":"Buyer","cost_center":"Main"}),None,json!([["Sales Invoice","docstatus","=",1],["Sales Invoice","outstanding_amount","!=",0],["Sales Invoice","cost_center","in",["","Main"]],["Sales Invoice","debit_to","=","Debtors"],["Sales Invoice","customer","=","Buyer"]])),
             ("Customer","accounts","account","Account",json!({"default_currency":"EUR"}),json!({"company":"Holding"}),None,json!({"account_type":"Receivable","root_type":"Asset","company":"Holding","is_group":0,"account_currency":"EUR"})),
             ("Supplier","accounts","account","Account",json!({}),json!({"company":"Co"}),None,json!({"account_type":"Payable","root_type":"Liability","company":"Co","is_group":0,"account_currency":"MMK"})),
-            ("Supplier","accounts","advance_account","Account",json!({}),json!({"company":"Co"}),None,json!({"account_type":"Payable","root_type":"Asset","company":"Co","is_group":0,"account_currency":"MMK"})),
+            ("Supplier","accounts","advance_account","Account",json!({}),json!({"company":"Co"}),None,json!({"account_type":"Payable","root_type":"Asset","company":"Co","is_group":0})),
+            ("Customer","accounts","advance_account","Account",json!({"default_currency":"EUR"}),json!({"company":"Holding"}),None,json!({"account_type":"Receivable","root_type":"Liability","company":"Holding","is_group":0})),
             ("Sales Invoice","items","income_account","Account",json!({}),json!({}),Some("erpnext.controllers.queries.get_income_account"),json!({"company":"Co","disabled":0})),
             ("Purchase Invoice","items","expense_account","Account",json!({}),json!({}),Some("erpnext.controllers.queries.get_expense_account"),json!({"company":"Co","disabled":0})),
             ("Purchase Order","items","expense_account","Account",json!({}),json!({}),Some("erpnext.controllers.queries.get_expense_account"),json!({"company":"Co"})),
