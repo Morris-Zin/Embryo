@@ -332,6 +332,7 @@ pub(super) fn bind_grid(
             }
             if update_child_row_field(doc, key.as_str(), row, field.as_str(), value.as_str(),
                 definition["fieldtype"].as_str().unwrap_or_default()) {
+                doc["__unsaved"] = serde_json::json!(1);
                 state.frappe_form_dirty = true;
                 app.set_frappe_form_dirty(true);
                 app.set_frappe_primary_action_text("Save".into());

@@ -1636,6 +1636,7 @@ pub(crate) fn edit_frappe_form_field(
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     if app.get_frappe_primary_action_text() == "Submit" {

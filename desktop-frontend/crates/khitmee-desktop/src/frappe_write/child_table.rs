@@ -123,7 +123,6 @@ pub fn update_child_row_field(
         fieldname.to_owned(),
         coerce_field_json_value(fieldtype, raw_value),
     );
-    row.insert("__unsaved".to_owned(), json!(1));
     true
 }
 
@@ -356,5 +355,17 @@ mod tests {
         assert_eq!(fields[0].key, "item_code");
         assert_eq!(fields[0].value, "ITEM-A");
         assert!(fields[0].required);
+    }
+
+    #[test]
+    fn editing_a_saved_child_row_does_not_mark_the_row_unsaved() {
+        let mut doc = json!({
+            "doctype": "Voucher",
+            "name": "VCH-001",
+            "items": [{"doctype": "Voucher Line", "name": "line-1", "qty": 1}]
+        });
+        assert!(update_child_row_field(&mut doc, "items", 0, "qty", "3", "Float"));
+        assert_eq!(doc["items"][0]["qty"], 3.0);
+        assert!(doc["items"][0].get("__unsaved").is_none());
     }
 }

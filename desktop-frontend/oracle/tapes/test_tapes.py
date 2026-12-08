@@ -78,6 +78,14 @@ class NormalizationTests(unittest.TestCase):
             request_key("POST", "/api/method/rename", canonical_json({"name": "E2E-other"}), JSON),
         )
 
+    def test_numeric_wire_encoding_and_sync_bookkeeping_do_not_change_identity(self):
+        path = "/api/method/erpnext.stock.get_item_details.apply_price_list"
+        web = canonical_json({"ctx": {"qty": 3}, "doc": {"qty": 3, "__last_sync_on": "2026-12-02T10:00:00.000Z"}})
+        native = canonical_json({"ctx": {"qty": 3.0}, "doc": {"qty": 3.0}})
+        self.assertEqual(request_key("POST", path, web, JSON), request_key("POST", path, native, JSON))
+        changed = canonical_json({"ctx": {"qty": 3.5}, "doc": {"qty": 3.0}})
+        self.assertNotEqual(request_key("POST", path, web, JSON), request_key("POST", path, changed, JSON))
+
     def test_read_method_transport_is_normalized_but_writes_are_not(self):
         args = urlencode({"doctype": "Item", "name": "E2E-1"}).encode()
         read = "/api/method/frappe.desk.form.load.getdoc"

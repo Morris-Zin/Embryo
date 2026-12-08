@@ -116,7 +116,8 @@ def normalize_volatile(value, key=""):
     if isinstance(value, dict):
         return {
             item_key: normalize_volatile(item, item_key)
-            for item_key, item in value.items() if compact_key(item_key) not in SESSION_ARGUMENTS
+            for item_key, item in value.items()
+            if compact_key(item_key) not in SESSION_ARGUMENTS and item_key != "__last_sync_on"
         }
     if isinstance(value, list):
         return [normalize_volatile(item, key) for item in value]
@@ -130,6 +131,8 @@ def normalize_volatile(value, key=""):
             return "[timestamp]"
     if isinstance(value, (int, float)) and (compact in TIMESTAMP_ARGUMENTS or compact.endswith("timestamp")):
         return "[timestamp]"
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     return value
 
 
@@ -244,7 +247,7 @@ def match_key(key, fixture_id=None):
     if path == SAVEDOCS and isinstance(args.get("doc"), dict):
         args["doc"] = normalize_saved_doc(args["doc"])
     return {**key, "path": normalize_fixture_suffix(path, fixture_id),
-            "args": normalize_fixture_suffix(args, fixture_id)}
+            "args": normalize_volatile(normalize_fixture_suffix(args, fixture_id))}
 
 
 def normalize_saved_doc(doc):
