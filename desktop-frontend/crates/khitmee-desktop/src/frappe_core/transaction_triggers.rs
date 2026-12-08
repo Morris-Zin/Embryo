@@ -1,6 +1,8 @@
+use super::boot::frappe_root_meta_ref;
+use super::transaction_defaults::company_doc;
 use super::transaction_totals::{
-    apply_pricing_rule_on_item, calculate_transaction_totals, rounded_field, TransactionPrecision,
-    TransactionSettings,
+    apply_pricing_rule_on_item, calculate_transaction_totals, item_tax_map_entries, rounded_field,
+    TransactionPrecision, TransactionSettings, NOT_APPLICABLE_TAX,
 };
 use khitmee_erp::write_path::value_is_truthy;
 use khitmee_erp::ErpClient;
@@ -264,6 +266,94 @@ fn canonicalize_wire_numbers(value: &mut Value) {
     }
 }
 
+// taxes_and_totals.js: add_taxes_from_item_tax_template
+fn add_taxes_from_item_tax_template(
+    doc: &mut Value,
+    tax_map: &Value,
+    settings: &TransactionSettings<'_>,
+) {
+    const DEFAULT: &str = "add_taxes_from_item_tax_template";
+    let Some(boot) = settings.boot else {
+        return;
+    };
+    let enabled = boot["user"]["defaults"]
+        .get(DEFAULT)
+        .or_else(|| boot["sysdefaults"].get(DEFAULT));
+    if num(enabled) as i64 == 0 && txt(enabled).trim() != "true" {
+        return;
+    }
+    let tax_doctype = if matches!(
+        doc["doctype"].as_str(),
+        Some("Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice")
+    ) {
+        "Sales Taxes and Charges"
+    } else {
+        "Purchase Taxes and Charges"
+    };
+    let child_meta = settings
+        .metadata
+        .and_then(|meta| frappe_root_meta_ref(meta, tax_doctype));
+    let cost_center = doc["company"]
+        .as_str()
+        .and_then(|company| company_doc(boot, company))
+        .and_then(|company| company["cost_center"].as_str())
+        .filter(|center| !center.is_empty());
+    for (account, rate) in item_tax_map_entries(tax_map) {
+        if rate == NOT_APPLICABLE_TAX
+            || doc["taxes"]
+                .as_array()
+                .is_some_and(|taxes| taxes.iter().any(|tax| tax["account_head"] == account))
+        {
+            continue;
+        }
+        let index =
+            crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, child_meta);
+        let row = &mut doc["taxes"][index];
+        row["charge_type"] = json!("On Net Total");
+        row["rate"] = json!(0);
+        row["set_by_item_tax_template"] = json!(true);
+        if row["cost_center"] == ":Company" {
+            row.as_object_mut().unwrap().remove("cost_center");
+        }
+        if row.get("cost_center").is_none() {
+            if let Some(center) = cost_center {
+                row["cost_center"] = json!(center);
+            }
+        }
+        if child_meta.is_none() && tax_doctype == "Purchase Taxes and Charges" {
+            row["category"] = json!("Total");
+            row["add_deduct_tax"] = json!("Add");
+        }
+        if txt(row.get("description")).is_empty() {
+            let description = account.rsplit_once(" - ").map_or("", |(name, _)| name);
+            row["description"] = json!(description);
+        }
+        row["account_head"] = json!(account);
+    }
+}
+
+fn update_item_tax_map(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let template = &doc["items"][index]["item_tax_template"];
+    let tax_map = if txt(Some(template)).is_empty() {
+        json!("{}")
+    } else {
+        post(
+            client,
+            "erpnext.stock.get_item_details.get_item_tax_map",
+            &json!({"doc": doc, "tax_template": template, "as_json": true}),
+        )?
+    };
+    add_taxes_from_item_tax_template(doc, &tax_map, settings);
+    doc["items"][index]["item_tax_rate"] = tax_map;
+    *doc = calculate_transaction_totals(doc, settings);
+    Ok(())
+}
+
 fn update_rate_tax_template(
     client: &ErpClient,
     doc: &mut Value,
@@ -299,19 +389,8 @@ fn update_rate_tax_template(
     if item["item_tax_template"] == template {
         return Ok(());
     }
-    doc["items"][index]["item_tax_template"] = template.clone();
-    let tax_map = if template.is_string() {
-        post(
-            client,
-            "erpnext.stock.get_item_details.get_item_tax_map",
-            &json!({"doc": doc, "tax_template": template, "as_json": true}),
-        )?
-    } else {
-        json!("{}")
-    };
-    doc["items"][index]["item_tax_rate"] = tax_map;
-    *doc = calculate_transaction_totals(doc, settings);
-    Ok(())
+    doc["items"][index]["item_tax_template"] = template;
+    update_item_tax_map(client, doc, index, settings)
 }
 
 fn apply_price_list(
@@ -797,6 +876,12 @@ pub(crate) fn apply_item_trigger(
         .cloned()
         .ok_or_else(|| "Missing transaction item".to_owned())?;
     match field {
+        "item_tax_template" => {
+            if let Some(client) = client {
+                update_item_tax_map(client, &mut doc, index, settings)?;
+            }
+            return Ok(doc);
+        }
         "qty" => {
             if !is_mapped_item(&doc, &item) {
                 if let Some(client) = client {

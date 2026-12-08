@@ -43,7 +43,7 @@ fn party_price_list<'a>(boot: &'a Value, field: &str) -> Option<&'a str> {
     user_default(&boot["user"]["defaults"][field])
 }
 
-fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
+pub(super) fn company_doc<'a>(boot: &'a Value, name: &str) -> Option<&'a Value> {
     boot["docs"]
         .as_array()?
         .iter()

@@ -295,6 +295,46 @@ pub(crate) fn apply_pricing_rule_on_item(item: &mut Value, defaults: &Transactio
     put(item, "rate", rate);
 }
 
+pub(super) const NOT_APPLICABLE_TAX: &str = "N/A";
+
+pub(super) fn item_tax_map_entries(value: &Value) -> Vec<(String, Value)> {
+    struct TaxMapEntries(Vec<(String, Value)>);
+
+    impl<'de> serde::Deserialize<'de> for TaxMapEntries {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct EntriesVisitor;
+
+            impl<'de> serde::de::Visitor<'de> for EntriesVisitor {
+                type Value = TaxMapEntries;
+
+                fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    formatter.write_str("an item tax map")
+                }
+
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut entries = Vec::new();
+                    while let Some(entry) = map.next_entry()? {
+                        entries.push(entry);
+                    }
+                    Ok(TaxMapEntries(entries))
+                }
+            }
+            deserializer.deserialize_map(EntriesVisitor)
+        }
+    }
+
+    match value {
+        Value::Object(map) => map.clone().into_iter().collect(),
+        Value::String(raw) => serde_json::from_str::<TaxMapEntries>(raw)
+            .map(|entries| entries.0)
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 fn tax_map(value: &Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map.clone(),
@@ -313,7 +353,7 @@ fn tax_rate(
 ) -> Option<f64> {
     let account = txt(tax.get("account_head"));
     if let Some(value) = item_map.get(account) {
-        if value.as_str() == Some("N/A") {
+        if value.as_str() == Some(NOT_APPLICABLE_TAX) {
             return None;
         }
         return Some(rounded_field(num(Some(value)), "rate", tax, defaults));
