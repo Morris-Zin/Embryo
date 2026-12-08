@@ -123,6 +123,14 @@ fn items(doc: &Value) -> impl Iterator<Item = &Value> {
     doc["items"].as_array().into_iter().flatten()
 }
 
+pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
+    !frappe_truthy(doc.get("is_return"))
+        && number(&doc["per_returned"]) != 100.0
+        && doc["status"] != "Closed"
+        && number(&doc["per_billed"]) < 100.0
+        && !items(doc).any(|item| frappe_truthy(item.get("against_sales_invoice")))
+}
+
 fn can_return_invoice(doc: &Value, _: &Value) -> bool {
     let outstanding = number(&doc["outstanding_amount"]);
     !frappe_truthy(doc.get("is_return"))
@@ -781,6 +789,9 @@ mod tests {
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 assert!(rendered(), "{source}: {label}");
+                if label == "Credit Note" {
+                    assert!(!app.get_frappe_form_create_actions().iter().any(|item| item == "Sales Invoice"));
+                }
                 assert!(server.requests.lock().unwrap().iter().all(|request| request.route != ROUTE));
                 app.invoke_frappe_action_selected(label.into());
                 events.until(label, || matches!(

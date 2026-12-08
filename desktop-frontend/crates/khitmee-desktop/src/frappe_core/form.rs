@@ -2574,7 +2574,8 @@ fn apply_frappe_form(
             ),
             ("Quotation", false, 1) => (&[], &["Sales Order"], &[]),
             ("Sales Order", false, 1) => (&[], &["Delivery Note", "Sales Invoice"], &[]),
-            ("Delivery Note", false, 1) => (&[], &["Sales Invoice"], &[]),
+            ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
+                (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
             ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
             ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
@@ -2634,7 +2635,10 @@ fn apply_frappe_form(
     } else {
         Vec::new()
     }));
-    app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
+    app.set_frappe_form_create_primary(
+        (doctype == "Sales Invoice" && docstatus == 1)
+            || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note")),
+    );
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
     actions.push("Copy to Clipboard".into());
