@@ -254,6 +254,19 @@ def scenario_needs_fixture(scenario):
     ))
 
 
+def check_native_viewport(report, viewport):
+    from PIL import Image
+
+    for row in [*report["steps"], report]:
+        if path := row.get("screenshot"):
+            with Image.open(path) as capture:
+                if capture.size != viewport:
+                    report.update(status="BLOCKED", viewport_error=(
+                        f"Native screenshot size {capture.size}, expected {viewport}"
+                    ))
+                    return
+
+
 def run_target(factory, bench, scenario, context, target, directory, reference):
     report = {"status": "BLOCKED", "steps": []}
     started_fixture = False
@@ -308,6 +321,8 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
             driver = factory(context)
             try:
                 report = execute(driver, bench, scenario, context, target, directory, reference)
+                if target == "native" and hasattr(driver, "viewport"):
+                    check_native_viewport(report, driver.viewport)
             finally:
                 try:
                     driver.close()
@@ -338,15 +353,17 @@ def write_report(directory, reports, metadata):
         lines.extend(["", f"## {name}"])
         for target in targets:
             outcome = report[target]
-            lines.extend(["", f"### {target} â€” {outcome['status']}", ""])
-            for key in ("setup_error", "cleanup_error"):
+            lines.extend(["", f"### {target} — {outcome['status']}", ""])
+            for key in ("setup_error", "cleanup_error", "viewport_error"):
                 if key in outcome:
-                    lines.append(f"- {key.replace('_', ' ').capitalize()} â€” {outcome[key]}")
+                    lines.append(f"- {key.replace('_', ' ').capitalize()} — {outcome[key]}")
+            if previous := outcome.get("previous_attempt"):
+                lines.append(f"- Retried after {previous['viewport_error']}.")
             for row in outcome["steps"]:
                 if row["status"] == "SKIP":
                     continue
                 description = row["step"].get("action") or row["step"]["assert"]
-                line = f"- {row['index']}. `{description}` â€” **{row['status']}**"
+                line = f"- {row['index']}. `{description}` — **{row['status']}**"
                 if "actual" in row:
                     line += f". Expected `{row.get('expected', 'step completes')}`. Observed `{row['actual']}`."
                 for key, caption in (("screenshot", "Screenshot"), ("crop", "Header crop")):
@@ -359,7 +376,7 @@ def write_report(directory, reports, metadata):
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):
                         line += f" [{caption}]({Path(metrics[key]).relative_to(directory).as_posix()})"
                 for overlap in (row.get("geometry") or {}).get("notSavedOverlap", []):
-                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} pxÂ²."
+                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} px²."
                 lines.append(line)
             if "screenshot" in outcome:
                 path = Path(outcome["screenshot"]).relative_to(directory).as_posix()
@@ -438,6 +455,11 @@ def run_batch(args, scenarios, names, targets, run, directory):
                             restore.callback(bench.restore_view_settings, doctype, settings, (view, "last_view"))
                         outcome = run_target(factories[target], bench, scenarios[name], context, target,
                                              directory / name / target, reference)
+                        if outcome.get("viewport_error") and not outcome.get("cleanup_error"):
+                            previous = outcome
+                            outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                                 directory / name / target / "retry", reference)
+                            outcome["previous_attempt"] = previous
                 except Exception as error:
                     key = "cleanup_error" if outcome["steps"] else "setup_error"
                     outcome.update(status="BLOCKED", **{key: str(error)})
@@ -506,7 +528,7 @@ def screenshot_path(row):
 
 
 def failure_details(outcome):
-    reason = outcome.get("setup_error") or outcome.get("cleanup_error") or ""
+    reason = outcome.get("setup_error") or outcome.get("cleanup_error") or outcome.get("viewport_error") or ""
     row = {}
     if not reason:
         row = next((step for step in outcome.get("steps", []) if step["status"] in {"FAIL", "BLOCKED"}), {})
@@ -515,7 +537,7 @@ def failure_details(outcome):
             reason = f"step {row['index']} {verb}: {row.get('actual', row['status'])}"
     if not screenshot_path(row):
         row = next((step for step in outcome.get("steps", []) if screenshot_path(step)), row)
-    return reason, screenshot_path(row)
+    return reason, screenshot_path(row) or (outcome.get("screenshot", "") if reason else "")
 
 
 def matrix_relative(path, matrix_directory):

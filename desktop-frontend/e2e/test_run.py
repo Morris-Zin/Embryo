@@ -14,7 +14,8 @@ from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import Mcp, NativeDriver, connect_mcp, launch_environment
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
-from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_batch, run_target, scenario_archetype, write_matrix
+from run import (LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_native_viewport, check_step,
+                 execute, run_batch, run_target, scenario_archetype, write_matrix)
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -247,6 +248,20 @@ class RunnerTests(unittest.TestCase):
         desk.add_tag.assert_called_once_with(tag=context["tag"])
         self.assertEqual([call.args[1]["tag"] for call in bench.check.call_args_list], [context["tag"]] * 3)
         self.assertEqual(self.scenarios["form_tag"]["steps"][4]["tag"], "e2e-test")
+
+    def test_wrong_native_viewport_blocks_and_preserves_evidence(self):
+        from PIL import Image
+
+        screenshot = self.directory / "native.png"
+        Image.new("RGB", (1920, 1009)).save(screenshot)
+        row = {"status": "FAIL", "screenshot": str(screenshot)}
+        result = {"status": "FAIL", "steps": [row]}
+
+        check_native_viewport(result, (1366, 768))
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("(1920, 1009)", result["viewport_error"])
+        self.assertTrue(Path(row["screenshot"]).is_file())
 
     def test_view_settings_setup_failure_does_not_abort_the_matrix(self):
         bench = Mock()
