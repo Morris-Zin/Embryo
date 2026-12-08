@@ -315,7 +315,7 @@ fn report(
         state,
         desk,
         name,
-        false,
+        ReportEntry::Query,
         filters.as_object().cloned().unwrap_or_default(),
     );
 }
