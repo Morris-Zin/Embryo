@@ -4326,6 +4326,18 @@ pub fn bind_full_desk_callbacks(
                 ConfirmActionKind::Submit => "Submit",
                 ConfirmActionKind::Amend => "Amend",
             };
+            if kind == ConfirmActionKind::Submit {
+                let doctype = active_frappe_doctype(&state).to_owned();
+                if let Some(document) = state.frappe_current_document_payload.as_ref() {
+                    let missing = crate::frappe_core::form::missing_mandatory_lines_for_open_form(&state, &doctype, document);
+                    if !missing.is_empty() {
+                        desk.write.state.confirm_dialog.close();
+                        sync_write_dialogs_to_ui(&app, &desk);
+                        crate::frappe_core::form::show_missing_fields_dialog(&app, &missing);
+                        return;
+                    }
+                }
+            }
             let Some((client, _, _)) = saved_form_session(&app, &state, action) else {
                 desk.write.state.confirm_dialog.close();
                 sync_write_dialogs_to_ui(&app, &desk);
