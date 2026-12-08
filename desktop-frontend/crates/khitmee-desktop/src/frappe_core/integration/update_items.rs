@@ -1,6 +1,7 @@
 use super::*;
 use crate::frappe_write::state::{coerce_field_json_value, json_value_to_display_string};
-use khitmee_erp::write_path::{extract_doctype_meta, value_is_truthy};
+use crate::frappe_core::form::frappe_truthy;
+use khitmee_erp::write_path::extract_doctype_meta;
 use serde_json::{json, Map, Value};
 
 pub(in crate::frappe_core) const LABEL: &str = "Update Items";
@@ -38,14 +39,14 @@ pub(in crate::frappe_core) fn visible(doc: &Value, onload: Option<&Value>, boot:
     }
     let status = doc["status"].as_str().unwrap_or_default();
     let can_update =
-        onload.filter(|flags| !flags.is_null()).is_none_or(|flags| value_is_truthy(flags.get("can_update_items")));
+        onload.filter(|flags| !flags.is_null()).is_none_or(|flags| frappe_truthy(flags.get("can_update_items")));
     let under = |key| numeric(&doc[key]) < 100.0;
     match doc["doctype"].as_str() {
         Some("Sales Order") => {
             status != "Closed"
                 && under("per_delivered")
                 && under("per_billed")
-                && ((write && !value_is_truthy(doc.get("is_subcontracted"))) || (status != "Completed" && can_update))
+                && ((write && !frappe_truthy(doc.get("is_subcontracted"))) || (status != "Completed" && can_update))
         }
         Some("Purchase Order") => {
             !matches!(status, "Closed" | "Delivered") && under("per_received") && under("per_billed") && can_update
@@ -55,7 +56,7 @@ pub(in crate::frappe_core) fn visible(doc: &Value, onload: Option<&Value>, boot:
             !matches!(status, "Lost" | "Ordered")
                 && frappe_boot_user_can(boot, "can_create", "Sales Order")
                 && (boot.is_some_and(|boot| {
-                    value_is_truthy(boot["sysdefaults"].get("allow_sales_order_creation_for_expired_quotation"))
+                    frappe_truthy(boot["sysdefaults"].get("allow_sales_order_creation_for_expired_quotation"))
                 }) || doc["valid_till"].as_str().is_none_or(|date| date.is_empty() || date >= today.as_str()))
         }
         _ => false,
@@ -99,8 +100,8 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
         field("rate", "Rate", "Currency", "", false),
         field("description", "Description", "Text", "", false),
     ]);
-    let subcontracted = value_is_truthy(doc.get("is_subcontracted"));
-    if doctype != "Quotation" && subcontracted && !value_is_truthy(doc.get("is_old_subcontracting_flow")) {
+    let subcontracted = frappe_truthy(doc.get("is_subcontracted"));
+    if doctype != "Quotation" && subcontracted && !frappe_truthy(doc.get("is_old_subcontracting_flow")) {
         fields.extend([
             field("fg_item", "Finished Good Item", "Link", "Item", true),
             field("fg_item_qty", "Finished Good Item Qty", "Float", "", true),
@@ -123,7 +124,7 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
     let reserved = doctype == "Sales Order"
         && !subcontracted
         && numeric(&doc["per_picked"]) == 0.0
-        && value_is_truthy(onload.get("has_reserved_stock"));
+        && frappe_truthy(onload.get("has_reserved_stock"));
     desk.update_items = Some(UpdateItems { doc: doc.clone(), rows, fields, current: None, next_key: 1, reserved });
     app.set_update_items_open(true);
     project(app, desk, true);
@@ -186,7 +187,7 @@ fn project(app: &AppWindow, desk: &FullDeskControllers, project_fields: bool) {
                     let mut field = template.clone();
                     field.value = json_value_to_display_string(row.get(&field.key));
                     field.read_only =
-                        field.key == "item_name" || (field.key == "warehouse" && value_is_truthy(row.get("docname")));
+                        field.key == "item_name" || (field.key == "warehouse" && frappe_truthy(row.get("docname")));
                     dialog_field_to_slint(&field)
                 })
             })
@@ -206,8 +207,8 @@ pub(super) fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
 
 impl UpdateItems {
     pub(super) fn search_options(&self, key: &str) -> Option<Value> {
-        let subcontracted = value_is_truthy(self.doc.get("is_subcontracted"));
-        let old_flow = value_is_truthy(self.doc.get("is_old_subcontracting_flow"));
+        let subcontracted = frappe_truthy(self.doc.get("is_subcontracted"));
+        let old_flow = frappe_truthy(self.doc.get("is_old_subcontracting_flow"));
         match key {
             "warehouse" => Some(json!({"filters": {"company": self.doc["company"], "is_group": 0, "disabled": 0}})),
             "fg_item" => Some(json!({"query": "erpnext.controllers.queries.subcontracted_item_query"})),
@@ -234,7 +235,7 @@ pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
     let Some(idx) = dialog.current else { return };
     let Some(field) = dialog.fields.iter().find(|field| field.key == key) else { return };
     let row = &mut dialog.rows[idx];
-    if key == "item_name" || (key == "warehouse" && value_is_truthy(row.get("docname"))) {
+    if key == "item_name" || (key == "warehouse" && frappe_truthy(row.get("docname"))) {
         return;
     }
     let value = coerce_field_json_value(&field.fieldtype, value);
@@ -243,7 +244,7 @@ pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
     }
     row[key] = value.clone();
     let key = key.to_owned();
-    if !matches!(key.as_str(), "item_code" | "uom") || !value_is_truthy(Some(&value)) {
+    if !matches!(key.as_str(), "item_code" | "uom") || !frappe_truthy(Some(&value)) {
         project(app, desk, false);
         return;
     }
@@ -265,7 +266,7 @@ pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
                     updates.insert("conversion_factor".into(), factor.clone());
                 }
             }
-            let existing = value_is_truthy(row.get("docname"));
+            let existing = frappe_truthy(row.get("docname"));
             if !is_uom || !existing {
                 let details = client
                     .post_method(ITEM_DETAILS, &item_context(&doc, &row))
@@ -282,7 +283,7 @@ pub(super) fn edit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
                         ("conversion_factor", "conversion_factor"),
                         ("warehouse", "warehouse"),
                     ] {
-                        if !(value_is_truthy(row.get(dest)) || dest == "warehouse" && existing) {
+                        if !(frappe_truthy(row.get(dest)) || dest == "warehouse" && existing) {
                             if let Some(value) = details.get(src) {
                                 updates.insert(dest.into(), value.clone());
                             }
@@ -335,11 +336,11 @@ fn item_context(doc: &Value, row: &Value) -> Value {
     );
     ctx.extend(copy(row, &["item_code", "uom"]));
     let fallback = |first: &str, second: &str| {
-        doc.get(first).filter(|value| value_is_truthy(Some(value))).or_else(|| doc.get(second)).cloned()
+        doc.get(first).filter(|value| frappe_truthy(Some(value))).or_else(|| doc.get(second)).cloned()
     };
     ctx.extend(fallback("customer", "party_name").map(|value| ("customer".into(), value)));
     ctx.extend(fallback("selling_price_list", "buying_price_list").map(|value| ("price_list".into(), value)));
-    ctx.insert("qty".into(), row.get("qty").filter(|value| value_is_truthy(Some(value))).cloned().unwrap_or(json!(1)));
+    ctx.insert("qty".into(), row.get("qty").filter(|value| frappe_truthy(Some(value))).cloned().unwrap_or(json!(1)));
     ctx.insert("child_doctype".into(), format!("{} Item", doc["doctype"].as_str().unwrap_or_default()).into());
     for key in ["is_pos", "is_return"] {
         ctx.insert(key.into(), json!(numeric(&doc[key]) as i64));
@@ -361,13 +362,13 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, c
         app.set_update_items_confirm(true);
         return;
     }
-    let rows = dialog.rows.iter().filter(|item| value_is_truthy(item.get("item_code"))).collect::<Vec<_>>();
+    let rows = dialog.rows.iter().filter(|item| frappe_truthy(item.get("item_code"))).collect::<Vec<_>>();
     if rows.is_empty() {
         show_alert("Items is required", "orange");
         return;
     }
     for row in &rows {
-        if let Some(field) = dialog.fields.iter().find(|field| field.required && !value_is_truthy(row.get(&field.key)))
+        if let Some(field) = dialog.fields.iter().find(|field| field.required && !frappe_truthy(row.get(&field.key)))
         {
             show_alert(format!("Row {}: {} is required", row["idx"], field.label), "orange");
             return;
@@ -501,6 +502,8 @@ mod tests {
                 let server = DeskServer::new(move |request| {
                     if request.route == "POST /api/method/frappe.desk.form.load.getdoc" {
                         DeskReply::json(json!({"docs": [updated]}))
+                    } else if request.route.starts_with("GET /api/resource/") {
+                        DeskReply::json(json!({"data": updated}))
                     } else {
                         DeskReply::json(json!({"message": {}}))
                     }
