@@ -1636,6 +1636,7 @@ pub(crate) fn edit_frappe_form_field(
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     if app.get_frappe_primary_action_text() == "Submit" {
@@ -2029,11 +2030,16 @@ pub(crate) fn refresh_frappe_form_with_document(
                         client.get_document(&target, &name)
                     }
                 };
-                let document = khitmee_erp::views::retry_when_busy(load)
+                let mut document = khitmee_erp::views::retry_when_busy(load)
                     .or_else(|error| pending.ok_or(error))
                     .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
                 if !form_document_matches(&document, &target, &name) {
                     return Err("Desk returned a different document.".into());
+                }
+                if uses_transaction_controller(&meta) && document.get("__last_sync_on").is_none() {
+                    document["__last_sync_on"] = serde_json::json!(
+                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    );
                 }
                 document
             };
