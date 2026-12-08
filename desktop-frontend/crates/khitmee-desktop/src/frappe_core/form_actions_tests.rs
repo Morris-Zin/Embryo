@@ -370,6 +370,7 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         };
         DeskReply::json(json!({"message": message}))
     });
+    use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::apply_item_trigger;
     use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
     use serde_json::Value;
@@ -385,8 +386,12 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         }],
         "taxes": [],
     });
-    let preview =
-        apply_item_trigger(Some(&client), &doc, 0, "qty", &SysDefaults::default()).unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let preview = apply_item_trigger(Some(&client), &doc, 0, "qty", &settings).unwrap();
     let requests = server.requests.lock().unwrap();
     assert_eq!(
         requests
