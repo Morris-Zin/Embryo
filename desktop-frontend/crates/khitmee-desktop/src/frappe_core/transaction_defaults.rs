@@ -9,6 +9,25 @@ const BUYING: &[&str] = &[
     "Purchase Receipt",
     "Supplier Quotation",
 ];
+const TRANSACTION_TOTALS: &[&str] = &[
+    "total_qty",
+    "total",
+    "base_total",
+    "net_total",
+    "base_net_total",
+    "grand_total",
+    "base_grand_total",
+    "total_taxes_and_charges",
+    "base_total_taxes_and_charges",
+    "taxes_and_charges_added",
+    "base_taxes_and_charges_added",
+    "taxes_and_charges_deducted",
+    "base_taxes_and_charges_deducted",
+    "rounded_total",
+    "base_rounded_total",
+    "rounding_adjustment",
+    "base_rounding_adjustment",
+];
 
 pub(super) fn supported(doctype: &str) -> bool {
     SELLING.contains(&doctype)
@@ -183,6 +202,15 @@ pub(super) fn initialize(
         }
     }
     if SELLING.contains(&doctype.as_str()) || BUYING.contains(&doctype.as_str()) {
+        for key in super::boot::frappe_fields(meta)
+            .iter()
+            .filter_map(|field| field["fieldname"].as_str())
+            .filter(|key| TRANSACTION_TOTALS.contains(key))
+        {
+            if doc[key].is_null() || doc[key].as_str().is_some_and(|value| value.trim().is_empty()) {
+                doc[key] = json!(0);
+            }
+        }
         let list = if SELLING.contains(&doctype.as_str()) {
             "selling_price_list"
         } else {
