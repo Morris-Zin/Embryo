@@ -334,6 +334,11 @@ export component AppWindow inherits Window {
     in property <int> child-modal-total-rows: 0;
     in property <[FrappeDialogField]> child-modal-fields: [];
     in property <bool> child-modal-read-only: false;
+    in-out property <bool> payment-schedule-dialog-open: false;
+    in property <[FrappeDialogField]> payment-schedule-fields: [];
+    callback payment-schedule-toggled(string, bool);
+    callback payment-schedule-confirmed();
+    callback payment-schedule-cancelled();
     in-out property <bool> purchase-return-prompt-open: false;
     callback purchase-return-decided(bool);
     in-out property <bool> confirm-dialog-open: false;
@@ -641,7 +646,7 @@ export component AppWindow inherits Window {
     callback invoice-back-to-list();
 
     property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
-    property <bool> desk-modal-open: root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.update-items-open || root.purchase-return-prompt-open;
+    property <bool> desk-modal-open: root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.payment-schedule-dialog-open || root.purchase-return-prompt-open || root.update-items-open;
     property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
         || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
 
@@ -1459,6 +1464,17 @@ export component AppWindow inherits Window {
         dismissed => { root.link-popup-dismissed(); }
     }
 
+    if root.payment-schedule-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Select Payment Schedule";
+        primary-label: "Create Payment Request";
+        selection-dialog: true;
+        fields: root.payment-schedule-fields;
+        field-edited(key, value) => { root.payment-schedule-toggled(key, value == "1"); }
+        save-clicked => { root.payment-schedule-confirmed(); }
+        cancelled => { root.payment-schedule-cancelled(); }
+    }
     if root.purchase-return-prompt-open: FrappeConfirmDialog {
         width: parent.width; height: parent.height;
         open: true;
