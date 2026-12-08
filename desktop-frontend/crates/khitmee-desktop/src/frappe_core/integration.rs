@@ -683,7 +683,7 @@ fn restore_route_context(
         Route::ListReport { doctype } => {
             desk.views.active_view = FrappeViewMode::Report;
             app.set_frappe_active_view(FrappeViewMode::Report.as_str().into());
-            open_report_async(app, state, desk, doctype, true, Default::default());
+            open_report_async(app, state, desk, doctype, ReportEntry::Builder, Default::default());
         }
         Route::Form { doctype, name } => {
             if super::form::form_is_fresh(state, doctype, name) {
@@ -708,7 +708,7 @@ fn restore_route_context(
                 desk.report.state().result.is_some(),
                 name,
             ) {
-                open_report_async(app, state, desk, name, false, Default::default());
+                open_report_async(app, state, desk, name, ReportEntry::Query, Default::default());
             } else {
                 sync_report_to_ui(app, desk);
             }
@@ -731,14 +731,21 @@ pub(crate) fn navigate_and_load(
     restore_route_context(app, state, desk, &current);
 }
 
+enum ReportEntry {
+    Builder,
+    Query,
+    WorkspaceChart,
+}
+
 fn open_report_async(
     app: &AppWindow,
     state: &PilotState,
     desk: &mut FullDeskControllers,
     name: &str,
-    builder: bool,
+    entry: ReportEntry,
     mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
+    let builder = matches!(entry, ReportEntry::Builder);
     if !builder {
         let defaults = crate::frappe_views::dashboard::DynamicContext::from_boot(
             state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
@@ -787,6 +794,8 @@ fn open_report_async(
                 }
             }
             let _ = report.run_active_report(&client, false);
+        } else if matches!(entry, ReportEntry::WorkspaceChart) {
+            let _ = report.open_query_report_from_chart(&client, &name, &filters);
         } else {
             let _ = report.open_query_report_with_filters(&client, &name, &filters);
         }
@@ -3427,7 +3436,7 @@ pub fn bind_full_desk_callbacks(
             if let WorkspaceNavigationTarget::Report { report_name } = &target {
                 if let Ok(filters) = serde_json::from_str(report_filters.as_str()) {
                     navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Report { name: report_name.clone() });
-                    open_report_async(&app, &state_ref, &mut desk_ref, report_name, false, filters);
+                    open_report_async(&app, &state_ref, &mut desk_ref, report_name, ReportEntry::Query, filters);
                     return;
                 }
             }
@@ -3488,10 +3497,9 @@ pub fn bind_full_desk_callbacks(
                 Some(WorkspaceChartSource::List { doctype }) => {
                     navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::List { doctype });
                 }
-                Some(WorkspaceChartSource::Report { name, mut filters }) => {
-                    filters.entry("ignore_prepared_report").or_insert(false.into());
+                Some(WorkspaceChartSource::Report { name, filters }) => {
                     navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Report { name: name.clone() });
-                    open_report_async(&app, &state_ref, &mut desk_ref, &name, false, filters);
+                    open_report_async(&app, &state_ref, &mut desk_ref, &name, ReportEntry::WorkspaceChart, filters);
                 }
                 None => (),
             }

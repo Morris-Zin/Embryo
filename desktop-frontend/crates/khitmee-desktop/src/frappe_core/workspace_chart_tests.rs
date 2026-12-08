@@ -15,7 +15,8 @@ fn workspace_chart_source_routes_to_list_or_report_with_chart_filters() {
                 "name": "Task Activity", "report_type": "Query Report", "ref_doctype": "ToDo",
                 "filters": [
                     {"fieldname": "status", "fieldtype": "Data"},
-                    {"fieldname": "owner", "fieldtype": "MultiSelectList"}
+                    {"fieldname": "owner", "fieldtype": "MultiSelectList"},
+                    {"fieldname": "from_date", "fieldtype": "Date", "default": "2026-12-01", "mandatory": 1}
                 ]
             }})),
             REPORT => DeskReply::json(json!({"message": {"result": [["TASK-1"]], "columns": ["Task:Data:100"]}})),
@@ -29,13 +30,13 @@ fn workspace_chart_source_routes_to_list_or_report_with_chart_filters() {
                 {"chart_name": "Task Activity by Owner", "label": "Task Activity by Owner"}
             ]}
         }));
-        let filters = json!({"status": "Open", "owner": ["Dz, Sam", "Mina"]});
+        let filters = json!({"status": "Open", "owner": ["Dz, Sam", "Mina"], "from_date": "2020-01-01"});
         page.charts[0].source = WorkspaceChartSource::from_doc(
             &json!({"document_type": "ToDo", "chart_type": "Report", "report_name": "Task Activity"}), &filters);
         page.charts[1].source = WorkspaceChartSource::from_doc(
             &json!({"chart_type": "Report", "report_name": "Task Activity"}), &filters);
         fixture.desk.borrow_mut().workspace.workspace.set_current_page(page);
-        assert!(server.requests.lock().unwrap().is_empty());
+        assert!(server.requests.lock().unwrap().iter().all(|request| request.route != LIST && request.route != REPORT));
 
         fixture.app.invoke_workspace_chart_clicked("Tasks by Owner".into(), true);
         assert_eq!(fixture.desk.borrow().router.current(), &Route::List { doctype: "ToDo".into() });
@@ -54,7 +55,8 @@ fn workspace_chart_source_routes_to_list_or_report_with_chart_filters() {
         let requests = server.requests.lock().unwrap();
         let report = requests.iter().find(|request| request.route == REPORT).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&report.body).unwrap(), json!({
-            "report_name": "Task Activity", "filters": filters,
+            "report_name": "Task Activity",
+            "filters": {"status": "Open", "owner": ["Dz, Sam", "Mina"], "from_date": "2026-12-01"},
             "ignore_prepared_report": false, "are_default_filters": false
         }));
     });
