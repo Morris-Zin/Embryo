@@ -1,7 +1,7 @@
 use super::*;
-use khitmee_erp::write_path::extract_doctype_meta;
 use crate::frappe_write::{child_table::add_child_row, state::QuickEntryState};
-use serde_json::{Value, json};
+use khitmee_erp::write_path::extract_doctype_meta;
+use serde_json::{json, Value};
 
 const DIMENSIONS: &str = "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions";
 const OUTSTANDING: &str = "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents";
@@ -129,7 +129,10 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
     }
     let boot = state.frappe_boot.as_ref();
     let currency = crate::frappe_core::boot::frappe_company_currency(boot, &doc).map(str::to_owned);
-    let precision = state.sysdefaults.currency_precision.min(15);
+    let round = BaseAmountRound {
+        precision: state.sysdefaults.currency_precision.min(15),
+        method: boot.and_then(|boot| boot["sysdefaults"]["rounding_method"].as_str()).unwrap_or_default().into(),
+    };
     let child = state
         .frappe_metadata
         .get("Payment Entry")
@@ -139,7 +142,7 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
         app,
         desk,
         move || {
-            fetch(&client, &mut doc, filters, invoices, currency, precision, child.as_ref())?;
+            fetch(&client, &mut doc, filters, invoices, currency, round, child.as_ref())?;
             Ok::<_, String>(doc)
         },
         |app, state, _, result| match result {
@@ -162,7 +165,7 @@ fn fetch(
     filters: serde_json::Map<String, Value>,
     invoices: bool,
     currency: Option<String>,
-    precision: usize,
+    round: BaseAmountRound,
     child: Option<&Value>,
 ) -> Result<(), String> {
     let receive = doc["payment_type"] == "Receive";
@@ -262,7 +265,7 @@ fn fetch(
     if let Some(allocated) = allocate_references(client, doc, receive, &allocate, false)? {
         doc["references"] = allocated;
     }
-    update_totals(doc, precision, receive, pay);
+    update_totals(doc, &round, receive, pay);
     Ok(())
 }
 
@@ -288,14 +291,47 @@ fn allocate_references(
 }
 
 fn exchange_rate(doc: &Value, account: &str, rate: &str, currency: Option<&str>) -> f64 {
-    if doc[account].as_str() == currency { 1.0 } else { number(&doc[rate]) }
+    if doc[account].as_str() == currency {
+        1.0
+    } else {
+        number(&doc[rate])
+    }
 }
 
 fn number(value: &Value) -> f64 {
     value.as_f64().or_else(|| value.as_str()?.parse().ok()).unwrap_or_default()
 }
 
-fn update_totals(doc: &mut Value, precision: usize, receive: bool, pay: bool) {
+struct BaseAmountRound {
+    precision: usize,
+    method: String,
+}
+
+impl BaseAmountRound {
+    fn apply(&self, value: f64) -> f64 {
+        let multiplier = 10_f64.powi(self.precision as i32);
+        let scaled = value.abs() * multiplier;
+        let epsilon = 2_f64.powf(scaled.log2() - 52.0);
+        let rounded = match self.method.as_str() {
+            "Banker's Rounding" if (scaled.fract() - 0.5).abs() < epsilon.min(0.5) => {
+                scaled.floor() + scaled.floor() % 2.0
+            }
+            "Banker's Rounding" => scaled.round(),
+            "Commercial Rounding" => (scaled + if epsilon < 0.25 { epsilon } else { 0.0 }).round(),
+            _ => {
+                let adjusted = (scaled * 1e8).round() / 1e8;
+                if self.precision == 0 {
+                    adjusted.round_ties_even()
+                } else {
+                    adjusted.round()
+                }
+            }
+        };
+        (rounded / multiplier).copysign(value)
+    }
+}
+
+fn update_totals(doc: &mut Value, round: &BaseAmountRound, receive: bool, pay: bool) {
     let rate = if receive {
         number(&doc["source_exchange_rate"])
     } else if pay {
@@ -303,10 +339,9 @@ fn update_totals(doc: &mut Value, precision: usize, receive: bool, pay: bool) {
     } else {
         1.0
     };
-    let factor = 10_f64.powi(precision as i32);
     let (total, base) = doc["references"].as_array().into_iter().flatten().fold((0.0, 0.0), |(total, base), row| {
         let allocated = number(&row["allocated_amount"]);
-        (total + allocated, base + (allocated * rate * factor).round_ties_even() / factor)
+        (total + allocated, base + round.apply(allocated * rate))
     });
     let (deductions, ordinary) =
         doc["deductions"].as_array().into_iter().flatten().fold((0.0, 0.0), |(sum, ordinary), row| {
@@ -346,9 +381,8 @@ fn update_totals(doc: &mut Value, precision: usize, receive: bool, pay: bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use super::*;
-use khitmee_erp::write_path::extract_doctype_meta;
-    use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
 
     #[test]
     fn payment_outstanding_filters_allocate_references_and_update_totals() {
@@ -424,8 +458,14 @@ use khitmee_erp::write_path::extract_doctype_meta;
                 app.invoke_quick_entry_save_clicked();
                 events.until("allocation response", || !app.get_frappe_form_busy());
                 let log = server.requests.lock().unwrap();
-                let requests: Vec<_> = log.iter().filter(|req| req.route.ends_with(DIMENSIONS)
-                    || req.route.ends_with(OUTSTANDING) || req.route.ends_with("/run_doc_method")).collect();
+                let requests: Vec<_> = log
+                    .iter()
+                    .filter(|req| {
+                        req.route.ends_with(DIMENSIONS)
+                            || req.route.ends_with(OUTSTANDING)
+                            || req.route.ends_with("/run_doc_method")
+                    })
+                    .collect();
                 assert_eq!(requests.len(), 3);
                 assert_eq!(requests[0].route, format!("POST /api/method/{DIMENSIONS}"));
                 assert_eq!(requests[1].route, format!("POST /api/method/{OUTSTANDING}"));
