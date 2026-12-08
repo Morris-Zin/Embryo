@@ -1,4 +1,5 @@
 use super::*;
+use khitmee_erp::write_path::extract_doctype_meta;
 use crate::frappe_write::{child_table::add_child_row, state::QuickEntryState};
 use serde_json::{Value, json};
 
@@ -346,6 +347,7 @@ fn update_totals(doc: &mut Value, precision: usize, receive: bool, pay: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+use khitmee_erp::write_path::extract_doctype_meta;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
 
     #[test]
