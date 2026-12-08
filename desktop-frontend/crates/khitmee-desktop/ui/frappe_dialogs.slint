@@ -1,4 +1,5 @@
 import { CheckBox, ComboBox } from "std-widgets.slint";
+import { ActionHitTarget, Button } from "design-system.slint";
 import { Design } from "theme.slint";
 import { FrappeTokens } from "frappe.slint";
 
@@ -652,6 +653,7 @@ export component FrappeChildRowModal inherits Rectangle {
     in property <int> total-rows: 0;
     in property <[FrappeDialogField]> fields: [];
     in property <bool> read-only: false;
+    in property <bool> show-reorder-actions: true;
     callback field-edited(string, string);
     callback link-search-requested(string, string);
     callback add-row-clicked();
@@ -725,19 +727,19 @@ export component FrappeChildRowModal inherits Rectangle {
                     width: 96px;
                     clicked => { root.add-row-clicked(); }
                 }
-                DialogActionButton {
+                if root.show-reorder-actions: DialogActionButton {
                     text: "Duplicate";
                     width: 88px;
                     enabled: root.total-rows > 0;
                     clicked => { root.duplicate-row-clicked(); }
                 }
-                DialogActionButton {
+                if root.show-reorder-actions: DialogActionButton {
                     text: "Move Up";
                     width: 82px;
                     enabled: root.row-index > 0;
                     clicked => { root.move-row-up(); }
                 }
-                DialogActionButton {
+                if root.show-reorder-actions: DialogActionButton {
                     text: "Move Down";
                     width: 96px;
                     enabled: root.row-index + 1 < root.total-rows;
@@ -1272,5 +1274,100 @@ export component FrappeCommentAssignPanel inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+export struct UpdateItemsRow {
+    code: string,
+    name: string,
+    warehouse: string,
+    date: string,
+    qty: string,
+    rate: string,
+}
+
+export component UpdateItemsDialog inherits Rectangle {
+    in property <[UpdateItemsRow]> rows;
+    in property <[FrappeDialogField]> fields;
+    in property <int> row-index: -1;
+    callback select-row(int);
+    callback add-row();
+    callback delete-row();
+    callback edit-field(string, string);
+    callback search-field(string, string);
+    callback submit();
+    callback closed();
+
+    background: Design.text.with-alpha(0.35);
+    TouchArea { clicked => { root.closed(); } }
+    panel := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(1000px, parent.width - 48px);
+        height: min(min(550px, parent.height - 48px), 144px + root.rows.length * 38px);
+        background: FrappeTokens.surface;
+        border-radius: 12px;
+        TouchArea {}
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            Text { height: 22px; text: "Update Items"; color: FrappeTokens.text-strong; font-size: 17px; font-weight: 600; }
+            if root.rows.length > 0: HorizontalLayout {
+                height: 22px;
+                padding-left: 10px; padding-right: 10px; spacing: 8px;
+                for title in ["Item Code", "Item Name", "Warehouse", "Date", "Qty", "Rate"]: Text {
+                    width: (panel.width - 96px) / 6; text: title;
+                    color: FrappeTokens.text-strong; font-weight: 600;
+                }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: table.preferred-height;
+                table := VerticalLayout {
+                    x: 0px; y: 0px; width: parent.width; height: self.preferred-height; spacing: 4px;
+                    for row[index] in root.rows: Rectangle {
+                        height: 34px;
+                        background: FrappeTokens.control-bg;
+                        border-radius: 6px;
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 10px; spacing: 8px;
+                            for value in [row.code, row.name, row.warehouse, row.date, row.qty, row.rate]: Text {
+                                width: (panel.width - 96px) / 6; text: value; overflow: elide;
+                                color: FrappeTokens.text-strong; vertical-alignment: center;
+                            }
+                        }
+                        ActionHitTarget {
+                            width: parent.width; height: parent.height;
+                            label: "Edit item " + (index + 1);
+                            activated => { root.select-row(index); }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "Add Row"; variant: "secondary"; width: 100px; clicked => { root.add-row(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Cancel"; variant: "secondary"; width: 90px; clicked => { root.closed(); } }
+                Button { text: "Update"; width: 90px; clicked => { root.submit(); } }
+            }
+        }
+    }
+
+    if root.row-index >= 0: FrappeChildRowModal {
+        width: parent.width; height: parent.height;
+        open: true;
+        table-title: "Items";
+        show-reorder-actions: false;
+        row-index: root.row-index;
+        total-rows: root.rows.length;
+        fields: root.fields;
+        field-edited(key, value) => { root.edit-field(key, value); }
+        link-search-requested(key, target) => { root.search-field(key, target); }
+        add-row-clicked => { root.add-row(); }
+        delete-row-clicked => { root.delete-row(); }
+        navigate-row(delta) => { root.select-row(root.row-index + delta); }
+        closed => { root.select-row(-1); }
     }
 }

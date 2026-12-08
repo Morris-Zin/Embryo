@@ -544,6 +544,10 @@ pub(super) fn form_action(
         }
         return;
     }
+    if action == super::update_items::LABEL {
+        super::update_items::open(app, state, desk);
+        return;
+    }
     if create_from_transaction(app, state, desk, action) {
         return;
     }
