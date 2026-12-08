@@ -1,7 +1,7 @@
 use super::*;
 use super::link_queries::FormLink;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
-use super::super::transaction_defaults;
+use super::super::{transaction_defaults, transaction_triggers};
 use super::super::transaction_totals::TransactionSettings;
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
@@ -495,6 +495,7 @@ pub(super) fn transaction_trigger_field(field: &str) -> bool {
     matches!(field,
         "qty" | "stock_qty" | "uom" | "conversion_factor" | "price_list_rate" | "rate"
             | "discount_percentage" | "discount_amount" | "margin_type" | "margin_rate_or_amount"
+            | "item_tax_template"
             )
 }
 
@@ -815,8 +816,13 @@ pub(super) fn choose_form_link(
 ) {
     let Some(client) = state.erp_client.clone() else { return };
     let reference = active_frappe_doctype(state).to_owned();
+    let transaction_header = transaction_item_doctype(&reference)
+        && transaction_triggers::header_triggers(&key);
+    let sysdefaults = state.sysdefaults.clone();
+    let metadata = state.frappe_metadata.get(&reference).cloned();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
-        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key)
+        transaction_header
+            || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
         .and_then(|payload| extract_doctype_meta(payload, &reference))
@@ -846,7 +852,15 @@ pub(super) fn choose_form_link(
                         draft[field] = value;
                     }
                 }
-                transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                if transaction_header {
+                    let settings = TransactionSettings {
+                        defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
+                        metadata: metadata.as_ref(),
+                    };
+                    transaction_triggers::apply_header_trigger(&client, &mut draft, &key, &settings)?;
+                } else {
+                    transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
+                }
                 Some(draft)
             } else {
                 None
@@ -885,8 +899,11 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    let transaction_header = transaction_item_doctype(active_frappe_doctype(state))
+        && transaction_triggers::header_triggers(key);
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
-        state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key)
+        transaction_header
+            || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
         return false;
     };
@@ -895,15 +912,27 @@ pub(crate) fn edit_transaction_header(
     }
     let Some(client) = state.erp_client.clone() else { return false };
     let boot = state.frappe_boot.clone().unwrap_or_default();
+    let sysdefaults = state.sysdefaults.clone();
+    let metadata = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
     let key = key.to_owned();
-    spawn_form_operation(app, desk, move || {
-        transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key).map(|()| doc)
+    spawn_form_operation(app, desk, move || -> Result<Value, String> {
+        if transaction_header {
+            let settings = TransactionSettings {
+                defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
+                metadata: metadata.as_ref(),
+            };
+            transaction_triggers::apply_header_trigger(&client, &mut doc, &key, &settings)?;
+        } else {
+            transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key)?;
+        }
+        Ok(doc)
     }, move |app, state, _, result| {
         match result {
             Ok(doc) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
-                refresh_frappe_form(app, state, "");
+                let name = state.frappe_current_document.clone();
+                refresh_frappe_form(app, state, &name);
             }
             Err(error) => {
                 repaint_frappe_form(app, state);

@@ -351,6 +351,45 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
 }
 
 #[test]
+fn empty_item_tax_template_response_keeps_the_link_empty() {
+    let server = DeskServer::new(|request| {
+        assert_eq!(
+            request.route,
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template"
+        );
+        DeskReply::json(json!({}))
+    });
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+    use serde_json::Value;
+
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let order = json!({
+        "doctype": "Purchase Order", "company": "Khitmee", "conversion_rate": 1,
+        "transaction_date": "2026-12-02",
+        "items": [{"doctype": "Purchase Order Item", "item_code": "ITEM", "qty": 3,
+                   "rate": 101, "price_list_rate": 125, "conversion_factor": 1}],
+    });
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let result = apply_item_trigger(Some(&client), &order, 0, "rate", &settings).unwrap();
+    assert!(result["items"][0].get("item_tax_template").is_none());
+    assert_eq!(result["grand_total"].as_f64(), Some(303.0));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let args = serde_json::from_str::<Value>(&requests[0].body).unwrap();
+    assert_eq!(
+        args,
+        json!({"ctx": {"item_code": "ITEM", "company": "Khitmee",
+                                   "transaction_date": "2026-12-02", "base_net_rate": 101}})
+    );
+}
+
+#[test]
 fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
     let remove = "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item";
     let list = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
@@ -416,6 +455,258 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
     assert_eq!(args[2]["doc"]["grand_total"], 360);
     assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(60.0));
     assert_eq!(preview["grand_total"].as_f64(), Some(360.0));
+}
+
+#[test]
+fn transaction_triggers_header_tax_template_refreshes_shared_and_item_specific_rates() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_header_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    const TAXES: &str =
+        "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    const MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            TAXES => {
+                assert_eq!(
+                    args,
+                    json!({
+                        "master_doctype": "Sales Taxes and Charges Template",
+                        "master_name": "VAT 10"
+                    })
+                );
+                json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
+            }
+            MAP => {
+                let template = args["tax_template"].as_str().unwrap();
+                assert_eq!(
+                    args,
+                    json!({
+                        "doc": {"company": "Khitmee", "taxes": [{"account_head": "VAT", "rate": 10}]},
+                        "tax_template": template,
+                        "as_json": true,
+                    })
+                );
+                match template {
+                    "" => json!(r#"{"VAT": 10}"#),
+                    "Reduced" => json!(r#"{"VAT": 2}"#),
+                    _ => panic!("Unexpected tax template {template}"),
+                }
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let mut doc = json!({
+        "doctype": "Sales Order", "company": "Khitmee", "conversion_rate": 1,
+        "taxes_and_charges": "VAT 10",
+        "items": [
+            {"qty": 1, "rate": 100, "item_tax_rate": r#"{"VAT": 5}"#},
+            {"qty": 1, "rate": 100, "item_tax_template": "Reduced", "item_tax_rate": r#"{"VAT": 2}"#},
+            {"qty": 1, "rate": 100, "item_tax_template": "Reduced", "item_tax_rate": r#"{"VAT": 2}"#},
+        ],
+        "taxes": [{"charge_type": "On Net Total", "account_head": "VAT", "rate": 5}],
+    });
+
+    apply_header_trigger(
+        &client,
+        &mut doc,
+        "taxes_and_charges",
+        &settings,
+    )
+    .unwrap();
+
+    assert_eq!(doc["items"][0]["item_tax_rate"], r#"{"VAT": 10}"#);
+    assert_eq!(doc["items"][1]["item_tax_rate"], r#"{"VAT": 2}"#);
+    assert_eq!(doc["items"][2]["item_tax_rate"], r#"{"VAT": 2}"#);
+    assert_eq!(doc["taxes"][0]["tax_amount"].as_f64(), Some(14.0));
+    assert_eq!(doc["grand_total"].as_f64(), Some(314.0));
+    let requests = server.requests.lock().unwrap();
+    let routes: Vec<_> = requests
+        .iter()
+        .map(|request| request.route.as_str())
+        .collect();
+    assert_eq!(routes, [TAXES, MAP, MAP]);
+}
+
+#[test]
+fn transaction_triggers_header_price_list_resolves_the_tax_bracket_at_the_repriced_base_rate() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_header_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let boot = json!({
+        "user": {"defaults": {"add_taxes_from_item_tax_template": "1"}},
+        "docs": [{"doctype": ":Company", "name": "Khitmee", "cost_center": "Main - Co"}],
+    });
+    let meta = json!({"docs": [{
+        "name": "Sales Taxes and Charges",
+        "fields": [{"fieldname": "cost_center", "fieldtype": "Link", "default": ":Company"}],
+    }]});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: Some(&boot),
+        metadata: Some(&meta),
+    };
+    const PRICE: &str = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
+    const TEMPLATE: &str =
+        "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template";
+    const MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            PRICE => {
+                assert_eq!(args["ctx"]["price_list"], "Retail");
+                assert_eq!(args["ctx"]["items"][0]["child_docname"], "row-1");
+                assert_eq!(args["doc"]["selling_price_list"], "Retail");
+                assert_eq!(args["doc"]["plc_conversion_rate"], "");
+                json!({
+                    "parent": {"price_list_currency": "USD", "plc_conversion_rate": 1},
+                    "children": [
+                        {"doctype": "Sales Order Item", "name": "row-1", "price_list_rate": 120},
+                        {"doctype": "Sales Order Item", "name": "row-2", "price_list_rate": 50}
+                    ]
+                })
+            }
+            TEMPLATE => {
+                assert_eq!(
+                    args,
+                    json!({"ctx": {
+                        "item_code": "ITEM", "company": "Khitmee", "base_net_rate": 240,
+                        "item_tax_template": "Low", "tax_category": "Retail",
+                        "transaction_date": "2026-12-02",
+                    }})
+                );
+                json!("High")
+            }
+            MAP => {
+                assert_eq!(args["tax_template"], "High");
+                assert_eq!(args["as_json"], true);
+                assert_eq!(args["doc"]["items"][0]["item_tax_template"], "High");
+                assert_eq!(args["doc"]["items"][0]["base_net_rate"], 240);
+                json!(r#"{"VAT": 15, "Special - Co": 10, "Exempt - Co": "N/A", "City - Co": 5}"#)
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let mut doc = json!({
+        "doctype": "Sales Order", "name": "SO-1", "company": "Khitmee", "conversion_rate": 2,
+        "selling_price_list": "Retail", "tax_category": "Retail", "transaction_date": "2026-12-02",
+        "items": [
+            {"doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
+             "qty": 1, "conversion_factor": 1, "rate": 90, "price_list_rate": 90,
+             "item_tax_template": "Low", "item_tax_rate": r#"{"VAT": 5}"#},
+            {"doctype": "Sales Order Item", "name": "row-2", "item_code": "UNCHANGED",
+             "qty": 1, "conversion_factor": 1, "rate": 50, "price_list_rate": 50,
+             "item_tax_template": "Low", "item_tax_rate": r#"{"VAT": 5}"#},
+        ],
+        "taxes": [{"charge_type": "On Net Total", "account_head": "VAT", "rate": 5}],
+    });
+
+    apply_header_trigger(
+        &client,
+        &mut doc,
+        "selling_price_list",
+        &settings,
+    )
+    .unwrap();
+
+    assert_eq!(doc["items"][0]["item_tax_template"], "High");
+    assert_eq!(
+        doc["items"][0]["item_tax_rate"],
+        r#"{"VAT": 15, "Special - Co": 10, "Exempt - Co": "N/A", "City - Co": 5}"#
+    );
+    assert_eq!(doc["items"][1]["item_tax_template"], "Low");
+    assert_eq!(doc["taxes"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["taxes"][0]["account_head"], "VAT");
+    assert_eq!(doc["taxes"][0]["rate"].as_f64(), Some(5.0));
+    assert_eq!(doc["taxes"][0]["tax_amount"].as_f64(), Some(20.5));
+    let special = &doc["taxes"][1];
+    assert_eq!(special["doctype"], "Sales Taxes and Charges");
+    assert_eq!(special["parent"], "SO-1");
+    assert_eq!(special["parentfield"], "taxes");
+    assert_eq!(special["idx"], 2);
+    assert_eq!(special["charge_type"], "On Net Total");
+    assert_eq!(special["account_head"], "Special - Co");
+    assert_eq!(special["description"], "Special");
+    assert_eq!(special["cost_center"], "Main - Co");
+    assert_eq!(special["rate"].as_f64(), Some(0.0));
+    assert_eq!(special["set_by_item_tax_template"], true);
+    assert_eq!(special["tax_amount"].as_f64(), Some(12.0));
+    assert_eq!(doc["taxes"][2]["account_head"], "City - Co");
+    assert_eq!(doc["taxes"][2]["tax_amount"].as_f64(), Some(6.0));
+    assert_eq!(doc["total_taxes_and_charges"].as_f64(), Some(38.5));
+    assert_eq!(doc["grand_total"].as_f64(), Some(208.5));
+    let requests = server.requests.lock().unwrap();
+    let routes: Vec<_> = requests
+        .iter()
+        .map(|request| request.route.as_str())
+        .collect();
+    assert_eq!(routes, [PRICE, TEMPLATE, MAP]);
+}
+
+#[test]
+fn transaction_triggers_manual_rate_respects_disabled_item_template_taxes() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    const TEMPLATE: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template";
+    const MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            TEMPLATE => {
+                assert_eq!(
+                    args,
+                    json!({"ctx": {"item_code": "ITEM", "company": "Khitmee", "base_net_rate": 100}})
+                );
+                json!("Standard")
+            }
+            MAP => {
+                assert_eq!(args["tax_template"], "Standard");
+                assert_eq!(args["as_json"], true);
+                assert_eq!(args["doc"]["items"][0]["item_tax_template"], "Standard");
+                assert_eq!(args["doc"]["taxes"], json!([]));
+                json!(r#"{"Special - Co": 10}"#)
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let boot = json!({"sysdefaults": {"add_taxes_from_item_tax_template": "0"}});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: Some(&boot),
+        metadata: None,
+    };
+    let doc = json!({
+        "doctype": "Purchase Order", "company": "Khitmee", "conversion_rate": 1,
+        "items": [{"item_code": "ITEM", "qty": 2, "conversion_factor": 1, "rate": 100}],
+        "taxes": [],
+    });
+
+    let doc = apply_item_trigger(Some(&client), &doc, 0, "rate", &settings).unwrap();
+
+    assert_eq!(doc["items"][0]["item_tax_template"], "Standard");
+    assert_eq!(doc["items"][0]["item_tax_rate"], r#"{"Special - Co": 10}"#);
+    assert_eq!(doc["taxes"], json!([]));
+    assert_eq!(doc["total_taxes_and_charges"].as_f64(), Some(0.0));
+    assert_eq!(doc["grand_total"].as_f64(), Some(200.0));
+    let requests = server.requests.lock().unwrap();
+    let routes: Vec<_> = requests.iter().map(|request| request.route.as_str()).collect();
+    assert_eq!(routes, [TEMPLATE, MAP]);
 }
 
 #[test]

@@ -1,10 +1,13 @@
+use super::boot::frappe_root_meta_ref;
+use super::transaction_defaults::company_doc;
 use super::transaction_totals::{
-    apply_pricing_rule_on_item, calculate_transaction_totals, rounded_field, TransactionPrecision,
-    TransactionSettings,
+    apply_pricing_rule_on_item, calculate_transaction_totals, item_tax_map_entries, rounded_field,
+    TransactionPrecision, TransactionSettings, NOT_APPLICABLE_TAX,
 };
 use khitmee_erp::write_path::value_is_truthy;
 use khitmee_erp::ErpClient;
 use serde_json::{json, Map, Value};
+use std::collections::{hash_map::Entry, HashMap};
 
 fn num(value: Option<&Value>) -> f64 {
     match value {
@@ -202,14 +205,21 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
         };
         if let Some(price) = child.get("price_list_rate") {
             row["price_list_rate"] = price.clone();
-            if row["rate"] != *price {
+            if num(Some(price)) == 0.0 {
                 row["rate"] = price.clone();
-                manual_rate(row, conversion_rate, &precision);
             }
         }
         let Some(fields) = child.as_object() else {
             continue;
         };
+        if fields.contains_key("discount_percentage") {
+            put(row, "discount_amount", 0.0);
+        } else if fields.contains_key("discount_amount") {
+            put(row, "discount_percentage", 0.0);
+        }
+        if fields.contains_key("margin_type") && txt(child.get("margin_type")).is_empty() {
+            put(row, "margin_rate_or_amount", 0.0);
+        }
         for (key, value) in fields {
             if !matches!(
                 key.as_str(),
@@ -228,6 +238,7 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
                 apply_pricing_rule_on_item(row, &precision);
             }
             manual_rate(row, conversion_rate, &precision);
+            set_stock_uom_rate(row);
         }
     }
 }
@@ -253,6 +264,133 @@ fn canonicalize_wire_numbers(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+// taxes_and_totals.js: add_taxes_from_item_tax_template
+fn add_taxes_from_item_tax_template(
+    doc: &mut Value,
+    tax_map: &Value,
+    settings: &TransactionSettings<'_>,
+) {
+    const DEFAULT: &str = "add_taxes_from_item_tax_template";
+    let Some(boot) = settings.boot else {
+        return;
+    };
+    let enabled = boot["user"]["defaults"]
+        .get(DEFAULT)
+        .or_else(|| boot["sysdefaults"].get(DEFAULT));
+    if num(enabled) as i64 == 0 && txt(enabled).trim() != "true" {
+        return;
+    }
+    let tax_doctype = if matches!(
+        doc["doctype"].as_str(),
+        Some("Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice")
+    ) {
+        "Sales Taxes and Charges"
+    } else {
+        "Purchase Taxes and Charges"
+    };
+    let child_meta = settings
+        .metadata
+        .and_then(|meta| frappe_root_meta_ref(meta, tax_doctype));
+    let cost_center = doc["company"]
+        .as_str()
+        .and_then(|company| company_doc(boot, company))
+        .and_then(|company| company["cost_center"].as_str())
+        .filter(|center| !center.is_empty());
+    for (account, rate) in item_tax_map_entries(tax_map) {
+        if rate == NOT_APPLICABLE_TAX
+            || doc["taxes"]
+                .as_array()
+                .is_some_and(|taxes| taxes.iter().any(|tax| tax["account_head"] == account))
+        {
+            continue;
+        }
+        let index =
+            crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, child_meta);
+        let row = &mut doc["taxes"][index];
+        row["charge_type"] = json!("On Net Total");
+        row["rate"] = json!(0);
+        row["set_by_item_tax_template"] = json!(true);
+        if row["cost_center"] == ":Company" {
+            row.as_object_mut().unwrap().remove("cost_center");
+        }
+        if row.get("cost_center").is_none() {
+            if let Some(center) = cost_center {
+                row["cost_center"] = json!(center);
+            }
+        }
+        if child_meta.is_none() && tax_doctype == "Purchase Taxes and Charges" {
+            row["category"] = json!("Total");
+            row["add_deduct_tax"] = json!("Add");
+        }
+        if txt(row.get("description")).is_empty() {
+            let description = account.rsplit_once(" - ").map_or("", |(name, _)| name);
+            row["description"] = json!(description);
+        }
+        row["account_head"] = json!(account);
+    }
+}
+
+fn update_item_tax_map(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let template = &doc["items"][index]["item_tax_template"];
+    let tax_map = if txt(Some(template)).is_empty() {
+        json!("{}")
+    } else {
+        post(
+            client,
+            "erpnext.stock.get_item_details.get_item_tax_map",
+            &json!({"doc": doc, "tax_template": template, "as_json": true}),
+        )?
+    };
+    add_taxes_from_item_tax_template(doc, &tax_map, settings);
+    doc["items"][index]["item_tax_rate"] = tax_map;
+    *doc = calculate_transaction_totals(doc, settings);
+    Ok(())
+}
+
+fn update_rate_tax_template(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let item = &doc["items"][index];
+    if txt(item.get("item_code")).is_empty() || num(item.get("rate")) == 0.0 {
+        return Ok(());
+    }
+    let mut ctx = Map::new();
+    for field in ["item_code", "base_net_rate", "item_tax_template"] {
+        copy_present(&mut ctx, field, item.get(field));
+    }
+    for field in [
+        "company",
+        "tax_category",
+        "posting_date",
+        "bill_date",
+        "transaction_date",
+    ] {
+        copy_present(&mut ctx, field, doc.get(field));
+    }
+    let response = post(
+        client,
+        "erpnext.stock.get_item_details.get_item_tax_template",
+        &json!({"ctx": ctx}),
+    )?;
+    let template = response
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .map_or(Value::Null, |name| json!(name));
+    if item["item_tax_template"] == template {
+        return Ok(());
+    }
+    doc["items"][index]["item_tax_template"] = template;
+    update_item_tax_map(client, doc, index, settings)
 }
 
 fn apply_price_list(
@@ -292,6 +430,121 @@ fn apply_price_list(
             *doc = calculate_transaction_totals(doc, settings);
         }
     }
+    Ok(())
+}
+
+fn refresh_item_tax_rates(client: &ErpClient, doc: &mut Value) -> Result<(), String> {
+    let taxes = doc["taxes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tax| {
+            let mut fields = Map::new();
+            for field in ["account_head", "rate", "set_by_item_tax_template"] {
+                copy_present(&mut fields, field, tax.get(field));
+            }
+            Value::Object(fields)
+        })
+        .collect::<Vec<_>>();
+    let tax_doc = json!({"company": doc["company"], "taxes": taxes});
+    let Some(items) = doc.get_mut("items").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let mut maps = HashMap::new();
+    for item in items {
+        let template = txt(item.get("item_tax_template")).to_owned();
+        let map = match maps.entry(template) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let map = post(
+                    client,
+                    "erpnext.stock.get_item_details.get_item_tax_map",
+                    &json!({"doc": tax_doc, "tax_template": entry.key(), "as_json": true}),
+                )?;
+                entry.insert(map)
+            }
+        };
+        item["item_tax_rate"] = map.clone();
+    }
+    Ok(())
+}
+
+pub(super) fn header_triggers(field: &str) -> bool {
+    matches!(
+        field,
+        "selling_price_list" | "buying_price_list" | "taxes_and_charges"
+    )
+}
+
+pub(super) fn apply_header_trigger(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    if field != "taxes_and_charges" {
+        let previous_rates = doc["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| num(item.get("rate")))
+            .collect::<Vec<_>>();
+        apply_price_list(client, doc, None, settings)?;
+        for (index, previous_rate) in previous_rates.into_iter().enumerate() {
+            if num(doc["items"][index].get("rate")) != previous_rate {
+                update_rate_tax_template(client, doc, index, settings)?;
+            }
+        }
+        return Ok(());
+    }
+    let Some(template) = doc[field].as_str().filter(|template| !template.is_empty()) else {
+        return Ok(());
+    };
+    let (template_doctype, tax_doctype) = if matches!(
+        doc["doctype"].as_str(),
+        Some("Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice")
+    ) {
+        (
+            "Sales Taxes and Charges Template",
+            "Sales Taxes and Charges",
+        )
+    } else {
+        (
+            "Purchase Taxes and Charges Template",
+            "Purchase Taxes and Charges",
+        )
+    };
+    let response = post(
+        client,
+        "erpnext.controllers.accounts_controller.get_taxes_and_charges",
+        &json!({"master_doctype": template_doctype, "master_name": template}),
+    )?;
+    let taxes = response
+        .as_array()
+        .ok_or("Invalid taxes and charges response")?;
+    if txt(doc.get("shipping_rule")).is_empty() {
+        doc["taxes"] = json!([]);
+    }
+    let cost_center = doc
+        .get("cost_center")
+        .filter(|value| !txt(Some(value)).is_empty())
+        .cloned();
+    for tax in taxes {
+        let index =
+            crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, None);
+        let row = &mut doc["taxes"][index];
+        copy_response_fields(row, tax);
+        canonicalize_wire_numbers(row);
+        if txt(row.get("cost_center")).is_empty() {
+            if let Some(center) = &cost_center {
+                row["cost_center"] = center.clone();
+            }
+        }
+    }
+    if txt(doc.get("shipping_rule")).is_empty() {
+        refresh_item_tax_rates(client, doc)?;
+    }
+    *doc = calculate_transaction_totals(doc, settings);
     Ok(())
 }
 
@@ -388,9 +641,12 @@ fn conversion_factor_fields(doc: &mut Value, index: usize, precision: &Transacti
 }
 
 fn stock_uom_rate(doc: &mut Value, index: usize) {
-    let Some(item) = item_mut(doc, index) else {
-        return;
-    };
+    if let Some(item) = item_mut(doc, index) {
+        set_stock_uom_rate(item);
+    }
+}
+
+fn set_stock_uom_rate(item: &mut Value) {
     let conversion = num(item.get("conversion_factor"));
     let rate = num(item.get("rate"));
     if rate != 0.0 && conversion != 0.0 {
@@ -477,6 +733,12 @@ pub(crate) fn apply_item_trigger(
         .cloned()
         .ok_or_else(|| "Missing transaction item".to_owned())?;
     match field {
+        "item_tax_template" => {
+            if let Some(client) = client {
+                update_item_tax_map(client, &mut doc, index, settings)?;
+            }
+            return Ok(doc);
+        }
         "qty" => {
             if !is_mapped_item(&doc, &item) {
                 if let Some(client) = client {
@@ -581,7 +843,22 @@ pub(crate) fn apply_item_trigger(
         }
         _ => {}
     }
-    Ok(calculate_transaction_totals(&doc, settings))
+    doc = calculate_transaction_totals(&doc, settings);
+    if let Some(client) = client {
+        if field == "rate"
+            || (matches!(
+                field,
+                "price_list_rate"
+                    | "margin_type"
+                    | "margin_rate_or_amount"
+                    | "discount_percentage"
+                    | "discount_amount"
+            ) && num(item.get("rate")) != num(doc["items"][index].get("rate")))
+        {
+            update_rate_tax_template(client, &mut doc, index, settings)?;
+        }
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]
@@ -653,5 +930,26 @@ mod tests {
         assert_eq!(out["items"][0]["rate"].as_f64(), Some(90.0));
         assert_eq!(out["items"][0]["amount"].as_f64(), Some(180.0));
         assert_eq!(out["grand_total"].as_f64(), Some(180.0));
+    }
+
+    #[test]
+    fn repricing_preserves_a_manual_discount_unless_the_server_replaces_it() {
+        let mut doc = json!({"conversion_rate": 1, "items": [{
+            "doctype": "Sales Invoice Item", "name": "row-1", "conversion_factor": 1,
+            "price_list_rate": 125, "rate": 111.25, "discount_percentage": 11,
+            "discount_amount": 13.75, "rate_with_margin": 125,
+        }]});
+        let mut prices =
+            json!([{"doctype": "Sales Invoice Item", "name": "row-1", "price_list_rate": 130}]);
+        let defaults = SysDefaults::default();
+        apply_pricing_children(&mut doc, &prices, &settings(&defaults));
+        assert_eq!(doc["items"][0]["rate"].as_f64(), Some(115.7));
+        assert_eq!(doc["items"][0]["discount_amount"].as_f64(), Some(14.3));
+        assert_eq!(doc["items"][0]["stock_uom_rate"].as_f64(), Some(115.7));
+
+        prices[0]["discount_percentage"] = json!(0);
+        apply_pricing_children(&mut doc, &prices, &settings(&defaults));
+        assert_eq!(doc["items"][0]["rate"].as_f64(), Some(130.0));
+        assert_eq!(doc["items"][0]["discount_amount"].as_f64(), Some(0.0));
     }
 }
