@@ -337,7 +337,7 @@ pub(super) fn bind_grid(
                 app.set_frappe_primary_action_text("Save".into());
                 if field == "item_code" && !value.is_empty() {
                     process_grid_item(&app, &state, &desk.borrow(), key.to_string(), row);
-                } else if key == "items" && matches!(field.as_str(), "qty" | "rate") {
+                } else if key == "items" && transaction_trigger_field(field.as_str()) {
                     refresh_transaction_item_edit(&app, &state, &desk.borrow(), row, field.to_string());
                 }
             }
@@ -439,7 +439,14 @@ fn transaction_item_doctype(doctype: &str) -> bool {
     )
 }
 
-fn refresh_transaction_item_edit(
+pub(super) fn transaction_trigger_field(field: &str) -> bool {
+    matches!(field,
+        "qty" | "stock_qty" | "uom" | "conversion_factor" | "price_list_rate" | "rate"
+            | "discount_percentage" | "discount_amount" | "margin_type" | "margin_rate_or_amount"
+            | "warehouse" | "batch_no" | "serial_no")
+}
+
+pub(super) fn refresh_transaction_item_edit(
     app: &AppWindow,
     state: &PilotState,
     desk: &FullDeskControllers,
@@ -456,14 +463,14 @@ fn refresh_transaction_item_edit(
         return;
     };
     let draft = original.clone();
+    let defaults = state.sysdefaults.clone();
     spawn_form_operation(
         app,
         desk,
         move || {
-            khitmee_erp::views::retry_when_busy(|| {
-                client.preview_transaction_item_edit(&draft, index + 1, &field)
-            })
-            .map_err(|error| friendly_message(error.as_ref()))
+            crate::frappe_core::transaction_triggers::apply_item_trigger(
+                Some(&client), &draft, index, &field, &defaults,
+            )
         },
         move |app, state, _, result| {
             if state.frappe_current_document_payload.as_ref() != Some(&original) {
@@ -649,9 +656,11 @@ pub(super) fn choose_child_link(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
+    let modal = &desk.write.state.child_row_modal;
     if field == "item_code" && !value.is_empty() {
-        let modal = &desk.write.state.child_row_modal;
         process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
+    } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
+        refresh_transaction_item_edit(app, state, desk, modal.row_index, field.to_owned());
     }
 }
 
