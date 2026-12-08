@@ -443,6 +443,7 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, c
         app.set_update_items_confirm(true);
         return;
     }
+    app.set_update_items_confirm(false);
     let rows = dialog.rows.iter().filter(|item| frappe_truthy(item.get("item_code"))).collect::<Vec<_>>();
     if rows.is_empty() {
         show_alert("Items is required", "orange");
@@ -459,7 +460,6 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, c
     let doctype = dialog.doc["doctype"].as_str().unwrap_or_default().to_owned();
     let args = json!({"parent_doctype": doctype, "parent_doctype_name": name,
         "trans_items": json!(rows).to_string(), "child_docname": "items"});
-    close(app, desk);
     spawn_form_write(
         app,
         desk,
@@ -467,8 +467,11 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, c
             client.post_method(METHOD, &args).map_err(|error| friendly_message(error.as_ref()))?;
             Ok(((doctype, name.clone()), name))
         },
-        |app, state, _, result| match result {
-            Ok(name) => refresh_frappe_form(app, state, &name),
+        |app, state, desk, result| match result {
+            Ok(name) => {
+                close(app, desk);
+                refresh_frappe_form(app, state, &name);
+            }
             Err(error) => show_alert(error, "red"),
         },
     );
@@ -552,7 +555,12 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
     });
     app.on_update_items_close({
         let (app, desk) = (app.as_weak(), desk.clone());
-        move || close(&app.unwrap(), &mut desk.borrow_mut())
+        move || {
+            let app = app.unwrap();
+            if !app.get_frappe_form_busy() {
+                close(&app, &mut desk.borrow_mut());
+            }
+        }
     });
 }
 
@@ -655,6 +663,65 @@ mod tests {
             assert_eq!(field_value(app, "description"), "My description");
             assert_eq!(app.get_update_items_rows().row_data(0).unwrap().qty, "7.0");
             assert_eq!(server.requests.lock().unwrap().len(), 3);
+        });
+    }
+
+    #[test]
+    fn update_items_retains_failed_submission_for_retry() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        run_ui(|events| {
+            let doc = json!({
+                "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1,
+                "delivery_date": "2099-02-01", "grand_total": 2,
+                "items": [{
+                    "name": "item-row", "item_code": "CODE", "uom": "Nos", "delivery_date": "2099-02-01",
+                    "qty": 1, "rate": 2,
+                }],
+            });
+            let mut updated = doc.clone();
+            updated["grand_total"] = json!(14);
+            let reject = AtomicBool::new(true);
+            let server = DeskServer::new(move |request| {
+                if request.route == format!("POST /api/method/{METHOD}") && reject.swap(false, Ordering::SeqCst) {
+                    return DeskReply::json(json!({"exc_type": "ValidationError"})).status("417 Expectation Failed");
+                }
+                if request.route == "POST /api/method/frappe.desk.form.load.getdoc" {
+                    return DeskReply::json(json!({"docs": [updated]}));
+                }
+                if request.route.starts_with("GET /api/resource/") {
+                    return DeskReply::json(json!({"data": updated}));
+                }
+                DeskReply::json(json!({"message": {}}))
+            });
+            let fixture = open_dialog(&server, doc, json!([]));
+            let app = &fixture.app;
+            app.invoke_update_items_select(0);
+            app.invoke_update_items_edit("qty".into(), "3.5".into());
+            app.invoke_update_items_edit("rate".into(), "4".into());
+            app.invoke_update_items_submit(false);
+            assert!(app.get_frappe_form_busy());
+            app.invoke_update_items_close();
+            assert!(app.get_update_items_open());
+            events.until("failed submission", || !app.get_frappe_form_busy());
+            assert!(app.get_update_items_open());
+            assert_eq!(app.get_update_items_row(), 0);
+            assert_eq!(app.get_update_items_rows().row_data(0).unwrap().qty, "3.5");
+
+            app.invoke_update_items_submit(false);
+            events.until("successful retry", || {
+                fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["grand_total"] == 14
+            });
+            assert!(!app.get_update_items_open());
+            let requests = server.requests.lock().unwrap();
+            let writes = requests.iter().filter(|request| request.route == format!("POST /api/method/{METHOD}"))
+                .collect::<Vec<_>>();
+            assert_eq!(writes.len(), 2);
+            assert_eq!(writes[0].body, writes[1].body);
+            let args: Value = serde_json::from_str(&writes[1].body).unwrap();
+            let rows: Value = serde_json::from_str(args["trans_items"].as_str().unwrap()).unwrap();
+            assert_eq!(rows[0]["qty"], 3.5);
+            assert_eq!(rows[0]["rate"], 4.0);
         });
     }
 
