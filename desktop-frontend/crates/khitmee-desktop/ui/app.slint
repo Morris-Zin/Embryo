@@ -130,7 +130,7 @@ export component AppWindow inherits Window {
     in property <[DeskSidebarModule]> desk-sidebar-dock;
     in property <[DeskSidebarModule]> desk-sidebar-apps;
     callback desk-sidebar-app-selected(string);
-    callback desk-sidebar-module-selected(string);
+    callback desk-sidebar-module-selected(string, string, string);
     callback desk-sidebar-row-selected(int, bool);
     in property <bool> shell-busy: false;
     in-out property <string> fixture-note: "Fixture catalog: deterministic qualification data";
@@ -1283,7 +1283,7 @@ export component AppWindow inherits Window {
         desk-sidebar-dock: root.desk-sidebar-dock;
         desk-sidebar-apps: root.desk-sidebar-apps;
         desk-sidebar-app-selected(path) => { root.desk-sidebar-app-selected(path); }
-        desk-sidebar-module-selected(name) => { root.desk-sidebar-module-selected(name); }
+        desk-sidebar-module-selected(name, link-type, link-to) => { root.desk-sidebar-module-selected(name, link-type, link-to); }
         desk-sidebar-row-selected(index, expanded) => { root.desk-sidebar-row-selected(index, expanded); }
         user-name: root.workspace-user-display;
         server-url: root.workspace-server-display;
