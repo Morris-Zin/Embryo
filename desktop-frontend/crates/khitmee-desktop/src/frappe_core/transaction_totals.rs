@@ -429,8 +429,10 @@ impl<'a> TotalsCalculator<'a> {
         self.validate_conversion_rate();
         self.calculate_item_values();
         self.initialize_taxes();
+        self.determine_exclusive_rate();
         self.calculate_net_total();
         self.calculate_taxes();
+        self.adjust_grand_total_for_inclusive_tax();
         self.calculate_totals();
     }
 
@@ -535,6 +537,139 @@ impl<'a> TotalsCalculator<'a> {
                     && txt(self.doc.get("apply_discount_on")) == "Grand Total")
             {
                 put(tax, "tax_amount", 0.0);
+            }
+        }
+    }
+
+    fn determine_exclusive_rate(&mut self) {
+        if !self
+            .taxes
+            .iter()
+            .any(|tax| value_is_truthy(tax.get("included_in_print_rate")))
+        {
+            return;
+        }
+        let mut net_totals: HashMap<String, (f64, f64)> = HashMap::new();
+        let conversion_rate = self.conversion_rate();
+        let discount_applied = self.discount_amount_applied;
+        let round_row_wise = self.round_row_wise_tax;
+        let doctype = txt(self.doc.get("doctype")).to_owned();
+        let taxes = &mut self.taxes;
+        for item in &mut self.items {
+            if !discount_applied {
+                item["_unrounded_net_amount"] = Value::Null;
+            }
+            let item_tax_map = tax_map(&item["item_tax_rate"]);
+            let mut total_tax_slope = 0.0;
+            let mut total_tax_intercept = 0.0;
+            for tax_index in 0..taxes.len() {
+                let (slope, intercept) =
+                    current_tax_fraction(taxes, tax_index, &item_tax_map, item, self.defaults);
+                put(
+                    taxes.get_mut(tax_index).expect("tax index"),
+                    "tax_fraction_for_current_item",
+                    slope,
+                );
+                put(
+                    taxes.get_mut(tax_index).expect("tax index"),
+                    "inclusive_amount_per_qty",
+                    intercept,
+                );
+                if tax_index == 0 {
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_fraction_for_current_item",
+                        1.0 + slope,
+                    );
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_amount_per_qty",
+                        intercept,
+                    );
+                } else {
+                    let previous = &taxes[tax_index - 1];
+                    let grand_fraction =
+                        num(previous.get("grand_total_fraction_for_current_item")) + slope;
+                    let grand_intercept =
+                        num(previous.get("grand_total_amount_per_qty")) + intercept;
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_fraction_for_current_item",
+                        grand_fraction,
+                    );
+                    put(
+                        taxes.get_mut(tax_index).expect("tax index"),
+                        "grand_total_amount_per_qty",
+                        grand_intercept,
+                    );
+                }
+                total_tax_slope += slope;
+                total_tax_intercept += intercept * num(item.get("qty"));
+            }
+            let stock_qty = num(item.get("qty")) * {
+                let conversion = num(item.get("conversion_factor"));
+                if conversion != 0.0 {
+                    conversion
+                } else {
+                    1.0
+                }
+            };
+            put(
+                item,
+                "_mapped_discount_inclusive_amount",
+                num(item.get("mapped_additional_discount_amount"))
+                    * stock_qty
+                    * (1.0 + total_tax_slope),
+            );
+            if !discount_applied
+                && num(item.get("qty")) != 0.0
+                && (total_tax_intercept != 0.0 || total_tax_slope != 0.0)
+            {
+                let amount = num(item.get("amount")) - total_tax_intercept;
+                let unrounded = amount / (1.0 + total_tax_slope);
+                item["_unrounded_net_amount"] = json!(unrounded);
+                let mut net_amount = rounded_field(unrounded, "net_amount", item, self.defaults);
+                if !round_row_wise
+                    && !(doctype == "Quotation" && value_is_truthy(item.get("is_alternative")))
+                {
+                    let key = tax_group_key(&item_tax_map);
+                    let totals = net_totals.entry(key).or_default();
+                    totals.0 += unrounded;
+                    net_amount = rounded_field(
+                        rounded_field(totals.0, "net_amount", item, self.defaults) - totals.1,
+                        "net_amount",
+                        item,
+                        self.defaults,
+                    );
+                    totals.1 += net_amount;
+                }
+                put(item, "net_amount", net_amount);
+                put(
+                    item,
+                    "net_rate",
+                    rounded_field(
+                        net_amount / num(item.get("qty")),
+                        "net_rate",
+                        item,
+                        self.defaults,
+                    ),
+                );
+                put(
+                    item,
+                    "discount_percentage",
+                    rounded_field(
+                        num(item.get("discount_percentage")),
+                        "discount_percentage",
+                        item,
+                        self.defaults,
+                    ),
+                );
+                set_base(
+                    item,
+                    conversion_rate,
+                    &["net_rate", "net_amount"],
+                    self.defaults,
+                );
             }
         }
     }
@@ -784,6 +919,63 @@ impl<'a> TotalsCalculator<'a> {
         put(&mut self.taxes[row_index], "total", total);
     }
 
+    fn adjust_grand_total_for_inclusive_tax(&mut self) {
+        let Some(last_tax) = self.taxes.last() else {
+            return;
+        };
+        if !self
+            .taxes
+            .iter()
+            .any(|tax| value_is_truthy(tax.get("included_in_print_rate")))
+        {
+            return;
+        }
+        let non_inclusive: f64 = self
+            .taxes
+            .iter()
+            .filter(|tax| !value_is_truthy(tax.get("included_in_print_rate")))
+            .map(|tax| {
+                let mut amount = if txt(tax.get("category")) == "Valuation" {
+                    0.0
+                } else {
+                    num(tax.get("tax_amount_after_discount_amount"))
+                };
+                if txt(tax.get("add_deduct_tax")) == "Deduct" {
+                    amount *= -1.0;
+                }
+                amount
+            })
+            .sum();
+        let last_total = rounded_field(
+            num(last_tax.get("total")),
+            "grand_total",
+            &self.doc,
+            self.defaults,
+        );
+        let mapped_inclusive: f64 = self
+            .ledger_indexes()
+            .into_iter()
+            .map(|index| num(self.items[index].get("_mapped_discount_inclusive_amount")))
+            .sum();
+        let mut diff = num(self.doc.get("total")) + non_inclusive - last_total - mapped_inclusive;
+        if self.discount_amount_applied && num(self.doc.get("discount_amount")) != 0.0 {
+            diff -= num(self.doc.get("discount_amount"));
+        }
+        let diff = rounded_field(diff, "rounding_adjustment", &self.doc, self.defaults);
+        let tolerance =
+            5.0 / 10_f64.powi(field_precision("tax_amount", last_tax, self.defaults) as i32);
+        self.grand_total_diff = if diff != 0.0 && diff.abs() <= tolerance {
+            diff
+        } else {
+            0.0
+        };
+        if !self.discount_amount_applied {
+            if let Some(total) = self.grand_total_for_distributing_discount.as_mut() {
+                *total += self.grand_total_diff;
+            }
+        }
+    }
+
     fn calculate_totals(&mut self) {
         let grand = self
             .taxes
@@ -989,6 +1181,62 @@ impl<'a> TotalsCalculator<'a> {
             money(outstanding, self.defaults),
         );
     }
+}
+
+fn current_tax_fraction(
+    taxes: &[Value],
+    tax_index: usize,
+    item_tax_map: &Map<String, Value>,
+    item: &Value,
+    defaults: &TransactionPrecision<'_>,
+) -> (f64, f64) {
+    let tax = &taxes[tax_index];
+    if !value_is_truthy(tax.get("included_in_print_rate")) {
+        return (0.0, 0.0);
+    }
+    let Some(rate) = tax_rate(tax, item_tax_map, defaults) else {
+        return (0.0, 0.0);
+    };
+    let (mut slope, mut intercept) = match txt(tax.get("charge_type")) {
+        "On Net Total" => (rate / 100.0, 0.0),
+        "On Previous Row Amount" => {
+            let row = taxes.get(row_id(tax).saturating_sub(1));
+            (
+                rate / 100.0
+                    * row
+                        .map(|row| num(row.get("tax_fraction_for_current_item")))
+                        .unwrap_or_default(),
+                rate / 100.0
+                    * row
+                        .map(|row| num(row.get("inclusive_amount_per_qty")))
+                        .unwrap_or_default(),
+            )
+        }
+        "On Previous Row Total" => {
+            let row = taxes.get(row_id(tax).saturating_sub(1));
+            (
+                rate / 100.0
+                    * row
+                        .map(|row| num(row.get("grand_total_fraction_for_current_item")))
+                        .unwrap_or_default(),
+                rate / 100.0
+                    * row
+                        .map(|row| num(row.get("grand_total_amount_per_qty")))
+                        .unwrap_or_default(),
+            )
+        }
+        "On Item Quantity" => (0.0, rate),
+        _ => {
+            let qty = num(item.get("qty"));
+            let qty = if qty != 0.0 { qty } else { 1.0 };
+            (0.0, rate / 100.0 * num(item.get("net_amount")) / qty)
+        }
+    };
+    if txt(tax.get("add_deduct_tax")) == "Deduct" {
+        slope *= -1.0;
+        intercept *= -1.0;
+    }
+    (slope, intercept)
 }
 
 fn current_tax_amount(
