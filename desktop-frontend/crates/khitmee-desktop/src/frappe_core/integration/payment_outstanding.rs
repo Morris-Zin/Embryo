@@ -370,11 +370,13 @@ use khitmee_erp::write_path::extract_doctype_meta;
                             "outstanding_amount": 100, "due_date": "2026-12-12", "exchange_rate": 3,
                             "payment_term": "Net 30", "payment_term_outstanding": 100, "account": "Debtors"
                         }]}))
-                    } else {
+                    } else if request.route == "POST /api/method/run_doc_method" {
                         let body: Value = serde_json::from_str(&request.body).unwrap();
                         let mut doc: Value = serde_json::from_str(body["docs"].as_str().unwrap()).unwrap();
                         doc["references"][0]["allocated_amount"] = json!(allocate * 100);
                         DeskReply::json(json!({"docs": [doc]}))
+                    } else {
+                        DeskReply::json(json!({"message": {}}))
                     }
                 });
                 let fixture = DeskFixture::signed_in(
@@ -421,7 +423,9 @@ use khitmee_erp::write_path::extract_doctype_meta;
                 }
                 app.invoke_quick_entry_save_clicked();
                 events.until("allocation response", || !app.get_frappe_form_busy());
-                let requests = server.requests.lock().unwrap();
+                let log = server.requests.lock().unwrap();
+                let requests: Vec<_> = log.iter().filter(|req| req.route.ends_with(DIMENSIONS)
+                    || req.route.ends_with(OUTSTANDING) || req.route.ends_with("/run_doc_method")).collect();
                 assert_eq!(requests.len(), 3);
                 assert_eq!(requests[0].route, format!("POST /api/method/{DIMENSIONS}"));
                 assert_eq!(requests[1].route, format!("POST /api/method/{OUTSTANDING}"));
