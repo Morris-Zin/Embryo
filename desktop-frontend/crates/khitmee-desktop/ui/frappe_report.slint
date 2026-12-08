@@ -731,7 +731,9 @@ export component FrappeReportPanel inherits Rectangle {
             }
         }
 
-        if root.chart.kind != "": QueryReportChart { plot: root.chart; }
+        if root.chart.kind != "" && !root.is-loading && root.error-message == "": QueryReportChart {
+            plot: root.chart;
+        }
 
         // 5. Virtualized Scrollable Data Grid + Aligned Header + Sticky Total Row
         grid-host := Rectangle {
