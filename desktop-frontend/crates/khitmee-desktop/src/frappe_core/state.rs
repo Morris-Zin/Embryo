@@ -90,6 +90,7 @@ pub(crate) struct PilotState {
     pub(crate) frappe_list_preferences_doctype: String,
     pub(crate) frappe_list_saved_filters: Option<Vec<serde_json::Value>>,
     pub(crate) frappe_list_layout_columns: Option<Vec<serde_json::Value>>,
+    pub(crate) frappe_list_group_by_fields: Vec<String>,
     pub(crate) frappe_list_route_filters: Option<Vec<serde_json::Value>>,
     pub(crate) frappe_sort_field: String,
     pub(crate) frappe_sort_ascending: bool,
