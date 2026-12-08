@@ -1909,7 +1909,7 @@ pub(super) struct FormExtras {
     party_specific_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
-    onload: Option<serde_json::Value>,
+    pub(super) onload: Option<serde_json::Value>,
 }
 
 struct LoadedForm {
@@ -2617,9 +2617,14 @@ fn apply_frappe_form(
     } else {
         &[]
     };
+    let update_items = super::integration::update_items::visible(
+        document, extras.onload.as_ref().or_else(|| document.get("__onload")), boot.as_ref(), form_can_write,
+    );
     app.set_frappe_form_custom_buttons(slint_model(
         custom_buttons.iter().copied().map(SharedString::from)
-            .chain(mapped(ActionGroup::Standalone)).collect(),
+            .chain(mapped(ActionGroup::Standalone))
+            .chain(update_items.then(|| super::integration::update_items::LABEL.into()))
+            .collect(),
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
