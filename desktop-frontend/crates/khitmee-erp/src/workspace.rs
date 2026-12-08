@@ -83,6 +83,37 @@ pub struct WorkspaceChart {
     pub series_values: Vec<f64>,
     pub series_labels: Vec<String>,
     pub series_name: String,
+    #[serde(default)]
+    pub source: Option<WorkspaceChartSource>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum WorkspaceChartSource {
+    List { doctype: String },
+    Report { name: String, filters: serde_json::Map<String, Value> },
+}
+
+impl WorkspaceChartSource {
+    pub fn from_doc(doc: &Value, filters: &Value) -> Option<Self> {
+        if let Some(doctype) = doc["document_type"].as_str().filter(|doctype| !doctype.is_empty()) {
+            return Some(Self::List { doctype: doctype.into() });
+        }
+        if doc["chart_type"] == "Report" {
+            let name = doc["report_name"].as_str().filter(|name| !name.is_empty())?;
+            return Some(Self::Report {
+                name: name.into(),
+                filters: filters.as_object().cloned().unwrap_or_default(),
+            });
+        }
+        None
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::List { doctype } => format!("{doctype} List"),
+            Self::Report { name, .. } => format!("{name} Report"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1176,6 +1207,7 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                 series_values,
                 series_labels,
                 series_name,
+                source: None,
             })
         })
         .collect();

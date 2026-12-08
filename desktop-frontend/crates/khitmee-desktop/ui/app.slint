@@ -504,7 +504,7 @@ export component AppWindow inherits Window {
     callback workspace-shortcut-clicked(int, string, string, string);
     callback workspace-number-card-clicked(string, string);
     callback workspace-link-clicked(string, string, string);
-    callback workspace-chart-clicked(string);
+    callback workspace-chart-clicked(string, bool);
     callback awesomebar-open-requested();
     callback workspace-refresh-clicked();
     callback workspace-logout-clicked();
@@ -1095,7 +1095,7 @@ export component AppWindow inherits Window {
         shortcut-clicked(index, t, to, dv) => { root.workspace-shortcut-clicked(index, t, to, dv); }
         number-card-clicked(name, dt) => { root.workspace-number-card-clicked(name, dt); }
         link-clicked(t, to, options) => { root.workspace-link-clicked(t, to, options); }
-        chart-clicked(name) => { root.workspace-chart-clicked(name); }
+        chart-clicked(name, source) => { root.workspace-chart-clicked(name, source); }
         refresh-clicked => { root.workspace-refresh-clicked(); }
     }
 
