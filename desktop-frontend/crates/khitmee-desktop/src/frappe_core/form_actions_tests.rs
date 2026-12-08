@@ -748,6 +748,52 @@ fn transaction_triggers_editing_return_serials_preserves_quantities_without_repr
 }
 
 #[test]
+fn transaction_triggers_legacy_item_selection_adds_template_tax_rows() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::select_item;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    const ITEM_DETAILS: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_details";
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, ITEM_DETAILS);
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(args["ctx"]["item_code"], "ITEM");
+        assert_eq!(args["ctx"]["child_docname"], "row-1");
+        assert_eq!(args["doc"]["taxes"], json!([]));
+        DeskReply::json(json!({"message": {
+            "price_list_rate": 100, "conversion_factor": 1, "uom": "Nos",
+            "item_tax_template": "Standard", "item_tax_rate": r#"{"Special - Co": 10}"#,
+        }}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let boot = json!({"sysdefaults": {"add_taxes_from_item_tax_template": 1}});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: Some(&boot),
+        metadata: None,
+    };
+    let source = json!({
+        "doctype": "Purchase Order", "name": "PO-1", "company": "Khitmee", "conversion_rate": 1,
+        "items": [{"doctype": "Purchase Order Item", "name": "row-1", "item_code": "ITEM", "qty": 1}],
+        "taxes": [],
+    });
+
+    let doc = select_item(&client, source, "items", 0, true, &settings)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(doc["items"][0]["item_tax_template"], "Standard");
+    assert_eq!(doc["taxes"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["taxes"][0]["doctype"], "Purchase Taxes and Charges");
+    assert_eq!(doc["taxes"][0]["category"], "Total");
+    assert_eq!(doc["taxes"][0]["add_deduct_tax"], "Add");
+    assert_eq!(doc["taxes"][0]["account_head"], "Special - Co");
+    assert_eq!(doc["taxes"][0]["tax_amount"].as_f64(), Some(10.0));
+    assert_eq!(doc["grand_total"].as_f64(), Some(110.0));
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn mandatory_prompt_name_edits_reach_savedocs() {
     run_ui(|events| {
         const NAME: &str = "e2e-parity-prompt";

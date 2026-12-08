@@ -749,6 +749,8 @@ pub(super) fn select_item(
         apply_pricing_rule_on_item(row, &precision);
         manual_rate(row, conversion_rate, &precision);
     }
+    let tax_map = doc["items"][index]["item_tax_rate"].clone();
+    add_taxes_from_item_tax_template(&mut doc, &tax_map, settings);
     conversion_factor_fields(&mut doc, index, &precision);
     stock_uom_rate(&mut doc, index);
     Ok(Some(calculate_transaction_totals(&doc, settings)))
