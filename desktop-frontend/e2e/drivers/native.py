@@ -205,21 +205,25 @@ def retryable_launch_setup(message):
     return any(fragment in message for fragment in LAUNCH_RETRYABLE_FRAGMENTS)
 
 
-def wait_for_tcp_port(port, process, timeout=20):
-    """Wait for a child-process TCP listener with bounded exponential backoff."""
+def connect_mcp(port, process, timeout=20):
     deadline = time.monotonic() + timeout
     delay = 0.05
     while True:
         if process.poll() is not None:
             raise SetupError(f"Native process exited with code {process.returncode}")
+        client = Mcp(port)
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
-                return True
-        except OSError:
+            client.initialize()
+            return client
+        except MCP_TRANSIENT_ERRORS as error:
+            client.close()
             if time.monotonic() >= deadline:
-                return False
+                raise SetupError(f"Native Slint MCP did not initialize: {type(error).__name__}") from error
             time.sleep(delay)
             delay = min(delay * 2, 0.5)
+        except Exception:
+            client.close()
+            raise
 
 
 class NativeDriver:
@@ -319,14 +323,7 @@ class NativeDriver:
         except OSError as error:
             self.close()
             raise SetupError(f"Native executable could not start: {error}") from error
-        self.mcp = Mcp(port)
-
-        if not wait_for_tcp_port(port, self.process, timeout=20):
-            raise SetupError("Native Slint MCP port did not open")
-        try:
-            self.mcp.initialize()
-        except MCP_TRANSIENT_ERRORS as error:
-            raise SetupError(f"Native Slint MCP did not initialize: {type(error).__name__}") from error
+        self.mcp = connect_mcp(port, self.process)
         self.window = self.wait_for_authenticated_window(timeout=25)
         if self.window is None:
             raise SetupError("Native app did not expose an authenticated window via Slint MCP")

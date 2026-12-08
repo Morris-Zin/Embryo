@@ -220,7 +220,7 @@ class WebDriver:
         try:
             try:
                 if hasattr(self, "page") and not self.page.is_closed():
-                    self.page.unroute_all(behavior="ignoreErrors")
+                    self.page.unroute_all(behavior="wait")
             finally:
                 if hasattr(self, "session"):
                     self.session.close()
@@ -337,12 +337,19 @@ class WebDriver:
             try:
                 response = self.page.goto(route, wait_until=wait_until, timeout=20000)
             except self.playwright_error as error:
-                if attempt == 4 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
+                transient = isinstance(error, self.timeout_error) or any(
+                    code in str(error) for code in ("net::ERR_ABORTED", "net::ERR_INSUFFICIENT_RESOURCES")
+                )
+                if not transient:
                     raise
+                if attempt == 4:
+                    raise SetupError("Desk navigation could not load the page after five attempts") from error
                 time.sleep(0.35)
                 continue
             if response is None or response.ok:
                 return
+            if response.status >= 500:
+                raise SetupError(f"Desk navigation returned HTTP {response.status}")
             if response.status != 429:
                 raise ActionError(f"Desk navigation returned HTTP {response.status}")
             if attempt == 4:
@@ -350,14 +357,11 @@ class WebDriver:
             time.sleep(min(3 * (2 ** attempt), 15))
 
     def wait_for_shared_route(self, expected, timeout=20):
-        deadline = time.monotonic() + timeout
-        actual = canonical_route(self.page.url)
-        while time.monotonic() < deadline:
-            actual = canonical_route(self.page.url)
-            if actual == expected:
-                return actual
-            time.sleep(0.12)
-        raise ActionError(f"Desk navigation ended at {actual}")
+        try:
+            self.page.wait_for_url(lambda url: canonical_route(url) == expected,
+                                   wait_until="commit", timeout=timeout * 1000)
+        except self.timeout_error as error:
+            raise ActionError(f"Desk navigation ended at {canonical_route(self.page.url)}") from error
 
     def open_route(self, route):
         # The oracle crawler navigates through Desk's client-side router after

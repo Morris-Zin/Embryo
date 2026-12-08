@@ -12,9 +12,9 @@ from unittest.mock import Mock, patch
 from bench import Bench, Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
-from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
+from drivers.native import NativeDriver, connect_mcp, launch_environment
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
-from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_target, scenario_archetype, write_matrix
+from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_batch, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
 
 
@@ -230,6 +230,38 @@ class RunnerTests(unittest.TestCase):
                          "web", self.directory, {}, timeout=0)
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(desk.events, ["open", "Selling"])
+
+    def test_live_tag_uses_same_prefixed_identifier_for_actions_and_readback(self):
+        desk = Mock(spec=WebDriver)
+        context = dict(CONTEXT, tag="e2e-parity-000000000001")
+        desk.route.return_value = f"/app/item/{context['document']}"
+        desk.title.return_value = context["document"]
+        bench = Mock()
+        bench.check.side_effect = [False, True, False]
+
+        result = execute(desk, bench, self.scenarios["form_tag"], context, "web", self.directory, {}, timeout=0)
+
+        self.assertEqual(result["status"], "PASS")
+        desk.add_tag.assert_called_once_with(tag=context["tag"])
+        self.assertEqual([call.args[1]["tag"] for call in bench.check.call_args_list], [context["tag"]] * 3)
+        self.assertEqual(self.scenarios["form_tag"]["steps"][4]["tag"], "e2e-test")
+
+    def test_view_settings_setup_failure_does_not_abort_the_matrix(self):
+        bench = Mock()
+        bench.view_settings.side_effect = RuntimeError("Oracle settings unavailable")
+        names = ("coverage_list_controls", "other")
+        args = SimpleNamespace(credentials=None, url="http://bench.invalid", headed=False)
+        with (patch("run.Credentials.load"), patch("run.Bench", return_value=bench),
+              patch("run.storage_state_from_bench"), patch("run.WebSession") as web,
+              patch("run.run_target", return_value={"status": "PASS", "steps": []}) as target):
+            web.return_value.browser.version = "test"
+            reports, _, status = run_batch(args, dict.fromkeys(names, {}), names, ("web",),
+                                           "offline", self.directory / "batch")
+        self.assertEqual(reports[names[0]]["web"]["status"], "BLOCKED")
+        self.assertEqual(reports[names[0]]["web"]["setup_error"], "Oracle settings unavailable")
+        self.assertEqual(reports[names[1]]["web"]["status"], "PASS")
+        self.assertEqual(status, 2)
+        target.assert_called_once()
 
     def test_crawler_route_scenario_replays_with_fake_driver(self):
         scenarios = load_scenarios(SCENARIO_DIRS)
@@ -481,6 +513,34 @@ class DriverTests(unittest.TestCase):
         wait.assert_called_once_with("/app/account/view/tree")
         self.assertEqual(driver.page.visible_waits, [(".tree:visible, .tree-node:visible", 20000)])
 
+    def test_web_route_wait_uses_browser_events_and_canonical_paths(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.page = Mock()
+        driver.wait_for_shared_route("/app/account/view/tree", timeout=3)
+        wait = driver.page.wait_for_url.call_args
+        self.assertEqual(wait.kwargs, {"wait_until": "commit", "timeout": 3000})
+        matches, = wait.args
+        self.assertTrue(matches("http://bench.invalid/desk/selling/account/view/tree"))
+        self.assertFalse(matches("http://bench.invalid/desk/selling/account/view/report"))
+
+    def test_web_navigation_retries_browser_resource_pressure(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.playwright_error = RuntimeError
+        driver.timeout_error = TimeoutError
+        driver.page = Mock()
+        driver.page.goto.side_effect = [RuntimeError("net::ERR_INSUFFICIENT_RESOURCES"), None]
+        with patch("drivers.web.time.sleep") as sleep:
+            driver.navigate("/app")
+        self.assertEqual(driver.page.goto.call_count, 2)
+        sleep.assert_called_once_with(0.35)
+
+    def test_web_navigation_classifies_server_errors_as_blocked(self):
+        driver = WebDriver.__new__(WebDriver)
+        driver.page = Mock()
+        driver.page.goto.return_value = SimpleNamespace(ok=False, status=500)
+        with self.assertRaisesRegex(SetupError, "HTTP 500"):
+            driver.navigate("/app")
+
     def test_login_backoff_honors_retry_after_and_uses_bounded_exponential_delays(self):
         error = SimpleNamespace(headers={"Retry-After": "6"})
         self.assertEqual(rate_limit_delay(error, 0, login=True), 6.0)
@@ -645,22 +705,19 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(launch.call_count, 2)
         sleep.assert_called_once_with(1.0)
 
-    def test_tcp_port_wait_retries_with_backoff(self):
-        class Connection:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-        process = Mock()
+    def test_mcp_wait_retries_the_handshake_with_fresh_connections(self):
+        process, refused, slow, ready = Mock(), Mock(), Mock(), Mock()
         process.poll.return_value = None
-        with patch("drivers.native.socket.create_connection",
-                   side_effect=[OSError("refused"), OSError("refused"), Connection()]) as connect, patch(
+        refused.initialize.side_effect = ConnectionRefusedError()
+        slow.initialize.side_effect = TimeoutError()
+        with patch("drivers.native.Mcp", side_effect=[refused, slow, ready]) as connect, patch(
             "drivers.native.time.sleep"
         ) as sleep:
-            self.assertTrue(wait_for_tcp_port(49321, process, timeout=1))
+            self.assertIs(connect_mcp(49321, process, timeout=1), ready)
         self.assertEqual(connect.call_count, 3)
+        refused.close.assert_called_once_with()
+        slow.close.assert_called_once_with()
+        ready.close.assert_not_called()
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.05, 0.1])
 
     def test_native_authenticated_window_accepts_user_and_rejects_guest_or_login(self):

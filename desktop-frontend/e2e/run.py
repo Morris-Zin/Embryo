@@ -404,6 +404,7 @@ def run_batch(args, scenarios, names, targets, run, directory):
     if "web" in targets:
         try:
             web_session = WebSession(storage_state_from_bench(credentials, bench), args.headed)
+            metadata["web_browser"] = {"channel": "msedge", "version": web_session.browser.version}
         except Exception as error:
             reports = blocked_reports(names, targets, error)
             write_report(directory, reports, metadata)
@@ -429,13 +430,17 @@ def run_batch(args, scenarios, names, targets, run, directory):
                     "coverage_list_controls": ("List", ("GL Entry", "Item", "Payment Entry")),
                     "coverage_report_controls": ("Report", ("GL Entry", "Journal Entry", "Payment Entry")),
                 }.get(name, ("", ()))
-                saved_views = {doctype: bench.view_settings(doctype) for doctype in doctypes}
+                outcome = {"status": "BLOCKED", "steps": []}
                 try:
-                    outcome = run_target(factories[target], bench, scenarios[name], context, target,
-                                         directory / name / target, reference)
-                finally:
-                    for doctype, settings in saved_views.items():
-                        bench.restore_view_settings(doctype, settings, (view, "last_view"))
+                    with ExitStack() as restore:
+                        for doctype in doctypes:
+                            settings = bench.view_settings(doctype)
+                            restore.callback(bench.restore_view_settings, doctype, settings, (view, "last_view"))
+                        outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                             directory / name / target, reference)
+                except Exception as error:
+                    key = "cleanup_error" if outcome["steps"] else "setup_error"
+                    outcome.update(status="BLOCKED", **{key: str(error)})
                 reports[name][target] = outcome
                 print(f"{name:22} {target:6} {outcome['status']}", flush=True)
             write_report(directory, reports, metadata)
@@ -579,6 +584,8 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
     payload = {"schema": 1, "run": metadata["run"], "summary": summary, "rows": rows}
     if metadata.get("native_executable"):
         payload["native_executable"] = metadata["native_executable"]
+    if metadata.get("web_browser"):
+        payload["web_browser"] = metadata["web_browser"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Desktop/web parity matrix", "",
@@ -594,6 +601,8 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
             f"Native executable `{executable['path']}` built `{executable['mtime_utc']}`, "
             f"SHA-256 `{executable['sha256']}`."
         )
+    if browser := metadata.get("web_browser"):
+        lines.append(f"Web browser `{browser['channel']}` version `{browser['version']}`.")
     lines.extend([
         "",
         "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",

@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 
 from drivers import SetupError, canonical_route, until
-from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_port
+from drivers.native import NativeDriver, connect_mcp, launch_environment
 from run import Credentials, LIVE_SCENARIO_DIRS, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
 from native_extra import NativeExtraRecorder
 from record import prepare_fixture
@@ -144,10 +144,7 @@ class HeadlessDriver(NativeDriver):
                 [str(self.executable), quote(route, safe="/%?=&")],
                 env=env, cwd=self.diagnostics.parent, stdout=diagnostics, stderr=diagnostics,
             )
-        if not wait_for_tcp_port(port, self.process, timeout=10):
-            raise SetupError("Headless Slint MCP port did not open")
-        self.mcp = Mcp(port)
-        self.mcp.initialize()
+        self.mcp = connect_mcp(port, self.process, timeout=10)
         self.window = self.wait_for_authenticated_window(timeout=7)
         if self.window is None:
             raise SetupError("Headless Slint MCP did not expose an authenticated Desk window")
