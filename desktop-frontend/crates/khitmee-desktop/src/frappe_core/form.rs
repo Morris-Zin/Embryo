@@ -2557,11 +2557,12 @@ fn apply_frappe_form(
     if !is_unsaved_new && can("can_create") {
         actions.push("Duplicate".into());
     }
+    use super::integration::page_head::{ActionGroup, visible_mapped_actions};
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
             ("Sales Invoice", false, 1) => (
                 if frappe_boolish(document.get("update_stock")) { &["Accounting Ledger", "Stock Ledger"] } else { &["Accounting Ledger"] },
-                &["Payment", "Return / Credit Note", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
+                &["Payment", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
                 &[],
             ),
             ("Quotation", false, 1) => (&[], &["Sales Order"], &[]),
@@ -2578,15 +2579,24 @@ fn apply_frappe_form(
             ),
             _ => (&[], &[], &[]),
         };
+    let mapped = |group| {
+        visible_mapped_actions(
+            doctype,
+            group,
+            document,
+            extras.onload.as_ref().unwrap_or(&document["__onload"]),
+            boot.as_ref(),
+            has_form_permission("create"),
+        ).filter(|_| !is_unsaved_new).map(SharedString::from)
+    };
     let visible_create = create_actions.iter().filter_map(|&label| {
         let target = match label {
             "Payment" => "Payment Entry",
-            "Return / Credit Note" => "Sales Invoice",
             other => other,
         };
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
-    }).collect();
+    }).chain(mapped(ActionGroup::Create)).collect();
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
@@ -2595,7 +2605,10 @@ fn apply_frappe_form(
     } else {
         &[]
     };
-    app.set_frappe_form_custom_buttons(strings(custom_buttons));
+    app.set_frappe_form_custom_buttons(slint_model(
+        custom_buttons.iter().copied().map(SharedString::from)
+            .chain(mapped(ActionGroup::Standalone)).collect(),
+    ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     app.set_frappe_form_grouped_actions(strings(grouped_actions));
