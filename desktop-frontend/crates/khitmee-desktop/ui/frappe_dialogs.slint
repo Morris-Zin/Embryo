@@ -843,6 +843,77 @@ export component FrappeChildRowModal inherits Rectangle {
     }
 }
 
+export component FrappeMessageDialog inherits Rectangle {
+    in-out property <bool> open: false;
+    in property <string> title: "Message";
+    in property <string> message: "";
+    in property <string> close-label: "Close";
+
+    visible: open;
+    background: Design.text.with-alpha(0.35);
+
+    TouchArea { clicked => { root.open = false; } }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(480px, parent.width - 48px);
+        height: min(320px, max(170px, message-copy.preferred-height + 104px));
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: FrappeTokens.border;
+        background: FrappeTokens.surface;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Design.text.with-alpha(0.18);
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            Text {
+                text: root.title;
+                color: FrappeTokens.text-strong;
+                font-family: Design.font-family;
+                font-size: 16px;
+                font-weight: 600;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: root.title;
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: message-copy.preferred-height;
+                message-copy := Text {
+                    width: parent.width;
+                    text: root.message;
+                    color: FrappeTokens.text;
+                    font-family: Design.font-family;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    vertical-alignment: top;
+                    accessible-role: text;
+                    accessible-label: root.message;
+                }
+            }
+
+            HorizontalLayout {
+                Rectangle { horizontal-stretch: 1; }
+                DialogActionButton {
+                    text: root.close-label;
+                    width: 88px;
+                    primary: true;
+                    clicked => { root.open = false; }
+                }
+            }
+        }
+    }
+}
+
 export component FrappeConfirmDialog inherits Rectangle {
     in property <bool> open: false;
     in property <string> title: "Confirm Action";

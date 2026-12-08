@@ -349,3 +349,59 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
         );
     });
 }
+
+#[test]
+fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
+    run_ui(|events| {
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            SAVE => DeskReply::json(json!({"docs": [document()]})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        let mut doc = document();
+        doc["status"] = json!("Open");
+        doc["track_batch"] = json!(1);
+        doc["description"] = json!("");
+        doc["items"] = json!([
+            {"doctype":"ToDo Item","idx":1,"item_name":"","batch_no":""},
+            {"doctype":"ToDo Item","idx":2,"item_name":"Count","batch_no":"B-1"}
+        ]);
+        fixture.state.borrow_mut().frappe_metadata.insert(DOCTYPE.into(), json!({"docs": [
+            {"name": DOCTYPE, "doctype": "DocType", "fields": [
+                {"fieldtype":"Data","fieldname":"description","label":"Description","reqd":1},
+                {"fieldtype":"Data","fieldname":"reason","label":"Reason","mandatory_depends_on":"eval:doc.status=='Open'"},
+                {"fieldtype":"Table","fieldname":"items","label":"Items","options":"ToDo Item"}
+            ]},
+            {"name":"ToDo Item","doctype":"DocType","istable":1,"fields":[
+                {"fieldtype":"Data","fieldname":"item_name","label":"Item Name","reqd":1},
+                {"fieldtype":"Data","fieldname":"batch_no","label":"Batch No","mandatory_depends_on":"eval:parent.track_batch==1"}
+            ]}
+        ]}));
+        fixture.state.borrow_mut().frappe_current_document_payload = Some(doc.clone());
+        fixture.state.borrow_mut().frappe_form_dirty = true;
+        app.set_frappe_primary_action_text("Save".into());
+
+        super::super::form::save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
+
+        assert!(app.get_frappe_message_open());
+        assert_eq!(app.get_frappe_message_title(), "Missing Fields");
+        let message = app.get_frappe_message_text().to_string();
+        assert!(message.contains("Description is required."));
+        assert!(message.contains("Reason is required."));
+        assert!(message.contains("In Items, Item Name is required in row 1."));
+        assert!(message.contains("In Items, Batch No is required in row 1."));
+        assert!(app.get_frappe_form_save_failed());
+        assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
+
+        app.set_frappe_message_open(false);
+        doc["description"] = json!("Check the stock count");
+        doc["reason"] = json!("Recount");
+        doc["items"][0]["item_name"] = json!("Count");
+        doc["items"][0]["batch_no"] = json!("B-0");
+        fixture.state.borrow_mut().frappe_current_document_payload = Some(doc);
+        super::super::form::save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
+        events.until("successful save", || app.get_frappe_banner_text() == "Saved");
+        assert!(server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
+    });
+}

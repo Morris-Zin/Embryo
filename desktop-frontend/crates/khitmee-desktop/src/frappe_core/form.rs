@@ -321,7 +321,11 @@ pub(crate) fn frappe_array_member_search(expression: &str, doc: &serde_json::Val
     None
 }
 
-pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
+fn frappe_condition_value_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> serde_json::Value {
     let expression = frappe_strip_outer_parens(expression).trim().trim_end_matches(';').trim();
     if let Some(text) = expression.strip_prefix('\'').and_then(|value| value.strip_suffix('\''))
         .or_else(|| expression.strip_prefix('"').and_then(|value| value.strip_suffix('"')))
@@ -349,11 +353,17 @@ pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) 
         }
         return serde_json::Value::Null;
     }
-    let path = expression.strip_prefix("doc.").unwrap_or(expression);
+    let (path, root) = if let Some(path) = expression.strip_prefix("parent.") {
+        (path, parent)
+    } else if let Some(path) = expression.strip_prefix("doc.") {
+        (path, doc)
+    } else {
+        (expression, doc)
+    };
     if path.contains('(') || path.contains(')') || path.contains('[') || path.contains(']') {
         return serde_json::Value::Null;
     }
-    let mut value = doc.clone();
+    let mut value = root.clone();
     for part in path.replace("?.", ".").split('.') {
         if part == "length" {
             let length = match &value {
@@ -367,6 +377,10 @@ pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) 
         }
     }
     value
+}
+
+pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
+    frappe_condition_value_with_parent(expression, doc, doc)
 }
 
 pub(crate) fn frappe_condition_equal(left: &serde_json::Value, right: &serde_json::Value, strict: bool) -> bool {
@@ -401,7 +415,11 @@ pub(crate) fn frappe_eval_in_list(expression: &str, doc: &serde_json::Value) -> 
     Some(values.iter().any(|value| frappe_condition_equal(value, &needle, false)))
 }
 
-pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
+pub(crate) fn frappe_eval_condition_expression_with_parent(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> bool {
     let normalized_source = frappe_normalize_js_idioms(expression, doc, &std::collections::HashMap::new());
     let expression = frappe_strip_outer_parens(&normalized_source).trim().trim_end_matches(';').trim();
     if expression.is_empty() {
@@ -409,15 +427,15 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
     }
     let alternatives = frappe_split_top_level(expression, "||");
     if alternatives.len() > 1 {
-        return alternatives.iter().any(|part| frappe_eval_condition_expression(part, doc));
+        return alternatives.iter().any(|part| frappe_eval_condition_expression_with_parent(part, doc, parent));
     }
     let requirements = frappe_split_top_level(expression, "&&");
     if requirements.len() > 1 {
-        return requirements.iter().all(|part| frappe_eval_condition_expression(part, doc));
+        return requirements.iter().all(|part| frappe_eval_condition_expression_with_parent(part, doc, parent));
     }
     if let Some(inner) = expression.strip_prefix('!') {
         if !inner.trim_start().starts_with('=') {
-            return !frappe_eval_condition_expression(inner, doc);
+            return !frappe_eval_condition_expression_with_parent(inner, doc, parent);
         }
     }
     if expression.starts_with("in_list(") && expression.ends_with(')') {
@@ -437,8 +455,8 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
     for operator in ["===", "!==", "==", "!=", ">=", "<=", ">", "<"] {
         let parts = frappe_split_top_level(expression, operator);
         if parts.len() == 2 {
-            let left = frappe_condition_value(parts[0], doc);
-            let right = frappe_condition_value(parts[1], doc);
+            let left = frappe_condition_value_with_parent(parts[0], doc, parent);
+            let right = frappe_condition_value_with_parent(parts[1], doc, parent);
             let equal = frappe_condition_equal(&left, &right, matches!(operator, "===" | "!=="));
             return match operator {
                 "==" | "===" => equal,
@@ -463,13 +481,40 @@ pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_jso
             };
         }
     }
-    frappe_truthy(Some(&frappe_condition_value(expression, doc)))
+    frappe_truthy(Some(&frappe_condition_value_with_parent(expression, doc, parent)))
+}
+
+pub(crate) fn frappe_eval_condition_expression(expression: &str, doc: &serde_json::Value) -> bool {
+    frappe_eval_condition_expression_with_parent(expression, doc, doc)
+}
+
+fn frappe_js_direct_truthy(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(flag)) => *flag,
+        Some(serde_json::Value::Number(number)) => number.as_f64().unwrap_or(0.0) != 0.0,
+        Some(serde_json::Value::String(text)) => !text.trim().is_empty(),
+        Some(serde_json::Value::Array(rows)) => !rows.is_empty(),
+        Some(serde_json::Value::Object(_)) => true,
+        Some(serde_json::Value::Null) | None => false,
+    }
+}
+
+pub(crate) fn frappe_mandatory_depends_on(
+    expression: &str,
+    doc: &serde_json::Value,
+    parent: &serde_json::Value,
+) -> bool {
+    let expression = expression.trim().trim_end_matches(';').trim();
+    if expression.is_empty() {
+        return false;
+    }
+    if let Some(eval_expression) = expression.strip_prefix("eval:") {
+        return frappe_eval_condition_expression_with_parent(eval_expression.trim(), doc, parent);
+    }
+    frappe_js_direct_truthy(doc.get(expression))
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
-    if frappe_boolish(field.get("reqd")) {
-        return true;
-    }
     // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
     // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
     if let Some(expression) = field
@@ -477,10 +522,180 @@ pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json:
         .and_then(|value| value.as_str())
         .filter(|value| !value.trim().is_empty())
     {
-        let expression = expression.trim().trim_start_matches("eval:").trim().trim_end_matches(';');
-        return frappe_eval_condition_expression(expression, doc);
+        return frappe_mandatory_depends_on(expression, doc, doc);
     }
-    false
+    frappe_boolish(field.get("reqd"))
+}
+
+fn frappe_field_has_mandatory_value(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    let Some(fieldname) = field.get("fieldname").and_then(|value| value.as_str()) else {
+        return true;
+    };
+    let fieldtype = field.get("fieldtype").and_then(|value| value.as_str()).unwrap_or_default();
+    let value = doc.get(fieldname);
+    if matches!(fieldtype, "Table" | "Table MultiSelect") {
+        return value.and_then(serde_json::Value::as_array).is_some_and(|rows| !rows.is_empty());
+    }
+    match value {
+        Some(serde_json::Value::Null) | None => false,
+        Some(serde_json::Value::String(text)) => !text.trim().is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn frappe_docfield_label(field: &serde_json::Value) -> String {
+    let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
+    field
+        .get("label")
+        .and_then(|value| value.as_str())
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| fieldname)
+        .replace('_', " ")
+}
+
+fn frappe_row_ranges(mut rows: Vec<i64>) -> Vec<String> {
+    rows.sort_unstable();
+    rows.dedup();
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < rows.len() {
+        let start = rows[index];
+        let mut end = start;
+        while index + 1 < rows.len() && rows[index + 1] == end + 1 {
+            index += 1;
+            end = rows[index];
+        }
+        ranges.push(if start == end { start.to_string() } else { format!("{start}-{end}") });
+        index += 1;
+    }
+    ranges
+}
+
+fn frappe_comma_and(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => format!("{} and {}", parts[..parts.len() - 1].join(", "), parts[parts.len() - 1]),
+    }
+}
+
+// oracle save.js check_mandatory: validate the parent and every child row before savedocs.
+pub(crate) fn frappe_missing_mandatory_lines(
+    metadata_payload: &serde_json::Value,
+    doctype: &str,
+    document: &serde_json::Value,
+) -> Vec<String> {
+    if document.get("docstatus").and_then(|value| value.as_i64()).unwrap_or(0) == 2 {
+        return Vec::new();
+    }
+    let Some(meta) = frappe_root_meta(metadata_payload, doctype) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let mut parent_missing = Vec::new();
+    for field in frappe_fields(&meta) {
+        if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold") {
+            continue;
+        }
+        let has_rule = frappe_boolish(field.get("reqd"))
+            || field.get("mandatory_depends_on").and_then(|value| value.as_str()).is_some_and(|value| !value.trim().is_empty());
+        if !has_rule {
+            continue;
+        }
+        if frappe_field_required(field, document) && !frappe_field_has_mandatory_value(field, document) {
+            parent_missing.push(format!("{} is required.", frappe_docfield_label(field)));
+        }
+    }
+    if document.get("name").and_then(|value| value.as_str()).unwrap_or_default().is_empty()
+        && meta.get("autoname").and_then(|value| value.as_str()) == Some("Prompt")
+        && document.get("__newname").and_then(|value| value.as_str()).unwrap_or_default().trim().is_empty()
+    {
+        parent_missing.insert(0, "Name is required.".to_owned());
+    }
+    lines.extend(parent_missing);
+
+    for table in frappe_fields(&meta).iter().filter(|field| {
+        matches!(field.get("fieldtype").and_then(|value| value.as_str()), Some("Table" | "Table MultiSelect"))
+    }) {
+        let Some(table_fieldname) = table.get("fieldname").and_then(|value| value.as_str()) else { continue };
+        let Some(child_doctype) = table.get("options").and_then(|value| value.as_str()) else { continue };
+        let Some(child_meta) = frappe_root_meta(metadata_payload, child_doctype) else { continue };
+        let rows = document.get(table_fieldname).and_then(|value| value.as_array()).cloned().unwrap_or_default();
+        if rows.is_empty() {
+            continue;
+        }
+        let mut grouped: Vec<(String, Vec<i64>)> = Vec::new();
+        for (row_index, row) in rows.iter().enumerate() {
+            let row_number = row.get("idx").and_then(|value| value.as_i64()).unwrap_or(row_index as i64 + 1);
+            for field in frappe_fields(&child_meta) {
+                if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold") {
+                    continue;
+                }
+                let depends = field.get("mandatory_depends_on").and_then(|value| value.as_str());
+                let required = if let Some(expression) = depends.filter(|expression| !expression.trim().is_empty()) {
+                    frappe_mandatory_depends_on(expression, row, document)
+                } else {
+                    frappe_boolish(field.get("reqd"))
+                };
+                if required && !frappe_field_has_mandatory_value(field, row) {
+                    let label = frappe_docfield_label(field);
+                    if let Some((_, row_numbers)) = grouped.iter_mut().find(|(existing, _)| existing == &label) {
+                        row_numbers.push(row_number);
+                    } else {
+                        grouped.push((label, vec![row_number]));
+                    }
+                }
+            }
+        }
+        let table_label = frappe_docfield_label(table);
+        for (field_label, row_numbers) in grouped {
+            if row_numbers.len() == rows.len() {
+                lines.push(format!("In {table_label}, {field_label} is required in every row."));
+            } else if row_numbers.len() == 1 {
+                lines.push(format!("In {table_label}, {field_label} is required in row {}.", row_numbers[0]));
+            } else {
+                let ranges = frappe_row_ranges(row_numbers);
+                if ranges.len() <= 10 {
+                    lines.push(format!(
+                        "In {table_label}, {field_label} is required in rows {}.",
+                        frappe_comma_and(&ranges)
+                    ));
+                } else {
+                    lines.push(format!(
+                        "In {table_label}, {field_label} is required in {} rows.",
+                        row_numbers.len()
+                    ));
+                }
+            }
+        }
+    }
+    lines
+}
+
+pub(crate) fn show_missing_fields_dialog(app: &AppWindow, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    app.set_frappe_form_save_failed(true);
+    app.set_frappe_message_title("Missing Fields".into());
+    app.set_frappe_message_text(format!(
+        "Please fill the following mandatory fields before saving:\n\n{}",
+        lines.iter().map(|line| format!("• {line}")).collect::<Vec<_>>().join("\n")
+    ).into());
+    app.set_frappe_message_open(true);
+}
+
+pub(crate) fn missing_mandatory_lines_for_open_form(
+    state: &PilotState,
+    doctype: &str,
+    document: &serde_json::Value,
+) -> Vec<String> {
+    state
+        .frappe_metadata
+        .get(doctype)
+        .map(|metadata| frappe_missing_mandatory_lines(metadata, doctype, document))
+        .unwrap_or_default()
 }
 
 // oracle form control rule: Link values display the target document's title_field
@@ -1710,6 +1925,13 @@ pub(crate) fn save_frappe_form(
     if action == "Save" && !dirty && !name.is_empty() {
         set_form_feedback(app, state, "No changes in document");
         return;
+    }
+    if let Some(document) = state.frappe_current_document_payload.as_ref().filter(|doc| form_document_matches(doc, &doctype, &name)) {
+        let missing = missing_mandatory_lines_for_open_form(state, &doctype, document);
+        if !missing.is_empty() {
+            show_missing_fields_dialog(app, &missing);
+            return;
+        }
     }
     let Some(client) = state.erp_client.clone() else {
         show_frappe_form_error(app, action, "ERP login failed.");
