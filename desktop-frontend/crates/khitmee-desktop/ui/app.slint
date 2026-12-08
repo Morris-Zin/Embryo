@@ -319,6 +319,7 @@ export component AppWindow inherits Window {
     in property <bool> link-popup-allow-create: false;
     in property <bool> link-popup-allow-clear: false;
     in-out property <bool> quick-entry-open: false;
+    in property <string> payment-outstanding-action;
     in property <bool> update-items-open;
     in property <[UpdateItemsRow]> update-items-rows;
     in property <[FrappeDialogField]> update-items-fields;
@@ -1393,6 +1394,9 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         open: root.quick-entry-open;
         doctype: root.quick-entry-doctype;
+        title: root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
+        primary-label: root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
+        selection-dialog: root.payment-outstanding-action != "";
         fields: root.quick-entry-fields;
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
