@@ -12,7 +12,7 @@ import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
-import { FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
+import { UpdateItemsDialog, UpdateItemsRow, FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
 import { AppShell } from "shell.slint";
 import { DeskSidebarModule, DeskSidebarRow } from "desk_sidebar.slint";
@@ -319,6 +319,11 @@ export component AppWindow inherits Window {
     in property <bool> link-popup-allow-create: false;
     in property <bool> link-popup-allow-clear: false;
     in-out property <bool> quick-entry-open: false;
+    in property <bool> update-items-open;
+    in property <[UpdateItemsRow]> update-items-rows;
+    in property <[FrappeDialogField]> update-items-fields;
+    in property <int> update-items-row: -1;
+    in property <bool> update-items-confirm;
     in property <string> quick-entry-doctype: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
     in property <string> quick-entry-error: "";
@@ -329,6 +334,11 @@ export component AppWindow inherits Window {
     in property <int> child-modal-total-rows: 0;
     in property <[FrappeDialogField]> child-modal-fields: [];
     in property <bool> child-modal-read-only: false;
+    in-out property <bool> payment-schedule-dialog-open: false;
+    in property <[FrappeDialogField]> payment-schedule-fields: [];
+    callback payment-schedule-toggled(string, bool);
+    callback payment-schedule-confirmed();
+    callback payment-schedule-cancelled();
     in-out property <bool> purchase-return-prompt-open: false;
     callback purchase-return-decided(bool);
     in-out property <bool> confirm-dialog-open: false;
@@ -546,6 +556,13 @@ export component AppWindow inherits Window {
     callback link-popup-option-selected(string);
     callback link-popup-dismissed();
     callback link-popup-create-requested();
+    callback update-items-select(int);
+    callback update-items-add();
+    callback update-items-delete();
+    callback update-items-edit(string, string);
+    callback update-items-search(string, string);
+    callback update-items-submit(bool);
+    callback update-items-close();
     callback quick-entry-field-edited(string, string);
     callback quick-entry-link-search-requested(string, string);
     callback quick-entry-save-clicked();
@@ -629,7 +646,7 @@ export component AppWindow inherits Window {
     callback invoice-back-to-list();
 
     property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
-    property <bool> desk-modal-open: root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.purchase-return-prompt-open;
+    property <bool> desk-modal-open: root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.payment-schedule-dialog-open || root.purchase-return-prompt-open || root.update-items-open;
     property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
         || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
 
@@ -1402,8 +1419,32 @@ export component AppWindow inherits Window {
         closed => { root.child-modal-closed(); }
     }
 
+    if root.update-items-open: UpdateItemsDialog {
+        width: parent.width; height: parent.height;
+        rows: root.update-items-rows;
+        fields: root.update-items-fields;
+        row-index: root.update-items-row;
+        select-row(index) => { root.update-items-select(index); }
+        add-row => { root.update-items-add(); }
+        delete-row => { root.update-items-delete(); }
+        edit-field(key, value) => { root.update-items-edit(key, value); }
+        search-field(key, target) => { root.update-items-search(key, target); }
+        submit => { root.update-items-submit(false); }
+        closed => { root.update-items-close(); }
+    }
+    if root.update-items-confirm: FrappeConfirmDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Confirm";
+        message: "The reserved stock will be released when you update items. Are you certain you wish to proceed?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        confirmed(kind) => { root.update-items-submit(true); }
+        cancelled => { root.update-items-close(); }
+    }
+
     if root.link-popup-open: FrappeLinkAutocompletePopup {
-        property <bool> centered: root.quick-entry-open || root.child-modal-open;
+        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open;
         x: self.centered ? (parent.width - self.width) / 2 : clamp(root.link-popup-anchor-x, 8px, parent.width - self.width - 8px);
         y: self.centered ? max(16px, (parent.height - self.height) / 2)
             : (root.link-popup-anchor-y + self.height < parent.height
@@ -1423,6 +1464,17 @@ export component AppWindow inherits Window {
         dismissed => { root.link-popup-dismissed(); }
     }
 
+    if root.payment-schedule-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Select Payment Schedule";
+        primary-label: "Create Payment Request";
+        selection-dialog: true;
+        fields: root.payment-schedule-fields;
+        field-edited(key, value) => { root.payment-schedule-toggled(key, value == "1"); }
+        save-clicked => { root.payment-schedule-confirmed(); }
+        cancelled => { root.payment-schedule-cancelled(); }
+    }
     if root.purchase-return-prompt-open: FrappeConfirmDialog {
         width: parent.width; height: parent.height;
         open: true;
