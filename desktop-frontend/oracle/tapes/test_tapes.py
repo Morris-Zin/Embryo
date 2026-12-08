@@ -531,6 +531,35 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.dispatch(cancel)[0], 200)
         self.assertEqual(json.loads(replay.dispatch(read)[2]), {"data": cancelled})
 
+    def test_transaction_sync_stamp_is_projected_without_relaxing_pricing_match(self):
+        document = {"doctype": "Sales Order", "name": "ORDER-1",
+                    "modified": "2026-12-02 22:00:09.265123", "items": []}
+        stamp = "2026-12-02T16:30:12.383Z"
+        expected = {**document, "__last_sync_on": stamp}
+        getdoc = request_key("POST", "/api/method/frappe.desk.form.load.getdoc")
+        read = request_key("GET", "/api/resource/Sales%20Order/ORDER-1")
+        path = "/api/method/erpnext.stock.get_item_details.apply_price_list"
+
+        def pricing(doc, quantity):
+            return request_key("POST", path, canonical_json({
+                "doc": doc, "ctx": {"items": [{"qty": quantity}]},
+            }), JSON)
+
+        replay = Replay(self.store, {"bootstrap": [], "steps": [
+            {"traffic": [{"request": getdoc, "response": self.response(docs=[document])}]},
+            {"traffic": [{"request": pricing(expected, 3), "response": self.response([])}]},
+        ]})
+        replay.begin(0)
+        loaded = json.loads(replay.dispatch(read)[2])["data"]
+        self.assertEqual(loaded, expected)
+        self.assertEqual(json.loads(replay.dispatch(getdoc)[2])["docs"], [expected])
+        replay.begin(1)
+        self.assertEqual(replay.dispatch(pricing(document, 3))[0], 404)
+        self.assertEqual(replay.dispatch(pricing(loaded, 4))[0], 404)
+        self.assertEqual(replay.dispatch(pricing(loaded, 3))[0], 200)
+        self.assertEqual(replay.transaction_document({**document, "modified": "revision-2"}),
+                         {**document, "modified": "revision-2"})
+
     def test_savedocs_normalizes_the_wire_formats_without_masking_an_edit(self):
         path = "/api/method/frappe.desk.form.save.savedocs"
         web = {"description": '<div class="ql-editor read-mode"><p>Expected\t</p></div>',
