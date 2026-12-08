@@ -1,8 +1,231 @@
 use super::*;
+use crate::frappe_core::{boot::frappe_boot_user_can, form::frappe_truthy};
 use crate::frappe_write::child_table::add_child_row;
 use serde_json::{Value, json};
+use slint::Model;
 
 const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
+const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::frappe_core) enum ActionGroup {
+    Create,
+    Standalone,
+}
+
+enum CreatePermission {
+    Target,
+    CurrentForm,
+    Unrestricted,
+}
+
+struct MappedAction {
+    source: &'static str,
+    label: &'static str,
+    target: &'static str,
+    group: ActionGroup,
+    mapper: &'static str,
+    permission: CreatePermission,
+    visible: fn(&Value, &Value) -> bool,
+}
+
+const MAPPED_ACTIONS: &[MappedAction] = &[
+    MappedAction {
+        source: "Sales Invoice",
+        label: "Return / Credit Note",
+        target: "Sales Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
+        permission: CreatePermission::Target,
+        visible: can_return_invoice,
+    },
+    MappedAction {
+        source: "Sales Invoice",
+        label: "Delivery Note",
+        target: "Delivery Note",
+        group: ActionGroup::Create,
+        mapper: "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_delivery_note",
+        permission: CreatePermission::Target,
+        visible: |doc, _| {
+            !frappe_truthy(doc.get("is_return"))
+                && number(&doc["update_stock"]).trunc() != 1.0
+                && !items(doc).any(|item| frappe_truthy(item.get("is_delivered_by_supplier")))
+                && items(doc).any(|item| {
+                    number(&item["qty"]) > number(&item["delivered_qty"])
+                        && !frappe_truthy(item.get("scio_detail"))
+                        && !frappe_truthy(item.get("dn_detail"))
+                        && !frappe_truthy(item.get("delivered_by_supplier"))
+                })
+        },
+    },
+    MappedAction {
+        source: "Delivery Note",
+        label: "Sales Return",
+        target: "Delivery Note",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return",
+        permission: CreatePermission::CurrentForm,
+        visible: |doc, _| !frappe_truthy(doc.get("is_return")) && doc["status"] != "Closed",
+    },
+    MappedAction {
+        source: "Delivery Note",
+        label: "Credit Note",
+        target: "Sales Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice",
+        permission: CreatePermission::Target,
+        visible: |doc, _| doc["is_return"].as_f64() == Some(1.0)
+            && doc["per_billed"].as_f64() != Some(100.0),
+    },
+    MappedAction {
+        source: "Purchase Invoice",
+        label: "Return / Debit Note",
+        target: "Purchase Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_debit_note",
+        permission: CreatePermission::Target,
+        visible: can_return_invoice,
+    },
+    MappedAction {
+        source: "Sales Order",
+        label: "Pick List",
+        target: "Pick List",
+        group: ActionGroup::Create,
+        mapper: "erpnext.selling.doctype.sales_order.sales_order.create_pick_list",
+        permission: CreatePermission::Target,
+        visible: |doc, onload| {
+            doc["status"] != "Closed"
+                && doc["status"] != "On Hold"
+                && number(&doc["per_picked"]) < 100.0
+                && number(&doc["per_delivered"]) < 100.0
+                && !frappe_truthy(onload.get("has_reserved_stock"))
+                && !frappe_truthy(doc.get("is_subcontracted"))
+        },
+    },
+    MappedAction {
+        source: "Stock Entry",
+        label: "End Transit",
+        target: "Stock Entry",
+        group: ActionGroup::Standalone,
+        mapper: "erpnext.stock.doctype.stock_entry.stock_entry.make_stock_in_entry",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| frappe_truthy(doc.get("add_to_transit"))
+            && doc["purpose"] == "Material Transfer"
+            && number(&doc["per_transferred"]) < 100.0,
+    },
+];
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()).unwrap_or_default()
+}
+
+fn items(doc: &Value) -> impl Iterator<Item = &Value> {
+    doc["items"].as_array().into_iter().flatten()
+}
+
+pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
+    !frappe_truthy(doc.get("is_return"))
+        && number(&doc["per_returned"]) != 100.0
+        && doc["status"] != "Closed"
+        && number(&doc["per_billed"]) < 100.0
+        && !items(doc).any(|item| frappe_truthy(item.get("against_sales_invoice")))
+}
+
+fn can_return_invoice(doc: &Value, _: &Value) -> bool {
+    let outstanding = number(&doc["outstanding_amount"]);
+    !frappe_truthy(doc.get("is_return"))
+        && (outstanding >= 0.0 || outstanding.abs() < number(&doc["grand_total"]))
+}
+
+pub(in crate::frappe_core) fn visible_mapped_actions<'a>(
+    source: &'a str,
+    group: ActionGroup,
+    doc: &'a Value,
+    onload: &'a Value,
+    boot: Option<&'a Value>,
+    can_create_current: bool,
+) -> impl Iterator<Item = &'static str> + 'a {
+    MAPPED_ACTIONS.iter().filter(move |action| {
+        action.source == source && action.group == group && number(&doc["docstatus"]) == 1.0
+            && match action.permission {
+                CreatePermission::Target => frappe_boot_user_can(boot, "can_create", action.target),
+                CreatePermission::CurrentForm => can_create_current,
+                CreatePermission::Unrestricted => true,
+            }
+            && (action.visible)(doc, onload)
+    }).map(|action| action.label)
+}
+
+fn mapped_doc_args(method: &str, name: &str, selected: &Value) -> Value {
+    json!({"method": method, "source_name": name, "args": "", "selected_children": selected.to_string()})
+}
+
+fn selected_children(app: &AppWindow, doc: &Value) -> Value {
+    let mut selected = json!({});
+    for row in app.get_frappe_child_rows().iter().filter(|row| row.selected) {
+        let key = row.table_key.as_str();
+        let Some(name) = doc[key].get(row.row_index as usize).and_then(|item| item["name"].as_str()) else {
+            continue;
+        };
+        if !selected[key].is_array() {
+            selected[key] = json!([]);
+        }
+        selected[key].as_array_mut().unwrap().push(json!(name));
+    }
+    selected
+}
+
+#[derive(Clone, Copy)]
+enum SalesOrderStatusAction {
+    Close,
+    Reopen,
+}
+
+impl SalesOrderStatusAction {
+    const ALL: [Self; 2] = [Self::Close, Self::Reopen];
+    const METHOD: &str = "erpnext.selling.doctype.sales_order.sales_order.update_status";
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Close => "Close",
+            Self::Reopen => "Re-open",
+        }
+    }
+
+    fn visible(self, doc: &Value) -> bool {
+        number(&doc["docstatus"]) == 1.0 && match self {
+            Self::Close => doc["status"] != "Closed"
+                && (number(&doc["per_delivered"]) < 100.0 || number(&doc["per_billed"]) < 100.0),
+            Self::Reopen => doc["status"] == "Closed",
+        }
+    }
+
+    fn args(self, name: &str) -> Value {
+        let status = match self {
+            Self::Close => "Closed",
+            Self::Reopen => "Draft",
+        };
+        json!({"name": name, "status": status})
+    }
+}
+
+pub(in crate::frappe_core) fn sales_order_status_labels(doc: &Value) -> impl Iterator<Item = &'static str> + '_ {
+    SalesOrderStatusAction::ALL.into_iter().filter(|action| action.visible(doc)).map(SalesOrderStatusAction::label)
+}
+
+fn change_sales_order_status(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, action: SalesOrderStatusAction) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let name = state.frappe_current_document.clone();
+    let args = action.args(&name);
+    spawn_form_write(app, desk, move || {
+        client.post_method(SalesOrderStatusAction::METHOD, &args)
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        Ok((("Sales Order".into(), name.clone()), name))
+    }, move |app, state, _, result| match result {
+        Ok(name) => crate::frappe_core::form::refresh_frappe_form(app, state, &name),
+        Err(message) => show_alert(message, "red"),
+    });
+}
 
 const ACCOUNT_VIEWS: &[&str] = &[
     "Chart of Cost Centers",
@@ -182,12 +405,32 @@ pub(super) fn form_action(
 ) {
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if let Some(mapped) = MAPPED_ACTIONS.iter().find(|mapped| mapped.source == doctype && mapped.label == action) {
+        let Some(doc) = state.frappe_current_document_payload.as_ref() else {
+            return;
+        };
+        if state.frappe_form_dirty {
+            show_alert("You have unsaved changes in this form. Please save before you continue.", "orange");
+        } else if !docname.is_empty() && number(&doc["docstatus"]) == 1.0 {
+            let args = mapped_doc_args(mapped.mapper, &docname, &selected_children(app, doc));
+            fetch_draft(app, state, desk, mapped.target, MAPPED_DOC, args);
+        }
+        return;
+    }
     if create_from_transaction(app, state, desk, action) {
         return;
     }
     let Some(document) = state.frappe_current_document_payload.as_ref() else {
         return;
     };
+    if doctype == "Sales Order" {
+        if let Some(status_action) = SalesOrderStatusAction::ALL.into_iter().find(|entry| entry.label() == action) {
+            if !docname.is_empty() && status_action.visible(document) {
+                change_sales_order_status(app, state, desk, status_action);
+            }
+            return;
+        }
+    }
     let company = document["company"].as_str().unwrap_or_default();
     let ledger_filters = if doctype == "Customer" {
         // The report controller takes the party as filter text and splits it for MultiSelectList.
@@ -227,14 +470,6 @@ pub(super) fn form_action(
             }
             desk_writes::open_new_form(app, state, desk, action.into(), Some(draft));
         }
-        "Return / Credit Note" if doctype == "Sales Invoice" => fetch_draft(
-            app,
-            state,
-            desk,
-            "Sales Invoice",
-            "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
-            json!({"source_name": docname}),
-        ),
         _ => show_alert(format!("{action} is available in web Desk"), "orange"),
     }
 }
@@ -510,6 +745,135 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn mapped_actions_render_and_send_desk_mapper_arguments() {
+        const ROUTE: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
+        let cases = [
+            ("Sales Invoice", "Return / Credit Note", "Sales Invoice",
+             "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
+             json!({"outstanding_amount": 10}), json!({"is_return": 1})),
+            ("Sales Invoice", "Delivery Note", "Delivery Note",
+             "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_delivery_note",
+             json!({"items": [{"qty": 5, "delivered_qty": 3}]}), json!({"update_stock": 1})),
+            ("Delivery Note", "Sales Return", "Delivery Note",
+             "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return",
+             json!({"status": "Completed"}), json!({"status": "Closed"})),
+            ("Delivery Note", "Credit Note", "Sales Invoice",
+             "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice",
+             json!({"is_return": 1, "per_billed": 99.9}), json!({"per_billed": 100.0})),
+            ("Purchase Invoice", "Return / Debit Note", "Purchase Invoice",
+             "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_debit_note",
+             json!({"outstanding_amount": -5, "grand_total": 10}), json!({"outstanding_amount": -10})),
+            ("Sales Order", "Pick List", "Pick List",
+             "erpnext.selling.doctype.sales_order.sales_order.create_pick_list",
+             json!({"per_delivered": 99.9}), json!({"__onload": {"has_reserved_stock": true}})),
+            ("Stock Entry", "End Transit", "Stock Entry",
+             "erpnext.stock.doctype.stock_entry.stock_entry.make_stock_in_entry",
+             json!({"add_to_transit": 1, "purpose": "Material Transfer", "per_transferred": 1}),
+             json!({"per_transferred": 100})),
+        ];
+
+        run_ui(|events| {
+            for (source, label, target, method, fields, hidden) in cases {
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    ROUTE => DeskReply::json(json!({"message": {
+                        "doctype": target, "name": "new-mapped-1", "docstatus": 0, "__islocal": 1
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: source.into(),
+                    name: "SOURCE-1".into(),
+                });
+                let app = &fixture.app;
+                let meta = |doctype: &str| json!({"docs": [
+                    {"doctype": "DocType", "name": doctype, "fields": []}
+                ]});
+                let mut doc = json!({"doctype": source, "name": "SOURCE-1", "docstatus": 1});
+                doc.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec![source.into(), target.into()];
+                    state.frappe_current_document = "SOURCE-1".into();
+                    state.frappe_metadata.insert(source.into(), meta(source));
+                    state.frappe_metadata.insert(target.into(), meta(target));
+                    state.frappe_boot = Some(json!({"user": {"name": "Administrator", "can_create": [target]}}));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    let mut hidden_doc = doc.clone();
+                    hidden_doc.as_object_mut().unwrap().extend(hidden.as_object().unwrap().clone());
+                    state.frappe_current_document_payload = Some(hidden_doc);
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                let rendered = || app.get_frappe_form_create_actions().iter()
+                    .chain(app.get_frappe_form_custom_buttons().iter()).any(|item| item == label);
+                assert!(!rendered(), "{source}: {label}");
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload = Some(doc);
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert!(rendered(), "{source}: {label}");
+                if label == "Credit Note" {
+                    assert!(!app.get_frappe_form_create_actions().iter().any(|item| item == "Sales Invoice"));
+                }
+                assert!(server.requests.lock().unwrap().iter().all(|request| request.route != ROUTE));
+                app.invoke_frappe_action_selected(label.into());
+                events.until(label, || matches!(
+                    fixture.desk.borrow().router.current(), Route::NewForm { doctype } if doctype == target
+                ));
+                let requests = server.requests.lock().unwrap();
+                let mapper = requests.iter().filter(|request| request.route == ROUTE).collect::<Vec<_>>();
+                assert_eq!(mapper.len(), 1);
+                assert_eq!(serde_json::from_str::<Value>(&mapper[0].body).unwrap(), json!({
+                    "method": method, "source_name": "SOURCE-1", "args": "", "selected_children": "{}"
+                }));
+            }
+        });
+    }
+
+    #[test]
+    fn sales_order_status_actions_send_desk_status_and_reload() {
+        run_ui(|events| {
+            for (label, before, after) in [("Close", "On Hold", "Closed"), ("Re-open", "Closed", "Draft")] {
+                const UPDATE: &str = "POST /api/method/erpnext.selling.doctype.sales_order.sales_order.update_status";
+                let result = json!({"name": "SO-1", "doctype": "Sales Order", "docstatus": 1, "status": after});
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    "POST /api/method/frappe.desk.form.load.getdoc" => DeskReply::json(json!({"docs": [result]})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: "Sales Order".into(), name: "SO-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Sales Order".into()];
+                    state.frappe_current_document = "SO-1".into();
+                    state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
+                        {"doctype": "DocType", "name": "Sales Order", "fields": []}
+                    ]}));
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": "Sales Order", "name": "SO-1", "docstatus": 1, "status": before
+                    }));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    assert_eq!(app.get_frappe_form_status_actions().row_count(), 0);
+                    state.frappe_boot = Some(json!({"user": {"name": "Administrator"}}));
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert_eq!(app.get_frappe_form_status_actions().row_data(0).unwrap(), label);
+                app.invoke_frappe_action_selected(label.into());
+                events.until(label, || fixture.state.borrow().frappe_current_document_payload
+                    .as_ref().is_some_and(|doc| doc["status"] == after));
+                let requests = server.requests.lock().unwrap();
+                let writes = requests.iter().filter(|request| request.route == UPDATE).collect::<Vec<_>>();
+                assert_eq!(writes.len(), 1);
+                assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(),
+                    json!({"name": "SO-1", "status": after}));
+            }
+        });
+    }
 
     #[test]
     fn stock_balance_form_views_run_the_report_with_desk_route_filters() {

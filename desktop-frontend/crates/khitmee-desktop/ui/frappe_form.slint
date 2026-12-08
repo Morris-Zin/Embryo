@@ -408,6 +408,7 @@ export component FrappeFormView inherits Rectangle {
     in property <[string]> view-actions;
     in property <[string]> create-actions;
     in property <[string]> grouped-actions;
+    in property <[string]> status-actions;
     in property <[string]> source-actions;
     in property <bool> create-primary;
     in property <bool> single-doctype;
@@ -677,6 +678,11 @@ export component FrappeFormView inherits Rectangle {
                 text: "Actions";
                 items: root.grouped-actions;
                 menu-width: 230px;
+                picked(index, name) => { root.action-selected(name); }
+            }
+            if root.status-actions.length > 0: PageHeadMenu {
+                text: "Status";
+                items: root.status-actions;
                 picked(index, name) => { root.action-selected(name); }
             }
             if root.source-actions.length > 0: PageHeadMenu {
