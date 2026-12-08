@@ -686,7 +686,7 @@ fn restore_route_context(
         Route::ListReport { doctype } => {
             desk.views.active_view = FrappeViewMode::Report;
             app.set_frappe_active_view(FrappeViewMode::Report.as_str().into());
-            open_report_async(app, state, desk, doctype, true, Default::default());
+            open_report_async(app, state, desk, doctype, ReportEntry::Builder, Default::default());
         }
         Route::Form { doctype, name } => {
             if super::form::form_is_fresh(state, doctype, name) {
@@ -711,7 +711,7 @@ fn restore_route_context(
                 desk.report.state().result.is_some(),
                 name,
             ) {
-                open_report_async(app, state, desk, name, false, Default::default());
+                open_report_async(app, state, desk, name, ReportEntry::Query, Default::default());
             } else {
                 sync_report_to_ui(app, desk);
             }
@@ -734,14 +734,21 @@ pub(crate) fn navigate_and_load(
     restore_route_context(app, state, desk, &current);
 }
 
+enum ReportEntry {
+    Builder,
+    Query,
+    WorkspaceChart,
+}
+
 fn open_report_async(
     app: &AppWindow,
     state: &PilotState,
     desk: &mut FullDeskControllers,
     name: &str,
-    builder: bool,
+    entry: ReportEntry,
     mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
+    let builder = matches!(entry, ReportEntry::Builder);
     if !builder {
         let defaults = crate::frappe_views::dashboard::DynamicContext::from_boot(
             state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
@@ -790,6 +797,8 @@ fn open_report_async(
                 }
             }
             let _ = report.run_active_report(&client, false);
+        } else if matches!(entry, ReportEntry::WorkspaceChart) {
+            let _ = report.open_query_report_from_chart(&client, &name, &filters);
         } else {
             let _ = report.open_query_report_with_filters(&client, &name, &filters);
         }
@@ -2273,6 +2282,7 @@ fn workspace_chart_card(chart: WorkspaceChartCardViewModel) -> WorkspaceChartCar
     WorkspaceChartCard {
         chart_name: chart.chart_name.into(),
         label: chart.label.into(),
+        source_label: chart.source_label.into(),
         chart_type: chart.chart_type.into(),
         summary_text: chart.summary_text.into(),
         legend_text: chart.legend_text.into(),
@@ -3438,7 +3448,7 @@ pub fn bind_full_desk_callbacks(
             if let WorkspaceNavigationTarget::Report { report_name } = &target {
                 if let Ok(filters) = serde_json::from_str(report_filters.as_str()) {
                     navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Report { name: report_name.clone() });
-                    open_report_async(&app, &state_ref, &mut desk_ref, report_name, false, filters);
+                    open_report_async(&app, &state_ref, &mut desk_ref, report_name, ReportEntry::Query, filters);
                     return;
                 }
             }
@@ -3485,12 +3495,26 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |chart_name| {
+        move |chart_name, open_source| {
+            use khitmee_erp::workspace::WorkspaceChartSource;
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let target = desk_ref.workspace.handle_chart_click(chart_name.as_str());
-            dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref, target);
+            if !open_source {
+                dispatch_navigation_target(&app, &mut state_ref, &mut desk_ref,
+                    WorkspaceNavigationTarget::Dashboard { dashboard_name: chart_name.to_string() });
+                return;
+            }
+            match desk_ref.workspace.chart_source(chart_name.as_str()) {
+                Some(WorkspaceChartSource::List { doctype }) => {
+                    navigate_and_load(&app, &mut state_ref, &mut desk_ref, Route::List { doctype });
+                }
+                Some(WorkspaceChartSource::Report { name, filters }) => {
+                    navigate_route(&app, &mut state_ref, &mut desk_ref, Route::Report { name: name.clone() });
+                    open_report_async(&app, &state_ref, &mut desk_ref, &name, ReportEntry::WorkspaceChart, filters);
+                }
+                None => (),
+            }
         }
     });
     app.on_frappe_select_row({
@@ -4850,6 +4874,9 @@ mod list_open_tests;
 #[cfg(test)]
 #[path = "list_group_tests.rs"]
 mod list_group_tests;
+#[cfg(test)]
+#[path = "workspace_chart_tests.rs"]
+mod workspace_chart_tests;
 #[cfg(test)]
 #[path = "kanban_move_tests.rs"]
 mod kanban_move_tests;
