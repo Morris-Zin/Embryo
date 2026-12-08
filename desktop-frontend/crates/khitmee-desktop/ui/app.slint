@@ -808,6 +808,10 @@ export component AppWindow inherits Window {
         row-count: root.frappe-list-row-count;
         visible-rows(first, size) => { root.frappe-list-visible-rows(first, size); }
         filters: root.frappe-filter-fields;
+        group-fields: root.frappe-group-fields;
+        group-options: root.frappe-group-options;
+        open-group-field: root.frappe-open-group-field;
+        group-options-loading: root.frappe-group-options-loading;
         applied-filters: root.frappe-applied-filters;
         filter-choices: root.frappe-list-filter-choices;
         filter-labels: root.frappe-list-filter-labels;
@@ -828,6 +832,8 @@ export component AppWindow inherits Window {
         nav-selected(index) => { root.frappe-nav-selected(index); }
         filter-edited(text) => { root.frappe-filter-edited(text); }
         filter-field-edited(key, text) => { root.frappe-filter-field-edited(key, text); }
+        group-opened(field) => { root.frappe-group-opened(field); }
+        group-option-selected(field, value) => { root.frappe-group-option-selected(field, value); }
         clear-filters => { root.frappe-clear-filters(); }
         change-sort(field) => { root.frappe-change-sort(field); }
         sort-column(index) => { root.frappe-sort-column(index); }
