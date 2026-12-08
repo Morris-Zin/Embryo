@@ -1,5 +1,7 @@
-use super::transaction_totals::{apply_pricing_rule_on_item, calculate_transaction_totals, round_js};
-use khitmee_erp::sysdefaults::SysDefaults;
+use super::transaction_totals::{
+    apply_pricing_rule_on_item, calculate_transaction_totals, rounded_field, TransactionPrecision,
+    TransactionSettings,
+};
 use serde_json::{json, Value};
 
 fn num(value: Option<&Value>) -> f64 {
@@ -34,7 +36,7 @@ fn stock_uom_rate(doc: &mut Value, index: usize) {
     }
 }
 
-fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &SysDefaults) {
+fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &TransactionPrecision<'_>) {
     let price = num(item.get("price_list_rate"));
     if price == 0.0 || num(item.get("blanket_order_rate")) != 0.0 {
         item["margin_type"] = json!("");
@@ -53,27 +55,28 @@ fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &SysDefaults) {
         } else {
             price + margin
         };
-        let with_margin = round_js(with_margin, defaults.currency_precision);
+        let with_margin = rounded_field(with_margin, "rate_with_margin", item, defaults);
         if num(item.get("discount_percentage")) != 0.0 {
-            let discount = round_js(
+            let discount = rounded_field(
                 with_margin * num(item.get("discount_percentage")) / 100.0,
-                defaults.currency_precision,
+                "discount_amount",
+                item,
+                defaults,
             );
             put(item, "discount_amount", discount);
         }
-        let calculated = round_js(
+        let calculated = rounded_field(
             with_margin - num(item.get("discount_amount")),
-            defaults.currency_precision,
+            "rate",
+            item,
+            defaults,
         );
-        let rate = round_js(num(item.get("rate")), defaults.currency_precision);
+        let rate = rounded_field(num(item.get("rate")), "rate", item, defaults);
         if (calculated - rate).abs() > 0.0000001 {
             if rate > price {
                 item["margin_type"] = json!("Amount");
-                put(
-                    item,
-                    "margin_rate_or_amount",
-                    round_js(rate - price, defaults.float_precision),
-                );
+                let margin = rounded_field(rate - price, "margin_rate_or_amount", item, defaults);
+                put(item, "margin_rate_or_amount", margin);
                 put(item, "rate_with_margin", rate);
                 put(item, "discount_amount", 0.0);
                 put(item, "discount_percentage", 0.0);
@@ -81,32 +84,29 @@ fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &SysDefaults) {
                 item["margin_type"] = json!("");
                 put(item, "margin_rate_or_amount", 0.0);
                 put(item, "rate_with_margin", price);
-                put(
-                    item,
-                    "discount_amount",
-                    round_js(price - rate, defaults.currency_precision),
-                );
+                let discount = rounded_field(price - rate, "discount_amount", item, defaults);
+                put(item, "discount_amount", discount);
                 put(item, "discount_percentage", 0.0);
             }
         }
     }
-    put(
-        item,
+    let base_rate = rounded_field(
+        num(item.get("rate_with_margin")) * conversion_rate,
         "base_rate_with_margin",
-        round_js(
-            num(item.get("rate_with_margin")) * conversion_rate,
-            defaults.currency_precision,
-        ),
+        item,
+        defaults,
     );
+    put(item, "base_rate_with_margin", base_rate);
 }
 
 pub(crate) fn apply_item_trigger(
     source: &Value,
     index: usize,
     field: &str,
-    defaults: &SysDefaults,
+    settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
     let mut doc = source.clone();
+    let precision = settings.precision(source);
     let conversion_rate = num(doc.get("conversion_rate"));
     match field {
         "price_list_rate"
@@ -134,9 +134,9 @@ pub(crate) fn apply_item_trigger(
                     put(row, field, 0.0);
                 } else {
                     let rate = num(row.get("rate"));
-                    apply_pricing_rule_on_item(row, defaults);
+                    apply_pricing_rule_on_item(row, &precision);
                     if rate != num(row.get("rate")) {
-                        manual_rate(row, conversion_rate, defaults);
+                        manual_rate(row, conversion_rate, &precision);
                     }
                 }
             }
@@ -144,23 +144,36 @@ pub(crate) fn apply_item_trigger(
         }
         "rate" => {
             if let Some(row) = item_mut(&mut doc, index) {
-                manual_rate(row, conversion_rate, defaults);
+                manual_rate(row, conversion_rate, &precision);
             }
             stock_uom_rate(&mut doc, index);
         }
         _ => {}
     }
-    Ok(calculate_transaction_totals(&doc, defaults))
+    Ok(calculate_transaction_totals(&doc, settings))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    fn settings(defaults: &SysDefaults) -> TransactionSettings<'_> {
+        TransactionSettings {
+            defaults,
+            boot: None,
+            metadata: None,
+        }
+    }
 
     #[test]
     fn manual_rate_becomes_amount_margin_above_price_list() {
         let mut row = json!({"price_list_rate":100.0, "rate":125.0});
-        manual_rate(&mut row, 1.0, &SysDefaults::default());
+        manual_rate(
+            &mut row,
+            1.0,
+            &settings(&SysDefaults::default()).precision(&Value::Null),
+        );
         assert_eq!(row["margin_type"], "Amount");
         assert_eq!(row["margin_rate_or_amount"].as_f64(), Some(25.0));
         assert_eq!(row["discount_amount"].as_f64(), Some(0.0));
@@ -169,7 +182,11 @@ mod tests {
     #[test]
     fn manual_rate_below_price_list_becomes_discount_amount() {
         let mut row = json!({"price_list_rate":100.0, "rate":80.0});
-        manual_rate(&mut row, 1.0, &SysDefaults::default());
+        manual_rate(
+            &mut row,
+            1.0,
+            &settings(&SysDefaults::default()).precision(&Value::Null),
+        );
         assert_eq!(row["margin_type"], "");
         assert_eq!(row["discount_amount"].as_f64(), Some(20.0));
         assert_eq!(row["rate_with_margin"].as_f64(), Some(100.0));
@@ -182,7 +199,7 @@ mod tests {
             &doc,
             0,
             "discount_percentage",
-            &SysDefaults::default(),
+            &settings(&SysDefaults::default()),
         )
         .unwrap();
         assert_eq!(out["items"][0]["rate"].as_f64(), Some(90.0));
