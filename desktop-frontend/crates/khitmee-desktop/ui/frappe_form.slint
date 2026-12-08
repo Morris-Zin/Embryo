@@ -524,6 +524,7 @@ export component FrappeFormView inherits Rectangle {
     callback grid-add(string);
     callback grid-open(string, int);
     callback grid-edit(string, int, string, string);
+    callback grid-link-search(string, int, string, length, length);
     callback grid-move(string, int, int);
     callback grid-select(string, int, bool);
     callback grid-delete-selected(string);
@@ -1132,7 +1133,15 @@ export component FrappeFormView inherits Rectangle {
                     enabled: !root.busy && !parent.editing;
                     cursor: text;
                     label: "Edit " + cell.label + " row " + (cell.row-index + 1);
-                    activated => { parent.editing = true; editor.focus(); }
+                    activated => {
+                        if cell.link {
+                            root.grid-link-search(cell.table-key, cell.row-index, cell.field-key,
+                                parent.absolute-position.x, parent.absolute-position.y + parent.height);
+                        } else {
+                            parent.editing = true;
+                            editor.focus();
+                        }
+                    }
                 }
                 editor := FormLineInput {
                     y: 6px; width: parent.width; height: 32px;
