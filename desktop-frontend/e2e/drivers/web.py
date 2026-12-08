@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from drivers import ActionError, SetupError, canonical_route, numeric_value, route_parts
+from drivers import PAGE_SLUGS, ActionError, SetupError, canonical_route, numeric_value, route_parts
 
 
 def desk_route(url):
@@ -16,7 +16,6 @@ WORKSPACE_SLUGS = {
     "accounting", "assets", "buying", "crm", "hr", "manufacturing", "payroll",
     "projects", "quality-management", "selling", "setup", "stock", "support", "users",
 }
-PAGE_SLUGS = {"desktop", "modules", "user-profile"}
 VIEW_NAMES = {
     "report": "Report", "dashboard": "Dashboard", "tree": "Tree",
     "kanban": "Kanban", "calendar": "Calendar", "list": "List",
@@ -220,7 +219,7 @@ class WebDriver:
         try:
             try:
                 if hasattr(self, "page") and not self.page.is_closed():
-                    self.page.unroute_all(behavior="ignoreErrors")
+                    self.page.unroute_all(behavior="wait")
             finally:
                 if hasattr(self, "session"):
                     self.session.close()
@@ -319,30 +318,40 @@ class WebDriver:
         )
 
     def boot_desk(self):
+        router_ready = "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())"
         try:
-            ready = self.page.evaluate(
-                "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())"
-            )
+            ready = self.page.evaluate(router_ready)
         except self.playwright_error:
             ready = False
         if ready:
             return
-        self.navigate("/app", wait_until="domcontentloaded")
-        self.page.wait_for_function(
-            "Boolean(window.frappe?.set_route && window.frappe?.get_route?.())", timeout=25000,
-        )
+        for attempt in range(2):
+            self.navigate("/app", wait_until="domcontentloaded")
+            try:
+                self.page.wait_for_function(router_ready, timeout=25000)
+                return
+            except self.timeout_error as error:
+                if attempt == 1:
+                    raise SetupError("Desk boot did not expose the router after two attempts") from error
 
     def navigate(self, route, wait_until="commit"):
         for attempt in range(5):
             try:
                 response = self.page.goto(route, wait_until=wait_until, timeout=20000)
             except self.playwright_error as error:
-                if attempt == 4 or not (isinstance(error, self.timeout_error) or "net::ERR_ABORTED" in str(error)):
+                transient = isinstance(error, self.timeout_error) or any(
+                    code in str(error) for code in ("net::ERR_ABORTED", "net::ERR_INSUFFICIENT_RESOURCES")
+                )
+                if not transient:
                     raise
+                if attempt == 4:
+                    raise SetupError("Desk navigation could not load the page after five attempts") from error
                 time.sleep(0.35)
                 continue
             if response is None or response.ok:
                 return
+            if response.status >= 500:
+                raise SetupError(f"Desk navigation returned HTTP {response.status}")
             if response.status != 429:
                 raise ActionError(f"Desk navigation returned HTTP {response.status}")
             if attempt == 4:
@@ -350,14 +359,11 @@ class WebDriver:
             time.sleep(min(3 * (2 ** attempt), 15))
 
     def wait_for_shared_route(self, expected, timeout=20):
-        deadline = time.monotonic() + timeout
-        actual = canonical_route(self.page.url)
-        while time.monotonic() < deadline:
-            actual = canonical_route(self.page.url)
-            if actual == expected:
-                return actual
-            time.sleep(0.12)
-        raise ActionError(f"Desk navigation ended at {actual}")
+        try:
+            self.page.wait_for_url(lambda url: canonical_route(url) == expected,
+                                   wait_until="commit", timeout=timeout * 1000)
+        except self.timeout_error as error:
+            raise ActionError(f"Desk navigation ended at {canonical_route(self.page.url)}") from error
 
     def open_route(self, route):
         # The oracle crawler navigates through Desk's client-side router after
@@ -737,7 +743,7 @@ class WebDriver:
             self.page.locator(".page-head:visible").get_by_role("button", name=action_name, exact=True).click(timeout=45000)
         elif action_name == "Remove tag":
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
-                has=self.page.get_by_text("e2e-test", exact=True)
+                has=self.page.get_by_text(self.fixture.get("tag", "e2e-test"), exact=True)
             )
             row.get_by_role("button", name="Remove", exact=True).click()
         elif action_name == "Delete comment":
