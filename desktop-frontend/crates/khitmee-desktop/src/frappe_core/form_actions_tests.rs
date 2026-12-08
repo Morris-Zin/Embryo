@@ -351,6 +351,40 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
 }
 
 #[test]
+fn empty_item_tax_template_response_keeps_the_link_empty() {
+    let server = DeskServer::new(|request| {
+        assert_eq!(
+            request.route,
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template"
+        );
+        DeskReply::json(json!({}))
+    });
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+    use serde_json::Value;
+
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let order = json!({
+        "doctype": "Purchase Order", "company": "Khitmee", "conversion_rate": 1,
+        "transaction_date": "2026-12-02",
+        "items": [{"doctype": "Purchase Order Item", "item_code": "ITEM", "qty": 3,
+                   "rate": 101, "price_list_rate": 125, "conversion_factor": 1}],
+    });
+    let result =
+        apply_item_trigger(Some(&client), &order, 0, "rate", &SysDefaults::default()).unwrap();
+    assert!(result["items"][0].get("item_tax_template").is_none());
+    assert_eq!(result["grand_total"].as_f64(), Some(303.0));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let args = serde_json::from_str::<Value>(&requests[0].body).unwrap();
+    assert_eq!(
+        args,
+        json!({"ctx": {"item_code": "ITEM", "company": "Khitmee",
+                                   "transaction_date": "2026-12-02", "base_net_rate": 101}})
+    );
+}
+
+#[test]
 fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
     let remove = "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item";
     let list = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";

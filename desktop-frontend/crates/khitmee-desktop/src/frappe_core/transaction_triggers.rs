@@ -254,6 +254,56 @@ fn canonicalize_wire_numbers(value: &mut Value) {
     }
 }
 
+fn update_rate_tax_template(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+    defaults: &SysDefaults,
+) -> Result<(), String> {
+    let item = &doc["items"][index];
+    if txt(item.get("item_code")).is_empty() || num(item.get("rate")) == 0.0 {
+        return Ok(());
+    }
+    let mut ctx = Map::new();
+    for field in ["item_code", "base_net_rate", "item_tax_template"] {
+        copy_present(&mut ctx, field, item.get(field));
+    }
+    for field in [
+        "company",
+        "tax_category",
+        "posting_date",
+        "bill_date",
+        "transaction_date",
+    ] {
+        copy_present(&mut ctx, field, doc.get(field));
+    }
+    let response = post(
+        client,
+        "erpnext.stock.get_item_details.get_item_tax_template",
+        &json!({"ctx": ctx}),
+    )?;
+    let template = response
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .map_or(Value::Null, |name| json!(name));
+    if item["item_tax_template"] == template {
+        return Ok(());
+    }
+    let tax_map = if template.is_string() {
+        post(
+            client,
+            "erpnext.stock.get_item_details.get_item_tax_map",
+            &json!({"doc": doc, "tax_template": template, "as_json": true}),
+        )?
+    } else {
+        json!("{}")
+    };
+    doc["items"][index]["item_tax_template"] = template;
+    doc["items"][index]["item_tax_rate"] = tax_map;
+    *doc = calculate_transaction_totals(doc, defaults);
+    Ok(())
+}
+
 fn apply_price_list(
     client: &ErpClient,
     doc: &mut Value,
@@ -291,6 +341,69 @@ fn apply_price_list(
             *doc = calculate_transaction_totals(doc, defaults);
         }
     }
+    Ok(())
+}
+
+pub(super) fn header_triggers(field: &str) -> bool {
+    matches!(
+        field,
+        "selling_price_list" | "buying_price_list" | "taxes_and_charges"
+    )
+}
+
+pub(super) fn apply_header_trigger(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    defaults: &SysDefaults,
+) -> Result<(), String> {
+    if field != "taxes_and_charges" {
+        return apply_price_list(client, doc, None, defaults);
+    }
+    let Some(template) = doc[field].as_str().filter(|template| !template.is_empty()) else {
+        return Ok(());
+    };
+    let (template_doctype, tax_doctype) = if matches!(
+        doc["doctype"].as_str(),
+        Some("Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice")
+    ) {
+        (
+            "Sales Taxes and Charges Template",
+            "Sales Taxes and Charges",
+        )
+    } else {
+        (
+            "Purchase Taxes and Charges Template",
+            "Purchase Taxes and Charges",
+        )
+    };
+    let response = post(
+        client,
+        "erpnext.controllers.accounts_controller.get_taxes_and_charges",
+        &json!({"master_doctype": template_doctype, "master_name": template}),
+    )?;
+    let taxes = response
+        .as_array()
+        .ok_or("Invalid taxes and charges response")?;
+    if txt(doc.get("shipping_rule")).is_empty() {
+        doc["taxes"] = json!([]);
+    }
+    let cost_center = doc
+        .get("cost_center")
+        .filter(|value| !txt(Some(value)).is_empty())
+        .cloned();
+    for tax in taxes {
+        let index =
+            crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, None);
+        let row = &mut doc["taxes"][index];
+        copy_response_fields(row, tax);
+        if txt(row.get("cost_center")).is_empty() {
+            if let Some(center) = &cost_center {
+                row["cost_center"] = center.clone();
+            }
+        }
+    }
+    *doc = calculate_transaction_totals(doc, defaults);
     Ok(())
 }
 
@@ -580,7 +693,22 @@ pub(crate) fn apply_item_trigger(
         }
         _ => {}
     }
-    Ok(calculate_transaction_totals(&doc, defaults))
+    doc = calculate_transaction_totals(&doc, defaults);
+    if let Some(client) = client {
+        if field == "rate"
+            || (matches!(
+                field,
+                "price_list_rate"
+                    | "margin_type"
+                    | "margin_rate_or_amount"
+                    | "discount_percentage"
+                    | "discount_amount"
+            ) && num(item.get("rate")) != num(doc["items"][index].get("rate")))
+        {
+            update_rate_tax_template(client, &mut doc, index, defaults)?;
+        }
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]
