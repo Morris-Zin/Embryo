@@ -5,6 +5,7 @@ use super::transaction_totals::{
 use khitmee_erp::write_path::value_is_truthy;
 use khitmee_erp::ErpClient;
 use serde_json::{json, Map, Value};
+use std::collections::{hash_map::Entry, HashMap};
 
 fn num(value: Option<&Value>) -> f64 {
     match value {
@@ -298,6 +299,7 @@ fn update_rate_tax_template(
     if item["item_tax_template"] == template {
         return Ok(());
     }
+    doc["items"][index]["item_tax_template"] = template.clone();
     let tax_map = if template.is_string() {
         post(
             client,
@@ -307,7 +309,6 @@ fn update_rate_tax_template(
     } else {
         json!("{}")
     };
-    doc["items"][index]["item_tax_template"] = template;
     doc["items"][index]["item_tax_rate"] = tax_map;
     *doc = calculate_transaction_totals(doc, settings);
     Ok(())
@@ -353,6 +354,42 @@ fn apply_price_list(
     Ok(())
 }
 
+fn refresh_item_tax_rates(client: &ErpClient, doc: &mut Value) -> Result<(), String> {
+    let taxes = doc["taxes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tax| {
+            let mut fields = Map::new();
+            for field in ["account_head", "rate", "set_by_item_tax_template"] {
+                copy_present(&mut fields, field, tax.get(field));
+            }
+            Value::Object(fields)
+        })
+        .collect::<Vec<_>>();
+    let tax_doc = json!({"company": doc["company"], "taxes": taxes});
+    let Some(items) = doc.get_mut("items").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let mut maps = HashMap::new();
+    for item in items {
+        let template = txt(item.get("item_tax_template")).to_owned();
+        let map = match maps.entry(template) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let map = post(
+                    client,
+                    "erpnext.stock.get_item_details.get_item_tax_map",
+                    &json!({"doc": tax_doc, "tax_template": entry.key(), "as_json": true}),
+                )?;
+                entry.insert(map)
+            }
+        };
+        item["item_tax_rate"] = map.clone();
+    }
+    Ok(())
+}
+
 pub(super) fn header_triggers(field: &str) -> bool {
     matches!(
         field,
@@ -367,7 +404,19 @@ pub(super) fn apply_header_trigger(
     settings: &TransactionSettings<'_>,
 ) -> Result<(), String> {
     if field != "taxes_and_charges" {
-        return apply_price_list(client, doc, None, settings);
+        let previous_rates = doc["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| num(item.get("rate")))
+            .collect::<Vec<_>>();
+        apply_price_list(client, doc, None, settings)?;
+        for (index, previous_rate) in previous_rates.into_iter().enumerate() {
+            if num(doc["items"][index].get("rate")) != previous_rate {
+                update_rate_tax_template(client, doc, index, settings)?;
+            }
+        }
+        return Ok(());
     }
     let Some(template) = doc[field].as_str().filter(|template| !template.is_empty()) else {
         return Ok(());
@@ -412,6 +461,9 @@ pub(super) fn apply_header_trigger(
                 row["cost_center"] = center.clone();
             }
         }
+    }
+    if txt(doc.get("shipping_rule")).is_empty() {
+        refresh_item_tax_rates(client, doc)?;
     }
     *doc = calculate_transaction_totals(doc, settings);
     Ok(())
