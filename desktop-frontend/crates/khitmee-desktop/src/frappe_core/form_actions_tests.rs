@@ -543,10 +543,18 @@ fn transaction_triggers_header_price_list_resolves_the_tax_bracket_at_the_repric
     use crate::frappe_core::transaction_triggers::apply_header_trigger;
     use khitmee_erp::sysdefaults::SysDefaults;
 
+    let boot = json!({
+        "user": {"defaults": {"add_taxes_from_item_tax_template": "1"}},
+        "docs": [{"doctype": ":Company", "name": "Khitmee", "cost_center": "Main - Co"}],
+    });
+    let meta = json!({"docs": [{
+        "name": "Sales Taxes and Charges",
+        "fields": [{"fieldname": "cost_center", "fieldtype": "Link", "default": ":Company"}],
+    }]});
     let settings = TransactionSettings {
         defaults: &SysDefaults::default(),
-        boot: None,
-        metadata: None,
+        boot: Some(&boot),
+        metadata: Some(&meta),
     };
     const PRICE: &str = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
     const TEMPLATE: &str =
@@ -584,7 +592,7 @@ fn transaction_triggers_header_price_list_resolves_the_tax_bracket_at_the_repric
                 assert_eq!(args["as_json"], true);
                 assert_eq!(args["doc"]["items"][0]["item_tax_template"], "High");
                 assert_eq!(args["doc"]["items"][0]["base_net_rate"], 240);
-                json!(r#"{"VAT": 15}"#)
+                json!(r#"{"VAT": 15, "Special - Co": 10, "Exempt - Co": "N/A", "City - Co": 5}"#)
             }
             _ => panic!("Unexpected request {}", request.route),
         };
@@ -592,7 +600,7 @@ fn transaction_triggers_header_price_list_resolves_the_tax_bracket_at_the_repric
     });
     let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
     let mut doc = json!({
-        "doctype": "Sales Order", "company": "Khitmee", "conversion_rate": 2,
+        "doctype": "Sales Order", "name": "SO-1", "company": "Khitmee", "conversion_rate": 2,
         "selling_price_list": "Retail", "tax_category": "Retail", "transaction_date": "2026-12-02",
         "items": [
             {"doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
@@ -614,16 +622,91 @@ fn transaction_triggers_header_price_list_resolves_the_tax_bracket_at_the_repric
     .unwrap();
 
     assert_eq!(doc["items"][0]["item_tax_template"], "High");
-    assert_eq!(doc["items"][0]["item_tax_rate"], r#"{"VAT": 15}"#);
+    assert_eq!(
+        doc["items"][0]["item_tax_rate"],
+        r#"{"VAT": 15, "Special - Co": 10, "Exempt - Co": "N/A", "City - Co": 5}"#
+    );
     assert_eq!(doc["items"][1]["item_tax_template"], "Low");
+    assert_eq!(doc["taxes"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["taxes"][0]["account_head"], "VAT");
+    assert_eq!(doc["taxes"][0]["rate"].as_f64(), Some(5.0));
     assert_eq!(doc["taxes"][0]["tax_amount"].as_f64(), Some(20.5));
-    assert_eq!(doc["grand_total"].as_f64(), Some(190.5));
+    let special = &doc["taxes"][1];
+    assert_eq!(special["doctype"], "Sales Taxes and Charges");
+    assert_eq!(special["parent"], "SO-1");
+    assert_eq!(special["parentfield"], "taxes");
+    assert_eq!(special["idx"], 2);
+    assert_eq!(special["charge_type"], "On Net Total");
+    assert_eq!(special["account_head"], "Special - Co");
+    assert_eq!(special["description"], "Special");
+    assert_eq!(special["cost_center"], "Main - Co");
+    assert_eq!(special["rate"].as_f64(), Some(0.0));
+    assert_eq!(special["set_by_item_tax_template"], true);
+    assert_eq!(special["tax_amount"].as_f64(), Some(12.0));
+    assert_eq!(doc["taxes"][2]["account_head"], "City - Co");
+    assert_eq!(doc["taxes"][2]["tax_amount"].as_f64(), Some(6.0));
+    assert_eq!(doc["total_taxes_and_charges"].as_f64(), Some(38.5));
+    assert_eq!(doc["grand_total"].as_f64(), Some(208.5));
     let requests = server.requests.lock().unwrap();
     let routes: Vec<_> = requests
         .iter()
         .map(|request| request.route.as_str())
         .collect();
     assert_eq!(routes, [PRICE, TEMPLATE, MAP]);
+}
+
+#[test]
+fn transaction_triggers_manual_rate_respects_disabled_item_template_taxes() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    const TEMPLATE: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template";
+    const MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            TEMPLATE => {
+                assert_eq!(
+                    args,
+                    json!({"ctx": {"item_code": "ITEM", "company": "Khitmee", "base_net_rate": 100}})
+                );
+                json!("Standard")
+            }
+            MAP => {
+                assert_eq!(args["tax_template"], "Standard");
+                assert_eq!(args["as_json"], true);
+                assert_eq!(args["doc"]["items"][0]["item_tax_template"], "Standard");
+                assert_eq!(args["doc"]["taxes"], json!([]));
+                json!(r#"{"Special - Co": 10}"#)
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let boot = json!({"sysdefaults": {"add_taxes_from_item_tax_template": "0"}});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: Some(&boot),
+        metadata: None,
+    };
+    let doc = json!({
+        "doctype": "Purchase Order", "company": "Khitmee", "conversion_rate": 1,
+        "items": [{"item_code": "ITEM", "qty": 2, "conversion_factor": 1, "rate": 100}],
+        "taxes": [],
+    });
+
+    let doc = apply_item_trigger(Some(&client), &doc, 0, "rate", &settings).unwrap();
+
+    assert_eq!(doc["items"][0]["item_tax_template"], "Standard");
+    assert_eq!(doc["items"][0]["item_tax_rate"], r#"{"Special - Co": 10}"#);
+    assert_eq!(doc["taxes"], json!([]));
+    assert_eq!(doc["total_taxes_and_charges"].as_f64(), Some(0.0));
+    assert_eq!(doc["grand_total"].as_f64(), Some(200.0));
+    let requests = server.requests.lock().unwrap();
+    let routes: Vec<_> = requests.iter().map(|request| request.route.as_str()).collect();
+    assert_eq!(routes, [TEMPLATE, MAP]);
 }
 
 #[test]

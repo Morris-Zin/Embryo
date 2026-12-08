@@ -495,6 +495,7 @@ pub(super) fn transaction_trigger_field(field: &str) -> bool {
     matches!(field,
         "qty" | "stock_qty" | "uom" | "conversion_factor" | "price_list_rate" | "rate"
             | "discount_percentage" | "discount_amount" | "margin_type" | "margin_rate_or_amount"
+            | "item_tax_template"
             )
 }
 
