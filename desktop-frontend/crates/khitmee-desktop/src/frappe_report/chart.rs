@@ -1,7 +1,6 @@
 use crate::frappe_core::state::slint_model;
-use crate::{ReportChartPlot, ReportChartSample, ReportChartSeries};
+use crate::{ReportChartPlot, ReportChartSample};
 use khitmee_erp::report::ReportChart;
-use std::fmt::Write;
 
 pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
     let slots = chart.labels.len();
@@ -21,17 +20,11 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
     let mut samples = Vec::new();
     let mut series = Vec::new();
     for (index, dataset) in chart.datasets.iter().enumerate().take(if pie { 1 } else { usize::MAX }) {
-        let mut line = String::new();
         let mut angle = 0.0;
+        let mut previous_ratio = 0.0;
         let name = if dataset.name.is_empty() { format!("Series {}", index + 1) } else { dataset.name.clone() };
         for (slot, (label, value)) in chart.labels.iter().zip(&dataset.values).enumerate() {
             let ratio = (value - low) / range;
-            if kind == "Line" {
-                let x = (slot as f64 + 0.5) * 1000.0 / slots as f64;
-                let y = (1.0 - ratio) * 1000.0;
-                let command = if slot == 0 { 'M' } else { 'L' };
-                let _ = write!(line, "{command}{x:.2} {y:.2} ");
-            }
             let end = if total > 0.0 { (angle + value.max(0.0) / total).min(1.0) } else { 0.0 };
             samples.push(ReportChartSample {
                 slot: slot as i32,
@@ -40,12 +33,14 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
                 value: short_number(*value).into(),
                 detail: format!("{label} · {name} · {value}").into(),
                 ratio: ratio as f32,
+                previous_ratio,
                 start: angle as f32,
                 end: end as f32,
             });
             angle = end;
+            previous_ratio = ratio as f32;
         }
-        series.push(ReportChartSeries { name: name.into(), line: line.into() });
+        series.push(name.into());
     }
     let ticks = (0..=4).map(|index| short_number(low + range * index as f64 / 4.0).into()).collect();
     ReportChartPlot {

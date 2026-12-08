@@ -2,11 +2,6 @@ import { ScrollView } from "std-widgets.slint";
 import { PieSlice } from "frappe_views.slint";
 import { Theme } from "theme.slint";
 
-export struct ReportChartSeries {
-    name: string,
-    line: string,
-}
-
 export struct ReportChartSample {
     slot: int,
     series: int,
@@ -14,6 +9,7 @@ export struct ReportChartSample {
     value: string,
     detail: string,
     ratio: float,
+    previous-ratio: float,
     start: float,
     end: float,
 }
@@ -24,7 +20,7 @@ export struct ReportChartPlot {
     ticks: [string],
     labels: [string],
     samples: [ReportChartSample],
-    series: [ReportChartSeries],
+    series: [string],
 }
 
 export component QueryReportChart inherits Rectangle {
@@ -90,12 +86,14 @@ export component QueryReportChart inherits Rectangle {
                 text: tick; color: Theme.text; font-size: 11px; horizontal-alignment: right;
             }
         }
-        for series[index] in root.plot.series: Path {
-            visible: series.line != "";
-            width: parent.width; height: parent.height;
-            viewbox-width: 1000; viewbox-height: 1000;
-            commands: series.line;
-            fill: transparent; stroke: root.ink(index); stroke-width: 2px;
+        for sample in root.plot.samples: Path {
+            visible: root.plot.kind == "Line" && sample.slot > 0;
+            x: parent.slot * (sample.slot - 0.5);
+            width: parent.slot; height: parent.height;
+            viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+            fill: transparent; stroke: root.ink(sample.series); stroke-width: 2px;
+            MoveTo { x: 0; y: parent.height / 1px * (1 - sample.previous-ratio); }
+            LineTo { x: parent.width / 1px; y: parent.height / 1px * (1 - sample.ratio); }
         }
         for sample in root.plot.samples: Rectangle {
             property <bool> line: root.plot.kind == "Line";
@@ -133,7 +131,7 @@ export component QueryReportChart inherits Rectangle {
             for series[index] in root.plot.series: HorizontalLayout {
                 spacing: 6px;
                 Rectangle { width: 10px; height: 10px; background: root.ink(index); }
-                Text { text: series.name; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                Text { text: series; color: Theme.text; font-size: 12px; vertical-alignment: center; }
             }
         }
     }

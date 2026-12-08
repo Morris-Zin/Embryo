@@ -4894,6 +4894,13 @@ mod tests {
             let plot = report.chart_plot();
             assert_eq!(plot.kind, kind);
             assert_eq!(plot.labels.row_count(), labels);
+            if name == "line" {
+                let left = plot.samples.row_data(0).unwrap();
+                let right = plot.samples.row_data(1).unwrap();
+                assert_eq!((left.slot, right.slot), (0, 1));
+                assert_eq!(right.previous_ratio, left.ratio);
+                assert!(right.ratio > left.ratio);
+            }
             let requests = server.requests.lock().unwrap();
             assert_eq!(requests.len(), index + 2);
             let request = requests.last().unwrap();
