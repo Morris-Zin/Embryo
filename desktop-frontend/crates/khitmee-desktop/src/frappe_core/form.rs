@@ -2608,6 +2608,11 @@ fn apply_frappe_form(
         Vec::new()
     }));
     app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
+    if !is_unsaved_new && super::integration::page_head::can_make_purchase_return(doctype, document) {
+        let mut actions = app.get_frappe_form_create_actions().iter().collect::<Vec<_>>();
+        actions.push("Purchase Return".into());
+        app.set_frappe_form_create_actions(slint_model(actions));
+    }
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
     actions.push("Copy to Clipboard".into());

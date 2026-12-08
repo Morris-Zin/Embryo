@@ -1,6 +1,7 @@
 use super::*;
 use crate::frappe_write::child_table::add_child_row;
 use serde_json::{Value, json};
+use slint::Model;
 
 const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
 
@@ -202,6 +203,15 @@ pub(super) fn form_action(
             }
             desk_writes::open_new_form(app, state, desk, action.into(), Some(draft));
         }
+        "Purchase Return" if can_make_purchase_return(&doctype, document) => {
+            let has_rejected_qty = document["items"].as_array().into_iter().flatten()
+                .any(|row| row["rejected_qty"].as_f64().unwrap_or_default() > 0.0);
+            if has_rejected_qty {
+                app.set_purchase_return_prompt_open(true);
+            } else {
+                make_purchase_return(app, state, desk, false);
+            }
+        }
         "Return / Credit Note" if doctype == "Sales Invoice" => fetch_draft(
             app,
             state,
@@ -285,6 +295,58 @@ pub(super) fn create_from_transaction(
     }
     fetch_draft(app, state, desk, target, endpoint, args);
     true
+}
+
+pub(in crate::frappe_core) fn can_make_purchase_return(doctype: &str, doc: &Value) -> bool {
+    doctype == "Purchase Receipt"
+        && doc["docstatus"] == 1
+        && !crate::frappe_core::form::frappe_truthy(doc.get("is_return"))
+        && doc["status"] != "Closed"
+}
+
+pub(super) fn make_purchase_return(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    rejected: bool,
+) {
+    let name = &state.frappe_current_document;
+    let Some(doc) = state.frappe_current_document_payload.as_ref()
+        .filter(|doc| can_make_purchase_return(active_frappe_doctype(state), doc))
+    else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    if !rejected && state.frappe_form_dirty {
+        show_alert("You have unsaved changes in this form. Please save before you continue.", "orange");
+        return;
+    }
+    let (endpoint, args) = if rejected {
+        (
+            "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return_against_rejected_warehouse",
+            json!({"source_name": name}),
+        )
+    } else {
+        let mut selection = std::collections::BTreeMap::<String, Vec<&str>>::new();
+        for row in app.get_frappe_child_rows().iter().filter(|row| row.selected) {
+            let key = row.table_key.as_str();
+            if let Some(name) = doc[key].get(row.row_index as usize).and_then(|row| row["name"].as_str()) {
+                selection.entry(key.into()).or_default().push(name);
+            }
+        }
+        (
+            "frappe.model.mapper.make_mapped_doc",
+            json!({
+                "method": "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return",
+                "source_name": name,
+                "args": "",
+                "selected_children": json!(selection).to_string(),
+            }),
+        )
+    };
+    fetch_draft(app, state, desk, "Purchase Receipt", endpoint, args);
 }
 
 fn item_source_method(target: &str, source: &str) -> Option<&'static str> {
@@ -484,6 +546,70 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn purchase_return_chooses_the_desk_mapper_for_the_selected_warehouse() {
+        const MAPPED: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
+        const REJECTED: &str = "POST /api/method/erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return_against_rejected_warehouse";
+        run_ui(|events| {
+            for (rejected_qty, use_rejected) in [(0, false), (2, false), (2, true)] {
+                let server = DeskServer::new(|request| match request.route.as_str() {
+                    MAPPED | REJECTED => DeskReply::json(json!({"message": {
+                        "doctype": "Purchase Receipt", "name": "new-return-1",
+                        "docstatus": 0, "__islocal": 1, "is_return": 1, "return_against": "PR-1"
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: "Purchase Receipt".into(), name: "PR-1".into(),
+                });
+                let app = &fixture.app;
+                let render = |status: &str| {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Purchase Receipt".into()];
+                    state.frappe_current_document = "PR-1".into();
+                    state.frappe_metadata.insert("Purchase Receipt".into(), json!({"docs": [
+                        {"doctype": "DocType", "name": "Purchase Receipt", "fields": []}
+                    ]}));
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": "Purchase Receipt", "name": "PR-1", "docstatus": 1,
+                        "status": status, "items": [{"rejected_qty": rejected_qty}]
+                    }));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                };
+                render("Closed");
+                assert!(!app.get_frappe_form_create_actions().iter().any(|x| x == "Purchase Return"));
+                render("Completed");
+                assert!(app.get_frappe_form_create_actions().iter().any(|x| x == "Purchase Return"));
+                app.invoke_frappe_action_selected("Purchase Return".into());
+                assert_eq!(app.get_purchase_return_prompt_open(), rejected_qty > 0);
+                if rejected_qty > 0 {
+                    assert!(server.requests.lock().unwrap().is_empty());
+                    app.invoke_purchase_return_decided(use_rejected);
+                }
+                events.until("return draft", || matches!(
+                    fixture.desk.borrow().router.current(), Route::NewForm { doctype } if doctype == "Purchase Receipt"
+                ));
+                let requests = server.requests.lock().unwrap();
+                let calls = requests.iter().filter(|request| matches!(request.route.as_str(), MAPPED | REJECTED))
+                    .collect::<Vec<_>>();
+                assert_eq!(calls.len(), 1);
+                let (route, args) = if use_rejected {
+                    (REJECTED, json!({"source_name": "PR-1"}))
+                } else {
+                    (MAPPED, json!({
+                        "method": "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return",
+                        "source_name": "PR-1", "args": "", "selected_children": "{}"
+                    }))
+                };
+                assert_eq!(calls[0].route, route);
+                assert_eq!(serde_json::from_str::<Value>(&calls[0].body).unwrap(), args);
+            }
+        });
+    }
+
 
     #[test]
     fn a_saved_mapping_keeps_its_document_identity() {
