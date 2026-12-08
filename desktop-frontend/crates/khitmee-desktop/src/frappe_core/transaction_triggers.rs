@@ -71,7 +71,7 @@ fn cint(value: Option<&Value>) -> i64 {
 }
 
 fn copy_present(target: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
-    if let Some(value) = value.filter(|value| !value.is_null()) {
+    if let Some(value) = value {
         target.insert(key.to_owned(), value.clone());
     }
 }
@@ -119,14 +119,11 @@ fn pricing_item(row: &Value) -> Option<Value> {
     Some(Value::Object(item))
 }
 
-// Mirrors TransactionController._get_args / _get_item_list for the row being repriced.
-pub(crate) fn pricing_args(doc: &Value, item: &Value) -> Value {
+// transaction.js: _get_args, _get_item_list
+fn pricing_args<'a>(doc: &Value, items: impl IntoIterator<Item = &'a Value>) -> Value {
     let mut args = Map::new();
-    if let Some(row) = pricing_item(item) {
-        args.insert("items".to_owned(), json!([row]));
-    } else {
-        args.insert("items".to_owned(), json!([]));
-    }
+    let rows = items.into_iter().filter_map(pricing_item).collect();
+    args.insert("items".to_owned(), Value::Array(rows));
     let customer = doc
         .get("customer")
         .filter(|value| !txt(Some(value)).is_empty())
@@ -179,7 +176,7 @@ pub(crate) fn pricing_args(doc: &Value, item: &Value) -> Value {
     args.insert(
         "pos_profile".to_owned(),
         if txt(doc.get("doctype")) == "Sales Invoice" {
-            doc.get("pos_profile").cloned().unwrap_or(json!(""))
+            doc.get("pos_profile").cloned().unwrap_or(Value::Null)
         } else {
             json!("")
         },
@@ -187,69 +184,177 @@ pub(crate) fn pricing_args(doc: &Value, item: &Value) -> Value {
     Value::Object(args)
 }
 
-fn apply_price_list_children(doc: &mut Value, response: &Value, index: usize) {
-    if let Some(parent) = response.get("parent").and_then(Value::as_object) {
-        for (key, value) in parent {
-            doc[key] = value.clone();
-        }
-    }
-    let Some(children) = response.get("children").and_then(Value::as_array) else {
+fn apply_pricing_children(doc: &mut Value, children: &Value, defaults: &SysDefaults) {
+    let Some(children) = children.as_array() else {
         return;
     };
+    let conversion_rate = num(doc.get("conversion_rate"));
     let Some(rows) = doc.get_mut("items").and_then(Value::as_array_mut) else {
         return;
     };
     for child in children {
-        let position = rows
-            .iter()
-            .position(|row| {
-                !txt(row.get("name")).is_empty() && txt(row.get("name")) == txt(child.get("name"))
-            })
-            .unwrap_or(index.min(rows.len().saturating_sub(1)));
-        if let Some(row) = rows.get_mut(position) {
-            let has_percentage = num(child.get("discount_percentage")) != 0.0;
-            if let Some(price) = child.get("price_list_rate").cloned() {
-                row["price_list_rate"] = price.clone();
-                row["rate"] = price;
+        let Some(name) = child["name"].as_str().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let Some(row) = rows
+            .iter_mut()
+            .find(|row| row["name"] == name && row["doctype"] == child["doctype"])
+        else {
+            continue;
+        };
+        if let Some(price) = child.get("price_list_rate") {
+            row["price_list_rate"] = price.clone();
+            if row["rate"] != *price {
+                row["rate"] = price.clone();
+                manual_rate(row, conversion_rate, defaults);
             }
-            if let Some(rules) = child.get("pricing_rules").cloned() {
-                row["pricing_rules"] = rules;
+        }
+        let Some(fields) = child.as_object() else {
+            continue;
+        };
+        for (key, value) in fields {
+            if !matches!(
+                key.as_str(),
+                "doctype" | "name" | "free_item_data" | "price_list_rate"
+            ) && !(key == "discount_amount" && num(child.get("discount_percentage")) != 0.0)
+            {
+                row[key] = value.clone();
             }
-            if let Some(fields) = child.as_object() {
-                for (key, value) in fields {
-                    if key == "discount_amount" && has_percentage {
-                        continue;
-                    }
-                    if !matches!(
-                        key.as_str(),
-                        "doctype" | "name" | "free_item_data" | "price_list_rate" | "pricing_rules"
-                    ) {
-                        row[key] = value.clone();
-                    }
-                }
+        }
+        if child.get("price_list_rate").is_some()
+            || child.get("discount_percentage").is_some()
+            || child.get("discount_amount").is_some()
+            || child.get("margin_type").is_some()
+        {
+            if num(row.get("price_list_rate")) != 0.0 {
+                apply_pricing_rule_on_item(row, defaults);
             }
+            manual_rate(row, conversion_rate, defaults);
         }
     }
 }
 
 fn post(client: &ErpClient, endpoint: &str, payload: &Value) -> Result<Value, String> {
-    client
-        .post_method(endpoint, payload)
-        .map_err(|error| error.to_string())
+    let mut payload = payload.clone();
+    canonicalize_wire_numbers(&mut payload);
+    khitmee_erp::views::retry_when_busy(|| client.post_method(endpoint, &payload))
+        .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))
 }
 
-fn apply_price_list(client: &ErpClient, doc: &mut Value, index: usize) -> Result<(), String> {
-    let item = doc["items"]
-        .get(index)
-        .cloned()
-        .ok_or_else(|| "Missing transaction item".to_owned())?;
-    let payload = json!({"ctx": pricing_args(doc, &item), "doc": doc.clone()});
+fn canonicalize_wire_numbers(value: &mut Value) {
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(canonicalize_wire_numbers),
+        Value::Array(rows) => rows.iter_mut().for_each(canonicalize_wire_numbers),
+        Value::Number(number) if number.is_f64() => {
+            if let Some(n) = number
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && n.abs() < (1_u64 << 53) as f64)
+            {
+                *value = json!(n as i64);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_price_list(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: Option<usize>,
+    defaults: &SysDefaults,
+) -> Result<(), String> {
+    if index.is_none() {
+        doc["plc_conversion_rate"] = json!("");
+    }
+    let items = doc["items"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let items = index.map_or(items, |index| items.get(index..=index).unwrap_or_default());
+    let ctx = pricing_args(doc, items);
+    if ctx["items"].as_array().is_some_and(Vec::is_empty) && txt(ctx.get("price_list")).is_empty() {
+        return Ok(());
+    }
+    let payload = json!({"ctx": ctx, "doc": doc});
     let response = post(
         client,
         "erpnext.stock.get_item_details.apply_price_list",
         &payload,
     )?;
-    apply_price_list_children(doc, &response, index);
+    for field in ["price_list_currency", "plc_conversion_rate"] {
+        if value_is_truthy(response["parent"].get(field)) {
+            doc[field] = response["parent"][field].clone();
+        }
+    }
+    apply_pricing_children(doc, &response["children"], defaults);
+    if let Some(rows) = doc.get("items").and_then(Value::as_array) {
+        if !rows.is_empty() {
+            *doc = calculate_transaction_totals(doc, defaults);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn header_triggers(field: &str) -> bool {
+    matches!(
+        field,
+        "selling_price_list" | "buying_price_list" | "taxes_and_charges"
+    )
+}
+
+pub(super) fn apply_header_trigger(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    defaults: &SysDefaults,
+) -> Result<(), String> {
+    if field != "taxes_and_charges" {
+        return apply_price_list(client, doc, None, defaults);
+    }
+    let Some(template) = doc[field].as_str().filter(|template| !template.is_empty()) else {
+        return Ok(());
+    };
+    let (template_doctype, tax_doctype) = if matches!(
+        doc["doctype"].as_str(),
+        Some("Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice")
+    ) {
+        (
+            "Sales Taxes and Charges Template",
+            "Sales Taxes and Charges",
+        )
+    } else {
+        (
+            "Purchase Taxes and Charges Template",
+            "Purchase Taxes and Charges",
+        )
+    };
+    let response = post(
+        client,
+        "erpnext.controllers.accounts_controller.get_taxes_and_charges",
+        &json!({"master_doctype": template_doctype, "master_name": template}),
+    )?;
+    let taxes = response
+        .as_array()
+        .ok_or("Invalid taxes and charges response")?;
+    if txt(doc.get("shipping_rule")).is_empty() {
+        doc["taxes"] = json!([]);
+    }
+    let cost_center = doc
+        .get("cost_center")
+        .filter(|value| value_is_truthy(Some(value)))
+        .cloned();
+    for tax in taxes {
+        let index =
+            crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, None);
+        let row = &mut doc["taxes"][index];
+        copy_response_fields(row, tax);
+        if !value_is_truthy(row.get("cost_center")) {
+            if let Some(center) = &cost_center {
+                row["cost_center"] = center.clone();
+            }
+        }
+    }
+    *doc = calculate_transaction_totals(doc, defaults);
     Ok(())
 }
 
@@ -257,23 +362,24 @@ fn apply_server_pricing_rule(
     client: &ErpClient,
     doc: &mut Value,
     index: usize,
+    defaults: &SysDefaults,
 ) -> Result<(), String> {
     let item = doc["items"]
         .get(index)
         .cloned()
         .ok_or_else(|| "Missing transaction item".to_owned())?;
-    let payload = json!({"args": pricing_args(doc, &item), "doc": doc.clone()});
+    if txt(item.get("item_code")).is_empty()
+        || value_is_truthy(doc["__onload"].get("load_after_mapping"))
+    {
+        return Ok(());
+    }
+    let payload = json!({"args": pricing_args(doc, [&item]), "doc": doc});
     let response = post(
         client,
         "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
         &payload,
     )?;
-    let Some(first) = response.as_array().and_then(|rows| rows.first()) else {
-        return Ok(());
-    };
-    if let Some(row) = item_mut(doc, index) {
-        copy_response_fields(row, first);
-    }
+    apply_pricing_children(doc, &response, defaults);
     Ok(())
 }
 
@@ -319,54 +425,44 @@ fn conversion_factor_fields(doc: &mut Value, index: usize, defaults: &SysDefault
     let Some(item) = item_mut(doc, index) else {
         return;
     };
-    let conversion = if num(item.get("conversion_factor")) != 0.0 {
-        num(item.get("conversion_factor"))
-    } else {
-        1.0
-    };
-    if num(item.get("conversion_factor")) == 0.0 {
-        put(item, "conversion_factor", conversion);
-    }
+    let conversion = round_js(num(item.get("conversion_factor")), 9);
+    let qty = round_js(num(item.get("qty")), defaults.float_precision);
+    put(item, "conversion_factor", conversion);
+    put(item, "qty", qty);
     put(
         item,
         "stock_qty",
-        round_js(num(item.get("qty")) * conversion, defaults.float_precision),
+        round_js(qty * conversion, defaults.float_precision),
     );
     put(
         item,
         "total_weight",
-        round_js(
-            num(item.get("stock_qty")) * num(item.get("weight_per_unit")),
-            defaults.float_precision,
-        ),
+        num(item.get("stock_qty")) * num(item.get("weight_per_unit")),
     );
+    let total_weight = doc["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| num(row.get("total_weight")))
+        .sum();
+    put(doc, "total_net_weight", total_weight);
 }
 
-fn stock_uom_rate(doc: &mut Value, index: usize, defaults: &SysDefaults) {
+fn stock_uom_rate(doc: &mut Value, index: usize) {
     let Some(item) = item_mut(doc, index) else {
         return;
     };
-    let conversion = if num(item.get("conversion_factor")) != 0.0 {
-        num(item.get("conversion_factor"))
-    } else {
-        1.0
-    };
-    put(
-        item,
-        "stock_uom_rate",
-        round_js(
-            num(item.get("rate")) / conversion,
-            defaults.currency_precision,
-        ),
-    );
+    let conversion = num(item.get("conversion_factor"));
+    let rate = num(item.get("rate"));
+    if rate != 0.0 && conversion != 0.0 {
+        put(item, "stock_uom_rate", rate / conversion);
+    }
 }
 
-fn manual_rate(item: &mut Value, defaults: &SysDefaults) {
+fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &SysDefaults) {
     let price = num(item.get("price_list_rate"));
     if price == 0.0 || num(item.get("blanket_order_rate")) != 0.0 {
-        for field in ["margin_type"] {
-            item[field] = Value::Null;
-        }
+        item["margin_type"] = json!("");
         for field in [
             "margin_rate_or_amount",
             "rate_with_margin",
@@ -375,59 +471,61 @@ fn manual_rate(item: &mut Value, defaults: &SysDefaults) {
         ] {
             put(item, field, 0.0);
         }
-        return;
-    }
-    let margin = num(item.get("margin_rate_or_amount"));
-    let with_margin = if txt(item.get("margin_type")) == "Percentage" {
-        price * (1.0 + margin / 100.0)
     } else {
-        price + margin
-    };
-    let with_margin = round_js(with_margin, defaults.currency_precision);
-    let discount = if num(item.get("discount_percentage")) != 0.0 {
-        round_js(
-            with_margin * num(item.get("discount_percentage")) / 100.0,
-            defaults.currency_precision,
-        )
-    } else {
-        num(item.get("discount_amount"))
-    };
-    let calculated = round_js(with_margin - discount, defaults.currency_precision);
-    let rate = round_js(num(item.get("rate")), defaults.currency_precision);
-    if (calculated - rate).abs() > 0.0000001 {
-        if rate > price {
-            item["margin_type"] = json!("Amount");
-            put(
-                item,
-                "margin_rate_or_amount",
-                round_js(rate - price, defaults.currency_precision),
-            );
-            put(item, "rate_with_margin", rate);
-            put(item, "discount_amount", 0.0);
-            put(item, "discount_percentage", 0.0);
+        let margin = num(item.get("margin_rate_or_amount"));
+        let with_margin = if txt(item.get("margin_type")) == "Percentage" {
+            price * (1.0 + margin / 100.0)
         } else {
-            item["margin_type"] = Value::Null;
-            put(item, "margin_rate_or_amount", 0.0);
-            put(item, "rate_with_margin", price);
-            put(
-                item,
-                "discount_amount",
-                round_js(price - rate, defaults.currency_precision),
+            price + margin
+        };
+        let with_margin = round_js(with_margin, defaults.currency_precision);
+        if num(item.get("discount_percentage")) != 0.0 {
+            let discount = round_js(
+                with_margin * num(item.get("discount_percentage")) / 100.0,
+                defaults.currency_precision,
             );
-            put(item, "discount_percentage", 0.0);
+            put(item, "discount_amount", discount);
+        }
+        let calculated = round_js(
+            with_margin - num(item.get("discount_amount")),
+            defaults.currency_precision,
+        );
+        let rate = round_js(num(item.get("rate")), defaults.currency_precision);
+        if (calculated - rate).abs() > 0.0000001 {
+            if rate > price {
+                item["margin_type"] = json!("Amount");
+                put(
+                    item,
+                    "margin_rate_or_amount",
+                    round_js(rate - price, defaults.float_precision),
+                );
+                put(item, "rate_with_margin", rate);
+                put(item, "discount_amount", 0.0);
+                put(item, "discount_percentage", 0.0);
+            } else {
+                item["margin_type"] = json!("");
+                put(item, "margin_rate_or_amount", 0.0);
+                put(item, "rate_with_margin", price);
+                put(
+                    item,
+                    "discount_amount",
+                    round_js(price - rate, defaults.currency_precision),
+                );
+                put(item, "discount_percentage", 0.0);
+            }
         }
     }
     put(
         item,
         "base_rate_with_margin",
         round_js(
-            num(item.get("rate_with_margin")) * num(item.get("conversion_rate")),
+            num(item.get("rate_with_margin")) * conversion_rate,
             defaults.currency_precision,
         ),
     );
 }
 
-// Applies Desk's item-row trigger chain for fields already written into the edited row.
+// transaction.js: qty, conversion_factor, uom and rate
 pub(crate) fn apply_item_trigger(
     client: Option<&ErpClient>,
     source: &Value,
@@ -436,6 +534,7 @@ pub(crate) fn apply_item_trigger(
     defaults: &SysDefaults,
 ) -> Result<Value, String> {
     let mut doc = source.clone();
+    let conversion_rate = num(doc.get("conversion_rate"));
     let item = doc["items"]
         .get(index)
         .cloned()
@@ -448,35 +547,42 @@ pub(crate) fn apply_item_trigger(
                 }
                 conversion_factor_fields(&mut doc, index, defaults);
                 if let Some(client) = client {
-                    apply_price_list(client, &mut doc, index)?;
+                    apply_price_list(client, &mut doc, Some(index), defaults)?;
                 }
-                stock_uom_rate(&mut doc, index, defaults);
+                stock_uom_rate(&mut doc, index);
                 if let Some(client) = client {
-                    apply_server_pricing_rule(client, &mut doc, index)?;
+                    apply_server_pricing_rule(client, &mut doc, index, defaults)?;
                 }
             } else {
                 conversion_factor_fields(&mut doc, index, defaults);
-                stock_uom_rate(&mut doc, index, defaults);
+                stock_uom_rate(&mut doc, index);
             }
         }
         "stock_qty" => {
             if let Some(row) = item_mut(&mut doc, index) {
                 let qty = num(row.get("qty"));
-                if qty != 0.0 {
-                    put(row, "conversion_factor", num(row.get("stock_qty")) / qty);
-                }
+                let stock_qty = num(row.get("stock_qty"));
+                let conversion = if qty != 0.0 && stock_qty != 0.0 {
+                    round_js(stock_qty / qty, 9)
+                } else {
+                    1.0
+                };
+                put(row, "conversion_factor", conversion);
             }
-            stock_uom_rate(&mut doc, index, defaults);
+            return Ok(doc);
         }
         "conversion_factor" => {
             conversion_factor_fields(&mut doc, index, defaults);
             if let Some(client) = client {
-                apply_price_list(client, &mut doc, index)?;
+                apply_price_list(client, &mut doc, Some(index), defaults)?;
             }
-            stock_uom_rate(&mut doc, index, defaults);
+            stock_uom_rate(&mut doc, index);
         }
         "uom" => {
-            if let Some(client) = client {
+            doc["items"][index]["pricing_rules"] = json!("");
+            if let Some(client) = client.filter(|_| {
+                !txt(item.get("item_code")).is_empty() && !txt(item.get("uom")).is_empty()
+            }) {
                 let item = doc["items"][index].clone();
                 let response = post(
                     client,
@@ -492,12 +598,10 @@ pub(crate) fn apply_item_trigger(
                         .cloned()
                         .unwrap_or(json!(1));
                 }
+                conversion_factor_fields(&mut doc, index, defaults);
+                apply_price_list(client, &mut doc, Some(index), defaults)?;
             }
-            conversion_factor_fields(&mut doc, index, defaults);
-            if let Some(client) = client {
-                apply_price_list(client, &mut doc, index)?;
-            }
-            stock_uom_rate(&mut doc, index, defaults);
+            stock_uom_rate(&mut doc, index);
         }
         "price_list_rate"
         | "margin_type"
@@ -510,28 +614,39 @@ pub(crate) fn apply_item_trigger(
                 } else if field == "discount_amount" {
                     put(row, "discount_percentage", 0.0);
                 }
-                if num(row.get("price_list_rate")) == 0.0 {
-                    row["margin_type"] = Value::Null;
+                if field == "margin_type" && txt(row.get("margin_type")).is_empty() {
                     put(row, "margin_rate_or_amount", 0.0);
-                    put(row, "discount_percentage", 0.0);
-                    put(row, "discount_amount", 0.0);
-                    put(row, "rate_with_margin", 0.0);
+                }
+                let selling = matches!(
+                    txt(source.get("doctype")),
+                    "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
+                );
+                if selling
+                    && field.starts_with("discount_")
+                    && num(row.get("price_list_rate")) == 0.0
+                {
+                    put(row, field, 0.0);
                 } else {
+                    let rate = num(row.get("rate"));
                     apply_pricing_rule_on_item(row, defaults);
+                    if rate != num(row.get("rate")) {
+                        manual_rate(row, conversion_rate, defaults);
+                    }
                 }
             }
-            stock_uom_rate(&mut doc, index, defaults);
+            stock_uom_rate(&mut doc, index);
         }
         "rate" => {
             if let Some(row) = item_mut(&mut doc, index) {
-                manual_rate(row, defaults);
+                manual_rate(row, conversion_rate, defaults);
             }
-            stock_uom_rate(&mut doc, index, defaults);
+            stock_uom_rate(&mut doc, index);
         }
         "batch_no" => {
-            if let Some(client) = client {
+            if let Some(client) = client.filter(|_| !txt(item.get("batch_no")).is_empty()) {
+                doc["items"][index]["use_serial_batch_fields"] = json!(1);
                 let item = doc["items"][index].clone();
-                let mut pctx = pricing_args(&doc, &item);
+                let mut pctx = pricing_args(&doc, [&item]);
                 pctx["batch_no"] = item.get("batch_no").cloned().unwrap_or(Value::Null);
                 pctx["uom"] = item.get("uom").cloned().unwrap_or(Value::Null);
                 let response = post(
@@ -551,7 +666,15 @@ pub(crate) fn apply_item_trigger(
             }
         }
         "warehouse" => {
-            if let Some(client) = client {
+            let buying = matches!(
+                txt(doc.get("doctype")),
+                "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice"
+            );
+            if let Some(client) = client.filter(|_| {
+                buying
+                    && !txt(item.get("item_code")).is_empty()
+                    && !txt(item.get("warehouse")).is_empty()
+            }) {
                 let item = doc["items"][index].clone();
                 let response = post(
                     client,
@@ -601,7 +724,7 @@ mod tests {
     fn pricing_args_match_desk_shape() {
         let doc = json!({"doctype":"Sales Order", "name":"new-sales-order-1", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "price_list":"Standard Selling", "plc_conversion_rate":1, "customer":"Cust", "transaction_date":"2026-05-12"});
         let item = json!({"doctype":"Sales Order Item", "name":"row-1", "item_code":"ITEM", "item_group":"Products", "qty":2, "uom":"Nos", "stock_uom":"Nos", "conversion_factor":1, "price_list_rate":100, "rate":100, "warehouse":"Stores"});
-        let args = pricing_args(&doc, &item);
+        let args = pricing_args(&doc, [&item]);
         assert_eq!(args["company"], "Khitmee");
         assert!(args.get("item_code").is_none());
         assert_eq!(args["items"].as_array().unwrap().len(), 1);
@@ -615,7 +738,7 @@ mod tests {
     #[test]
     fn manual_rate_becomes_amount_margin_above_price_list() {
         let mut row = json!({"price_list_rate":100.0, "rate":125.0});
-        manual_rate(&mut row, &SysDefaults::default());
+        manual_rate(&mut row, 1.0, &SysDefaults::default());
         assert_eq!(row["margin_type"], "Amount");
         assert_eq!(row["margin_rate_or_amount"].as_f64(), Some(25.0));
         assert_eq!(row["discount_amount"].as_f64(), Some(0.0));
@@ -624,8 +747,8 @@ mod tests {
     #[test]
     fn manual_rate_below_price_list_becomes_discount_amount() {
         let mut row = json!({"price_list_rate":100.0, "rate":80.0});
-        manual_rate(&mut row, &SysDefaults::default());
-        assert!(row["margin_type"].is_null());
+        manual_rate(&mut row, 1.0, &SysDefaults::default());
+        assert_eq!(row["margin_type"], "");
         assert_eq!(row["discount_amount"].as_f64(), Some(20.0));
         assert_eq!(row["rate_with_margin"].as_f64(), Some(100.0));
     }
@@ -650,7 +773,7 @@ mod tests {
     fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         let doc = json!({"doctype":"Sales Order", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "items":[{"doctype":"Sales Order Item", "name":"row-1", "item_code":"ITEM", "qty":2, "price_list_rate":100, "pricing_rules":"RULE-1", "parenttype":"Sales Order", "parent":"new-sales-order-1"}], "taxes":[]});
         let item = doc["items"][0].clone();
-        let args = pricing_args(&doc, &item);
+        let args = pricing_args(&doc, [&item]);
         assert_eq!(args["items"][0]["child_docname"], "row-1");
         assert_eq!(args["items"][0]["conversion_factor"].as_f64(), Some(1.0));
         assert_eq!(args["update_stock"].as_i64(), Some(0));
