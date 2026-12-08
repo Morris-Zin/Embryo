@@ -7,7 +7,7 @@ The JSON scenarios drive live ERPNext Desk in Microsoft Edge and the Windows des
 Use a seeded test bench at `http://127.0.0.1:18087` and acquire the `khitmee-perf` lease when sharing the bench with other shards. The default credential file and desktop executable are in `E:/Khitmee-ERPNext/desktop-frontend/dist/Khitmee-Desktop-win64`. Use the packaged app or pass `--native-exe` for a newer build with Slint MCP enabled. The runner terminates only the process it starts.
 
 ```powershell
-python -m pip install playwright pillow numpy scipy tzdata
+python -m pip install --upgrade playwright pillow numpy scipy tzdata
 python desktop-frontend/e2e/run.py --target both --scenario all
 python desktop-frontend/e2e/run.py --target both --scenario form_header_visual
 python desktop-frontend/e2e/run.py matrix
@@ -16,7 +16,7 @@ python -m unittest discover -s desktop-frontend/e2e -p "test_*.py"
 
 Edge must be installed. Use `--credentials`, `--url`, `--native-exe` and `--out` to override defaults. `--headed` makes the Edge window visible. `--target web` runs the oracle independently. `--target native` runs native interactions independently and reports the visual comparison as blocked when it has no web baseline. The runner signs in once through its REST session, converts those cookies to in-memory Playwright storage state, and reuses that state for every web scenario; explicit HTTP 429 responses use bounded backoff and honor `Retry-After`.
 
-Each attempt creates a fresh `E2E-*` Item. The grid and Select scenarios use stock Items so the Inventory tab is available. The other scenarios use non-stock Items. The collaboration scenarios exercise removal in the UI and the fixture teardown removes remaining test data even when a check fails. The bench data needs an Item Group and UOM. A failed setup or cleanup appears in the report. The runner normalizes the observed `/desk/stock/item` route to the shared `/app/item` vocabulary.
+Each live fixture uses a unique `e2e-parity-` identifier. The grid and Select scenarios use stock Items so the Inventory tab is available. The other scenarios use non-stock Items. The collaboration scenarios exercise removal in the UI and the fixture teardown removes remaining test data even when a check fails. The bench data needs an Item Group and UOM. A failed setup or cleanup appears in the report. The runner normalizes the observed `/desk/stock/item` route to the shared `/app/item` vocabulary.
 
 `form_grid` checks persisted barcode order and deletion. `form_quick_entry` opens Quick Entry from the Customer list and the Item’s UOM Link. `form_connections` uses a disposable Customer to check navigation from Connections. `form_lifecycle` uses a disposable Sales Order for totals, submission, cancellation and amendment. The runner identifies Sales Orders by a unique purchase order reference and checks the document name prefix before cancellation.
 
