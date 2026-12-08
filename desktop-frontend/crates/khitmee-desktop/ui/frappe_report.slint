@@ -199,6 +199,7 @@ component ReportActionButton inherits Rectangle {
             font-weight: root.primary ? 500 : 420;
             horizontal-alignment: center;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
     touch := ActionHitTarget {
@@ -568,7 +569,7 @@ export component FrappeReportPanel inherits Rectangle {
             if root.builder: HorizontalLayout {
                 x: parent.width - self.width - 24px;
                 y: 13px;
-                width: 336px;
+                width: group-button.width + 232px;
                 height: 28px;
                 spacing: 8px;
                 ReportActionButton {
@@ -583,15 +584,15 @@ export component FrappeReportPanel inherits Rectangle {
                         ReportActionButton { text: "Clear Filters"; clicked => { root.clear-filters-clicked(); } }
                     }
                 }
-                ReportActionButton {
-                    width: 104px;
+                group-button := ReportActionButton {
+                    width: root.grouping.field >= 0 && root.grouping.fields.length > 0 ? 148px : 104px;
                     text: root.grouping.fields.length > 0 && root.grouping.field >= 0
                         ? "Grouped by " + root.grouping.fields[root.grouping.field] : "Add Group";
                     clicked => { groups.show(); }
                     groups := PopupWindow {
                         x: parent.width - self.width;
                         y: parent.height;
-                        width: 538px;
+                        width: 608px;
                         height: 52px;
                         Rectangle {
                             background: Theme.surface;

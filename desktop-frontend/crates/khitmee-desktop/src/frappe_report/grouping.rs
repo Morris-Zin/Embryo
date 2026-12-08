@@ -34,7 +34,9 @@ impl GroupOptions {
                 }
             }
         }
-        choices.fields.sort_by_key(|choice| choice.column.label.to_lowercase());
+        choices.fields.sort_by_cached_key(|choice| {
+            (choice.field.doctype != root, choice.field.doctype.clone(), choice.column.label.to_lowercase())
+        });
         choices
     }
 
