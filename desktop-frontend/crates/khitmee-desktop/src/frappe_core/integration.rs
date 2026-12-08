@@ -2436,6 +2436,7 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_link_popup_query(ws.link_popup.query.clone().into());
     app.set_link_popup_selected_index(ws.link_popup.selected_index as i32);
     app.set_link_popup_loading(ws.link_popup.loading);
+    app.set_link_popup_allow_clear(ws.link_popup.grid_cell.is_some());
     app.set_link_popup_options(slint_model(
         ws.link_popup
             .options
@@ -3885,7 +3886,7 @@ pub fn bind_full_desk_callbacks(
             let mut desk = desk.borrow_mut();
             if let Some(client) = active_client(&mut state, &desk) {
                 desk_writes::start_link_search(&app.unwrap(), &mut desk, client,
-                    key.as_str(), label.as_str(), target.as_str(), query.as_str(), &state);
+                    key.as_str(), label.as_str(), target.as_str(), query.as_str(), &state, None);
             }
         }
     });
@@ -3901,6 +3902,7 @@ pub fn bind_full_desk_callbacks(
                 let field_key = desk_ref.write.state.link_popup.field_key.clone();
                 let field_label = desk_ref.write.state.link_popup.field_label.clone();
                 let target_dt = desk_ref.write.state.link_popup.target_doctype.clone();
+                let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
                 desk_writes::start_link_search(
                     &app, &mut desk_ref, client,
                     &field_key,
@@ -3908,6 +3910,7 @@ pub fn bind_full_desk_callbacks(
                     &target_dt,
                     query.as_str(),
                     &state_ref,
+                    grid_cell,
                 );
             }
         }
@@ -3920,8 +3923,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
+            let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.write.state.child_row_modal.open {
+                if let Some(cell) = grid_cell {
+                    desk_writes::choose_grid_link(&app, &mut state.borrow_mut(), &desk_ref, &cell, &key, &chosen);
+                } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
                 } else if !desk_ref.write.state.quick_entry.open {
@@ -3952,6 +3958,7 @@ pub fn bind_full_desk_callbacks(
             let popup = &desk.write.state.link_popup;
             if !popup.open || desk.write.state.quick_entry.open
                 || desk.write.state.child_row_modal.open
+                || popup.grid_cell.is_some()
                 || !frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", &popup.target_doctype)
             {
                 return;
@@ -3992,6 +3999,7 @@ pub fn bind_full_desk_callbacks(
                     target_dt.as_str(),
                     "",
                     &state_ref,
+                    None,
                 );
             }
         }
@@ -4093,7 +4101,7 @@ pub fn bind_full_desk_callbacks(
             };
             if let Some(client) = active_client(&mut state, &desk) {
                 desk_writes::start_link_search(&app, &mut desk, client, key.as_str(),
-                    &label, target.as_str(), &query, &state);
+                    &label, target.as_str(), &query, &state, None);
             }
         }
     });

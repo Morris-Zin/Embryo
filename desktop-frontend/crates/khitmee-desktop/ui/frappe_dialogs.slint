@@ -211,6 +211,7 @@ export component FrappeLinkAutocompletePopup inherits Rectangle {
     in-out property <int> selected-index: 0;
     in property <bool> loading: false;
     in property <bool> allow-create: false;
+    in property <bool> allow-clear: false;
     callback query-edited(string);
     callback option-selected(string);
     callback dismissed();
@@ -226,7 +227,7 @@ export component FrappeLinkAutocompletePopup inherits Rectangle {
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Design.text.with-alpha(0.14);
-    changed open => { if root.open { search-field.focus(); } }
+    init => { search-field.focus(); }
 
     focus-scope := FocusScope {
         width: parent.width;
@@ -379,6 +380,10 @@ export component FrappeLinkAutocompletePopup inherits Rectangle {
             if root.allow-create: DialogActionButton {
                 text: "Create a new " + root.target-doctype;
                 clicked => { root.create-requested(); }
+            }
+            if root.allow-clear: DialogActionButton {
+                text: "Clear " + root.field-label;
+                clicked => { root.option-selected(""); }
             }
         }
     }
