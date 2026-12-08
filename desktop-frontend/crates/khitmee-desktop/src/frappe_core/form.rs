@@ -2022,7 +2022,14 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else if dirty && pending.is_some() {
                 pending.unwrap_or_default()
             } else {
-                let document = khitmee_erp::views::retry_when_busy(|| client.get_document(&target, &name))
+                let load = || {
+                    if target == "Sales Order" {
+                        client.load_doc_with_info(&target, &name).map(|bundle| bundle.doc)
+                    } else {
+                        client.get_document(&target, &name)
+                    }
+                };
+                let document = khitmee_erp::views::retry_when_busy(load)
                     .or_else(|error| pending.ok_or(error))
                     .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
                 if !form_document_matches(&document, &target, &name) {
@@ -2557,16 +2564,18 @@ fn apply_frappe_form(
     if !is_unsaved_new && can("can_create") {
         actions.push("Duplicate".into());
     }
+    use super::integration::page_head::{ActionGroup, visible_mapped_actions};
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
             ("Sales Invoice", false, 1) => (
                 if frappe_boolish(document.get("update_stock")) { &["Accounting Ledger", "Stock Ledger"] } else { &["Accounting Ledger"] },
-                &["Payment", "Return / Credit Note", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
+                &["Payment", "Payment Request", "Invoice Discounting", "Dunning", "Maintenance Schedule"],
                 &[],
             ),
             ("Quotation", false, 1) => (&[], &["Sales Order"], &[]),
             ("Sales Order", false, 1) => (&[], &["Delivery Note", "Sales Invoice"], &[]),
-            ("Delivery Note", false, 1) => (&[], &["Sales Invoice"], &[]),
+            ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
+                (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
             ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
             ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
@@ -2578,15 +2587,24 @@ fn apply_frappe_form(
             ),
             _ => (&[], &[], &[]),
         };
+    let mapped = |group| {
+        visible_mapped_actions(
+            doctype,
+            group,
+            document,
+            extras.onload.as_ref().unwrap_or(&document["__onload"]),
+            boot.as_ref(),
+            has_form_permission("create"),
+        ).filter(|_| !is_unsaved_new).map(SharedString::from)
+    };
     let visible_create = create_actions.iter().filter_map(|&label| {
         let target = match label {
             "Payment" => "Payment Entry",
-            "Return / Credit Note" => "Sales Invoice",
             other => other,
         };
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
-    }).collect();
+    }).chain(mapped(ActionGroup::Create)).collect();
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
@@ -2595,10 +2613,20 @@ fn apply_frappe_form(
     } else {
         &[]
     };
-    app.set_frappe_form_custom_buttons(strings(custom_buttons));
+    app.set_frappe_form_custom_buttons(slint_model(
+        custom_buttons.iter().copied().map(SharedString::from)
+            .chain(mapped(ActionGroup::Standalone)).collect(),
+    ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     app.set_frappe_form_grouped_actions(strings(grouped_actions));
+    app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
+        && !is_unsaved_new && has_form_permission("submit")
+    {
+        super::integration::page_head::sales_order_status_labels(document).map(SharedString::from).collect()
+    } else {
+        Vec::new()
+    }));
     app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
         super::integration::page_head::item_sources(doctype)
             .iter()
@@ -2607,7 +2635,10 @@ fn apply_frappe_form(
     } else {
         Vec::new()
     }));
-    app.set_frappe_form_create_primary(doctype == "Sales Invoice" && docstatus == 1);
+    app.set_frappe_form_create_primary(
+        (doctype == "Sales Invoice" && docstatus == 1)
+            || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note")),
+    );
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
     actions.push("Copy to Clipboard".into());
@@ -3526,6 +3557,7 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_form_view_actions(Default::default());
     app.set_frappe_form_create_actions(Default::default());
     app.set_frappe_form_grouped_actions(Default::default());
+    app.set_frappe_form_status_actions(Default::default());
     app.set_frappe_form_source_actions(Default::default());
     app.set_frappe_form_new(false);
     app.set_frappe_form_single(false);
