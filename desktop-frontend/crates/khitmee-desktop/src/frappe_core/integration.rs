@@ -783,7 +783,7 @@ fn open_report_async(
                 if let Some(meta) = frappe_root_meta(&metadata, &name) {
                     let settings = client.get_user_settings(&name).ok().map(serde_json::Value::Object)
                         .or_else(|| super::tree::frappe_user_settings(&metadata));
-                    report.set_builder_columns(report_builder_fields(&meta), meta, settings.as_ref().and_then(|settings| settings.get("Report")));
+                    report.set_builder_columns(report_builder_fields(&meta), meta, &metadata, settings.as_ref().and_then(|settings| settings.get("Report")));
                 }
             }
             let _ = report.run_active_report(&client, false);
@@ -2370,6 +2370,7 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_report_builder_doctype(desk.report.state().ref_doctype.as_str().into());
     app.set_report_builder_sort_label(desk.report.builder_sort_label().into());
     app.set_report_builder_filter_count(desk.report.builder_filter_count() as i32);
+    app.set_report_builder_grouping(desk.report.builder_group_controls());
     app.set_report_builder_page_size(page.map_or(20, |(size, ..)| size as i32));
     app.set_report_builder_ascending(page.is_some_and(|(_, ascending, _)| ascending));
     app.set_report_grouped_filters(desk.report.state().grouped_filters);
@@ -3623,10 +3624,13 @@ pub fn bind_full_desk_callbacks(
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |field| {
+        move |field, function, number| {
             let mut desk = desk.borrow_mut();
-            if desk.report.set_builder_group(field.as_str()) {
-                run_report_async(&app.unwrap(), &state.borrow(), &mut desk, false);
+            let app = app.unwrap();
+            if desk.report.set_builder_group(field, function, number) {
+                run_report_async(&app, &state.borrow(), &mut desk, false);
+            } else if let Some(message) = &desk.report.state().error_message {
+                app.set_report_error_message(message.as_str().into());
             }
         }
     });
@@ -4674,6 +4678,9 @@ pub fn bind_full_desk_callbacks(
 #[cfg(test)]
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
+#[cfg(test)]
+#[path = "report_group_tests.rs"]
+mod report_group_tests;
 #[cfg(test)]
 #[path = "form_actions_tests.rs"]
 mod form_actions_tests;
