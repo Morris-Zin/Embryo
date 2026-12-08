@@ -5,6 +5,15 @@ use khitmee_erp::write_path::{
     collect_no_copy_fields, default_value_for_field, extract_doctype_meta, value_is_truthy,
 };
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
+
+thread_local! {
+    static CHILD_ROWS_REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn child_rows_revision() -> u64 {
+    CHILD_ROWS_REVISION.with(Cell::get)
+}
 
 const CHILD_SERVER_FIELDS: &[&str] = &[
     "name",
@@ -26,6 +35,7 @@ fn ensure_table_array<'a>(doc: &'a mut Value, table_fieldname: &str) -> Option<&
 }
 
 fn renumber_child_rows(rows: &mut [Value]) {
+    CHILD_ROWS_REVISION.with(|revision| revision.set(revision.get().wrapping_add(1)));
     for (index, row) in rows.iter_mut().enumerate() {
         if let Some(obj) = row.as_object_mut() {
             obj.insert("idx".to_owned(), json!(index + 1));
