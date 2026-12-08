@@ -169,6 +169,11 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
     needs_dom = any(step.get("assert") == "dom_delta" for step in scenario["steps"])
     for index, raw in enumerate(scenario["steps"], 1):
         step = interpolate(raw, context)
+        if scenario.get("name") == "form_tag" and (tag := context.get("tag")):
+            if step.get("action") == "add_tag":
+                step["tag"] = tag
+            elif step.get("check", {}).get("kind") == "tag":
+                step["check"]["tag"] = tag
         verb = step.get("action") or step["assert"]
         stem = f"{index:02d}-{verb}"
         row = {"index": index, "step": step, "status": "PASS"}
@@ -249,6 +254,19 @@ def scenario_needs_fixture(scenario):
     ))
 
 
+def check_native_viewport(report, viewport):
+    from PIL import Image
+
+    for row in [*report["steps"], report]:
+        if path := row.get("screenshot"):
+            with Image.open(path) as capture:
+                if capture.size != viewport:
+                    report.update(status="BLOCKED", viewport_error=(
+                        f"Native screenshot size {capture.size}, expected {viewport}"
+                    ))
+                    return
+
+
 def run_target(factory, bench, scenario, context, target, directory, reference):
     report = {"status": "BLOCKED", "steps": []}
     started_fixture = False
@@ -258,7 +276,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
         with ExitStack() as cleanup:
             if needs_fixture:
                 if scenario["name"] == "form_tag":
-                    cleanup.enter_context(bench.test_tag())
+                    cleanup.enter_context(bench.test_tag(context.get("tag", "e2e-test")))
                 if scenario["name"] in {"form_select_link", "form_grid"}:
                     cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=True))
                 else:
@@ -303,6 +321,8 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
             driver = factory(context)
             try:
                 report = execute(driver, bench, scenario, context, target, directory, reference)
+                if target == "native" and hasattr(driver, "viewport"):
+                    check_native_viewport(report, driver.viewport)
             finally:
                 try:
                     driver.close()
@@ -333,15 +353,17 @@ def write_report(directory, reports, metadata):
         lines.extend(["", f"## {name}"])
         for target in targets:
             outcome = report[target]
-            lines.extend(["", f"### {target} â€” {outcome['status']}", ""])
-            for key in ("setup_error", "cleanup_error"):
+            lines.extend(["", f"### {target} — {outcome['status']}", ""])
+            for key in ("setup_error", "cleanup_error", "viewport_error"):
                 if key in outcome:
-                    lines.append(f"- {key.replace('_', ' ').capitalize()} â€” {outcome[key]}")
+                    lines.append(f"- {key.replace('_', ' ').capitalize()} — {outcome[key]}")
+            if previous := outcome.get("previous_attempt"):
+                lines.append(f"- Retried after {previous['viewport_error']}.")
             for row in outcome["steps"]:
                 if row["status"] == "SKIP":
                     continue
                 description = row["step"].get("action") or row["step"]["assert"]
-                line = f"- {row['index']}. `{description}` â€” **{row['status']}**"
+                line = f"- {row['index']}. `{description}` — **{row['status']}**"
                 if "actual" in row:
                     line += f". Expected `{row.get('expected', 'step completes')}`. Observed `{row['actual']}`."
                 for key, caption in (("screenshot", "Screenshot"), ("crop", "Header crop")):
@@ -354,7 +376,7 @@ def write_report(directory, reports, metadata):
                     for key, caption in (("report", "Metrics"), ("diffImage", "Diff")):
                         line += f" [{caption}]({Path(metrics[key]).relative_to(directory).as_posix()})"
                 for overlap in (row.get("geometry") or {}).get("notSavedOverlap", []):
-                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} pxÂ²."
+                    line += f" Not Saved intersects {overlap['control']} by {overlap['area']:g} px²."
                 lines.append(line)
             if "screenshot" in outcome:
                 path = Path(outcome["screenshot"]).relative_to(directory).as_posix()
@@ -399,6 +421,7 @@ def run_batch(args, scenarios, names, targets, run, directory):
     if "web" in targets:
         try:
             web_session = WebSession(storage_state_from_bench(credentials, bench), args.headed)
+            metadata["web_browser"] = {"channel": "msedge", "version": web_session.browser.version}
         except Exception as error:
             reports = blocked_reports(names, targets, error)
             write_report(directory, reports, metadata)
@@ -413,8 +436,9 @@ def run_batch(args, scenarios, names, targets, run, directory):
         for name in names:
             nonce = uuid4().hex[:12]
             context = {
-                "run": f"{run}-{nonce[:6]}", "document": f"E2E-{nonce}",
-                "original": "Disposable desktop E2E baseline", "comment": f"e2e-{run}-{nonce}",
+                "run": f"parity-{run}-{nonce[:6]}", "document": f"e2e-parity-{nonce}",
+                "original": "Disposable desktop E2E baseline", "comment": f"e2e-parity-{run}-{nonce}",
+                "tag": f"e2e-parity-{nonce}",
             }
             reports[name] = {}
             reference = {}
@@ -423,13 +447,22 @@ def run_batch(args, scenarios, names, targets, run, directory):
                     "coverage_list_controls": ("List", ("GL Entry", "Item", "Payment Entry")),
                     "coverage_report_controls": ("Report", ("GL Entry", "Journal Entry", "Payment Entry")),
                 }.get(name, ("", ()))
-                saved_views = {doctype: bench.view_settings(doctype) for doctype in doctypes}
+                outcome = {"status": "BLOCKED", "steps": []}
                 try:
-                    outcome = run_target(factories[target], bench, scenarios[name], context, target,
-                                         directory / name / target, reference)
-                finally:
-                    for doctype, settings in saved_views.items():
-                        bench.restore_view_settings(doctype, settings, (view, "last_view"))
+                    with ExitStack() as restore:
+                        for doctype in doctypes:
+                            settings = bench.view_settings(doctype)
+                            restore.callback(bench.restore_view_settings, doctype, settings, (view, "last_view"))
+                        outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                             directory / name / target, reference)
+                        if outcome.get("viewport_error") and not outcome.get("cleanup_error"):
+                            previous = outcome
+                            outcome = run_target(factories[target], bench, scenarios[name], context, target,
+                                                 directory / name / target / "retry", reference)
+                            outcome["previous_attempt"] = previous
+                except Exception as error:
+                    key = "cleanup_error" if outcome["steps"] else "setup_error"
+                    outcome.update(status="BLOCKED", **{key: str(error)})
                 reports[name][target] = outcome
                 print(f"{name:22} {target:6} {outcome['status']}", flush=True)
             write_report(directory, reports, metadata)
@@ -495,7 +528,7 @@ def screenshot_path(row):
 
 
 def failure_details(outcome):
-    reason = outcome.get("setup_error") or outcome.get("cleanup_error") or ""
+    reason = outcome.get("setup_error") or outcome.get("cleanup_error") or outcome.get("viewport_error") or ""
     row = {}
     if not reason:
         row = next((step for step in outcome.get("steps", []) if step["status"] in {"FAIL", "BLOCKED"}), {})
@@ -504,7 +537,7 @@ def failure_details(outcome):
             reason = f"step {row['index']} {verb}: {row.get('actual', row['status'])}"
     if not screenshot_path(row):
         row = next((step for step in outcome.get("steps", []) if screenshot_path(step)), row)
-    return reason, screenshot_path(row)
+    return reason, screenshot_path(row) or (outcome.get("screenshot", "") if reason else "")
 
 
 def matrix_relative(path, matrix_directory):
@@ -559,14 +592,35 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         "both_pass": sum(all(row[target]["status"] == "PASS" for target in metadata["targets"]) for row in rows),
         "archetypes": counts,
     }
+    scenario_counts = {"total": len(reports)}
+    for target in metadata["targets"]:
+        scenario_counts[target] = {
+            status: sum(report[target]["status"] == status for report in reports.values())
+            for status in ("PASS", "FAIL", "BLOCKED")
+        }
+    scenario_counts["both_pass"] = sum(
+        all(report[target]["status"] == "PASS" for target in metadata["targets"])
+        for report in reports.values()
+    )
+    summary["scenarios"] = scenario_counts
     payload = {"schema": 1, "run": metadata["run"], "summary": summary, "rows": rows}
     if metadata.get("native_executable"):
         payload["native_executable"] = metadata["native_executable"]
+    if metadata.get("web_browser"):
+        payload["web_browser"] = metadata["web_browser"]
+    if metadata.get("retests"):
+        payload["retests"] = metadata["retests"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    run_label = f"Run `{metadata['run']}`"
+    if metadata.get("retests"):
+        run_label += " with targeted reruns"
     lines = [
         "# Desktop/web parity matrix", "",
-        f"Run `{metadata['run']}`: {summary['both_pass']}/{summary['total']} scenarios pass on both targets; "
-        f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.",
+        f"{run_label} shows {scenario_counts['both_pass']}/{scenario_counts['total']} scenarios passing on both targets. "
+        f"Web passes {scenario_counts.get('web', {}).get('PASS', 0)}/{scenario_counts['total']} and "
+        f"native passes {scenario_counts.get('native', {}).get('PASS', 0)}/{scenario_counts['total']}.",
+        f"Both targets pass {summary['both_pass']}/{summary['total']} coverage rows. "
+        f"Web passes {summary['web_pass']}/{summary['total']} and native passes {summary['native_pass']}/{summary['total']}.",
     ]
     executable = metadata.get("native_executable")
     if executable:
@@ -574,6 +628,17 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
             f"Native executable `{executable['path']}` built `{executable['mtime_utc']}`, "
             f"SHA-256 `{executable['sha256']}`."
         )
+        if revision := executable.get("source_revision"):
+            lines.append(f"Native source revision `{revision}`.")
+    if browser := metadata.get("web_browser"):
+        lines.append(f"Web browser `{browser['channel']}` version `{browser['version']}`.")
+    if retests := metadata.get("retests"):
+        lines.extend(["", "Evidence includes targeted reruns of these scenarios after harness fixes.", ""])
+        for retest in retests:
+            line = f"- `{retest['scenario']}` ({', '.join(retest['targets'])}), run `{retest['run']}`."
+            if note := retest.get("note"):
+                line += f" {note}"
+            lines.append(line)
     lines.extend([
         "",
         "| Archetype | Control/action | Scenario | Web | Native | Web failure | Native failure | Web screenshot | Native screenshot |",
