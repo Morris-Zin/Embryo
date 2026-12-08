@@ -616,8 +616,14 @@ fn frappe_comma_and(parts: &[String]) -> String {
     }
 }
 
-fn frappe_mandatory_left_to_server(field: &serde_json::Value) -> bool {
-    frappe_boolish(field.get("read_only"))
+const SERVER_FILLED_MANDATORY: &[(&str, &str)] = &[
+    ("Payment Entry", "source_exchange_rate"),
+    ("Payment Entry", "target_exchange_rate"),
+];
+
+fn frappe_mandatory_left_to_server(doctype: &str, field: &serde_json::Value) -> bool {
+    let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
+    frappe_boolish(field.get("read_only")) || SERVER_FILLED_MANDATORY.contains(&(doctype, fieldname))
 }
 
 pub(crate) fn frappe_missing_mandatory_lines(
@@ -635,7 +641,7 @@ pub(crate) fn frappe_missing_mandatory_lines(
     let mut parent_missing = Vec::new();
     for field in frappe_fields(&meta) {
         if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
-            || frappe_mandatory_left_to_server(field)
+            || frappe_mandatory_left_to_server(doctype, field)
         {
             continue;
         }
@@ -671,7 +677,7 @@ pub(crate) fn frappe_missing_mandatory_lines(
             let row_number = row.get("idx").and_then(|value| value.as_i64()).unwrap_or(row_index as i64 + 1);
             for field in frappe_fields(&child_meta) {
                 if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
-                    || frappe_mandatory_left_to_server(field)
+                    || frappe_mandatory_left_to_server(child_doctype, field)
                 {
                     continue;
                 }
@@ -4153,6 +4159,18 @@ mod form_layout_tests {
 
         let saved = json!({"doctype": "Prompted", "name": "PROMPT-0001"});
         assert!(super::frappe_missing_mandatory_lines(&metadata, "Prompted", &saved).is_empty());
+    }
+
+    #[test]
+    fn payment_entry_exchange_rates_are_left_to_server_set_exchange_rate() {
+        let metadata = json!({"docs": [
+            {"name": "Payment Entry", "doctype": "DocType", "fields": [
+                {"fieldtype": "Float", "fieldname": "source_exchange_rate", "label": "Exchange Rate", "reqd": 1},
+                {"fieldtype": "Float", "fieldname": "target_exchange_rate", "label": "Exchange Rate", "reqd": 1}
+            ]}
+        ]});
+        let receive = json!({"doctype": "Payment Entry", "__islocal": 1, "source_exchange_rate": 1});
+        assert!(super::frappe_missing_mandatory_lines(&metadata, "Payment Entry", &receive).is_empty());
     }
 
     #[test]
