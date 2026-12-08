@@ -552,6 +552,7 @@ class ReplayTests(unittest.TestCase):
         replay.begin(0)
         loaded = json.loads(replay.dispatch(read)[2])["data"]
         self.assertEqual(loaded, expected)
+        self.assertEqual(json.loads(replay.dispatch(getdoc)[2])["docs"], [expected])
         replay.begin(1)
         self.assertEqual(replay.dispatch(pricing(document, 3))[0], 404)
         self.assertEqual(replay.dispatch(pricing(loaded, 4))[0], 404)

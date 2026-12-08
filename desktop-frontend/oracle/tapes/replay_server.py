@@ -152,6 +152,11 @@ class Replay:
             self.last_request = time.monotonic()
             if response is not None:
                 body = self.store.read("http", response["body"])
+                if key["path"] == GETDOC and response["status"] == 200 and self.transaction_sync_stamps:
+                    loaded = json.loads(body)
+                    if isinstance(loaded.get("docs"), list):
+                        loaded["docs"] = [self.transaction_document(doc) for doc in loaded["docs"]]
+                        body = canonical_json(loaded)
                 if match == "step" and not is_read and 200 <= response["status"] < 300:
                     self.apply_write(key, body)
                 if match == "native_extra":
