@@ -3,6 +3,13 @@ use super::*;
 const PAYMENT: &[&str] = &["Payment Entry"];
 const JOURNAL: &[&str] = &["Journal Entry"];
 const PARTIES: &[&str] = &["Customer", "Supplier"];
+const SALES_TAX_FORMS: &[&str] = &[
+    "Sales Order", "Delivery Note", "Sales Invoice", "Sales Taxes and Charges Template",
+];
+const PURCHASE_TAX_FORMS: &[&str] = &[
+    "Purchase Order", "Purchase Receipt", "Purchase Invoice",
+    "Purchase Taxes and Charges Template", "Payment Entry",
+];
 const COST_CENTER_FORMS: &[&str] = &[
     "Quotation", "Sales Order", "Delivery Note", "Sales Invoice", "POS Invoice",
     "Request for Quotation", "Supplier Quotation", "Purchase Order", "Purchase Receipt",
@@ -13,6 +20,14 @@ const PROJECT_QUERY: &str = "erpnext.controllers.queries.get_project_name";
 const COST_CENTER_QUERY: &str = "erpnext.controllers.queries.get_filtered_dimensions";
 
 pub(super) const RULES: &[Rule] = &[
+    rule(SALES_TAX_FORMS, "taxes", "account_head", |c| {
+        tax_account(c, &["Tax", "Chargeable", "Expense Account"])
+    }),
+    rule(PURCHASE_TAX_FORMS, "taxes", "account_head", |c| {
+        tax_account(c, &["Tax", "Chargeable", "Income Account", "Expenses Included In Valuation"])
+    }),
+    rule(SELLING, "items", "item_tax_template", item_tax_template),
+    rule(BUYING, "items", "item_tax_template", item_tax_template),
     rule(&["Sales Invoice"], "", "debit_to", |c| invoice_account(c, "Receivable")),
     rule(&["Purchase Invoice"], "", "credit_to", |c| invoice_account(c, "Payable")),
     rule(PAYMENT, "", "paid_from", payment_account),
@@ -59,6 +74,30 @@ pub(super) const RULES: &[Rule] = &[
     rule(BUYING, "", "project", |c| project(c, &Value::Null)),
     rule(BUYING, "items", "project", |c| project(c, &Value::Null)),
 ];
+
+fn tax_account(c: &Context<'_>, account_types: &[&str]) -> Query {
+    custom("erpnext.controllers.queries.tax_account_query",
+        json!({"account_type":account_types,"company":c.doc["company"]}))
+}
+
+fn item_tax_template(c: &Context<'_>) -> Query {
+    let company = nonempty(&c.doc["company"]);
+    let Some(item_code) = nonempty(&c.row["item_code"]) else {
+        return filtered(company.map_or(Value::Null, |company| json!({"company":company})));
+    };
+    let date = ["transaction_date", "bill_date"].iter()
+        .map(|field| &c.doc[*field]).find(|value| js_truthy(value))
+        .unwrap_or(&c.doc["posting_date"]);
+    custom("erpnext.controllers.queries.get_tax_template", json!({
+        "item_code": item_code,
+        "valid_from": ["<=", date],
+        "item_group": c.row["item_group"],
+        "base_net_rate": c.row["base_net_rate"],
+        "disabled": 0,
+        "tax_category": nonempty(&c.doc["tax_category"]),
+        "company": company,
+    }))
+}
 
 fn invoice_account(c: &Context<'_>, account_type: &str) -> Query {
     filtered(json!({"account_type":account_type,"is_group":0,"company":c.doc["company"]}))
@@ -209,6 +248,54 @@ mod tests {
     use super::super::tests::assert_query;
     use super::super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use crate::frappe_core::router::Route;
+
+    #[test]
+    fn tax_account_requests_match_desk() {
+        let boot = json!({"sysdefaults":{"link_field_results_limit":15}});
+        let sales = json!(["Tax","Chargeable","Expense Account"]);
+        let purchase = json!(["Tax","Chargeable","Income Account","Expenses Included In Valuation"]);
+        for (doctype, child, types) in [
+            ("Sales Order", "Sales Taxes and Charges", &sales),
+            ("Sales Taxes and Charges Template", "Sales Taxes and Charges", &sales),
+            ("Purchase Invoice", "Purchase Taxes and Charges", &purchase),
+            ("Purchase Taxes and Charges Template", "Purchase Taxes and Charges", &purchase),
+            ("Payment Entry", "Advance Taxes and Charges", &purchase),
+        ] {
+            assert_query(json!({"doctype":doctype,"company":"Co"}), json!({"doctype":child}),
+                "taxes", "account_head", "Account", boot.clone(),
+                Some("erpnext.controllers.queries.tax_account_query"),
+                json!({"account_type":types,"company":"Co"}));
+        }
+        assert_query(json!({"doctype":"Quotation","company":"Co"}), json!({"doctype":"Sales Taxes and Charges"}),
+            "taxes", "account_head", "Account", boot, None, Value::Null);
+    }
+
+    #[test]
+    fn item_tax_template_requests_match_desk() {
+        let boot = json!({"sysdefaults":{"link_field_results_limit":15}});
+        let doc = json!({"doctype":"Purchase Invoice","company":"Co","tax_category":"Export",
+            "transaction_date":"2026-01-01","bill_date":"2026-02-01","posting_date":"2026-03-01"});
+        let row = json!({"doctype":"Purchase Invoice Item","item_code":"SKU","item_group":"Parts","base_net_rate":0});
+        for (transaction, bill, expected) in [
+            ("2026-01-01", "2026-02-01", "2026-01-01"),
+            ("", "2026-02-01", "2026-02-01"),
+            ("", "", "2026-03-01"),
+        ] {
+            let mut doc = doc.clone();
+            doc["transaction_date"] = json!(transaction);
+            doc["bill_date"] = json!(bill);
+            assert_query(doc, row.clone(), "items", "item_tax_template", "Item Tax Template", boot.clone(),
+                Some("erpnext.controllers.queries.get_tax_template"), json!({
+                    "item_code":"SKU","item_group":"Parts","base_net_rate":0,"valid_from":["<=",expected],
+                    "disabled":0,"company":"Co","tax_category":"Export",
+                }));
+        }
+        let row = json!({"doctype":"Sales Order Item"});
+        assert_query(json!({"doctype":"Sales Order","company":"Co"}), row.clone(),
+            "items", "item_tax_template", "Item Tax Template", boot.clone(), None, json!({"company":"Co"}));
+        assert_query(json!({"doctype":"Sales Order"}), row,
+            "items", "item_tax_template", "Item Tax Template", boot, None, Value::Null);
+    }
 
     #[test]
     fn account_and_dimension_requests_match_desk() {
