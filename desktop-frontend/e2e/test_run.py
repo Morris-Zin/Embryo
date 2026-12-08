@@ -501,14 +501,15 @@ class DriverTests(unittest.TestCase):
                 patch.object(native, "route", return_value="/app/delivery-note/new"),
                 patch.object(native, "named_controls", return_value=[{"accessibleRole": "Button"}] if has_row else []),
                 patch.object(native, "named_action"), patch.object(native, "click_current"),
-                patch.object(native, "input"), patch.object(native, "click_form_control") as click,
+                patch.object(native, "input") as search, patch.object(native, "click_form_control") as click,
             ):
                 native.grid_action("items", title, "link", field="item_code", value=CONTEXT["document"])
                 observed = [call.args for call in click.call_args_list]
-                expected = [(f"Edit {title} row 1", "Button")]
+                expected = [("Edit Item Code row 1", "Button")]
                 if not has_row:
                     expected.insert(0, (f"{title} Add Row", "Button"))
                 self.assertEqual(observed, expected)
+                search.assert_called_once_with("Search Item", CONTEXT["document"])
 
     def test_web_open_routes_translate_shared_vocabulary_to_frappe_router(self):
         self.assertEqual(desk_route_parts("/desk/selling/account/view/tree"), ["List", "Account", "Tree"])
