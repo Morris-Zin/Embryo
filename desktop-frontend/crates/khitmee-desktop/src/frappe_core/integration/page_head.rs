@@ -397,6 +397,9 @@ pub(super) fn form_action(
         }
         return;
     }
+    if doctype == "Payment Entry" && super::payment_outstanding::open(app, state, desk, action) {
+        return;
+    }
     if create_from_transaction(app, state, desk, action) {
         return;
     }

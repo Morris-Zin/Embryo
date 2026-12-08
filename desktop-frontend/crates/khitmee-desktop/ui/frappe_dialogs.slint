@@ -423,6 +423,8 @@ export component FrappeEmailDialog inherits Rectangle {
 export component FrappeQuickEntryDialog inherits Rectangle {
     in property <bool> open: false;
     in property <string> doctype: "";
+    in property <string> prompt-title;
+    in property <string> prompt-action;
     in property <[FrappeDialogField]> fields: [];
     in property <string> error-message: "";
     in property <bool> busy: false;
@@ -459,7 +461,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 Text {
-                    text: "New " + root.doctype;
+                    text: root.prompt-title == "" ? "New " + root.doctype : root.prompt-title;
                     color: FrappeTokens.text-strong;
                     font-family: Design.font-family;
                     font-size: 17px;
@@ -603,7 +605,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
 
-                DialogActionButton {
+                if root.prompt-action == "": DialogActionButton {
                     text: "Edit Full Form";
                     width: 124px;
                     enabled: !root.busy;
@@ -620,8 +622,8 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                 }
 
                 DialogActionButton {
-                    text: root.busy ? "Saving..." : "Save";
-                    width: 96px;
+                    text: root.prompt-action != "" ? root.prompt-action : root.busy ? "Saving..." : "Save";
+                    width: root.prompt-action == "" ? 96px : 206px;
                     primary: true;
                     enabled: !root.busy;
                     clicked => { root.save-clicked(); }

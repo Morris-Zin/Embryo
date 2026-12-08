@@ -127,6 +127,7 @@ component FormFieldControl inherits Rectangle {
     in property <bool> show-required-empty;
     in property <bool> busy: false;
     callback field-edited(string, string);
+    callback button-pressed(string);
     callback link-opened(string, string);
     callback link-search(string, string, string, string);
     property <bool> multiline: field.fieldtype == "Small Text" || field.fieldtype == "Text" || field.fieldtype == "Long Text" || field.fieldtype == "Text Editor" || field.fieldtype == "Markdown Editor" || field.fieldtype == "HTML Editor" || field.fieldtype == "Code" || field.fieldtype == "JSON";
@@ -297,7 +298,9 @@ component FormFieldControl inherits Rectangle {
     }
     if field.fieldtype == "Button": Button {
         x: 0px; y: 0px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
-        text: field.label; variant: "secondary"; enabled: false;
+        text: field.label; variant: "secondary";
+        enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders");
+        clicked => { root.button-pressed(field.key); }
     }
 }
 
@@ -932,6 +935,7 @@ export component FrappeFormView inherits Rectangle {
                 field: field;
                 busy: root.busy;
                 field-edited(key, value) => { root.field-edited(key, value); }
+                button-pressed(key) => { root.action-selected(key); }
                 link-opened(dt, name) => { root.link-opened(dt, name); }
                 link-search(key, label, dt, query) => {
                     root.link-search(key, label, dt, query, self.absolute-position.x, self.absolute-position.y + 56px);
