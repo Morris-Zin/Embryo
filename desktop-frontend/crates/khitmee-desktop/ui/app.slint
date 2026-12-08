@@ -11,7 +11,7 @@ import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, F
 import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
-import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView } from "frappe_report.slint";
+import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView, ReportGroupingControls } from "frappe_report.slint";
 import { ReportChartPlot } from "report_chart.slint";
 import { UpdateItemsDialog, UpdateItemsRow, FrappeLinkOption, FrappeDialogField, FrappeAttachmentItem, FrappeCommentItem, FrappeAssignmentItem, FrappeLinkAutocompletePopup, FrappeQuickEntryDialog, FrappeChildRowModal, FrappeConfirmDialog, FrappeCommentAssignPanel, FrappeMessageDialog } from "frappe_dialogs.slint";
 import { FrappeNumberCard, FrappeChartPoint, FrappeChartCard, FrappeKanbanCard, FrappeKanbanColumn, FrappeCalendarEventPill, FrappeCalendarCell, FrappeKanbanFilter, FrappeDashboardView, FrappeKanbanView, FrappeCalendarView, FrappePrintPreviewView, ViewErrorDialog } from "frappe_views.slint";
@@ -296,6 +296,7 @@ export component AppWindow inherits Window {
     in property <string> report-builder-doctype;
     in property <string> report-builder-sort-label;
     in property <int> report-builder-filter-count;
+    in property <ReportGroupingControls> report-builder-grouping;
     in property <bool> report-builder-has-more;
     in property <string> report-filter-choice-key;
     in property <[string]> report-filter-choices;
@@ -551,7 +552,7 @@ export component AppWindow inherits Window {
     callback report-sort-column(int);
     callback report-builder-page-changed(int);
     callback report-builder-load-more();
-    callback report-builder-group-chosen(string);
+    callback report-builder-group-chosen(int, int, int);
     callback report-filter-link-chosen(string, string);
     callback report-cell-link-clicked(string, string);
     callback report-visible-rows(int, int);
@@ -1128,8 +1129,9 @@ export component AppWindow inherits Window {
         builder-doctype: root.report-builder-doctype;
         builder-sort-label: root.report-builder-sort-label;
         builder-filter-count: root.report-builder-filter-count;
+        grouping: root.report-builder-grouping;
         add-clicked => { root.frappe-add-clicked(); }
-        group-chosen(field) => { root.report-builder-group-chosen(field); }
+        group-chosen(field, function, number) => { root.report-builder-group-chosen(field, function, number); }
         builder-page-size: root.report-builder-page-size;
         builder-has-more: root.report-builder-has-more;
         builder-page-changed(size) => { root.report-builder-page-changed(size); }

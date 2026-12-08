@@ -1,6 +1,7 @@
 pub mod export;
 pub mod format;
 mod chart;
+mod grouping;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
 use self::format::{
@@ -8,8 +9,9 @@ use self::format::{
     value_as_f64, value_to_text,
 };
 use chrono::{Local, Months, NaiveDate};
+use grouping::GroupOptions;
 use khitmee_erp::report::{
-    ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
+    BuilderAggregate, BuilderGroup, ReportBuilderRequest, ReportColumn, ReportFilterDef, ReportMetadata,
     ReportResult, ReportRow,
 };
 use khitmee_erp::ErpClient;
@@ -254,6 +256,7 @@ impl Default for ReportViewState {
 pub struct ReportController {
     state: ReportViewState,
     builder_metadata: Option<Value>,
+    builder_group_options: GroupOptions,
 }
 
 impl ReportController {
@@ -276,6 +279,7 @@ impl ReportController {
                 ..ReportViewState::default()
             },
             builder_metadata: None,
+            builder_group_options: GroupOptions::default(),
         }
     }
 
@@ -334,6 +338,7 @@ impl ReportController {
 
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
         self.builder_metadata = None;
+        self.builder_group_options = GroupOptions::default();
         self.state = ReportViewState {
             report_name: name,
             report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
@@ -347,6 +352,7 @@ impl ReportController {
     pub(crate) fn for_run(&self) -> Self {
         Self {
             builder_metadata: self.builder_metadata.clone(),
+            builder_group_options: self.builder_group_options.clone(),
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
                 report_type: self.state.report_type.clone(),
@@ -483,7 +489,7 @@ impl ReportController {
         self.builder_metadata = None;
     }
 
-    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, settings: Option<&Value>) {
+    pub fn set_builder_columns(&mut self, fields: Vec<String>, metadata: Value, bundle: &Value, settings: Option<&Value>) {
         if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
             let settings = settings.unwrap_or(&Value::Null);
             request.fields = settings["fields"].as_array().map(|saved| saved.iter().filter_map(|row| {
@@ -541,18 +547,26 @@ impl ReportController {
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
                     })
                 }).collect();
+            self.builder_group_options = GroupOptions::new(&request.doctype, &metadata, bundle);
+            request.group_by = self.builder_group_options.saved(&request.doctype, &settings["group_by"]);
             self.builder_metadata = Some(metadata);
         }
     }
 
     pub(crate) fn builder_page(&self) -> Option<(usize, bool, bool)> {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
-        let ascending = request.order_by.as_deref().is_some_and(|order| order.ends_with(" asc"));
+        let ascending = request.group_by.is_none()
+            && request.order_by.as_deref().is_some_and(|order| order.ends_with(" asc"));
         Some((request.page_length, ascending, self.state.builder_has_more))
     }
 
     pub(crate) fn builder_sort_label(&self) -> String {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return String::new() };
+        if request.group_by.is_some() {
+            return self.state.result.as_ref().and_then(|result| result.columns.iter()
+                .find(|column| column.fieldname == "_aggregate_column"))
+                .map_or_else(|| "Aggregate".into(), |column| column.label.clone());
+        }
         let field = request.order_by.as_deref().and_then(|order| order.rsplit_once(' ').map(|(field, _)| field))
             .unwrap_or("creation").rsplit('.').next().unwrap_or("creation").trim_matches('`');
         match field {
@@ -573,12 +587,56 @@ impl ReportController {
         }
     }
 
-    pub(crate) fn set_builder_group(&mut self, field: &str) -> bool {
+    pub(crate) fn builder_group_controls(&self) -> crate::ReportGroupingControls {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return Default::default() };
+        let options = &self.builder_group_options;
+        let fields = GroupOptions::labels(&options.fields, &request.doctype);
+        let numbers = GroupOptions::labels(&options.numbers, &request.doctype);
+        let (field, function, number) = request.group_by.as_ref().map_or((-1, 0, -1), |group| {
+            let field = options.fields.iter().position(|option| option.field == group.field)
+                .map_or(-1, |index| index as i32);
+            let (function, source) = match &group.aggregate {
+                BuilderAggregate::Count => (0, None),
+                BuilderAggregate::Sum(field) => (1, Some(field)),
+                BuilderAggregate::Average(field) => (2, Some(field)),
+            };
+            let number = options.numbers.iter().position(|option| Some(&option.field) == source)
+                .map_or(-1, |index| index as i32);
+            (field, function, number)
+        });
+        crate::ReportGroupingControls {
+            fields: crate::frappe_core::state::slint_model(fields.into_iter().map(Into::into).collect()),
+            numbers: crate::frappe_core::state::slint_model(numbers.into_iter().map(Into::into).collect()),
+            field, function, number,
+        }
+    }
+
+    pub(crate) fn set_builder_group(&mut self, field: i32, function: i32, number: i32) -> bool {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return false };
-        if !field.is_empty() && !self.state.filters.iter().any(|filter| filter.def.fieldname == field) {
+        let mut group = None;
+        if let Some(option) = self.builder_group_options.fields.get(field as usize) {
+            let field = option.field.clone();
+            let aggregate = match function {
+                0 => BuilderAggregate::Count,
+                1 | 2 => {
+                    let Some(source) = self.builder_group_options.numbers.get(number as usize) else { return false };
+                    if source.field.doctype != request.doctype && source.field.doctype != field.doctype {
+                        self.state.error_message = Some("Parent-to-child or child-to-different-child grouping is not allowed.".into());
+                        return false;
+                    }
+                    if function == 1 { BuilderAggregate::Sum(source.field.clone()) }
+                    else { BuilderAggregate::Average(source.field.clone()) }
+                }
+                _ => return false,
+            };
+            group = Some(BuilderGroup { field, aggregate });
+        }
+        if request.group_by == group {
             return false;
         }
-        request.group_by = (!field.is_empty()).then(|| field.to_owned());
+        request.group_by = group;
+        request.start = 0;
+        self.state.sort_column = None;
         true
     }
 
@@ -590,6 +648,7 @@ impl ReportController {
             }
             request.page_length = size;
         } else {
+            if request.group_by.is_some() { return false; }
             let Some(order) = request.order_by.as_mut() else { return false };
             let (field, direction) = order.rsplit_once(' ').unwrap_or((order, "desc"));
             *order = format!("{field} {}", if direction.eq_ignore_ascii_case("desc") { "asc" } else { "desc" });
@@ -785,8 +844,12 @@ impl ReportController {
 
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
     pub fn apply_report_result(&mut self, mut result: ReportResult) {
-        if matches!(self.state.mode, ReportMode::ReportBuilder(_)) {
-            apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
+        if let ReportMode::ReportBuilder(request) = &self.state.mode {
+            if let Some(group) = &request.group_by {
+                self.builder_group_options.apply_columns(group, &mut result.columns);
+            } else {
+                apply_builder_metadata(&mut result, self.builder_metadata.as_ref());
+            }
         }
         self.state.report_name = result.report_name.clone();
         self.state.status_message = result.message.clone();
