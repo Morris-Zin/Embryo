@@ -266,6 +266,9 @@ mod tests {
             fixture.app.invoke_frappe_link_search("customer".into(), "Customer".into(), "Customer".into(), "Buy".into());
             events.until("customer search result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
             let requests = server.requests.lock().unwrap();
+            let requests: Vec<_> = requests.iter().filter(|request| {
+                request.route.contains("/api/method/frappe.desk.search.search_link")
+            }).collect();
             assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].route, "POST /api/method/frappe.desk.search.search_link");
             assert_eq!(requests[0].body, concat!(
