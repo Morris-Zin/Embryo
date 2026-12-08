@@ -92,6 +92,17 @@ fn report_filter_env_overrides() -> Option<Map<String, Value>> {
         .cloned()
 }
 
+fn multiselect_parts(value: &str) -> (Option<Vec<String>>, String) {
+    let mut stream = serde_json::Deserializer::from_str(value).into_iter::<Vec<String>>();
+    if value.trim_start().starts_with('[') {
+        if let Some(Ok(selected)) = stream.next() {
+            let rest = value[stream.byte_offset()..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+            return (Some(selected), rest.trim().to_owned());
+        }
+    }
+    (None, value.rsplit(',').next().unwrap_or_default().trim().to_owned())
+}
+
 fn apply_report_filter_overrides(filters: &mut [FilterState], overrides: &Map<String, Value>) {
     for filter in filters.iter_mut() {
         let Some(raw) = overrides.get(&filter.def.fieldname) else {
@@ -417,7 +428,6 @@ impl ReportController {
 
         let mut filters = route_filters.clone();
         if chart_source {
-            // chart_widget.js: update_default_date_filters
             for filter in &self.state.filters {
                 let def = &filter.def;
                 let has_saved_date = filters.get(&def.fieldname)
@@ -901,9 +911,9 @@ impl ReportController {
             return None;
         }
         let query = if filter.def.fieldtype == "MultiSelectList" {
-            filter.value.rsplit(',').next().unwrap_or_default()
+            multiselect_parts(&filter.value).1
         } else {
-            &filter.value
+            filter.value.clone()
         };
         let filters: Map<String, Value> = filter.def.link_search_filters.iter().filter_map(|condition| {
             let dependency = self.state.filters.iter()
@@ -921,11 +931,17 @@ impl ReportController {
     pub(crate) fn choose_filter_link(&mut self, fieldname: &str, selected: &str) {
         let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
         let value = if filter.def.fieldtype == "MultiSelectList" {
-            let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
-            values.pop();
-            values.retain(|value| !value.is_empty() && *value != selected);
-            values.push(selected);
-            values.join(", ")
+            if let (Some(mut values), _) = multiselect_parts(&filter.value) {
+                values.retain(|value| value != selected);
+                values.push(selected.to_owned());
+                serde_json::to_string(&values).unwrap_or_default()
+            } else {
+                let mut values = filter.value.split(',').map(str::trim).collect::<Vec<_>>();
+                values.pop();
+                values.retain(|value| !value.is_empty() && *value != selected);
+                values.push(selected);
+                values.join(", ")
+            }
         } else {
             selected.to_owned()
         };
@@ -1307,6 +1323,29 @@ mod tests {
         assert_eq!(filters[0].value, "2026-11-26");
         assert!(filters[1].checked);
         assert_eq!(filters[1].value, "1");
+    }
+
+    #[test]
+    fn chart_multiselect_override_stays_editable_in_the_filter_picker() {
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.state.filters = vec![FilterState::from_def(ReportFilterDef {
+            fieldname: "warehouse".to_owned(),
+            label: "Warehouse".to_owned(),
+            fieldtype: "MultiSelectList".to_owned(),
+            options: "Warehouse".to_owned(),
+            default_value: String::new(),
+            mandatory: false,
+            wildcard_filter: false,
+            hidden: false,
+            link_search_filters: Vec::new(),
+        })];
+        let overrides = json!({"warehouse": ["Warehouse A", "Store, North"]});
+        apply_report_filter_overrides(&mut ctrl.state.filters, overrides.as_object().unwrap());
+        ctrl.state.filters[0].value.push_str(", Ware");
+        assert_eq!(ctrl.filter_link_search("warehouse").unwrap().1, "Ware");
+        ctrl.choose_filter_link("warehouse", "Warehouse C");
+        assert_eq!(serde_json::from_str::<Vec<String>>(&ctrl.state.filters[0].value).unwrap(),
+            ["Warehouse A", "Store, North", "Warehouse C"]);
     }
 
     #[test]
