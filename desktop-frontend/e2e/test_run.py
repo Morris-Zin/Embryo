@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from bench import Bench, Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
-from drivers.native import NativeDriver, connect_mcp, launch_environment
+from drivers.native import Mcp, NativeDriver, connect_mcp, launch_environment
 from drivers.web import WebDriver, desk_route, desk_route_parts, storage_state_from_cookies, visible_marker
 from run import LIVE_SCENARIO_DIRS, ROOT, SCENARIO_DIRS, check_step, execute, run_batch, run_target, scenario_archetype, write_matrix
 from scenario import ScenarioError, interpolate, load_scenarios, parse_step
@@ -198,6 +198,8 @@ class ScenarioTests(unittest.TestCase):
             "/app/query-report/Accounts Payable",
         )
         self.assertEqual(canonical_route("/app/selling"), "/app/selling")
+        self.assertEqual(canonical_route("/desk/build/todo/view/kanban/example"), "/app/todo/view/kanban/example")
+        self.assertEqual(canonical_route("/desk/build"), "/app/build")
         self.assertEqual(
             canonical_route("/desk/selling/journal-entry/view/list"),
             "/app/journal-entry",
@@ -719,6 +721,16 @@ class DriverTests(unittest.TestCase):
         slow.close.assert_called_once_with()
         ready.close.assert_not_called()
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.05, 0.1])
+
+    def test_mcp_drag_uses_the_interaction_timeout(self):
+        mcp = Mcp(49321)
+        mcp.connection = Mock()
+        mcp.connection.getresponse.side_effect = TimeoutError()
+
+        with self.assertRaisesRegex(TimeoutError, "drag_element timed out"):
+            mcp.call("drag_element", elementHandle="drag", target={"x": 600, "y": 650})
+
+        self.assertEqual(mcp.connection.timeout, 12)
 
     def test_native_authenticated_window_accepts_user_and_rejects_guest_or_login(self):
         native = NativeDriver(Credentials("http://bench.invalid", "Administrator", "password"), None, CONTEXT)

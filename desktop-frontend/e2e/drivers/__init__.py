@@ -6,7 +6,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 
 MODULE_PREFIXES = {
-    "accounts", "accounting", "assets", "buying", "core", "crm", "erpnext",
+    "accounts", "accounting", "assets", "build", "buying", "core", "crm", "erpnext",
     "hr", "manufacturing", "payroll", "projects", "quality-management",
     "selling", "setup", "stock", "support",
 }

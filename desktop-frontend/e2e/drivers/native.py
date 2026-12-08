@@ -37,7 +37,8 @@ class Mcp:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         tool = params.get("name") if method == "tools/call" else None
-        timeout = 12 if tool in {"click_element", "dispatch_key_event", "invoke_accessibility_action"} else 3
+        interactive = {"click_element", "dispatch_key_event", "drag_element", "invoke_accessibility_action"}
+        timeout = 12 if tool in interactive else 3
         self.connection.timeout = timeout
         if self.connection.sock is not None:
             self.connection.sock.settimeout(timeout)

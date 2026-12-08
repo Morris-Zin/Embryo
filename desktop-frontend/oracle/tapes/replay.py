@@ -195,7 +195,9 @@ def compare_outcome(expected, actual):
     diff = {}
     for key in ("route", "title", "breadcrumb", "feedback"):
         left, right = expected[key], actual[key]
-        if key == "title":
+        if key == "route":
+            left, right = canonical_route(left), canonical_route(right)
+        elif key == "title":
             left, right = normalize(left), normalize(right)
         elif key == "breadcrumb":
             left, right = list(map(normalize, left)), list(map(normalize, right))
