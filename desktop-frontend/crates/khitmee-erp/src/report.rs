@@ -148,13 +148,38 @@ pub struct ReportResult {
     pub message: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuilderField {
+    pub doctype: String,
+    pub fieldname: String,
+}
+
+impl BuilderField {
+    pub fn sql_name(&self) -> String {
+        format!("`tab{}`.`{}`", self.doctype, self.fieldname)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuilderAggregate {
+    Count,
+    Sum(BuilderField),
+    Average(BuilderField),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuilderGroup {
+    pub field: BuilderField,
+    pub aggregate: BuilderAggregate,
+}
+
 /// Parameters for executing a Frappe Report Builder query via `frappe.desk.reportview.get`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportBuilderRequest {
     pub doctype: String,
     pub fields: Vec<String>,
     pub filters: Value,
-    pub group_by: Option<String>,
+    pub group_by: Option<BuilderGroup>,
     pub order_by: Option<String>,
     pub start: usize,
     pub page_length: usize,
@@ -353,22 +378,45 @@ impl ErpClient {
         });
         // Frappe v16 `reportview.get` rejects `add_totals_row` (only export honours it), so the
         // server never appends a totals row; don't treat the last data row as one.
-        if let Some(group_by) = request.group_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let qualified = format_report_builder_fields(&request.doctype, &[group_by.to_owned()]);
-            let column = &qualified[0];
-            body["fields"] = json!([column, {"COUNT": "name", "as": "count"}]);
-            body["with_comment_count"] = json!(0);
+        if let Some(group) = &request.group_by {
+            let column = group.field.sql_name();
+            let (doctype, field) = (&group.field.doctype, &group.field.fieldname);
+            body["fields"] = if doctype == &request.doctype {
+                json!([column])
+            } else {
+                json!([format!("{column} as '{doctype}:{field}'"),
+                    format!("`tab{doctype}`.`name` as '{doctype}:name'")])
+            };
+            let (function, source, field) = match &group.aggregate {
+                BuilderAggregate::Count => ("count", request.doctype.as_str(), "name"),
+                BuilderAggregate::Sum(field) => ("sum", field.doctype.as_str(), field.fieldname.as_str()),
+                BuilderAggregate::Average(field) => ("avg", field.doctype.as_str(), field.fieldname.as_str()),
+            };
+            body["with_comment_count"] = json!(false);
             body["group_by"] = json!(column);
-            body["order_by"] = json!(format!("{column} asc"));
+            body["aggregate_on_field"] = json!(field);
+            body["aggregate_on_doctype"] = json!(source);
+            body["aggregate_function"] = json!(function);
+            body["order_by"] = json!("_aggregate_column desc");
         } else if let Some(order_by) = request.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             body["order_by"] = Value::String(order_by.to_owned());
         }
         let payload = self.post_method("frappe.desk.reportview.get", &body)?;
-        Ok(parse_report_builder_response(
+        let mut result = parse_report_builder_response(
             &request.title(),
             &payload,
             false,
-        ))
+        );
+        if let Some(group) = &request.group_by {
+            let child_id = format!("{}:name", group.field.doctype);
+            if let Some(index) = result.columns.iter().position(|column| column.fieldname == child_id) {
+                result.columns.remove(index);
+                for row in &mut result.rows {
+                    row.values.remove(index);
+                }
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -1208,7 +1256,20 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     }
 
     let report_summary = parse_report_summary(payload.get("report_summary"));
-    let chart = parse_report_chart(payload.get("chart"));
+    let chart = if raw_rows.is_empty() {
+        None
+    } else if matches!(report_name, "First Response Time for Issues" | "First Response Time for Opportunity") {
+        Some(ReportChart {
+            chart_type: "line".into(),
+            labels: raw_rows.iter().map(|row| value_to_plain_string(&row["creation_date"])).collect(),
+            datasets: vec![ReportChartDataset {
+                name: "First Response Time".into(),
+                values: raw_rows.iter().map(|row| chart_number(&row["first_response_time"])).collect(),
+            }],
+        })
+    } else {
+        parse_report_chart(payload.get("chart"))
+    };
     let execution_time = payload.get("execution_time").and_then(Value::as_f64);
     let message = payload
         .get("message")
@@ -1403,12 +1464,7 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
                         .and_then(Value::as_array)
                         .map(|vals| {
                             vals.iter()
-                                .map(|v| {
-                                    v.as_f64()
-                                        .or_else(|| v.as_i64().map(|i| i as f64))
-                                        .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
-                                        .unwrap_or(0.0)
-                                })
+                                .map(chart_number)
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -1418,7 +1474,7 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         })
         .unwrap_or_default();
 
-    if labels.is_empty() && datasets.is_empty() {
+    if labels.is_empty() || datasets.is_empty() {
         return None;
     }
 
@@ -1432,6 +1488,13 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         labels,
         datasets,
     })
+}
+
+fn chart_number(value: &Value) -> f64 {
+    value.as_f64()
+        .or_else(|| value.as_str().and_then(|number| number.parse().ok()))
+        .filter(|number| number.is_finite())
+        .unwrap_or_default()
 }
 
 /// Formats a `ReportResult` as an RFC 4180 CSV string (UTF-8).
