@@ -277,15 +277,19 @@ fn update_rate_tax_template(
     ] {
         copy_present(&mut ctx, field, doc.get(field));
     }
-    let template = post(
+    let response = post(
         client,
         "erpnext.stock.get_item_details.get_item_tax_template",
         &json!({"ctx": ctx}),
     )?;
+    let template = response
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .map_or(Value::Null, |name| json!(name));
     if item["item_tax_template"] == template {
         return Ok(());
     }
-    let tax_map = if value_is_truthy(Some(&template)) {
+    let tax_map = if template.is_string() {
         post(
             client,
             "erpnext.stock.get_item_details.get_item_tax_map",
@@ -324,10 +328,12 @@ fn apply_price_list(
         "erpnext.stock.get_item_details.apply_price_list",
         &payload,
     )?;
-    for field in ["price_list_currency", "plc_conversion_rate"] {
-        if value_is_truthy(response["parent"].get(field)) {
-            doc[field] = response["parent"][field].clone();
-        }
+    let parent = &response["parent"];
+    if !txt(parent.get("price_list_currency")).is_empty() {
+        doc["price_list_currency"] = parent["price_list_currency"].clone();
+    }
+    if num(parent.get("plc_conversion_rate")) != 0.0 {
+        doc["plc_conversion_rate"] = parent["plc_conversion_rate"].clone();
     }
     apply_pricing_children(doc, &response["children"], defaults);
     if let Some(rows) = doc.get("items").and_then(Value::as_array) {
@@ -384,14 +390,14 @@ pub(super) fn apply_header_trigger(
     }
     let cost_center = doc
         .get("cost_center")
-        .filter(|value| value_is_truthy(Some(value)))
+        .filter(|value| !txt(Some(value)).is_empty())
         .cloned();
     for tax in taxes {
         let index =
             crate::frappe_write::child_table::add_child_row(doc, "taxes", tax_doctype, None);
         let row = &mut doc["taxes"][index];
         copy_response_fields(row, tax);
-        if !value_is_truthy(row.get("cost_center")) {
+        if txt(row.get("cost_center")).is_empty() {
             if let Some(center) = &cost_center {
                 row["cost_center"] = center.clone();
             }
@@ -547,19 +553,19 @@ pub(super) fn select_item(
         (
             "customer",
             doc.get("customer")
-                .filter(|v| value_is_truthy(Some(v)))
+                .filter(|v| !txt(Some(v)).is_empty())
                 .or_else(|| doc.get("party_name")),
         ),
         (
             "price_list",
             doc.get("selling_price_list")
-                .filter(|v| value_is_truthy(Some(v)))
+                .filter(|v| !txt(Some(v)).is_empty())
                 .or_else(|| doc.get("buying_price_list")),
         ),
         (
             "project",
             row.get("project")
-                .filter(|v| value_is_truthy(Some(v)))
+                .filter(|v| !txt(Some(v)).is_empty())
                 .or_else(|| doc.get("project")),
         ),
         ("net_rate", row.get("rate")),
@@ -969,6 +975,36 @@ mod tests {
         assert_eq!(out["items"][0]["rate"].as_f64(), Some(90.0));
         assert_eq!(out["items"][0]["amount"].as_f64(), Some(180.0));
         assert_eq!(out["grand_total"].as_f64(), Some(180.0));
+    }
+
+    #[test]
+    fn empty_item_tax_template_response_keeps_the_link_empty() {
+        let server = DeskServer::new(|request| {
+            assert_eq!(
+                request.route,
+                "/api/method/erpnext.stock.get_item_details.get_item_tax_template"
+            );
+            DeskReply::json(json!({}))
+        });
+        let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+        let order = json!({
+            "doctype": "Purchase Order", "company": "Khitmee", "conversion_rate": 1,
+            "transaction_date": "2026-12-02",
+            "items": [{"doctype": "Purchase Order Item", "item_code": "ITEM", "qty": 3,
+                       "rate": 101, "price_list_rate": 125, "conversion_factor": 1}],
+        });
+        let result =
+            apply_item_trigger(Some(&client), &order, 0, "rate", &SysDefaults::default()).unwrap();
+        assert!(result["items"][0].get("item_tax_template").is_none());
+        assert_eq!(result["grand_total"].as_f64(), Some(303.0));
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let args = serde_json::from_str::<Value>(&requests[0].body).unwrap();
+        assert_eq!(
+            args,
+            json!({"ctx": {"item_code": "ITEM", "company": "Khitmee",
+                                       "transaction_date": "2026-12-02", "base_net_rate": 101}})
+        );
     }
 
     #[test]
