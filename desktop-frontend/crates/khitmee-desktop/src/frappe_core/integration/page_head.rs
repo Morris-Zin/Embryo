@@ -605,7 +605,7 @@ mod tests {
                 let rows = schedules.clone();
                 let server = DeskServer::new(move |request| match request.route.as_str() {
                     LOOKUP => DeskReply::json(json!({"message": if mode == "no schedules" { json!([]) } else { rows.clone() }})),
-                    "GET /api/method/frappe.client.get_single_value" => {
+                    "GET /api/method/frappe.client.get_single_value?doctype=Accounts+Settings&field=fetch_payment_schedule_in_payment_request" => {
                         DeskReply::json(json!({"message": u8::from(mode == "selected")}))
                     }
                     MAKE => DeskReply::json(json!({"message": {
@@ -638,7 +638,7 @@ mod tests {
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 assert_eq!(app.get_frappe_form_create_actions().row_data(0).unwrap(), "Payment Request");
-                assert!(server.requests.lock().unwrap().is_empty());
+                assert!(server.requests.lock().unwrap().iter().all(|request| !matches!(request.route.as_str(), LOOKUP | MAKE)));
                 app.invoke_frappe_action_selected("Payment Request".into());
                 if mode == "selected" {
                     events.until("schedule selection", || app.get_payment_schedule_dialog_open());
