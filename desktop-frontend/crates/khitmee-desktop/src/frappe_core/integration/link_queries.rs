@@ -315,6 +315,7 @@ mod tests {
             {
                 let mut state = fixture.state.borrow_mut();
                 state.frappe_doctypes[0] = "Sales Order".into();
+                state.frappe_current_document = "SO-1".into();
                 state.frappe_current_document_payload = Some(json!({
                     "doctype":"Sales Order","name":"SO-1","company":"Co","items":[
                         {"name":"line-1","item_code":"SKU-1","warehouse":"Other"},

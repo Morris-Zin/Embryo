@@ -390,7 +390,7 @@ pub(super) fn choose_grid_link(
     if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some()
         && edit_grid_field(app, state, desk, &cell.table, cell.index, field, value)
     {
-        refresh_grid(app, state);
+        crate::frappe_core::form::render_frappe_form(app, state, true);
     }
 }
 
