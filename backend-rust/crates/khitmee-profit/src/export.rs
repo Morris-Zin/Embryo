@@ -1,5 +1,5 @@
-//! Streaming `<10 MiB` RAM Full-Year CSV Export Engine (`enqueue_export` & `prepare_export_download`)
-//! with byte-for-byte parity to `apps/khitmee_ops/khitmee_ops/api/profit_export.py` and
+//! Streaming full-year CSV export engine (`enqueue_export` & `prepare_export_download`)
+//! mirroring `apps/khitmee_ops/khitmee_ops/api/profit_export.py` and
 //! `apps/khitmee_ops/khitmee_ops/profit_summary/export_service.py`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -55,17 +55,12 @@ pub const EXPORT_HEARTBEAT_INTERVAL_SECONDS: u64 = 30;
 pub const EXPORT_HEARTBEAT_FAILURE_SECONDS: u64 = 90;
 pub const EXPORT_HEARTBEAT_STALE_SECONDS: i64 =
     EXPORT_TIMEOUT_SECONDS + EXPORT_RECOVERY_GRACE_SECONDS;
-pub const EXPORT_RECOVERY_SCAN_LIMIT: usize = 8;
 /// Safely below MariaDB's `in_predicate_conversion_threshold = 1000` (avoids TVC derived-table blowup!).
 pub const EXPORT_INVOICE_BATCH_SIZE: usize = 400;
 /// Periodic `sync_data` cadence (in days) so 200 MiB CSV writes bound Linux dirty page cache.
 const EXPORT_SYNC_INTERVAL_DAYS: u64 = 16;
 pub const CSV_BUF_WRITER_CAPACITY: usize = 65_536;
-pub const ABANDONED_WORKER_REASON: &str = "abandoned: worker lost";
-pub const ABANDONED_QUEUE_REASON: &str = "abandoned: queue job missing";
 
-/// Tracks export_log_names currently scheduled/running in this process so orphaned
-/// `Queued` rows left behind after a process restart can be safely recovered past grace.
 static ACTIVE_LOCAL_EXPORTS: LazyLock<StdMutex<HashSet<String>>> =
     LazyLock::new(|| StdMutex::new(HashSet::new()));
 
@@ -87,25 +82,18 @@ fn is_local_export_active(name: &str) -> bool {
         .is_ok_and(|guard| guard.contains(name))
 }
 
-/// Pure abandoned-export classifier matching `export_service.py::_abandoned_export_reason`.
-pub fn abandoned_export_reason(
+pub fn needs_oracle_export_recovery(
     status: &str,
     modified: Option<NaiveDateTime>,
-    now_dt: NaiveDateTime,
-    is_locally_active: bool,
-) -> Option<&'static str> {
-    let mod_dt = modified?;
-    if status == "Running" {
-        if mod_dt + Duration::seconds(EXPORT_HEARTBEAT_STALE_SECONDS) < now_dt {
-            return Some(ABANDONED_WORKER_REASON);
-        }
-    } else if status == "Queued"
-        && mod_dt + Duration::seconds(EXPORT_RECOVERY_GRACE_SECONDS) < now_dt
-        && !is_locally_active
-    {
-        return Some(ABANDONED_QUEUE_REASON);
+    now: NaiveDateTime,
+    locally_active: bool,
+) -> bool {
+    let Some(modified) = modified else { return false };
+    match status {
+        "Queued" => !locally_active && now - modified >= Duration::seconds(EXPORT_RECOVERY_GRACE_SECONDS),
+        "Running" => now - modified > Duration::seconds(EXPORT_HEARTBEAT_STALE_SECONDS),
+        _ => false,
     }
-    None
 }
 
 /// Recursively canonicalize a JSON value matching `export_service.py::_json_value`.
@@ -156,7 +144,7 @@ pub fn canonical_filters(map: &Map<String, Value>) -> Map<String, Value> {
 /// Compact sorted JSON matching `json.dumps(canonical_filters(f), sort_keys=True, separators=(",", ":"))`.
 pub fn canonical_filters_json(map: &Map<String, Value>) -> String {
     let canonical = canonical_filters(map);
-    serde_json::to_string(&Value::Object(canonical)).unwrap_or_else(|_| "{}".to_string())
+    crate::python_json::compact_ascii(&Value::Object(canonical))
 }
 
 pub fn compute_filters_hash(filters_json: &str) -> String {
@@ -655,8 +643,6 @@ pub async fn enqueue_export(
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
 
-    // Only unrestricted actors run in Rust; restricted actors fail closed to Oracle so
-    // HMAC-signed scope manifests & `build_match_conditions` are 100% Oracle-exact.
     let link_filters = collect_link_filters(&normalized_map);
     match authorize_profit_request(
         pool,
@@ -723,9 +709,11 @@ pub async fn enqueue_export(
     .await;
     drop(conn);
 
-    let (response, newly_queued_name) = admission_res?;
+    let (response, newly_queued_name) = match admission_res? {
+        EngineOutcome::Handled(admission) => admission,
+        EngineOutcome::Fallback(reason) => return Ok(EngineOutcome::Fallback(reason)),
+    };
 
-    // Spawn the `<10 MiB` streaming Tokio background worker immediately!
     if let Some(export_log_name) = newly_queued_name {
         register_local_export(&export_log_name);
         let job_pool = pool.clone();
@@ -763,78 +751,32 @@ async fn admit_export_under_lock(
     active_dedupe_key: &str,
     permission_fingerprint: &str,
     now_dt: NaiveDateTime,
-) -> Result<(EnqueueExportResponse, Option<String>), EngineError> {
+) -> EngineResult<(EnqueueExportResponse, Option<String>)> {
     sqlx::query("START TRANSACTION").execute(&mut *conn).await?;
 
     let outcome = async {
-        // Scan & recover any stale abandoned exports (matching `_get_live_active_export`).
-        let mut live_existing = None;
-        let mut settled = false;
-        for _ in 0..EXPORT_RECOVERY_SCAN_LIMIT {
-            let row = sqlx::query(&format!(
-                "SELECT `name`, `status`, `expires_at`, `artifact_published`, \
-                        `active_dedupe_key`, `permission_fingerprint`, `modified`, `export_uuid` \
-                 FROM `{}` \
-                 WHERE `active_dedupe_key` IS NOT NULL AND `status` IN ('Queued', 'Running') \
-                 ORDER BY (`active_dedupe_key` = ?) DESC \
-                 LIMIT 1 FOR UPDATE",
-                schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
-            ))
-            .bind(active_dedupe_key)
-            .fetch_optional(&mut *conn)
-            .await?;
+        let row = sqlx::query(&format!(
+            "SELECT `name`, `status`, `expires_at`, `artifact_published`, \
+                    `active_dedupe_key`, `permission_fingerprint`, `modified` \
+             FROM `{}` \
+             WHERE `active_dedupe_key` IS NOT NULL AND `status` IN ('Queued', 'Running') \
+             ORDER BY (`active_dedupe_key` = ?) DESC \
+             LIMIT 1 FOR UPDATE",
+            schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+        ))
+        .bind(active_dedupe_key)
+        .fetch_optional(&mut *conn)
+        .await?;
 
-            let Some(existing) = row else {
-                settled = true;
-                break;
-            };
-
+        if let Some(existing) = row {
             let name: String = existing.try_get("name")?;
-            let status: String = existing
-                .try_get::<Option<String>, _>("status")
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            let modified: Option<NaiveDateTime> = existing
-                .try_get::<Option<NaiveDateTime>, _>("modified")
-                .ok()
-                .flatten();
+            let status: String = existing.try_get("status")?;
+            let modified: Option<NaiveDateTime> = existing.try_get("modified")?;
 
-            if let Some(reason) =
-                abandoned_export_reason(&status, modified, now_dt, is_local_export_active(&name))
-                && let Some(mod_dt) = modified
-            {
-                sqlx::query(&format!(
-                    "UPDATE `{}` \
-                     SET `status` = 'Failed', `active_dedupe_key` = NULL, \
-                         `error` = ?, `modified` = ? \
-                     WHERE `name` = ? AND `status` = ? AND `modified` = ?",
-                    schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
-                ))
-                .bind(reason)
-                .bind(now_dt)
-                .bind(&name)
-                .bind(&status)
-                .bind(mod_dt)
-                .execute(&mut *conn)
-                .await?;
-                continue;
+            if needs_oracle_export_recovery(&status, modified, now_dt, is_local_export_active(&name)) {
+                return Ok(EngineOutcome::Fallback(FallbackReason::BackgroundQueueEnabled));
             }
 
-            live_existing = Some(existing);
-            settled = true;
-            break;
-        }
-
-        if !settled {
-            return Err(EngineError::RateLimited {
-                code: "busy".to_string(),
-                message: "Profit export recovery is still settling. Retry shortly.".to_string(),
-                retry_after_seconds: 2,
-            });
-        }
-
-        if let Some(existing) = live_existing {
             let existing_key: String = existing
                 .try_get::<Option<String>, _>("active_dedupe_key")
                 .ok()
@@ -864,19 +806,15 @@ async fn admit_export_under_lock(
                 .ok()
                 .flatten();
             let resp = EnqueueExportResponse {
-                export_log_name: existing.try_get("name")?,
-                status: existing
-                    .try_get::<Option<String>, _>("status")
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| "Queued".to_string()),
+                export_log_name: name,
+                status,
                 deduplicated: true,
                 expires_at: format_datetime_iso(expires_at.unwrap_or(now_dt)),
                 artifact_published: i32::from(
                     existing.try_get::<i8, _>("artifact_published").unwrap_or(0),
                 ),
             };
-            return Ok((resp, None));
+            return Ok(EngineOutcome::Handled((resp, None)));
         }
 
         // Insert new Queued export log row.
@@ -920,20 +858,22 @@ async fn admit_export_under_lock(
             expires_at: format_datetime_iso(expires_at),
             artifact_published: 0,
         };
-        Ok((resp, Some(export_log_name)))
+        Ok(EngineOutcome::Handled((resp, Some(export_log_name))))
     }
     .await;
 
-    match outcome {
-        Ok(val) => {
+    match &outcome {
+        Ok(EngineOutcome::Handled(_)) => {
             sqlx::query("COMMIT").execute(&mut *conn).await?;
-            Ok(val)
         }
-        Err(err) => {
+        Ok(EngineOutcome::Fallback(_)) => {
+            sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+        }
+        Err(_) => {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-            Err(err)
         }
     }
+    outcome
 }
 
 fn format_datetime_iso(dt: NaiveDateTime) -> String {
@@ -1080,7 +1020,7 @@ pub async fn prepare_export_download(
     }))
 }
 
-/// Streaming `<10 MiB` RAM background worker for one queued `Khitmee Profit Export Log` row.
+/// Streaming background worker for one queued `Khitmee Profit Export Log` row.
 ///
 /// Opens ONE `REPEATABLE READ` read-only snapshot, spawns a 30s heartbeat updater,
 /// streams 500-invoice keyset batches straight into a 64 KiB `BufWriter`, atomically
@@ -1990,4 +1930,81 @@ async fn mark_export_failed(pool: &Pool<MySql>, export_log_name: &str, error_msg
 
 pub fn remove_file_quietly(path: &Path) {
     let _ = std::fs::remove_file(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::Connection;
+
+    #[tokio::test]
+    #[ignore = "requires isolated MariaDB"]
+    async fn oracle_queue_handoff_preserves_active_export() {
+        let url = std::env::var("KHITMEE_EXPORT_TEST_DATABASE_URL").expect("disposable MariaDB URL");
+        let mut conn = MySqlConnection::connect(&url).await.expect("disposable MariaDB connect");
+        sqlx::query(&format!(
+            "CREATE TEMPORARY TABLE `{}` (\
+                name VARCHAR(140) PRIMARY KEY,\
+                status VARCHAR(30),\
+                expires_at DATETIME,\
+                artifact_published TINYINT,\
+                active_dedupe_key VARCHAR(140),\
+                permission_fingerprint VARCHAR(140),\
+                modified DATETIME,\
+                export_uuid VARCHAR(140),\
+                error TEXT\
+            )",
+            schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+        ))
+        .execute(&mut conn)
+        .await
+        .expect("create temporary export log table");
+        sqlx::query(&format!(
+            "INSERT INTO `{}` (\
+                name, status, expires_at, artifact_published, active_dedupe_key,\
+                permission_fingerprint, modified, export_uuid, error\
+             ) VALUES (\
+                'oracle-job', 'Queued', NULL, 0, 'other-key',\
+                'original', '2026-11-26 11:58:00', 'rq-job', NULL\
+             )",
+            schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+        ))
+        .execute(&mut conn)
+        .await
+        .expect("seed oracle-owned queued row");
+
+        let now = NaiveDateTime::parse_from_str("2026-11-26 12:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let res = admit_export_under_lock(
+            &mut conn,
+            "tester",
+            "{}",
+            "newhash",
+            "tester:newhash",
+            "fp",
+            now,
+        )
+        .await;
+        assert!(
+            matches!(res, Ok(EngineOutcome::Fallback(FallbackReason::BackgroundQueueEnabled))),
+            "stale oracle-owned Queued row must hand off without writes: {res:?}"
+        );
+
+        let row = sqlx::query(&format!(
+            "SELECT `status`, `active_dedupe_key`, `permission_fingerprint`, `error` FROM `{}` WHERE `name` = 'oracle-job'",
+            schema_catalog::TAB_KHITMEE_PROFIT_EXPORT_LOG
+        ))
+        .fetch_one(&mut conn)
+        .await
+        .expect("read back oracle row");
+        assert_eq!(row.try_get::<String, _>("status").unwrap(), "Queued");
+        assert_eq!(row.try_get::<String, _>("active_dedupe_key").unwrap(), "other-key");
+        assert_eq!(row.try_get::<String, _>("permission_fingerprint").unwrap(), "original");
+        assert_eq!(row.try_get::<Option<String>, _>("error").unwrap(), None);
+
+        let in_tx: u64 = sqlx::query_scalar("SELECT @@in_transaction")
+            .fetch_one(&mut conn)
+            .await
+            .expect("transaction state");
+        assert_eq!(in_tx, 0, "fallback admission must roll back, never hold the row lock");
+    }
 }

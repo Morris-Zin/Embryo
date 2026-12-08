@@ -373,7 +373,7 @@ pub fn compute_unrestricted_permission_fingerprint_from_roles(
     map.insert("roles".to_string(), json!(roles_vec));
     map.insert("warehouses".to_string(), json!([]));
 
-    let serialized = serde_json::to_string(&Value::Object(map)).unwrap_or_default();
+    let serialized = crate::python_json::compact_ascii(&Value::Object(map));
     let digest = Sha256::digest(serialized.as_bytes());
     hex::encode(digest)
 }

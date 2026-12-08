@@ -11,11 +11,10 @@ use khitmee_profit::authz::{
     is_strictly_single_company_permission,
 };
 use khitmee_profit::export::{
-    ABANDONED_QUEUE_REASON, ABANDONED_WORKER_REASON, EXPORT_INVOICE_BATCH_SIZE,
-    abandoned_export_reason, canonical_filters_json, compute_filters_hash,
+    EXPORT_INVOICE_BATCH_SIZE, canonical_filters_json, compute_filters_hash,
     generate_frappe_hash_name, generate_uuid_v4, invoice_csv_headers, invoice_row_to_csv_cells,
-    neutralize_formula, safe_filename_part, sanitize_export_uuid, write_csv_record,
-    write_invoice_row_csv_direct,
+    needs_oracle_export_recovery, neutralize_formula, safe_filename_part, sanitize_export_uuid,
+    write_csv_record, write_invoice_row_csv_direct,
 };
 use khitmee_profit::invoice_detail::{
     InvoiceRenderedRow, build_invoice_total_row, invoice_columns, parse_invoice_filters,
@@ -912,32 +911,43 @@ fn collect_link_filters_extracts_all_active_link_doctypes() {
 }
 
 #[test]
-fn abandoned_export_reason_recovers_both_stale_running_and_orphaned_queued() {
+fn needs_oracle_export_recovery_zero_write_boundaries() {
     let now = dt("2026-11-26 12:00:00");
-    // Fresh Running (10m old) -> active
-    assert_eq!(
-        abandoned_export_reason("Running", Some(dt("2026-11-26 11:50:00")), now, false),
-        None
+    assert!(!needs_oracle_export_recovery("Queued", Some(dt("2026-11-26 11:59:30")), now, false));
+    assert!(!needs_oracle_export_recovery("Queued", Some(dt("2026-11-26 11:59:01")), now, false));
+    assert!(needs_oracle_export_recovery("Queued", Some(dt("2026-11-26 11:59:00")), now, false));
+    assert!(needs_oracle_export_recovery("Queued", Some(dt("2026-11-26 11:55:00")), now, false));
+    assert!(!needs_oracle_export_recovery("Queued", Some(dt("2026-11-26 11:55:00")), now, true));
+    assert!(!needs_oracle_export_recovery("Queued", Some(dt("2026-11-26 11:59:00")), now, true));
+    assert!(!needs_oracle_export_recovery("Running", Some(dt("2026-11-26 11:50:00")), now, false));
+    assert!(!needs_oracle_export_recovery("Running", Some(dt("2026-11-26 10:59:00")), now, false));
+    assert!(needs_oracle_export_recovery("Running", Some(dt("2026-11-26 10:58:59")), now, false));
+    assert!(!needs_oracle_export_recovery("Queued", None, now, false));
+    assert!(!needs_oracle_export_recovery("Running", None, now, false));
+    assert!(!needs_oracle_export_recovery("Completed", Some(dt("2026-11-26 10:00:00")), now, false));
+    assert!(!needs_oracle_export_recovery("Failed", Some(dt("2026-11-26 10:00:00")), now, false));
+}
+
+#[test]
+fn unrestricted_permission_fingerprint_matches_cpython_ascii_json_vector() {
+    let roles = BTreeSet::from(
+        ["All", "Desk User", "R\u{f4}le\u{1f680}", "\u{7ba1}\u{7406}\u{7f}"].map(str::to_string),
     );
-    // Stale Running (> 3660s old) -> ABANDONED_WORKER_REASON
     assert_eq!(
-        abandoned_export_reason("Running", Some(dt("2026-11-26 10:50:00")), now, false),
-        Some(ABANDONED_WORKER_REASON)
+        compute_unrestricted_permission_fingerprint_from_roles(&roles, true),
+        "984dfb3f1ab10ee915afe0ba0a7c5495c8893fd600da9263afdb16700c37b987"
     );
-    // Fresh Queued (30s old, within 60s grace) -> active
+}
+
+#[test]
+fn canonical_filters_hash_matches_cpython_ascii_json_vector() {
+    let map = json!({"company": "R\u{f4}le\u{1f680}\u{7f}", "warehouse": "A\\B\"C\n"})
+        .as_object()
+        .unwrap()
+        .clone();
     assert_eq!(
-        abandoned_export_reason("Queued", Some(dt("2026-11-26 11:59:30")), now, false),
-        None
-    );
-    // Old Queued (> 60s) still tracked locally -> active
-    assert_eq!(
-        abandoned_export_reason("Queued", Some(dt("2026-11-26 11:55:00")), now, true),
-        None
-    );
-    // Orphaned Queued (> 60s, NOT tracked locally, e.g. after restart) -> ABANDONED_QUEUE_REASON!
-    assert_eq!(
-        abandoned_export_reason("Queued", Some(dt("2026-11-26 11:55:00")), now, false),
-        Some(ABANDONED_QUEUE_REASON)
+        compute_filters_hash(&canonical_filters_json(&map)),
+        "44c874d87e760d7498d6282509d6c3f36748373680a67ac6658dcc919d7f1b1a"
     );
 }
 

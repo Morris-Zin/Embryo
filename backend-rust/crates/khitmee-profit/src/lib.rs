@@ -1,5 +1,5 @@
 //! `khitmee-profit`: Fast Gross Profit clean-day summary reader, paginated `Invoice` detail
-//! fast path, streaming `<10 MiB` RAM full-year CSV export engine, and Tokio background scheduler.
+//! fast path, streaming full-year CSV export engine, and Tokio background scheduler.
 //!
 //! Strictly obeys ADR-0001:
 //! - Clean Set A past days read directly from `tabDaily Profit by Shop` via exact `rust_decimal`
@@ -10,6 +10,7 @@
 pub mod authz;
 pub mod export;
 pub mod invoice_detail;
+mod python_json;
 pub mod rounding;
 pub mod scheduler;
 pub mod segment_store;
