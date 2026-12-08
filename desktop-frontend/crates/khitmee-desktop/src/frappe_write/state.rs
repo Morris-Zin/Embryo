@@ -121,6 +121,20 @@ pub fn coerce_field_json_value(fieldtype: &str, raw_value: &str) -> Value {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridLinkCell {
+    pub table: String,
+    pub index: usize,
+    pub name: Option<String>,
+}
+
+impl GridLinkCell {
+    pub fn row<'a>(&self, doc: &'a Value) -> Option<&'a Value> {
+        doc.get(&self.table)?.as_array()?.get(self.index)
+            .filter(|row| row["name"].as_str() == self.name.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkAutocompleteState {
     pub open: bool,
@@ -132,6 +146,7 @@ pub struct LinkAutocompleteState {
     pub selected_index: usize,
     pub loading: bool,
     pub generation: u64,
+    pub grid_cell: Option<GridLinkCell>,
 }
 
 impl LinkAutocompleteState {
@@ -142,6 +157,7 @@ impl LinkAutocompleteState {
         target_doctype: &str,
         initial_query: &str,
     ) {
+        self.grid_cell = None;
         self.generation = self.generation.wrapping_add(1);
         self.open = true;
         self.field_key = field_key.to_owned();
@@ -180,6 +196,7 @@ impl LinkAutocompleteState {
     }
 
     pub fn dismiss(&mut self) {
+        self.grid_cell = None;
         self.open = false;
         self.loading = false;
         self.options.clear();

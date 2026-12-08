@@ -305,6 +305,61 @@ mod tests {
     }
 
     #[test]
+    fn inline_grid_link_uses_the_selected_rows_query_and_updates_only_that_row() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":[{"value":"Stores","description":""}]})));
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Sales Order".into(), name: "SO-1".into(),
+            });
+            fixture.app.set_frappe_show_primary_action(true);
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Sales Order".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype":"Sales Order","name":"SO-1","company":"Co","items":[
+                        {"name":"line-1","item_code":"SKU-1","warehouse":"Other"},
+                        {"name":"line-2","item_code":"SKU-2","warehouse":"Previous"},
+                    ],
+                }));
+                state.frappe_metadata.insert("Sales Order".into(), json!({"docs":[
+                    {"name":"Sales Order","doctype":"DocType","fields":[
+                        {"fieldname":"items","fieldtype":"Table","options":"Sales Order Item"},
+                    ]},
+                    {"name":"Sales Order Item","doctype":"DocType","fields":[
+                        {"fieldname":"warehouse","fieldtype":"Link","options":"Warehouse","ignore_user_permissions":0},
+                    ]},
+                ]}));
+            }
+            fixture.app.invoke_frappe_grid_link_search("items".into(), 1, "warehouse".into());
+            assert_eq!(fixture.app.get_link_popup_query().as_str(), "Previous");
+            fixture.app.invoke_link_popup_query_edited("Sto".into());
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            slint::platform::update_timers_and_animations();
+            events.until("warehouse search result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
+            {
+                let requests = server.requests.lock().unwrap();
+                let searches: Vec<_> = requests.iter().filter(|request| {
+                    request.route == "POST /api/method/frappe.desk.search.search_link"
+                }).collect();
+                assert_eq!(searches.len(), 1);
+                assert_eq!(searches[0].body, concat!(
+                    "doctype=Warehouse&filters=%5B%5B%22Warehouse%22%2C%22company%22%2C%22in%22%2C%5B%22%22%2C%22Co%22%5D%5D",
+                    "%2C%5B%22Warehouse%22%2C%22is_group%22%2C%22%3D%22%2C0%5D",
+                    "%2C%5B%22Bin%22%2C%22item_code%22%2C%22%3D%22%2C%22SKU-2%22%5D%5D",
+                    "&ignore_user_permissions=0&link_fieldname=warehouse&page_length=10",
+                    "&query=erpnext.controllers.queries.warehouse_query&reference_doctype=Sales+Order+Item&txt=Sto",
+                ));
+            }
+            fixture.app.invoke_link_popup_option_selected("Stores".into());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["items"][0]["warehouse"], "Other");
+            assert_eq!(doc["items"][1]["warehouse"], "Stores");
+            assert!(state.frappe_form_dirty);
+        });
+    }
+
+    #[test]
     fn sales_invoice_link_popup_sends_form_search() {
         run_ui(|events| {
             let server = DeskServer::new(|_| DeskReply::json(json!({"message":[{"value":"Buyer","description":""}]})));
