@@ -1136,6 +1136,7 @@ pub struct FullDeskControllers {
     view_generation: RouteGeneration,
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
+    payment_schedules: Vec<serde_json::Value>,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
@@ -1196,6 +1197,7 @@ impl FullDeskControllers {
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
             pending_attachments: attachments::PendingAttachments::default(),
+            payment_schedules: Vec::new(),
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
@@ -1923,6 +1925,8 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_frappe_form_busy(false);
     app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
+    desk.payment_schedules.clear();
+    app.set_payment_schedule_dialog_open(false);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_link_popup_open(false);
@@ -4095,6 +4099,25 @@ pub fn bind_full_desk_callbacks(
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_payment_schedule_toggled({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move |key, checked| page_head::update_payment_schedule(&app.unwrap(), &mut desk.borrow_mut(), key.as_str(), checked)
+    });
+    app.on_payment_schedule_confirmed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || page_head::confirm_invoice_payment_schedules(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut())
+    });
+    app.on_payment_schedule_cancelled({
+        let app = app.as_weak();
+        let desk = desk.clone();
+        move || {
+            desk.borrow_mut().payment_schedules.clear();
+            app.unwrap().set_payment_schedule_dialog_open(false);
         }
     });
     app.on_confirm_dialog_cancelled({
