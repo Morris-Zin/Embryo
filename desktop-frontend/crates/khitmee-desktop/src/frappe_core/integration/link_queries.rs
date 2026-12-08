@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 mod accounts;
 mod stock;
+mod transaction_links;
 
 struct Context<'a> {
     doc: &'a Value,
@@ -174,7 +175,8 @@ impl FormLink<'_> {
             doc: self.doc, row: self.row, boot: self.boot, field: self.field,
             target: self.target, fields: self.fields,
         };
-        let rule = accounts::RULES.iter().chain(stock::RULES).chain(CONTROLLER_QUERIES)
+        let rule = accounts::RULES.iter().chain(stock::RULES)
+            .chain(transaction_links::RULES).chain(CONTROLLER_QUERIES)
             .find(|rule| rule.matches(self.doctype, self.table, self.field, self.target));
         let mut request = json!({
             "txt": text, "doctype": self.target, "reference_doctype": self.reference,
