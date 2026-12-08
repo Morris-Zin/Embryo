@@ -283,6 +283,8 @@ mod tests {
                 ]}));
             }
             fixture.app.invoke_frappe_link_search("customer".into(), "Customer".into(), "Customer".into(), "Buy".into());
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            slint::platform::update_timers_and_animations();
             events.until("customer search result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
             let requests = server.requests.lock().unwrap();
             let requests: Vec<_> = requests.iter().filter(|request| {
