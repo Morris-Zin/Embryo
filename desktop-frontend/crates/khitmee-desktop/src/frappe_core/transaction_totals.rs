@@ -234,7 +234,12 @@ fn field_precision(field: &str, row: &Value, defaults: &TransactionPrecision<'_>
     }
 }
 
-fn rounded_field(value: f64, field: &str, row: &Value, defaults: &TransactionPrecision<'_>) -> f64 {
+pub(crate) fn rounded_field(
+    value: f64,
+    field: &str,
+    row: &Value,
+    defaults: &TransactionPrecision<'_>,
+) -> f64 {
     round_js(
         value,
         field_precision(field, row, defaults),

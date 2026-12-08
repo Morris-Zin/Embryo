@@ -2,6 +2,7 @@ use super::*;
 use super::link_queries::FormLink;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::transaction_defaults;
+use super::super::transaction_totals::TransactionSettings;
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
@@ -378,7 +379,7 @@ fn edit_grid_field(
     app.set_frappe_primary_action_text("Save".into());
     if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
-    } else if table_key == "items" && matches!(field, "qty" | "rate") {
+    } else if table_key == "items" && (field == "qty" || manual_price_field(field)) {
         refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
     }
     true
@@ -506,10 +507,21 @@ fn refresh_transaction_item_edit(
         return;
     };
     let draft = original.clone();
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
     spawn_form_operation(
         app,
         desk,
         move || {
+            if manual_price_field(&field) {
+                let settings = TransactionSettings {
+                    defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+                };
+                return crate::frappe_core::transaction_triggers::apply_item_trigger(
+                    &draft, index, &field, &settings,
+                );
+            }
             khitmee_erp::views::retry_when_busy(|| {
                 client.preview_transaction_item_edit(&draft, index + 1, &field)
             })
@@ -1030,4 +1042,12 @@ pub(super) fn show_export_outcome(result: Result<ExportOutcome, String>) {
         Ok(export) => show_alert(format!("Saved to {}", export.path.display()), "green"),
         Err(err) => show_alert(err, "red"),
     }
+}
+
+fn manual_price_field(field: &str) -> bool {
+    matches!(
+        field,
+        "rate" | "price_list_rate" | "discount_percentage" | "discount_amount"
+            | "margin_type" | "margin_rate_or_amount"
+    )
 }
