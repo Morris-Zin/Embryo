@@ -346,7 +346,7 @@ fn update_totals(doc: &mut Value, precision: usize, receive: bool, pay: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frappe_core::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+    use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
 
     #[test]
     fn payment_outstanding_filters_allocate_references_and_update_totals() {
