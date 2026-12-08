@@ -374,12 +374,13 @@ fn edit_grid_field(
     {
         return false;
     }
+    doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
-    } else if table_key == "items" && (field == "qty" || manual_price_field(field)) {
+    } else if table_key == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
     }
     true
@@ -490,7 +491,14 @@ fn transaction_item_doctype(doctype: &str) -> bool {
     )
 }
 
-fn refresh_transaction_item_edit(
+pub(super) fn transaction_trigger_field(field: &str) -> bool {
+    matches!(field,
+        "qty" | "stock_qty" | "uom" | "conversion_factor" | "price_list_rate" | "rate"
+            | "discount_percentage" | "discount_amount" | "margin_type" | "margin_rate_or_amount"
+            )
+}
+
+pub(super) fn refresh_transaction_item_edit(
     app: &AppWindow,
     state: &PilotState,
     desk: &FullDeskControllers,
@@ -514,20 +522,14 @@ fn refresh_transaction_item_edit(
         app,
         desk,
         move || {
-            if manual_price_field(&field) {
-                let settings = TransactionSettings {
-                    defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
-                };
-                return crate::frappe_core::transaction_triggers::apply_item_trigger(
-                    &draft, index, &field, &settings,
-                );
-            }
-            khitmee_erp::views::retry_when_busy(|| {
-                client.preview_transaction_item_edit(&draft, index + 1, &field)
-            })
-            .map_err(|error| friendly_message(error.as_ref()))
+            let settings = TransactionSettings {
+                defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+            };
+            crate::frappe_core::transaction_triggers::apply_item_trigger(
+                Some(&client), &draft, index, &field, &settings,
+            )
         },
-        move |app, state, _, result| {
+        move |app, state, desk, result| {
             if state.frappe_current_document_payload.as_ref() != Some(&original) {
                 return;
             }
@@ -538,15 +540,32 @@ fn refresh_transaction_item_edit(
                             preview[key] = value.clone();
                         }
                     }
-                    let name = state.frappe_current_document.clone();
-                    crate::frappe_core::form::refresh_frappe_form_with_document(
-                        app, state, &name, Some(preview),
-                    );
+                    show_transaction_item_result(app, state, desk, preview);
                 }
                 Err(error) => show_alert(error, "red"),
             }
         },
     );
+}
+
+fn show_transaction_item_result(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    doc: Value,
+) {
+    let name = state.frappe_current_document.clone();
+    state.frappe_current_document_payload = Some(doc.clone());
+    crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
+    let modal = &desk.write.state.child_row_modal;
+    if modal.open {
+        let index = modal.row_index;
+        let meta = grid_fields(state, &modal.table_fieldname).map(|(_, meta)| meta);
+        if let Some(doc) = &state.frappe_current_document_payload {
+            desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+            sync_write_dialogs_to_ui(app, desk);
+        }
+    }
 }
 
 pub(super) fn process_grid_item(
@@ -575,22 +594,7 @@ pub(super) fn process_grid_item(
             return;
         }
         match result {
-            Ok(Some(doc)) => {
-                let name = state.frappe_current_document.clone();
-                // Save can be clicked as soon as the item RPC completes.
-                state.frappe_current_document_payload = Some(doc.clone());
-                crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
-                let modal = &desk.write.state.child_row_modal;
-                if modal.open {
-                    let key = modal.table_fieldname.clone();
-                    let index = modal.row_index;
-                    let meta = grid_fields(state, &key).map(|(_, meta)| meta);
-                    if let Some(doc) = state.frappe_current_document_payload.as_ref() {
-                        desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
-                        sync_write_dialogs_to_ui(app, desk);
-                    }
-                }
-            }
+            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc),
             Ok(None) => {}
             Err(error) => show_alert(error, "red"),
         }
@@ -793,9 +797,11 @@ pub(super) fn choose_child_link(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
+    let modal = &desk.write.state.child_row_modal;
     if field == "item_code" && !value.is_empty() {
-        let modal = &desk.write.state.child_row_modal;
         process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
+    } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
+        refresh_transaction_item_edit(app, state, desk, modal.row_index, field.to_owned());
     }
 }
 
@@ -1042,12 +1048,4 @@ pub(super) fn show_export_outcome(result: Result<ExportOutcome, String>) {
         Ok(export) => show_alert(format!("Saved to {}", export.path.display()), "green"),
         Err(err) => show_alert(err, "red"),
     }
-}
-
-fn manual_price_field(field: &str) -> bool {
-    matches!(
-        field,
-        "rate" | "price_list_rate" | "discount_percentage" | "discount_amount"
-            | "margin_type" | "margin_rate_or_amount"
-    )
 }

@@ -244,6 +244,7 @@ impl FrappeWriteController {
             &fieldtype,
         );
         if updated {
+            doc["__unsaved"] = serde_json::json!(1);
             self.state.dirty = true;
         }
         updated

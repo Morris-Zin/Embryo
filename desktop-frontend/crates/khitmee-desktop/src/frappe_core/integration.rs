@@ -4122,6 +4122,11 @@ pub fn bind_full_desk_callbacks(
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
                 state_ref.frappe_form_dirty = true;
             }
+            let modal = &desk_ref.write.state.child_row_modal;
+            if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
+                desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
+                    modal.row_index, key.to_string());
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });

@@ -2,7 +2,9 @@ use super::transaction_totals::{
     apply_pricing_rule_on_item, calculate_transaction_totals, rounded_field, TransactionPrecision,
     TransactionSettings,
 };
-use serde_json::{json, Value};
+use khitmee_erp::write_path::value_is_truthy;
+use khitmee_erp::ErpClient;
+use serde_json::{json, Map, Value};
 
 fn num(value: Option<&Value>) -> f64 {
     match value {
@@ -23,6 +25,366 @@ fn put(row: &mut Value, field: &str, value: f64) {
 
 fn item_mut(doc: &mut Value, index: usize) -> Option<&mut Value> {
     doc.get_mut("items")?.as_array_mut()?.get_mut(index)
+}
+
+fn copy_response_fields(target: &mut Value, response: &Value) {
+    if let Some(fields) = response.as_object() {
+        for (key, value) in fields {
+            if !matches!(
+                key.as_str(),
+                "doctype"
+                    | "name"
+                    | "free_item_data"
+                    | "remove_free_item"
+                    | "apply_on"
+                    | "applied_on_items"
+            ) {
+                target[key] = value.clone();
+            }
+        }
+    }
+}
+
+fn is_mapped_item(doc: &Value, item: &Value) -> bool {
+    let fields: &[&str] = match txt(doc.get("doctype")) {
+        "Delivery Note" => &["si_detail", "so_detail", "dn_detail"],
+        "Sales Invoice" => &["dn_detail", "so_detail", "sales_invoice_item"],
+        "Purchase Receipt" => &[
+            "purchase_order_item",
+            "purchase_invoice_item",
+            "purchase_receipt_item",
+        ],
+        "Purchase Invoice" => &["purchase_order_item", "pr_detail", "po_detail"],
+        "Sales Order" => &["prevdoc_docname", "quotation_item"],
+        "Purchase Order" => &["supplier_quotation_item"],
+        _ => &[],
+    };
+    fields.iter().any(|field| !txt(item.get(field)).is_empty())
+}
+
+fn cint(value: Option<&Value>) -> i64 {
+    if value_is_truthy(value) {
+        1
+    } else {
+        0
+    }
+}
+
+fn copy_present(target: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
+    if let Some(value) = value {
+        target.insert(key.to_owned(), value.clone());
+    }
+}
+
+fn pricing_item(row: &Value) -> Option<Value> {
+    if txt(row.get("item_code")).is_empty() {
+        return None;
+    }
+    let mut item = Map::new();
+    for key in [
+        "doctype",
+        "name",
+        "item_code",
+        "item_group",
+        "brand",
+        "qty",
+        "stock_qty",
+        "uom",
+        "stock_uom",
+        "parenttype",
+        "parent",
+        "pricing_rules",
+        "is_free_item",
+        "warehouse",
+        "serial_no",
+        "batch_no",
+        "price_list_rate",
+        "discount_percentage",
+        "discount_amount",
+        "margin_type",
+        "margin_rate_or_amount",
+    ] {
+        copy_present(&mut item, key, row.get(key));
+    }
+    item.insert(
+        "child_docname".to_owned(),
+        row.get("name").cloned().unwrap_or(Value::Null),
+    );
+    let conversion = if num(row.get("conversion_factor")) != 0.0 {
+        num(row.get("conversion_factor"))
+    } else {
+        1.0
+    };
+    item.insert("conversion_factor".to_owned(), json!(conversion));
+    Some(Value::Object(item))
+}
+
+// transaction.js: _get_args, _get_item_list
+fn pricing_args<'a>(doc: &Value, items: impl IntoIterator<Item = &'a Value>) -> Value {
+    let mut args = Map::new();
+    let rows = items.into_iter().filter_map(pricing_item).collect();
+    args.insert("items".to_owned(), Value::Array(rows));
+    let customer = doc
+        .get("customer")
+        .filter(|value| !txt(Some(value)).is_empty())
+        .or_else(|| doc.get("party_name"));
+    copy_present(&mut args, "customer", customer);
+    for key in [
+        "quotation_to",
+        "customer_group",
+        "territory",
+        "supplier",
+        "supplier_group",
+        "currency",
+        "conversion_rate",
+        "price_list_currency",
+        "plc_conversion_rate",
+        "company",
+        "sales_partner",
+        "ignore_pricing_rule",
+        "doctype",
+        "name",
+        "return_against",
+        "coupon_code",
+        "is_internal_supplier",
+        "is_internal_customer",
+    ] {
+        copy_present(&mut args, key, doc.get(key));
+    }
+    let price_list = doc
+        .get("selling_price_list")
+        .filter(|value| !txt(Some(value)).is_empty())
+        .or_else(|| doc.get("buying_price_list"));
+    copy_present(&mut args, "price_list", price_list);
+    let transaction_date = doc
+        .get("transaction_date")
+        .filter(|value| !txt(Some(value)).is_empty())
+        .or_else(|| doc.get("posting_date"));
+    copy_present(&mut args, "transaction_date", transaction_date);
+    copy_present(&mut args, "campaign", doc.get("utm_campaign"));
+    args.insert("is_return".to_owned(), json!(cint(doc.get("is_return"))));
+    let update_stock = if matches!(
+        txt(doc.get("doctype")),
+        "Sales Invoice" | "Purchase Invoice"
+    ) {
+        cint(doc.get("update_stock"))
+    } else {
+        0
+    };
+    args.insert("update_stock".to_owned(), json!(update_stock));
+    copy_present(&mut args, "conversion_factor", doc.get("conversion_factor"));
+    if txt(doc.get("doctype")) == "Sales Invoice" {
+        copy_present(&mut args, "pos_profile", doc.get("pos_profile"));
+    } else {
+        args.insert("pos_profile".to_owned(), json!(""));
+    }
+    Value::Object(args)
+}
+
+fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &TransactionSettings<'_>) {
+    let Some(children) = children.as_array() else {
+        return;
+    };
+    let conversion_rate = num(doc.get("conversion_rate"));
+    let precision = settings.precision(doc);
+    let Some(rows) = doc.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for child in children {
+        let Some(name) = child["name"].as_str().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let Some(row) = rows
+            .iter_mut()
+            .find(|row| row["name"] == name && row["doctype"] == child["doctype"])
+        else {
+            continue;
+        };
+        if let Some(price) = child.get("price_list_rate") {
+            row["price_list_rate"] = price.clone();
+            if row["rate"] != *price {
+                row["rate"] = price.clone();
+                manual_rate(row, conversion_rate, &precision);
+            }
+        }
+        let Some(fields) = child.as_object() else {
+            continue;
+        };
+        for (key, value) in fields {
+            if !matches!(
+                key.as_str(),
+                "doctype" | "name" | "free_item_data" | "price_list_rate"
+            ) && !(key == "discount_amount" && num(child.get("discount_percentage")) != 0.0)
+            {
+                row[key] = value.clone();
+            }
+        }
+        if child.get("price_list_rate").is_some()
+            || child.get("discount_percentage").is_some()
+            || child.get("discount_amount").is_some()
+            || child.get("margin_type").is_some()
+        {
+            if num(row.get("price_list_rate")) != 0.0 {
+                apply_pricing_rule_on_item(row, &precision);
+            }
+            manual_rate(row, conversion_rate, &precision);
+        }
+    }
+}
+
+fn post(client: &ErpClient, endpoint: &str, payload: &Value) -> Result<Value, String> {
+    let mut payload = payload.clone();
+    canonicalize_wire_numbers(&mut payload);
+    khitmee_erp::views::retry_when_busy(|| client.post_method(endpoint, &payload))
+        .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))
+}
+
+fn canonicalize_wire_numbers(value: &mut Value) {
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(canonicalize_wire_numbers),
+        Value::Array(rows) => rows.iter_mut().for_each(canonicalize_wire_numbers),
+        Value::Number(number) if number.is_f64() => {
+            if let Some(n) = number
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && n.abs() < (1_u64 << 53) as f64)
+            {
+                *value = json!(n as i64);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_price_list(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: Option<usize>,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    if index.is_none() {
+        doc["plc_conversion_rate"] = json!("");
+    }
+    let items = doc["items"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let items = index.map_or(items, |index| items.get(index..=index).unwrap_or_default());
+    let ctx = pricing_args(doc, items);
+    if ctx["items"].as_array().is_some_and(Vec::is_empty) && txt(ctx.get("price_list")).is_empty() {
+        return Ok(());
+    }
+    let payload = json!({"ctx": ctx, "doc": doc});
+    let response = post(
+        client,
+        "erpnext.stock.get_item_details.apply_price_list",
+        &payload,
+    )?;
+    let parent = &response["parent"];
+    if !txt(parent.get("price_list_currency")).is_empty() {
+        doc["price_list_currency"] = parent["price_list_currency"].clone();
+    }
+    if num(parent.get("plc_conversion_rate")) != 0.0 {
+        doc["plc_conversion_rate"] = parent["plc_conversion_rate"].clone();
+    }
+    apply_pricing_children(doc, &response["children"], settings);
+    if let Some(rows) = doc.get("items").and_then(Value::as_array) {
+        if !rows.is_empty() {
+            *doc = calculate_transaction_totals(doc, settings);
+        }
+    }
+    Ok(())
+}
+
+fn apply_server_pricing_rule(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let item = doc["items"]
+        .get(index)
+        .cloned()
+        .ok_or_else(|| "Missing transaction item".to_owned())?;
+    if txt(item.get("item_code")).is_empty()
+        || value_is_truthy(doc["__onload"].get("load_after_mapping"))
+    {
+        return Ok(());
+    }
+    let payload = json!({"args": pricing_args(doc, [&item]), "doc": doc});
+    let response = post(
+        client,
+        "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
+        &payload,
+    )?;
+    apply_pricing_children(doc, &response, settings);
+    Ok(())
+}
+
+fn remove_server_pricing_rule(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+) -> Result<(), String> {
+    let item = doc["items"]
+        .get(index)
+        .cloned()
+        .ok_or_else(|| "Missing transaction item".to_owned())?;
+    if txt(item.get("pricing_rules")).is_empty() {
+        return Ok(());
+    }
+    let item_details = json!({
+        "doctype": item.get("doctype").cloned().unwrap_or(Value::Null),
+        "name": item.get("name").cloned().unwrap_or(Value::Null),
+        "item_code": item.get("item_code").cloned().unwrap_or(Value::Null),
+        "pricing_rules": item.get("pricing_rules").cloned().unwrap_or(Value::Null),
+        "parenttype": item.get("parenttype").cloned().unwrap_or(Value::Null),
+        "parent": item.get("parent").cloned().unwrap_or(Value::Null),
+        "price_list_rate": item.get("price_list_rate").cloned().unwrap_or(json!(0)),
+    });
+    let payload = json!({
+        "pricing_rules": item["pricing_rules"],
+        "item_details": item_details,
+        "item_code": item.get("item_code").cloned().unwrap_or(Value::Null),
+        "rate": item.get("price_list_rate").cloned().unwrap_or(json!(0)),
+    });
+    let response = post(
+        client,
+        "erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item",
+        &payload,
+    )?;
+    if let Some(row) = item_mut(doc, index) {
+        copy_response_fields(row, &response);
+    }
+    Ok(())
+}
+
+fn conversion_factor_fields(doc: &mut Value, index: usize, precision: &TransactionPrecision<'_>) {
+    let Some(item) = item_mut(doc, index) else {
+        return;
+    };
+    let conversion = rounded_field(
+        num(item.get("conversion_factor")),
+        "conversion_factor",
+        item,
+        precision,
+    );
+    let qty = rounded_field(num(item.get("qty")), "qty", item, precision);
+    put(item, "conversion_factor", conversion);
+    put(item, "qty", qty);
+    let stock_qty = rounded_field(qty * conversion, "stock_qty", item, precision);
+    put(item, "stock_qty", stock_qty);
+    put(
+        item,
+        "total_weight",
+        num(item.get("stock_qty")) * num(item.get("weight_per_unit")),
+    );
+    let total_weight = doc["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| num(row.get("total_weight")))
+        .sum();
+    put(doc, "total_net_weight", total_weight);
 }
 
 fn stock_uom_rate(doc: &mut Value, index: usize) {
@@ -99,7 +461,9 @@ fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &TransactionPre
     put(item, "base_rate_with_margin", base_rate);
 }
 
+// transaction.js: qty, conversion_factor, uom and rate
 pub(crate) fn apply_item_trigger(
+    client: Option<&ErpClient>,
     source: &Value,
     index: usize,
     field: &str,
@@ -108,7 +472,74 @@ pub(crate) fn apply_item_trigger(
     let mut doc = source.clone();
     let precision = settings.precision(source);
     let conversion_rate = num(doc.get("conversion_rate"));
+    let item = doc["items"]
+        .get(index)
+        .cloned()
+        .ok_or_else(|| "Missing transaction item".to_owned())?;
     match field {
+        "qty" => {
+            if !is_mapped_item(&doc, &item) {
+                if let Some(client) = client {
+                    remove_server_pricing_rule(client, &mut doc, index)?;
+                }
+                conversion_factor_fields(&mut doc, index, &precision);
+                if let Some(client) = client {
+                    apply_price_list(client, &mut doc, Some(index), settings)?;
+                }
+                stock_uom_rate(&mut doc, index);
+                if let Some(client) = client {
+                    apply_server_pricing_rule(client, &mut doc, index, settings)?;
+                }
+            } else {
+                conversion_factor_fields(&mut doc, index, &precision);
+                stock_uom_rate(&mut doc, index);
+            }
+        }
+        "stock_qty" => {
+            if let Some(row) = item_mut(&mut doc, index) {
+                let qty = num(row.get("qty"));
+                let stock_qty = num(row.get("stock_qty"));
+                let conversion = if qty != 0.0 && stock_qty != 0.0 {
+                    rounded_field(stock_qty / qty, "conversion_factor", row, &precision)
+                } else {
+                    1.0
+                };
+                put(row, "conversion_factor", conversion);
+            }
+            return Ok(doc);
+        }
+        "conversion_factor" => {
+            conversion_factor_fields(&mut doc, index, &precision);
+            if let Some(client) = client {
+                apply_price_list(client, &mut doc, Some(index), settings)?;
+            }
+            stock_uom_rate(&mut doc, index);
+        }
+        "uom" => {
+            doc["items"][index]["pricing_rules"] = json!("");
+            if let Some(client) = client.filter(|_| {
+                !txt(item.get("item_code")).is_empty() && !txt(item.get("uom")).is_empty()
+            }) {
+                let item = doc["items"][index].clone();
+                let response = post(
+                    client,
+                    "erpnext.stock.get_item_details.get_conversion_factor",
+                    &json!({
+                        "item_code": item.get("item_code").cloned().unwrap_or(Value::Null),
+                        "uom": item.get("uom").cloned().unwrap_or(Value::Null),
+                    }),
+                )?;
+                if let Some(row) = item_mut(&mut doc, index) {
+                    row["conversion_factor"] = response
+                        .get("conversion_factor")
+                        .cloned()
+                        .unwrap_or(json!(1));
+                }
+                conversion_factor_fields(&mut doc, index, &precision);
+                apply_price_list(client, &mut doc, Some(index), settings)?;
+            }
+            stock_uom_rate(&mut doc, index);
+        }
         "price_list_rate"
         | "margin_type"
         | "margin_rate_or_amount"
@@ -167,6 +598,22 @@ mod tests {
     }
 
     #[test]
+    fn pricing_args_match_desk_shape() {
+        let doc = json!({"doctype":"Sales Order", "name":"new-sales-order-1", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "selling_price_list":"Standard Selling", "plc_conversion_rate":1, "customer":"Cust", "transaction_date":"2026-05-12"});
+        let item = json!({"doctype":"Sales Order Item", "name":"row-1", "item_code":"ITEM", "item_group":"Products", "qty":2, "uom":"Nos", "stock_uom":"Nos", "conversion_factor":1, "price_list_rate":100, "rate":100, "warehouse":"Stores"});
+        let args = pricing_args(&doc, [&item]);
+        assert_eq!(args["company"], "Khitmee");
+        assert!(args.get("item_code").is_none());
+        assert_eq!(args["items"].as_array().unwrap().len(), 1);
+        assert_eq!(args["items"][0]["item_code"], "ITEM");
+        assert_eq!(args["items"][0]["warehouse"], "Stores");
+        assert_eq!(args["items"][0]["child_docname"], "row-1");
+        assert_eq!(args["price_list"], "Standard Selling");
+        assert_eq!(args["update_stock"].as_i64(), Some(0));
+        assert!(args.get("taxes").is_none());
+    }
+
+    #[test]
     fn manual_rate_becomes_amount_margin_above_price_list() {
         let mut row = json!({"price_list_rate":100.0, "rate":125.0});
         manual_rate(
@@ -196,6 +643,7 @@ mod tests {
     fn discount_edit_recalculates_rate_without_network() {
         let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1, "items":[{"qty":2, "price_list_rate":100, "discount_percentage":10, "conversion_factor":1}], "taxes":[]});
         let out = apply_item_trigger(
+            None,
             &doc,
             0,
             "discount_percentage",
