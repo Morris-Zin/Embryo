@@ -2580,6 +2580,9 @@ fn apply_frappe_form(
             ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
             ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
+            ("Item" | "Warehouse", false, _) if
+                super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
+                (&["Stock Balance"], &[], &[]),
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
