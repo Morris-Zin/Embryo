@@ -33,6 +33,7 @@ export component AppWindow inherits Window {
     callback frappe-grid-add(string);
     callback frappe-grid-open(string, int);
     callback frappe-grid-edit(string, int, string, string);
+    callback frappe-grid-link-search(string, int, string);
     callback frappe-grid-move(string, int, int);
     callback frappe-grid-select(string, int, bool);
     callback frappe-grid-delete-selected(string);
@@ -316,6 +317,7 @@ export component AppWindow inherits Window {
     property <length> link-popup-anchor-x;
     property <length> link-popup-anchor-y;
     in property <bool> link-popup-allow-create: false;
+    in property <bool> link-popup-allow-clear: false;
     in-out property <bool> quick-entry-open: false;
     in property <string> quick-entry-doctype: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
@@ -991,6 +993,11 @@ export component AppWindow inherits Window {
         grid-add(key) => { root.frappe-grid-add(key); }
         grid-open(key, row) => { root.frappe-grid-open(key, row); }
         grid-edit(table, row, field, value) => { root.frappe-grid-edit(table, row, field, value); }
+        grid-link-search(table, row, field, anchor-x, anchor-y) => {
+            root.link-popup-anchor-x = anchor-x;
+            root.link-popup-anchor-y = anchor-y;
+            root.frappe-grid-link-search(table, row, field);
+        }
         grid-move(table, row, offset) => { root.frappe-grid-move(table, row, offset); }
         grid-select(table, row, selected) => { root.frappe-grid-select(table, row, selected); }
         grid-delete-selected(table) => { root.frappe-grid-delete-selected(table); }
@@ -1411,6 +1418,7 @@ export component AppWindow inherits Window {
         query-edited(q) => { root.link-popup-query-edited(q); }
         option-selected(v) => { root.link-popup-option-selected(v); }
         allow-create: root.link-popup-allow-create;
+        allow-clear: root.link-popup-allow-clear;
         create-requested => { root.link-popup-create-requested(); }
         dismissed => { root.link-popup-dismissed(); }
     }

@@ -6,6 +6,7 @@ use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
 };
+use crate::frappe_write::state::GridLinkCell;
 use crate::runtime::services::alerts::show_alert;
 use khitmee_erp::write_path::{default_value_for_field, extract_doctype_meta, value_is_truthy};
 use serde_json::Value;
@@ -319,31 +320,79 @@ pub(super) fn bind_grid(
         let state = state.clone();
         let desk = desk.clone();
         move |key, row, field, value| {
-            let app = app.unwrap();
             let Ok(row) = usize::try_from(row) else { return };
+            edit_grid_field(&app.unwrap(), &mut state.borrow_mut(), &desk.borrow(),
+                key.as_str(), row, field.as_str(), value.as_str());
+        }
+    });
+    app.on_frappe_grid_link_search({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |table, index, field| {
+            let app = app.unwrap();
+            let Ok(index) = usize::try_from(index) else { return };
             let mut state = state.borrow_mut();
-            let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
-            let fields = frappe_fields(&child);
-            let Some(definition) = fields.iter().find(|definition|
+            let Some((table_meta, child)) = grid_fields(&state, table.as_str()) else { return };
+            let Some(definition) = frappe_fields(&child).iter().find(|definition|
                 definition["fieldname"].as_str() == Some(field.as_str())
             ) else { return };
-            let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
-            if grid_read_only(&app, doc, &table) || value_is_truthy(definition.get("read_only")) {
+            let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
+            let Some(row) = doc[table.as_str()].as_array().and_then(|rows| rows.get(index)) else { return };
+            if grid_read_only(&app, doc, &table_meta) || value_is_truthy(definition.get("read_only"))
+                || definition["fieldtype"] != "Link" {
                 return;
             }
-            if update_child_row_field(doc, key.as_str(), row, field.as_str(), value.as_str(),
-                definition["fieldtype"].as_str().unwrap_or_default()) {
-                state.frappe_form_dirty = true;
-                app.set_frappe_form_dirty(true);
-                app.set_frappe_primary_action_text("Save".into());
-                if field == "item_code" && !value.is_empty() {
-                    process_grid_item(&app, &state, &desk.borrow(), key.to_string(), row);
-                } else if key == "items" && matches!(field.as_str(), "qty" | "rate") {
-                    refresh_transaction_item_edit(&app, &state, &desk.borrow(), row, field.to_string());
-                }
+            let cell = GridLinkCell {
+                table: table.to_string(), index, name: row["name"].as_str().map(str::to_owned),
+                revision: crate::frappe_write::child_table::child_rows_revision(),
+            };
+            let query = row[field.as_str()].as_str().unwrap_or_default().to_owned();
+            let mut desk = desk.borrow_mut();
+            if let Some(client) = active_client(&mut state, &desk) {
+                start_link_search(&app, &mut desk, client, field.as_str(),
+                    definition["label"].as_str().unwrap_or(field.as_str()),
+                    definition["options"].as_str().unwrap_or_default(), &query, &state, Some(cell));
             }
         }
     });
+}
+
+fn edit_grid_field(
+    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers,
+    table_key: &str, row: usize, field: &str, value: &str,
+) -> bool {
+    let Some((table, child)) = grid_fields(state, table_key) else { return false };
+    let Some(definition) = frappe_fields(&child).iter().find(|definition|
+        definition["fieldname"].as_str() == Some(field)
+    ) else { return false };
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return false };
+    if grid_read_only(app, doc, &table) || value_is_truthy(definition.get("read_only"))
+        || !update_child_row_field(doc, table_key, row, field, value,
+            definition["fieldtype"].as_str().unwrap_or_default())
+    {
+        return false;
+    }
+    state.frappe_form_dirty = true;
+    app.set_frappe_form_dirty(true);
+    app.set_frappe_primary_action_text("Save".into());
+    if field == "item_code" && !value.is_empty() {
+        process_grid_item(app, state, desk, table_key.to_owned(), row);
+    } else if table_key == "items" && matches!(field, "qty" | "rate") {
+        refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
+    }
+    true
+}
+
+pub(super) fn choose_grid_link(
+    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers,
+    cell: &GridLinkCell, field: &str, value: &str,
+) {
+    if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some()
+        && edit_grid_field(app, state, desk, &cell.table, cell.index, field, value)
+    {
+        crate::frappe_core::form::render_frappe_form(app, state, true);
+    }
 }
 
 /// Bulk entry and mapping replace the lone untouched local row.
@@ -596,6 +645,7 @@ pub(super) fn start_link_search(
     target: &str,
     query: &str,
     state: &PilotState,
+    grid_cell: Option<GridLinkCell>,
 ) {
     if target.is_empty() {
         return;
@@ -608,7 +658,12 @@ pub(super) fn start_link_search(
     } else {
         let child = &desk.write.state.child_row_modal;
         let doc = state.frappe_current_document_payload.as_ref().unwrap_or(&Value::Null);
-        let (table, row, reference) = if child.open {
+        let grid = grid_cell.as_ref().and_then(|cell| grid_fields(state, &cell.table));
+        let (table, row, reference) = if let Some(cell) = &grid_cell {
+            let Some((table, _)) = &grid else { return };
+            let Some(row) = cell.row(doc) else { return };
+            (cell.table.as_str(), row, table["options"].as_str().unwrap_or_default())
+        } else if child.open {
             (child.table_fieldname.as_str(), &doc[&child.table_fieldname][child.row_index],
                 child.child_doctype.as_str())
         } else {
@@ -640,6 +695,7 @@ pub(super) fn start_link_search(
     let view = FormView::capture(desk, app.get_current_screen());
     let popup = &mut desk.write.state.link_popup;
     popup.open_for(key, label, target, query);
+    popup.grid_cell = grid_cell;
     let generation = popup.generation;
     let target = target.to_owned();
     let query = query.to_owned();
@@ -680,6 +736,7 @@ pub(super) fn start_link_search(
             desk.write.state.link_popup.set_results(options);
             app.set_link_popup_allow_create(!desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
+                && desk.write.state.link_popup.grid_cell.is_none()
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
                     &desk.write.state.link_popup.target_doctype));
             sync_write_dialogs_to_ui(&app, &desk);
