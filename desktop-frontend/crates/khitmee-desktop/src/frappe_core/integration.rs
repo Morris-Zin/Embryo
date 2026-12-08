@@ -4180,9 +4180,9 @@ pub fn bind_full_desk_callbacks(
                             navigate_frappe_browser(app, state, desk);
                             show_alert("Deleted", "green");
                         }
-                        Ok(ConfirmedActionOutcome::Cancelled { name, .. }) => {
+                        Ok(ConfirmedActionOutcome::Cancelled { name, doc, .. }) => {
                             state.frappe_form_dirty = false;
-                            refresh_frappe_form(app, state, &name);
+                            super::form::refresh_frappe_form_with_document(app, state, &name, doc);
                             super::form::set_form_feedback(app, state, "Cancelled");
                             show_alert("Cancelled", "green");
                         }

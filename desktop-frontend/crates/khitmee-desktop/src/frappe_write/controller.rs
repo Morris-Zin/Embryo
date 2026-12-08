@@ -24,7 +24,7 @@ fn desk_editor_html(text: &str) -> String {
 pub enum ConfirmedActionOutcome {
     Submitted { doc: Value },
     Deleted { doctype: String, name: String },
-    Cancelled { doctype: String, name: String },
+    Cancelled { doctype: String, name: String, doc: Option<Value> },
     Amended { doc: Value },
 }
 
@@ -399,9 +399,12 @@ impl FrappeWriteController {
                 .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
             ConfirmActionKind::Cancel => client
                 .cancel_document(&doctype, &docname)
-                .map(|_| ConfirmedActionOutcome::Cancelled {
+                .map(|response| ConfirmedActionOutcome::Cancelled {
                     doctype: doctype.clone(),
                     name: docname.clone(),
+                    doc: response["docs"].as_array().into_iter().flatten().find(|doc| {
+                        doc["doctype"] == doctype && doc["name"] == docname && doc["docstatus"] == 2
+                    }).cloned(),
                 })
                 .map_err(|err| khitmee_erp::friendly_message(err.as_ref())),
             ConfirmActionKind::Submit => {

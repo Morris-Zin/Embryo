@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "e2e"))
 
 from drivers import SetupError, canonical_route, until
-from drivers.native import Mcp, NativeDriver, launch_environment, wait_for_tcp_port
+from drivers.native import NativeDriver, connect_mcp, launch_environment
 from run import Credentials, LIVE_SCENARIO_DIRS, PACKAGE, SCENARIO_DIRS, check_step, dom_delta, scenario_archetype, scenario_needs_fixture
 from native_extra import NativeExtraRecorder
 from record import prepare_fixture
@@ -127,14 +127,13 @@ class HeadlessDriver(NativeDriver):
             raise SetupError("Only local Desk routes may be replayed")
         launch = launch_environment(route)
         self.builder_heading = f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
-        standalone = canonical_route(route) in {"/app/desktop", "/app/modules", "/app/user-profile"}
         if launch.get("new_route"):
             env.pop("KHITMEE_INITIAL_SCREEN", None)
         elif launch["screen"] in {"frappe-tree", "frappe-report"}:
             # The native router opens the canonical path directly, even on tapes
             # without a captured Desk boot response to resolve the sidebar shell.
             route = canonical_route(route)
-        elif not launch.get("route") and (not self.crawler or (launch["screen"] != "workspace" and not standalone)):
+        elif not launch.get("route") and (not self.crawler or launch["screen"] != "workspace"):
             env.update({
                 "KHITMEE_INITIAL_SCREEN": launch["screen"], "KHITMEE_FRAPPE_DOCTYPE": launch["doctype"],
                 "KHITMEE_FRAPPE_DOCUMENT": launch["document"], "KHITMEE_REPORT_NAME": launch["report"],
@@ -144,10 +143,7 @@ class HeadlessDriver(NativeDriver):
                 [str(self.executable), quote(route, safe="/%?=&")],
                 env=env, cwd=self.diagnostics.parent, stdout=diagnostics, stderr=diagnostics,
             )
-        if not wait_for_tcp_port(port, self.process, timeout=10):
-            raise SetupError("Headless Slint MCP port did not open")
-        self.mcp = Mcp(port)
-        self.mcp.initialize()
+        self.mcp = connect_mcp(port, self.process, timeout=10)
         self.window = self.wait_for_authenticated_window(timeout=7)
         if self.window is None:
             raise SetupError("Headless Slint MCP did not expose an authenticated Desk window")
@@ -198,7 +194,9 @@ def compare_outcome(expected, actual):
     diff = {}
     for key in ("route", "title", "breadcrumb", "feedback"):
         left, right = expected[key], actual[key]
-        if key == "title":
+        if key == "route":
+            left, right = canonical_route(left), canonical_route(right)
+        elif key == "title":
             left, right = normalize(left), normalize(right)
         elif key == "breadcrumb":
             left, right = list(map(normalize, left)), list(map(normalize, right))
