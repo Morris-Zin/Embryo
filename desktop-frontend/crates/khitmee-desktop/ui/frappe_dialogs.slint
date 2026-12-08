@@ -227,7 +227,7 @@ export component FrappeLinkAutocompletePopup inherits Rectangle {
     drop-shadow-blur: 18px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Design.text.with-alpha(0.14);
-    changed open => { if root.open { search-field.focus(); } }
+    init => { search-field.focus(); }
 
     focus-scope := FocusScope {
         width: parent.width;
