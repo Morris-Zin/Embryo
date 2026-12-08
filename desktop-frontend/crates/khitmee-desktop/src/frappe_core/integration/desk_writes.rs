@@ -612,7 +612,7 @@ pub(super) fn start_link_search(
         app.as_weak(),
         move || khitmee_erp::views::retry_when_busy(|| {
             if let Some(options) = &options {
-                client.post_method("frappe.desk.search.search_link", &json!({
+                client.post_method("frappe.desk.search.search_link", &serde_json::json!({
                     "doctype": target, "txt": query, "page_length": 20, "filters": options["filters"],
                     "query": options["query"],
                 })).map(|response| khitmee_erp::write_path::parse_link_search_results(&response))
