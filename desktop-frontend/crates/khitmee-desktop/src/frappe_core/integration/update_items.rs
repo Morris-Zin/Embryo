@@ -561,7 +561,7 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
                     &key,
                     &target,
                     "",
-                    active_frappe_doctype(&state).into(),
+                    &state,
                 );
             }
         }

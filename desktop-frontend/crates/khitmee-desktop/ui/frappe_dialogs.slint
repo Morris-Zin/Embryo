@@ -822,7 +822,7 @@ export component FrappeChildRowModal inherits Rectangle {
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
                             read-only: root.read-only || field.read-only;
-                            show-search-affordance: !root.read-only && field.fieldtype == "Link";
+                            show-search-affordance: !root.read-only && !field.read-only && (field.fieldtype == "Link" || field.fieldtype == "Dynamic Link");
                             edited(val) => { root.field-edited(field.key, val); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
