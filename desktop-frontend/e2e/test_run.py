@@ -9,7 +9,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from bench import Credentials, rate_limit_delay
+from bench import Bench, Credentials, rate_limit_delay
 from drivers import ActionError, SetupError
 from drivers import canonical_route
 from drivers.native import NativeDriver, launch_environment, wait_for_tcp_port
@@ -94,6 +94,15 @@ class FakeBench:
 
 
 class ScenarioTests(unittest.TestCase):
+    def test_item_cleanup_refuses_names_outside_fixture_patterns(self):
+        bench = Mock(spec=Bench)
+        bench.get.side_effect = lambda doctype, name: {"item_name": name}
+
+        with self.assertRaisesRegex(RuntimeError, "does not match the disposable fixture"):
+            Bench.cleanup(bench, "e2e-parity-unrelated", "comment")
+
+        bench.delete.assert_not_called()
+
     def test_all_owner_scenarios_load(self):
         scenarios = load_scenarios(ROOT / "scenarios")
         self.assertEqual(set(scenarios), {
@@ -404,6 +413,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual([row["control_action"] for row in payload["rows"]], ["button/next", "button/previous"])
         self.assertEqual(payload["summary"]["total"], 2)
         self.assertEqual(payload["summary"]["archetypes"]["calendar"]["both_pass"], 2)
+        self.assertEqual(payload["summary"]["scenarios"]["total"], 1)
+        self.assertEqual(payload["summary"]["scenarios"]["both_pass"], 1)
 
 
 class DriverTests(unittest.TestCase):

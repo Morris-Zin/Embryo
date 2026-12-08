@@ -943,7 +943,7 @@ class NativeDriver:
             ))
             return
         labels = {
-            "Save": "Save document", "Remove tag": "Remove tag e2e-test",
+            "Save": "Save document", "Remove tag": f"Remove tag {self.context.get('tag', 'e2e-test')}",
             "Remove assignment": "Remove Administrator",
         }
         self.click_current(lambda: self.named_action(

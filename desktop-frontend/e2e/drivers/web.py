@@ -737,7 +737,7 @@ class WebDriver:
             self.page.locator(".page-head:visible").get_by_role("button", name=action_name, exact=True).click(timeout=45000)
         elif action_name == "Remove tag":
             row = self.page.locator(".form-tags:visible .form-tag-row").filter(
-                has=self.page.get_by_text("e2e-test", exact=True)
+                has=self.page.get_by_text(self.fixture.get("tag", "e2e-test"), exact=True)
             )
             row.get_by_role("button", name="Remove", exact=True).click()
         elif action_name == "Delete comment":

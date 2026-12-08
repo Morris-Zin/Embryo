@@ -169,6 +169,11 @@ def execute(driver, bench, scenario, context, target, directory, reference, time
     needs_dom = any(step.get("assert") == "dom_delta" for step in scenario["steps"])
     for index, raw in enumerate(scenario["steps"], 1):
         step = interpolate(raw, context)
+        if scenario.get("name") == "form_tag" and (tag := context.get("tag")):
+            if step.get("action") == "add_tag":
+                step["tag"] = tag
+            elif step.get("check", {}).get("kind") == "tag":
+                step["check"]["tag"] = tag
         verb = step.get("action") or step["assert"]
         stem = f"{index:02d}-{verb}"
         row = {"index": index, "step": step, "status": "PASS"}
@@ -258,7 +263,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
         with ExitStack() as cleanup:
             if needs_fixture:
                 if scenario["name"] == "form_tag":
-                    cleanup.enter_context(bench.test_tag())
+                    cleanup.enter_context(bench.test_tag(context.get("tag", "e2e-test")))
                 if scenario["name"] in {"form_select_link", "form_grid"}:
                     cleanup.enter_context(bench.fixture(context["document"], context["original"], context["comment"], stock=True))
                 else:
@@ -413,8 +418,9 @@ def run_batch(args, scenarios, names, targets, run, directory):
         for name in names:
             nonce = uuid4().hex[:12]
             context = {
-                "run": f"{run}-{nonce[:6]}", "document": f"E2E-{nonce}",
-                "original": "Disposable desktop E2E baseline", "comment": f"e2e-{run}-{nonce}",
+                "run": f"parity-{run}-{nonce[:6]}", "document": f"e2e-parity-{nonce}",
+                "original": "Disposable desktop E2E baseline", "comment": f"e2e-parity-{run}-{nonce}",
+                "tag": f"e2e-parity-{nonce}",
             }
             reports[name] = {}
             reference = {}
@@ -559,13 +565,27 @@ def write_matrix(reports, metadata, matrix_directory=MATRIX_DIR):
         "both_pass": sum(all(row[target]["status"] == "PASS" for target in metadata["targets"]) for row in rows),
         "archetypes": counts,
     }
+    scenario_counts = {"total": len(reports)}
+    for target in metadata["targets"]:
+        scenario_counts[target] = {
+            status: sum(report[target]["status"] == status for report in reports.values())
+            for status in ("PASS", "FAIL", "BLOCKED")
+        }
+    scenario_counts["both_pass"] = sum(
+        all(report[target]["status"] == "PASS" for target in metadata["targets"])
+        for report in reports.values()
+    )
+    summary["scenarios"] = scenario_counts
     payload = {"schema": 1, "run": metadata["run"], "summary": summary, "rows": rows}
     if metadata.get("native_executable"):
         payload["native_executable"] = metadata["native_executable"]
     (matrix_directory / "latest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Desktop/web parity matrix", "",
-        f"Run `{metadata['run']}`: {summary['both_pass']}/{summary['total']} scenarios pass on both targets; "
+        f"Run `{metadata['run']}`: {scenario_counts['both_pass']}/{scenario_counts['total']} scenarios pass on both targets; "
+        f"web {scenario_counts.get('web', {}).get('PASS', 0)}/{scenario_counts['total']}, "
+        f"native {scenario_counts.get('native', {}).get('PASS', 0)}/{scenario_counts['total']}.",
+        f"Coverage rows: {summary['both_pass']}/{summary['total']} both pass, "
         f"web {summary['web_pass']}/{summary['total']}, native {summary['native_pass']}/{summary['total']}.",
     ]
     executable = metadata.get("native_executable")
