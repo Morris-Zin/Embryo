@@ -126,7 +126,11 @@ impl GroupOptions {
                 column.options.clear();
             }
             if column.fieldtype == "Currency" && column.options == group.field.fieldname {
-                column.options.clone_from(&group_column.fieldname);
+                if field.doctype == group.field.doctype {
+                    column.options.clone_from(&group_column.fieldname);
+                } else {
+                    column.options.clear();
+                }
             }
         }
     }

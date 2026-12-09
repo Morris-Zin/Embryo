@@ -136,3 +136,44 @@ fn report_builder_child_group_formats_currency_and_filters_the_child_doctype() {
         ]
     );
 }
+
+#[test]
+fn report_builder_child_currency_group_uses_default_currency_for_parent_aggregate() {
+    const ROOT: &str = "Sales Invoice";
+    const CHILD: &str = "Sales Invoice Item";
+    const RUN: &str = "POST /api/method/frappe.desk.reportview.get";
+    let server = DeskServer::new(|request| match request.route.as_str() {
+        RUN => DeskReply::json(json!({"message": {
+            "keys": ["Sales Invoice Item:currency", "_aggregate_column"],
+            "values": [["EUR", 12.5]]
+        }})),
+        _ => DeskReply::json(json!({"message": "Logged In"})),
+    });
+    let client = ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
+    let mut report = ReportController::new("USD");
+    report.configure_report_builder(ReportBuilderRequest::new(ROOT, vec!["name".into()]));
+    report.set_builder_columns(vec!["name".into()], json!({"fields": [
+        {"fieldname": "items", "fieldtype": "Table", "options": CHILD},
+        {"fieldname": "currency", "fieldtype": "Link", "options": "Currency"},
+        {"fieldname": "grand_total", "fieldtype": "Currency", "options": "currency"}
+    ]}), &json!({"docs": [{"name": CHILD, "fields": [
+        {"fieldname": "currency", "fieldtype": "Link", "options": "Currency"}
+    ]}]}), Some(&json!({"group_by": {
+        "group_by": "`tabSales Invoice Item`.`currency`",
+        "aggregate_on": "`tabSales Invoice`.`grand_total`",
+        "aggregate_function": "sum"
+    }})));
+
+    report.run_active_report(&client, false).unwrap();
+    let requests = server.requests.lock().unwrap();
+    let request = requests.iter().find(|request| request.route == RUN).unwrap();
+    let body: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(body["group_by"], "`tabSales Invoice Item`.`currency`");
+    assert_eq!(body["aggregate_on_doctype"], ROOT);
+    assert_eq!(body["aggregate_on_field"], "grand_total");
+
+    let view = report.project_view();
+    let cell = view.cells.iter().find(|cell| cell.row_index == 0 && cell.column_index == 1).unwrap();
+    let expected = crate::format::format_currency(12.5, Some("USD"), &crate::format::site_sysdefaults());
+    assert_eq!(cell.text.as_str(), expected);
+}
