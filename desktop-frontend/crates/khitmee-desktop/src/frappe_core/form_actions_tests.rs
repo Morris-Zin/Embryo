@@ -281,6 +281,96 @@ fn save_then_submit_clears_the_saved_strip() {
 }
 
 #[test]
+fn transaction_shipping_rule_posts_draft_and_uses_returned_charges() {
+    run_ui(|events| {
+        const METHOD: &str = "POST /api/method/run_doc_method";
+        let initial = json!({
+            "doctype": "Sales Order", "name": "SO-1", "shipping_rule": "",
+            "conversion_rate": 1, "items": [{"qty": 2, "rate": 50}],
+            "taxes": [], "__unsaved": 1
+        });
+        let mut expected = initial.clone();
+        expected["shipping_rule"] = "Priority".into();
+        let mut returned = expected.clone();
+        returned.as_object_mut().unwrap().remove("__unsaved");
+        returned["taxes"] = json!([{
+            "charge_type": "Actual", "account_head": "Freight", "tax_amount": 14
+        }]);
+        let server = DeskServer::new(move |request| {
+            if request.route == METHOD {
+                DeskReply::json(json!({"docs": [returned]}))
+            } else {
+                DeskReply::json(json!({}))
+            }
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Order".into(), name: "SO-1".into(),
+        });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Sales Order".into()];
+            state.frappe_current_document = "SO-1".into();
+            state.frappe_current_document_payload = Some(initial);
+        }
+        let app = &fixture.app;
+        let edit = |value| {
+            assert!(desk_writes::edit_transaction_header(
+                app, &fixture.state.borrow(), &fixture.desk.borrow(), "shipping_rule", "Link", value,
+            ));
+            events.until("shipping rule update", || !app.get_frappe_form_busy());
+        };
+        let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        edit("Priority");
+        let updated = draft();
+        assert_eq!(updated["shipping_rule"], "Priority");
+        assert_eq!(updated["taxes"][0]["account_head"], "Freight");
+        assert_eq!(updated["grand_total"].as_f64(), Some(114.0));
+        assert_eq!(updated["__unsaved"], 1);
+
+        edit("");
+        assert_eq!(draft()["shipping_rule"], "");
+        assert_eq!(draft()["taxes"][0]["account_head"], "Freight");
+        let requests = server.requests.lock().unwrap();
+        let calls: Vec<_> = requests.iter().filter(|request| request.route == METHOD).collect();
+        assert_eq!(calls.len(), 1);
+        let url = reqwest::Url::parse(&format!("http://localhost/?{}", calls[0].body)).unwrap();
+        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args["method"], "apply_shipping_rule");
+        assert_eq!(serde_json::from_str::<Value>(&args["docs"]).unwrap(), expected);
+    });
+}
+
+#[test]
+fn transaction_shipping_rule_rejection_clears_selection_and_keeps_taxes() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_shipping_rule;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/run_doc_method");
+        DeskReply::json(json!({"exc_type": "ValidationError", "message": "Country not allowed"}))
+            .status("417 Expectation Failed")
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let mut doc = json!({
+        "doctype": "Sales Order", "shipping_rule": "International",
+        "taxes": [{"charge_type": "Actual", "account_head": "VAT", "tax_amount": 5}],
+        "grand_total": 105
+    });
+    let warning = apply_shipping_rule(&client, &mut doc, &settings).unwrap();
+    assert!(warning.contains("Country not allowed"));
+    assert_eq!(doc["shipping_rule"], "");
+    assert_eq!(doc["taxes"][0]["account_head"], "VAT");
+    assert_eq!(doc["grand_total"], 105);
+}
+
+#[test]
 fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
     const ORDER: &str = "SO-00042";
     const MAPPER: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
