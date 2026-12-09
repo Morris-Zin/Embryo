@@ -107,6 +107,7 @@ pub(crate) struct TransactionPrecision<'a> {
     company_currency: &'a str,
     smallest_currency_fraction: Option<f64>,
     metadata: Option<&'a Value>,
+    bill_rejected_purchase_invoice_qty: bool,
 }
 
 impl<'a> TransactionSettings<'a> {
@@ -169,6 +170,10 @@ impl<'a> TransactionSettings<'a> {
             company_currency,
             smallest_currency_fraction,
             metadata: self.metadata,
+            bill_rejected_purchase_invoice_qty: num(
+                sys.get("set_valuation_rate_for_rejected_materials")
+            ) != 0.0
+                && num(sys.get("bill_for_rejected_quantity_in_purchase_invoice")) != 0.0,
         }
     }
 }
@@ -486,7 +491,6 @@ impl<'a> TotalsCalculator<'a> {
     }
 
     fn calculate_core(&mut self) {
-        self.validate_conversion_rate();
         self.calculate_item_values();
         self.initialize_taxes();
         self.determine_exclusive_rate();
@@ -497,7 +501,7 @@ impl<'a> TotalsCalculator<'a> {
         self.calculate_totals();
     }
 
-    fn validate_conversion_rate(&mut self) {
+    fn validate_conversion_rate(&mut self) -> Result<(), String> {
         let conversion = rounded_field(
             num(self.doc.get("conversion_rate")),
             "conversion_rate",
@@ -505,9 +509,27 @@ impl<'a> TotalsCalculator<'a> {
             self.defaults,
         );
         put(&mut self.doc, "conversion_rate", conversion);
-        if conversion == 0.0 && txt(self.doc.get("currency")) == self.defaults.company_currency {
-            put(&mut self.doc, "conversion_rate", 1.0);
+        if conversion != 0.0 {
+            return Ok(());
         }
+        let currency = txt(self.doc.get("currency"));
+        let company_currency = self.defaults.company_currency;
+        if currency == company_currency {
+            put(&mut self.doc, "conversion_rate", 1.0);
+            return Ok(());
+        }
+        let label = self
+            .defaults
+            .metadata
+            .and_then(|meta| frappe_root_meta_ref(meta, txt(self.doc.get("doctype"))))
+            .and_then(|meta| {
+                frappe_fields(meta)
+                    .iter()
+                    .find(|field| field["fieldname"] == "conversion_rate")
+            })
+            .and_then(|field| field["label"].as_str())
+            .unwrap_or("Exchange Rate");
+        Err(format!("{label} is mandatory. Maybe Currency Exchange record is not created for {currency} to {company_currency}"))
     }
 
     fn calculate_item_values(&mut self) {
@@ -518,9 +540,16 @@ impl<'a> TotalsCalculator<'a> {
         let is_return = value_is_truthy(self.doc.get("is_return"));
         let is_debit_note = value_is_truthy(self.doc.get("is_debit_note"));
         let doctype = txt(self.doc.get("doctype")).to_owned();
+        let internal_transfer = value_is_truthy(self.doc.get("is_internal_supplier"))
+            && self.doc["represents_company"] == self.doc["company"];
+        let bill_rejected_qty = doctype == "Purchase Invoice"
+            && value_is_truthy(self.doc.get("update_stock"))
+            && !internal_transfer
+            && self.defaults.bill_rejected_purchase_invoice_qty;
         for item in &mut self.items {
             for field in [
                 "qty",
+                "rejected_qty",
                 "rate",
                 "price_list_rate",
                 "discount_amount",
@@ -538,8 +567,12 @@ impl<'a> TotalsCalculator<'a> {
                 item["qty"] = json!(if is_return { -1.0 } else { 1.0 });
             }
             let amount = if !(is_return || is_debit_note) {
+                let mut billed_qty = num(item.get("qty"));
+                if bill_rejected_qty {
+                    billed_qty += num(item.get("rejected_qty"));
+                }
                 rounded_field(
-                    num(item.get("rate")) * num(item.get("qty")),
+                    num(item.get("rate")) * billed_qty,
                     "amount",
                     item,
                     self.defaults,
@@ -1647,8 +1680,11 @@ fn round_based_on_smallest_currency_fraction(
 pub(crate) fn calculate_transaction_totals(
     source: &Value,
     settings: &TransactionSettings<'_>,
-) -> Value {
-    TotalsCalculator::new(source, &settings.precision(source)).calculate()
+) -> Result<Value, String> {
+    let precision = settings.precision(source);
+    let mut calculator = TotalsCalculator::new(source, &precision);
+    calculator.validate_conversion_rate()?;
+    Ok(calculator.calculate())
 }
 
 #[cfg(test)]
@@ -1667,7 +1703,7 @@ mod tests {
         let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1,
             "items":[{"doctype":"Sales Order Item", "qty":3, "rate":7.025, "conversion_factor":1}],
             "taxes":[{"doctype":"Sales Taxes and Charges", "idx":1, "charge_type":"On Net Total", "account_head":"VAT", "rate":10}]});
-        let out = calculate_transaction_totals(&doc, &settings(&defaults()));
+        let out = calculate_transaction_totals(&doc, &settings(&defaults())).unwrap();
         assert_eq!(out["items"][0]["amount"].as_f64(), Some(21.09));
         assert_eq!(out["net_total"].as_f64(), Some(21.09));
         assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(2.11));
@@ -1680,7 +1716,7 @@ mod tests {
         let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1, "apply_discount_on":"Net Total", "additional_discount_percentage":10,
             "items":[{"doctype":"Sales Order Item", "qty":1, "rate":100, "conversion_factor":1},{"doctype":"Sales Order Item", "qty":1, "rate":50, "conversion_factor":1}],
             "taxes":[{"doctype":"Sales Taxes and Charges", "idx":1, "charge_type":"On Net Total", "account_head":"VAT", "rate":10}]});
-        let out = calculate_transaction_totals(&doc, &settings(&defaults()));
+        let out = calculate_transaction_totals(&doc, &settings(&defaults())).unwrap();
         assert_eq!(out["discount_amount"].as_f64(), Some(15.0));
         assert_eq!(out["items"][0]["net_amount"].as_f64(), Some(90.0));
         assert_eq!(out["items"][1]["net_amount"].as_f64(), Some(45.0));
@@ -1692,7 +1728,7 @@ mod tests {
         let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1,
             "items":[{"doctype":"Sales Order Item", "qty":1, "rate":100, "conversion_factor":1}],
             "taxes":[{"doctype":"Sales Taxes and Charges", "idx":1, "charge_type":"Actual", "account_head":"VAT", "tax_amount":30}]});
-        let out = calculate_transaction_totals(&doc, &settings(&defaults()));
+        let out = calculate_transaction_totals(&doc, &settings(&defaults())).unwrap();
         assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(30.0));
         assert_eq!(out["taxes"][0]["total"].as_f64(), Some(130.0));
         assert_eq!(out["grand_total"].as_f64(), Some(130.0));
@@ -1716,11 +1752,89 @@ mod tests {
     }
 
     #[test]
+    fn purchase_invoice_bills_rejected_qty_only_when_desk_does() {
+        let defaults = defaults();
+        let mut boot = json!({"sysdefaults": {
+            "set_valuation_rate_for_rejected_materials": 1,
+            "bill_for_rejected_quantity_in_purchase_invoice": 1
+        }});
+        let mut doc = json!({"doctype": "Purchase Invoice", "company": "Buyer",
+            "conversion_rate": 1, "update_stock": 1,
+            "items": [{"qty": 8, "rejected_qty": 2, "rate": 10}]});
+        let calculate = |doc: &Value, boot: &Value| {
+            calculate_transaction_totals(
+                doc,
+                &TransactionSettings {
+                    defaults: &defaults,
+                    boot: Some(boot),
+                    metadata: None,
+                },
+            )
+            .unwrap()
+        };
+
+        let billed = calculate(&doc, &boot);
+        assert_eq!(billed["items"][0]["amount"].as_f64(), Some(100.0));
+        assert_eq!(billed["items"][0]["base_net_amount"].as_f64(), Some(100.0));
+        assert_eq!(billed["total_qty"].as_f64(), Some(8.0));
+        assert_eq!(billed["grand_total"].as_f64(), Some(100.0));
+
+        doc["is_internal_supplier"] = json!(1);
+        doc["represents_company"] = json!("Buyer");
+        assert_eq!(calculate(&doc, &boot)["grand_total"].as_f64(), Some(80.0));
+        doc["represents_company"] = json!("Other Company");
+        assert_eq!(calculate(&doc, &boot)["grand_total"].as_f64(), Some(100.0));
+        doc["update_stock"] = json!(0);
+        assert_eq!(calculate(&doc, &boot)["grand_total"].as_f64(), Some(80.0));
+        doc["update_stock"] = json!(1);
+        doc["is_return"] = json!(1);
+        doc["items"][0]["qty"] = json!(-8);
+        assert_eq!(calculate(&doc, &boot)["grand_total"].as_f64(), Some(-80.0));
+        doc["is_return"] = json!(0);
+        doc["items"][0]["qty"] = json!(8);
+        for field in [
+            "set_valuation_rate_for_rejected_materials",
+            "bill_for_rejected_quantity_in_purchase_invoice",
+        ] {
+            boot["sysdefaults"][field] = json!(0);
+            assert_eq!(calculate(&doc, &boot)["grand_total"].as_f64(), Some(80.0));
+            boot["sysdefaults"][field] = json!(1);
+        }
+    }
+
+    #[test]
+    fn no_tax_grand_totals_use_their_own_docfield_precision() {
+        let metadata = json!({"docs": [{"name": "Sales Order", "fields": [
+            {"fieldname": "grand_total", "fieldtype": "Currency", "precision": "2"},
+            {"fieldname": "base_grand_total", "fieldtype": "Currency", "precision": "1"}
+        ]}]});
+        let defaults = SysDefaults {
+            currency_precision: 3,
+            ..defaults()
+        };
+        let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 20.375}]});
+        let out = calculate_transaction_totals(
+            &doc,
+            &TransactionSettings {
+                defaults: &defaults,
+                boot: None,
+                metadata: Some(&metadata),
+            },
+        )
+        .unwrap();
+        assert_eq!(out["net_total"].as_f64(), Some(20.375));
+        assert_eq!(out["base_net_total"].as_f64(), Some(20.375));
+        assert_eq!(out["grand_total"].as_f64(), Some(20.38));
+        assert_eq!(out["base_grand_total"].as_f64(), Some(20.4));
+    }
+
+    #[test]
     fn transaction_item_values_round_before_multiplication() {
         let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1,
             "items":[{"doctype":"Sales Order Item", "qty":3, "rate":7.025, "conversion_factor":1}],
             "taxes":[]});
-        let out = calculate_transaction_totals(&doc, &settings(&defaults()));
+        let out = calculate_transaction_totals(&doc, &settings(&defaults())).unwrap();
         assert_eq!(out["items"][0]["amount"].as_f64(), Some(21.09));
         assert_eq!(out["net_total"].as_f64(), Some(21.09));
         assert_eq!(out["grand_total"].as_f64(), Some(21.09));
@@ -1782,6 +1896,7 @@ mod tests {
                     metadata: Some(&metadata),
                 },
             )
+            .unwrap()
         };
 
         let out = calculate(&boot);

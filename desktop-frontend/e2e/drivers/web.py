@@ -546,6 +546,14 @@ class WebDriver:
         if operation == "add":
             grid.locator(".grid-add-row:visible").first.click()
             return
+        if operation == "link" and (table, field, value) == ("taxes", "account_head", self.fixture.get("tax_account")):
+            if self.route() != f"/app/sales-order/{self.fixture.get('order')}":
+                raise ActionError("Account selection requires the disposable Sales Order")
+            entry = grid.locator(f'.grid-row[data-idx="{row}"]:visible').first
+            entry.locator('.grid-static-col[data-fieldname="account_head"]').first.click()
+            entry.locator('input[data-fieldname="account_head"]:visible').first.fill(value)
+            self.page.get_by_text(value, exact=True).filter(visible=True).last.click()
+            return
         editor_title = self.page.get_by_text(f"Editing Row #{row}", exact=True).filter(visible=True).first
         entry = grid.locator(f'.grid-row[data-idx="{row}"]:visible').first
         if operation == "inline":
@@ -826,7 +834,7 @@ class WebDriver:
         return self.page.locator(".page-head:visible a.es-breadcrumbs__item, #navbar-breadcrumbs a:visible").all_inner_texts()
 
     def feedback(self, value):
-        scope = ".page-head:visible" if value == "Not Saved" else ".es-toast__message"
+        scope = ".page-head:visible" if value == "Not Saved" else ".es-toast__message:visible, .modal-body:visible"
         return self.page.locator(scope).get_by_text(value, exact=True).first.is_visible()
 
     def screenshot(self, path):
