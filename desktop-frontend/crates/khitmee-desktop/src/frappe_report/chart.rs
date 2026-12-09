@@ -4,28 +4,22 @@ use khitmee_erp::report::ReportChart;
 
 pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
     let slots = chart.labels.len();
-    let pie = matches!(chart.chart_type.as_str(), "pie" | "donut");
     let kind = match chart.chart_type.as_str() {
-        "pie" => "Pie",
-        "donut" => "Donut",
+        "pie" => return circular_plot(chart, "Pie"),
+        "donut" => return circular_plot(chart, "Donut"),
         "line" => "Line",
         _ => "Bar",
     };
     let (low, high) = chart.datasets.iter().flat_map(|series| series.values.iter().take(slots))
         .fold((0.0_f64, 0.0_f64), |(low, high), &value| (low.min(value), high.max(value)));
     let range = if high > low { high - low } else { 1.0 };
-    let total = if pie {
-        chart.datasets[0].values.iter().take(slots).map(|value| value.max(0.0)).sum()
-    } else { 0.0 };
     let mut samples = Vec::new();
     let mut series = Vec::new();
-    for (index, dataset) in chart.datasets.iter().enumerate().take(if pie { 1 } else { usize::MAX }) {
-        let mut angle = 0.0;
+    for (index, dataset) in chart.datasets.iter().enumerate() {
         let mut previous_ratio = 0.0;
         let name = if dataset.name.is_empty() { format!("Series {}", index + 1) } else { dataset.name.clone() };
         for (slot, (label, value)) in chart.labels.iter().zip(&dataset.values).enumerate() {
             let ratio = (value - low) / range;
-            let end = if total > 0.0 { (angle + value.max(0.0) / total).min(1.0) } else { 0.0 };
             samples.push(ReportChartSample {
                 slot: slot as i32,
                 series: index as i32,
@@ -34,10 +28,9 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
                 detail: format!("{label} · {name} · {value}").into(),
                 ratio: ratio as f32,
                 previous_ratio,
-                start: angle as f32,
-                end: end as f32,
+                start: 0.0,
+                end: 0.0,
             });
-            angle = end;
             previous_ratio = ratio as f32;
         }
         series.push(name.into());
@@ -50,6 +43,32 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
         labels: slint_model(chart.labels.iter().map(|label| label.as_str().into()).collect()),
         samples: slint_model(samples),
         series: slint_model(series),
+    }
+}
+
+fn circular_plot(chart: &ReportChart, kind: &str) -> ReportChartPlot {
+    let slices: Vec<_> = chart.labels.iter().enumerate().filter_map(|(slot, label)| {
+        let value = chart.datasets.iter().filter_map(|series| series.values.get(slot)).sum::<f64>();
+        (value >= 0.0).then_some((label, value))
+    }).collect();
+    let total: f64 = slices.iter().map(|(_, value)| value).sum();
+    let mut sum = 0.0;
+    let samples = slices.iter().map(|(label, value)| {
+        let start = if total > 0.0 { (sum / total) as f32 } else { 0.0 };
+        sum += value;
+        ReportChartSample {
+            label: label.as_str().into(),
+            value: short_number(*value).into(),
+            start,
+            end: if total > 0.0 { (sum / total) as f32 } else { 0.0 },
+            ..Default::default()
+        }
+    }).collect();
+    ReportChartPlot {
+        kind: kind.into(),
+        labels: slint_model(slices.into_iter().map(|(label, _)| label.as_str().into()).collect()),
+        samples: slint_model(samples),
+        ..Default::default()
     }
 }
 

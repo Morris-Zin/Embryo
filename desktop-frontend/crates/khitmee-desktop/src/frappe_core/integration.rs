@@ -5396,6 +5396,66 @@ mod tests {
     }
 
     #[test]
+    fn report_pie_and_donut_sum_values_across_datasets() {
+        use slint::Model;
+        let mut report = ReportController::new("USD");
+        for kind in ["pie", "donut"] {
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Revenue", &serde_json::json!({
+                    "result": [["East", 2]],
+                    "chart": {"type": kind, "data": {"labels": ["East", "West", "South"], "datasets": [
+                        {"values": [2, 8, -3]}, {"values": [4, -4, 1]}, {"values": [3, 2]}
+                    ]}}
+                }),
+            ));
+            let plot = report.chart_plot();
+            assert_eq!(plot.samples.row_count(), 2);
+            let east = plot.samples.row_data(0).unwrap();
+            let west = plot.samples.row_data(1).unwrap();
+            assert_eq!((east.label.as_str(), east.value.as_str()), ("East", "9"));
+            assert_eq!((west.label.as_str(), west.value.as_str()), ("West", "6"));
+            assert!((east.end - 0.6).abs() < 0.0001);
+            assert_eq!(west.start, east.end);
+            assert_eq!(west.end, 1.0);
+        }
+    }
+
+    #[test]
+    fn grouped_report_bar_tooltips_follow_the_drawn_bars() {
+        use super::desktop_test_support::{run_ui, visible_element};
+        use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
+        run_ui(|_| {
+            let app = AppWindow::new().unwrap();
+            app.window().set_size(LogicalSize::new(1440.0, 1000.0));
+            app.set_current_screen(10);
+            let mut report = ReportController::new("USD");
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Revenue", &serde_json::json!({
+                    "result": [["East", 8]],
+                    "chart": {"type": "bar", "data": {"labels": ["East", "West"], "datasets": [
+                        {"name": "Actual", "values": [8, 3]}, {"name": "Budget", "values": [9, 4]},
+                        {"name": "Forecast", "values": [10, 5]}
+                    ]}}
+                }),
+            ));
+            app.set_report_chart(report.chart_plot());
+            let chart = visible_element(&app, "Bar report chart").unwrap();
+            let origin = chart.absolute_position();
+            let center = origin.x + 60.0 + (chart.size().width - 84.0) / 4.0;
+            for (offset, tip) in [(-32.0, "East · Actual · 8"), (0.0, "East · Budget · 9"), (32.0, "East · Forecast · 10")] {
+                app.window().dispatch_event(WindowEvent::PointerMoved {
+                    position: LogicalPosition::new(center + offset, origin.y + 130.0),
+                });
+                assert!(visible_element(&app, tip).is_some(), "missing {tip}");
+            }
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(center - 80.0, origin.y + 130.0),
+            });
+            assert!(visible_element(&app, "East · Forecast · 10").is_none());
+        });
+    }
+
+    #[test]
     fn report_builder_fields_follow_doctype_defaults() {
         let meta = serde_json::json!({
             "title_field": "item_name",
