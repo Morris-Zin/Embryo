@@ -650,24 +650,22 @@ pub(super) fn refresh_tax_rows(
         metadata: state.frappe_metadata.get(doctype),
     };
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return false };
-    let validation = doc["taxes"].as_array_mut().map_or(Ok(()), |rows| {
-        if let Some(row) = edited_row.and_then(|index| rows.get_mut(index)) {
-            if let Some(message) = validate_tax_charge_type(row) {
-                return Err(message);
-            }
-        }
-        rows.iter_mut().find_map(validate_tax_charge_type).map_or(Ok(()), Err)
+    let validation = doc["taxes"].as_array_mut().and_then(|rows| {
+        edited_row.and_then(|index| rows.get_mut(index)).and_then(validate_tax_charge_type)
+            .or_else(|| rows.iter_mut().find_map(validate_tax_charge_type))
     });
-    if validation.is_ok() {
-        *doc = calculate_transaction_totals(doc, &settings);
-    }
+    let error = match validation {
+        Some(message) => Some(message.to_owned()),
+        None => match calculate_transaction_totals(doc, &settings) {
+            Ok(totals) => { *doc = totals; None }
+            Err(error) => Some(error),
+        },
+    };
     doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     repaint_frappe_form(app, state);
-    if let Err(message) = validation {
-        app.set_frappe_message_title("Error".into());
-        app.set_frappe_message_text(message.into());
-        app.set_frappe_message_open(true);
+    if let Some(message) = error {
+        show_tax_message(app, &message);
     }
     true
 }
