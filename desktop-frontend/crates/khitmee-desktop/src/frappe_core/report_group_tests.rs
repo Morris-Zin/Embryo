@@ -63,3 +63,92 @@ fn report_builder_group_sends_desk_aggregates_and_rebuilds_columns() {
     assert_eq!(body["fields"], json!(["`tabToDo`.`name`", "`tabToDo`.`status`"]));
     assert!(body.get("group_by").is_none());
 }
+
+#[test]
+fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
+    use super::desktop_test_support::{run_ui, DeskFixture, DOCTYPE};
+    use super::navigate_and_load;
+    use crate::Route;
+
+    run_ui(|events| {
+        const RUN: &str = "POST /api/method/frappe.desk.reportview.get";
+        const SAVE: &str = "POST /api/method/frappe.model.utils.user_settings.save";
+        let settings = std::sync::Arc::new(std::sync::Mutex::new(json!({
+            "Report": {"column_widths": {"status": 175}}, "List": {"sort_by": "modified"}
+        })));
+        let stored = settings.clone();
+        let server = DeskServer::new(move |request| {
+            if request.route.starts_with("GET /api/method/frappe.model.utils.user_settings.get?") {
+                return DeskReply::json(json!({"message": stored.lock().unwrap().to_string()}));
+            }
+            match request.route.as_str() {
+                SAVE => {
+                    let body: Value = serde_json::from_str(&request.body).unwrap();
+                    let update: Value = serde_json::from_str(body["user_settings"].as_str().unwrap()).unwrap();
+                    stored.lock().unwrap()["Report"] = update["Report"].clone();
+                    DeskReply::json(json!({"message": update}))
+                }
+                RUN => {
+                    let body: Value = serde_json::from_str(&request.body).unwrap();
+                    let data = if body["group_by"].is_string() {
+                        json!({"keys": ["status", "_aggregate_column"], "values": [["Open", 2]]})
+                    } else {
+                        json!({"keys": ["name"], "values": [["Task 1"]]})
+                    };
+                    DeskReply::json(json!({"message": data}))
+                }
+                _ => DeskReply::json(json!({"message": {}})),
+            }
+        });
+        let plain = "/app/todo/view/report";
+        let fixture = DeskFixture::signed_in(&server.url, Route::parse(plain).unwrap());
+        fixture.state.borrow_mut().frappe_metadata.get_mut(DOCTYPE).unwrap()["docs"][0]["fields"] = json!([
+            {"fieldname": "status", "fieldtype": "Select", "label": "Status"},
+            {"fieldname": "score", "fieldtype": "Int", "label": "Score"}
+        ]);
+        let open = |path| {
+            navigate_and_load(&fixture.app, &mut fixture.state.borrow_mut(),
+                &mut fixture.desk.borrow_mut(), Route::parse(path).unwrap());
+            events.until("report results", || !fixture.app.get_report_is_loading());
+            assert_eq!(fixture.app.get_report_error_message().as_str(), "");
+        };
+
+        open(plain);
+        use slint::Model;
+        let field = fixture.app.get_report_builder_grouping().fields.iter()
+            .position(|label| label == "Status").unwrap() as i32;
+        fixture.app.invoke_report_builder_group_chosen(field, 0, -1);
+        events.until("saved report group", || !fixture.app.get_report_is_loading());
+        assert_eq!(settings.lock().unwrap()["Report"], json!({
+            "column_widths": {"status": 175},
+            "group_by": {"group_by": "`tabToDo`.`status`", "aggregate_on": null, "aggregate_function": "count"}
+        }));
+
+        open(plain);
+        assert_eq!(fixture.app.get_report_builder_grouping().field, field);
+        assert_eq!(fixture.app.get_report_builder_grouping().function, 0);
+
+        open("/app/todo/view/report?status=Open&_group_by=%5B%22status%22%2C%22score%22%2C%22sum%22%5D");
+        assert_eq!(fixture.app.get_report_builder_grouping().function, 1);
+        assert!(fixture.app.get_shell_desk_path().contains("_group_by="));
+
+        fixture.app.invoke_report_builder_group_chosen(-1, 0, -1);
+        events.until("cleared report group", || !fixture.app.get_report_is_loading());
+        assert_eq!(settings.lock().unwrap()["Report"]["group_by"], Value::Null);
+        assert_eq!(settings.lock().unwrap()["Report"]["column_widths"]["status"], 175);
+        assert!(!fixture.app.get_shell_desk_path().contains("_group_by="));
+
+        let requests = server.requests.lock().unwrap();
+        let bodies = |route| requests.iter().filter(|request| request.route == route)
+            .map(|request| serde_json::from_str::<Value>(&request.body).unwrap()).collect::<Vec<_>>();
+        let runs = bodies(RUN);
+        assert_eq!(runs.iter().map(|body| body["aggregate_function"].as_str()).collect::<Vec<_>>(),
+            [None, Some("count"), Some("count"), Some("sum"), None]);
+        assert_eq!(runs[3]["aggregate_on_field"], "score");
+        assert_eq!(runs[3]["filters"], json!([[DOCTYPE, "status", "=", "Open"]]));
+        let saves = bodies(SAVE);
+        assert_eq!(saves.len(), 3);
+        assert!(saves.iter().all(|body| body["doctype"] == DOCTYPE));
+        assert_eq!(settings.lock().unwrap()["List"]["sort_by"], "modified");
+    });
+}

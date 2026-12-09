@@ -257,6 +257,7 @@ pub struct ReportController {
     state: ReportViewState,
     builder_metadata: Option<Value>,
     builder_group_options: GroupOptions,
+    builder_group_dirty: bool,
 }
 
 impl ReportController {
@@ -280,6 +281,7 @@ impl ReportController {
             },
             builder_metadata: None,
             builder_group_options: GroupOptions::default(),
+            builder_group_dirty: false,
         }
     }
 
@@ -339,6 +341,7 @@ impl ReportController {
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
         self.builder_metadata = None;
         self.builder_group_options = GroupOptions::default();
+        self.builder_group_dirty = false;
         self.state = ReportViewState {
             report_name: name,
             report_type: if builder { "Report Builder" } else { "Query Report" }.into(),
@@ -353,6 +356,7 @@ impl ReportController {
         Self {
             builder_metadata: self.builder_metadata.clone(),
             builder_group_options: self.builder_group_options.clone(),
+            builder_group_dirty: self.builder_group_dirty,
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
                 report_type: self.state.report_type.clone(),
@@ -376,6 +380,7 @@ impl ReportController {
             self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
         }
+        self.builder_group_dirty = run.builder_group_dirty;
         self.state.is_loading = false;
         self.state.error_message = run.state.error_message;
         self.state.status_message = run.state.status_message;
@@ -480,6 +485,7 @@ impl ReportController {
         self.state.report_type = "Report Builder".to_owned();
         self.state.ref_doctype = request.doctype.clone();
         self.state.mode = ReportMode::ReportBuilder(request);
+        self.builder_group_dirty = false;
         self.state.filters.clear();
         self.state.result = None;
         self.state.sort_column = None;
@@ -551,6 +557,52 @@ impl ReportController {
             request.group_by = self.builder_group_options.saved(&request.doctype, &settings["group_by"]);
             self.builder_metadata = Some(metadata);
         }
+    }
+
+    pub(crate) fn apply_builder_group_url(&mut self, raw: &str) {
+        let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
+        let Ok((field, source, function)) = serde_json::from_str::<(String, Option<String>, String)>(raw) else { return };
+        let settings = json!({"group_by": field, "aggregate_on": source, "aggregate_function": function});
+        if let Some(group) = self.builder_group_options.saved(&request.doctype, &settings) {
+            if request.group_by.as_ref() != Some(&group) {
+                request.group_by = Some(group);
+                self.builder_group_dirty = true;
+            }
+        }
+    }
+
+    pub(crate) fn builder_group_url(&self) -> Option<String> {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
+        let group = request.group_by.as_ref()?;
+        serde_json::to_string(&grouping::setting_values(group)).ok()
+    }
+
+    pub(crate) fn save_builder_group(&mut self, client: &ErpClient) {
+        let ReportMode::ReportBuilder(request) = &self.state.mode else { return };
+        if !self.builder_group_dirty || client.username() == "Guest" { return; }
+        let group = request.group_by.as_ref().map_or(Value::Null, |group| {
+            let (field, source, function) = grouping::setting_values(group);
+            json!({"group_by": field, "aggregate_on": source, "aggregate_function": function})
+        });
+        let save = || {
+            let settings = client.get_user_settings(&request.doctype)?;
+            let mut view = settings.get("Report").and_then(Value::as_object).cloned().unwrap_or_default();
+            if view.get("group_by").unwrap_or(&Value::Null) != &group {
+                view.insert("group_by".into(), group.clone());
+                client.save_user_settings(&request.doctype, &Map::from_iter([
+                    ("Report".to_owned(), Value::Object(view)),
+                ]))?;
+            }
+            Ok(())
+        };
+        match khitmee_erp::views::retry_when_busy(save) {
+            Ok(()) => self.builder_group_dirty = false,
+            Err(error) => self.state.status_message = Some(format!("Could not save report grouping: {error}")),
+        }
+    }
+
+    pub(crate) fn builder_group_is_dirty(&self) -> bool {
+        self.builder_group_dirty
     }
 
     pub(crate) fn builder_page(&self) -> Option<(usize, bool, bool)> {
@@ -635,6 +687,7 @@ impl ReportController {
             return false;
         }
         request.group_by = group;
+        self.builder_group_dirty = true;
         request.start = 0;
         self.state.sort_column = None;
         true
