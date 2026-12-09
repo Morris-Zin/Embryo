@@ -7,11 +7,13 @@ use serde_json::{json, Value};
 const STOCK_ENTRY: &str = "Stock Entry";
 const CHILD: &str = "Stock Entry Detail";
 const UOM: &str = "erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details";
+const SAMPLE: &str = "erpnext.stock.doctype.stock_entry.stock_entry.validate_sample_quantity";
 const RATE: &str = "erpnext.stock.utils.get_incoming_rate";
 
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == STOCK_ENTRY && table == "items"
-        && matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate")
+        && matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate"
+            | "serial_no" | "batch_no" | "sample_quantity")
 }
 
 pub(super) fn edit_row(
@@ -21,6 +23,27 @@ pub(super) fn edit_row(
     field: &str,
     precision: &TransactionPrecision<'_>,
 ) -> Result<(), String> {
+    let field = if field == "serial_no" {
+        let row = &mut doc["items"][index];
+        let Some(serials) = row["serial_no"].as_str().filter(|serials| !serials.is_empty()) else { return Ok(()) };
+        let serials = serials.replace(',', "\n");
+        let quantity = serials.split('\n').filter(|serial| !serial.is_empty()).count() as f64;
+        row["serial_no"] = json!(serials);
+        activate_legacy_fields(row);
+        let factor = number(&row["conversion_factor"]);
+        if !truthy(&row["conversion_factor"]) {
+            row["conversion_factor"] = json!(1);
+        }
+        let quantity = quantity / if factor == 0.0 { 1.0 } else { factor };
+        if number(&row["qty"]) == quantity { return Ok(()); }
+        row["qty"] = json!(quantity);
+        "qty"
+    } else {
+        if field == "batch_no" && truthy(&doc["items"][index]["batch_no"]) {
+            activate_legacy_fields(&mut doc["items"][index]);
+        }
+        field
+    };
     let warehouse = |row: &Value| {
         ["s_warehouse", "t_warehouse"].into_iter()
             .find_map(|field| row[field].as_str().filter(|value| !value.is_empty()))
@@ -77,7 +100,7 @@ pub(super) fn edit_row(
             rate_calls = u8::from(from_source);
             recalculate_amount = true;
         }
-        "conversion_factor" => rate_calls = 1,
+        "conversion_factor" | "batch_no" => rate_calls = 1,
         "transfer_qty" => {
             let qty = number(&row["qty"]);
             let transfer = number(&row["transfer_qty"]);
@@ -144,7 +167,22 @@ pub(super) fn edit_row(
             .map(|row| number(&row["base_amount"])).sum();
         doc["total_additional_costs"] = json!(rounded_field(total, "total_additional_costs", doc, precision));
     }
+    let row = &doc["items"][index];
+    if matches!(field, "batch_no" | "sample_quantity") && doc["purpose"] == "Material Receipt"
+        && truthy(&row["sample_quantity"]) && truthy(&row["transfer_qty"])
+    {
+        let quantity = client.post_method(SAMPLE, &json!({
+            "batch_no": row["batch_no"], "item_code": row["item_code"], "sample_quantity": row["sample_quantity"],
+            "qty": row["transfer_qty"], "company": doc["company"],
+        })).map_err(|error| friendly_message(error.as_ref()))?;
+        doc["items"][index]["sample_quantity"] = quantity;
+    }
     Ok(())
+}
+
+fn activate_legacy_fields(row: &mut Value) {
+    row["use_serial_batch_fields"] = json!(1);
+    row["serial_and_batch_bundle"] = json!("");
 }
 
 #[cfg(test)]
@@ -241,6 +279,50 @@ mod tests {
         });
     }
 
+
+    #[test]
+    fn stock_entry_legacy_serial_and_batch_edits_clear_bundle_and_revalue() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": 5})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["items"][0]["conversion_factor"] = json!(2);
+                doc["items"][0]["serial_and_batch_bundle"] = json!("OLD-BUNDLE");
+            }
+            app.invoke_frappe_grid_open("items".into(), 0);
+            app.invoke_child_modal_field_edited("serial_no".into(), "SN1,,SN2,SN3,SN4".into());
+            app.invoke_child_modal_field_committed("serial_no".into(), "SN1,,SN2,SN3,SN4".into());
+            events.until("serial quantities and valuation", || !app.get_frappe_form_busy());
+            app.invoke_child_modal_field_committed("batch_no".into(), "B1".into());
+            events.until("batch valuation", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+            assert_eq!(row["serial_no"], "SN1\n\nSN2\nSN3\nSN4");
+            assert_eq!(row["qty"].as_f64(), Some(2.0));
+            assert_eq!(row["transfer_qty"].as_f64(), Some(4.0));
+            assert_eq!(row["basic_amount"].as_f64(), Some(20.0));
+            assert_eq!(row["use_serial_batch_fields"], 1);
+            assert_eq!(row["serial_and_batch_bundle"], "");
+            assert_eq!(row["batch_no"], "B1");
+            let requests = server.requests.lock().unwrap();
+            let args: Vec<_> = requests.iter().filter(|req| req.route == RATE)
+                .map(|req| serde_json::from_str::<Value>(&req.body).unwrap()).collect();
+            let expected = json!({"args": {
+                "item_code": "OLD", "posting_date": "2026-12-09", "posting_time": "10:00:00",
+                "warehouse": "Stores", "serial_no": row["serial_no"], "batch_no": "", "company": "Co",
+                "qty": -4.0, "voucher_type": "Stock Entry", "voucher_no": "line", "allow_zero_valuation": 1
+            }});
+            assert_eq!(args.len(), 2);
+            assert_eq!(args[0], expected);
+            let mut expected_batch = expected;
+            expected_batch["args"]["batch_no"] = json!("B1");
+            assert_eq!(args[1], expected_batch);
+        });
+    }
+
     fn fixture(server: &DeskServer) -> DeskFixture {
         let fixture = DeskFixture::signed_in(&server.url,
             Route::Form { doctype:"Stock Entry".into(), name:"STE-1".into() });
@@ -256,7 +338,9 @@ mod tests {
                 {"name":"Stock Entry Detail","fields":[
                     {"fieldname":"item_code","fieldtype":"Link","options":"Item","in_list_view":1},
                     {"fieldname":"qty","fieldtype":"Float","in_list_view":1},
-                    {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1}
+                    {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1},
+                    {"fieldname":"serial_no","fieldtype":"Small Text"},
+                    {"fieldname":"batch_no","fieldtype":"Link","options":"Batch"}
                 ]}
             ]}));
             state.frappe_current_document_payload = Some(json!({
