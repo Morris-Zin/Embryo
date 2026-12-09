@@ -627,6 +627,10 @@ mod tests {
                     if request.route.ends_with(DIMENSIONS) {
                         return DeskReply::json(json!({"message": [[], {}]}));
                     }
+                    let method = request.route.strip_prefix("POST /api/method/");
+                    if !matches!(method, Some(OUTSTANDING | "run_doc_method" | "frappe.desk.search.search_link")) {
+                        return DeskReply::json(json!({"message": {}}));
+                    }
                     let body: Value = serde_json::from_str(&request.body).unwrap();
                     if request.route == "POST /api/method/frappe.desk.search.search_link" {
                         assert_eq!(body["doctype"], "Account");
