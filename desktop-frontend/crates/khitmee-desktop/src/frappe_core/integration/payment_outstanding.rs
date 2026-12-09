@@ -321,7 +321,7 @@ pub(super) fn edit_amount(
     spawn_form_operation(app, desk, move || {
         let recalculate = refresh_payment_amount(&client, &mut doc, &key, &allocate, currency.as_deref())?;
         Ok::<_, String>((doc, recalculate))
-    }, |app, state, desk, result| match result {
+    }, move |app, state, desk, result| match result {
         Ok((mut doc, recalculate)) => {
             let needs_account = if recalculate {
                 let round = BaseAmountRound::for_payment(state);
