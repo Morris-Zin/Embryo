@@ -13,6 +13,7 @@ mod journal_entry;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
+pub(super) mod party_groups;
 #[cfg(test)]
 mod master_group_tests;
 pub(super) mod update_items;

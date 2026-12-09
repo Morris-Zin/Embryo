@@ -2937,7 +2937,7 @@ fn apply_frappe_form(
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
-                &["Get Customer Group Details"],
+                &[],
             ),
             _ => (&[], &[], &[]),
         };
@@ -2982,7 +2982,10 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
-    app.set_frappe_form_grouped_actions(strings(grouped_actions));
+    let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
+    app.set_frappe_form_grouped_actions(slint_model(
+        grouped_actions.iter().copied().chain(group_details).map(SharedString::from).collect(),
+    ));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")
     {

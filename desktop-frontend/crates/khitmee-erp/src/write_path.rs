@@ -682,8 +682,12 @@ impl ErpClient {
     }
 
     pub fn apply_shipping_rule(&self, doc: &Value) -> WriteResult<Option<Value>> {
+        self.run_document_method(doc, "apply_shipping_rule")
+    }
+
+    pub fn run_document_method(&self, doc: &Value, method: &str) -> WriteResult<Option<Value>> {
         let payload = self.post_form_method("run_doc_method", &[
-            ("method", "apply_shipping_rule"),
+            ("method", method),
             ("docs", &doc.to_string()),
         ])?;
         Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
