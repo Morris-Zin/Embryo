@@ -361,9 +361,11 @@ fn sync_exchange_deduction(
     let meta = state.frappe_metadata.get("Payment Entry").and_then(|meta| extract_doctype_meta(meta, DEDUCTION));
     let precision = meta.as_ref().into_iter().flat_map(frappe_fields)
         .find(|field| field["fieldname"] == "amount")
-        .map(|field| number(&field["precision"]))
-        .filter(|precision| *precision > 0.0)
-        .map(|precision| (precision as usize).min(15))
+        .and_then(|field| match &field["precision"] {
+            Value::String(precision) => precision.parse::<u64>().ok(),
+            precision => precision.as_u64().filter(|precision| *precision > 0),
+        })
+        .map(|precision| precision.min(15) as usize)
         .unwrap_or(base_round.precision);
     let round = BaseAmountRound { precision, method: base_round.method.clone() };
     let amount = round.apply(number(&doc["base_paid_amount"]) - number(&doc["base_received_amount"]));
