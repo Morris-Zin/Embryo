@@ -27,54 +27,54 @@ impl SourcePicker {
         let supplier = ("supplier", "Supplier", text("supplier"));
         let party = ("party_name", "Customer", text("customer"));
         let schedule = ("schedule_date", "Required By", "");
-        let (setters, mut filters, query): (&[_], Vec<_>, &str) =
+        let (setters, mut filters, query): (Vec<_>, Vec<_>, &str) =
             match (target["doctype"].as_str().unwrap_or_default(), source) {
                 ("Sales Order", "Quotation") => (
-                    &[party], vec![company, submitted, ("status", "not in", json!(["Lost", "Ordered"]))], "",
+                    vec![party], vec![company, submitted, ("status", "not in", json!(["Lost", "Ordered"]))], "",
                 ),
                 ("Sales Invoice", "Quotation") => (
-                    &[party], vec![submitted, ("status", "not in", json!(["Lost", "Expired"])), company], "",
+                    vec![party], vec![submitted, ("status", "not in", json!(["Lost", "Expired"])), company], "",
                 ),
                 ("Sales Invoice", "Sales Order") => (
-                    &[customer], vec![submitted, open, company],
+                    vec![customer], vec![submitted, open, company],
                     "erpnext.selling.doctype.sales_order.sales_order.get_potentially_billable_sales_orders",
                 ),
                 ("Sales Invoice", "Delivery Note") => (
-                    &[customer], vec![submitted, company, ("is_return", "=", json!(target["is_return"].as_i64().unwrap_or(0)))],
+                    vec![customer], vec![submitted, company, ("is_return", "=", json!(target["is_return"].as_i64().unwrap_or(0)))],
                     "erpnext.controllers.queries.get_delivery_notes_to_be_billed",
                 ),
                 ("Delivery Note", "Sales Order") => (
-                    &[customer], vec![submitted, open, ("per_delivered", "<", json!(99.99)), company,
+                    vec![customer], vec![submitted, open, ("per_delivered", "<", json!(99.99)), company,
                         ("project", "=", target["project"].clone())], "",
                 ),
                 ("Delivery Note", "Pick List") => (
-                    &[customer, ("sales_order", "Sales Order", "")], vec![company],
+                    vec![customer, ("sales_order", "Sales Order", "")], vec![company],
                     "erpnext.stock.doctype.pick_list.pick_list.get_pick_list_query",
                 ),
                 ("Purchase Order", "Material Request") => (
-                    &[schedule], vec![("material_request_type", "=", json!("Purchase")), submitted,
+                    vec![schedule], vec![("material_request_type", "=", json!("Purchase")), submitted,
                         ("status", "!=", json!("Stopped")), ("per_ordered", "<", json!(100)), company], "",
                 ),
                 ("Purchase Order", "Supplier Quotation") => (
-                    &[supplier, ("valid_till", "Valid Till", "")], vec![submitted,
+                    vec![supplier, ("valid_till", "Valid Till", "")], vec![submitted,
                         ("status", "not in", json!(["Stopped", "Ordered", "Expired"]))], "",
                 ),
                 ("Purchase Receipt", "Purchase Invoice") => (
-                    &[supplier], vec![submitted, ("per_received", "<", json!(100)), company,
+                    vec![supplier], vec![submitted, ("per_received", "<", json!(100)), company,
                         ("update_stock", "=", json!(0))], "",
                 ),
                 ("Purchase Receipt", "Purchase Order") => (
-                    &[supplier, schedule], vec![submitted, open, received, company], "",
+                    vec![supplier, schedule], vec![submitted, open, received, company], "",
                 ),
                 ("Purchase Invoice", "Purchase Order") => (
-                    &[supplier, schedule], vec![submitted, open, ("per_billed", "<", json!(99.99)), company], "",
+                    vec![supplier, schedule], vec![submitted, open, ("per_billed", "<", json!(99.99)), company], "",
                 ),
                 ("Purchase Invoice", "Purchase Receipt") => (
-                    &[supplier, ("posting_date", "Posting Date", "")], vec![submitted,
+                    vec![supplier, ("posting_date", "Posting Date", "")], vec![submitted,
                         ("status", "not in", json!(["Closed", "Completed", "Return Issued"])),
                         company, ("is_return", "=", json!(0))], "",
                 ),
-                _ => (&[], Vec::new(), ""),
+                _ => (Vec::new(), Vec::new(), ""),
             };
         if source == "Sales Order" && target["doctype"] == "Sales Invoice"
             && crate::frappe_core::form::frappe_truthy(target.get("has_subcontracted"))
