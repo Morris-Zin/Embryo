@@ -138,6 +138,7 @@ pub(super) fn bind_grid(
     app.on_frappe_grid_delete_selected({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |key| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -155,7 +156,9 @@ pub(super) fn bind_grid(
             for index in selected {
                 changed |= delete_child_row(doc, key.as_str(), index);
             }
-            if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None) {
+            if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None)
+                && !refresh_shipping_after_item_removal(&app, &mut state, &desk.borrow(), key.as_str())
+            {
                 refresh_journal_totals(&mut state, key.as_str());
                 refresh_grid(&app, &mut state);
             }
@@ -387,6 +390,48 @@ pub(super) fn bind_grid(
     });
 }
 
+pub(super) fn refresh_shipping_after_item_removal(
+    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, table: &str,
+) -> bool {
+    let doctype = active_frappe_doctype(state);
+    if table != "items" || !transaction_item_doctype(doctype) {
+        return false;
+    }
+    let (Some(client), Some(original)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.as_ref()
+            .filter(|doc| value_is_truthy(doc.get("shipping_rule"))).cloned(),
+    ) else { return false };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get(doctype).cloned();
+    let mut edited = original.clone();
+    state.frappe_form_dirty = true;
+    spawn_form_operation(app, desk, move || {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        edited = calculate_transaction_totals(&edited, &settings)?;
+        let warning = transaction_triggers::refresh_shipping_for_weight(Some(&client), &mut edited, &settings);
+        Ok((edited, warning))
+    }, move |app, state, _, result: Result<_, String>| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok((doc, warning)) => {
+                state.frappe_current_document_payload = Some(doc);
+                repaint_frappe_form(app, state);
+                if let Some(message) = warning {
+                    show_transaction_header_warning(app, "shipping_rule", &message);
+                }
+            }
+            Err(error) => show_transaction_header_warning(app, "shipping_rule", &error),
+        }
+    });
+    true
+}
+
 fn edit_grid_field(
     app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
     table_key: &str, row: usize, field: &str, value: &str,
@@ -396,6 +441,7 @@ fn edit_grid_field(
         definition["fieldname"].as_str() == Some(field)
     ) else { return false };
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return false };
+    let was_inclusive = value_is_truthy(doc[table_key][row].get("included_in_print_rate"));
     if grid_read_only(app, doc, &table) || value_is_truthy(definition.get("read_only"))
         || !update_child_row_field(doc, table_key, row, field, value,
             definition["fieldtype"].as_str().unwrap_or_default())
@@ -419,7 +465,7 @@ fn edit_grid_field(
     } else if is_tax_account_edit(table_key, field) {
         edit_tax_account(app, state, desk, row);
     } else if table_key == "taxes" && field == "included_in_print_rate" {
-        refresh_transaction_inclusive_tax(app, state, row);
+        refresh_transaction_inclusive_tax(app, state, row, was_inclusive);
     } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
     } else if table_key == "items" && transaction_trigger_field(field) {
@@ -666,7 +712,7 @@ fn export_grid_csv(doc: &Value, key: &str, table: &Value, child: &Value) -> Resu
 }
 
 pub(super) fn refresh_transaction_inclusive_tax(
-    app: &AppWindow, state: &mut PilotState, index: usize,
+    app: &AppWindow, state: &mut PilotState, index: usize, was_inclusive: bool,
 ) {
     let doctype = active_frappe_doctype(state);
     if !transaction_item_doctype(doctype) {
@@ -678,25 +724,18 @@ pub(super) fn refresh_transaction_inclusive_tax(
         metadata: state.frappe_metadata.get(doctype),
     };
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
-    let Some(rows) = doc["taxes"].as_array_mut() else { return };
-    let Some(row) = rows.get_mut(index) else { return };
-    let validation = validate_tax_charge_type(row).map_or(Ok(()), |message| Err(message.to_owned()))
-        .and_then(|()| transaction_triggers::validate_inclusive_tax(rows, index));
-    let validation = match validation {
-        Err(error) => {
-            rows[index]["included_in_print_rate"] = 0.into();
-            Err(error)
-        }
-        Ok(()) => (0..rows.len()).try_for_each(|i| {
+    let mut preview = doc.clone();
+    let Some(rows) = preview["taxes"].as_array_mut().filter(|rows| index < rows.len()) else { return };
+    let validation = (0..rows.len()).try_for_each(|i| {
             if let Some(message) = validate_tax_charge_type(&mut rows[i]) {
                 return Err(message.to_owned());
             }
             transaction_triggers::validate_inclusive_tax(rows, i)
-        }),
-    };
-    let result = validation.and_then(|()| calculate_transaction_totals(doc, &settings));
-    if let Ok(totals) = &result {
-        *doc = totals.clone();
+    });
+    let result = validation.and_then(|()| calculate_transaction_totals(&preview, &settings));
+    match &result {
+        Ok(totals) => *doc = totals.clone(),
+        Err(_) => doc["taxes"][index]["included_in_print_rate"] = u8::from(was_inclusive).into(),
     }
     repaint_frappe_form(app, state);
     if let Err(message) = result {
@@ -1374,10 +1413,10 @@ pub(super) fn choose_form_link(
                     }
                 }
                 let name = state.frappe_current_document.clone();
-                if key == "shipping_rule" {
+                if key == "shipping_rule" || warning.is_some() {
                     repaint_frappe_form(app, state);
                     if let Some(message) = warning {
-                        show_frappe_form_error(app, "Update shipping rule", &message);
+                        show_transaction_header_warning(app, &key, &message);
                     }
                 } else {
                     refresh_frappe_form(app, state, &name);
@@ -1406,6 +1445,12 @@ fn apply_edited_header(
     if transaction_header && key == "shipping_rule" {
         return Ok(transaction_triggers::apply_shipping_rule(client, doc, settings));
     }
+    if transaction_header && key == "tax_category" {
+        if let Some(message) = transaction_triggers::tax_category_prerequisite(doc, settings) {
+            doc["tax_category"] = "".into();
+            return Ok(Some(message));
+        }
+    }
     if transaction_header && !company_defaults {
         transaction_triggers::apply_header_trigger(client, doc, key, settings)?;
     } else {
@@ -1413,6 +1458,16 @@ fn apply_edited_header(
             (transaction_header && company_defaults).then_some(settings))?;
     }
     Ok(None)
+}
+
+fn show_transaction_header_warning(app: &AppWindow, key: &str, message: &str) {
+    if key == "tax_category" {
+        app.set_frappe_message_title("Cannot apply taxes".into());
+        app.set_frappe_message_text(message.into());
+        app.set_frappe_message_open(true);
+    } else {
+        show_frappe_form_error(app, "Update shipping rule", message);
+    }
 }
 
 pub(crate) fn edit_transaction_header(
@@ -1467,10 +1522,10 @@ pub(crate) fn edit_transaction_header(
             Ok((doc, warning)) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
-                if shipping_rule {
+                if shipping_rule || warning.is_some() {
                     repaint_frappe_form(app, state);
                     if let Some(message) = warning {
-                        show_frappe_form_error(app, "Update shipping rule", &message);
+                        show_transaction_header_warning(app, if shipping_rule { "shipping_rule" } else { "tax_category" }, &message);
                     }
                 } else {
                     let name = state.frappe_current_document.clone();

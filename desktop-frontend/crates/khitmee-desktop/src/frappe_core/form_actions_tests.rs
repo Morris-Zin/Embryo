@@ -769,12 +769,80 @@ fn transaction_inclusive_tax_edits_validate_references_and_refresh_totals_withou
         assert_eq!(draft()["grand_total"].as_f64(), Some(115.0));
         app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "1".into());
         assert_eq!(draft()["taxes"][2]["included_in_print_rate"], 1);
+        edit("0".into());
+        assert!(app.get_frappe_message_text().contains("rows 1 must also be included"));
+        assert_eq!(draft()["taxes"][0]["included_in_print_rate"], 1);
+        assert_eq!(draft()["grand_total"].as_f64(), Some(115.0));
+        assert!(fixture.desk.borrow().write.state.child_row_modal.fields[0].checked);
+        app.set_frappe_message_open(false);
         app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "0".into());
         edit("0".into());
         assert_eq!(draft()["net_total"].as_f64(), Some(110.0));
         assert_eq!(draft()["grand_total"].as_f64(), Some(126.0));
         assert_eq!(server.requests.lock().unwrap().len(), before);
     });
+}
+
+#[test]
+fn tax_category_prerequisite_rejection_clears_the_link_and_displays_desk_message() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Invoice".into(), name: "SINV-1".into(),
+        });
+        fixture.state.borrow_mut().frappe_doctypes = vec!["Sales Invoice".into()];
+        fixture.state.borrow_mut().frappe_current_document = "SINV-1".into();
+        let initial = json!({"doctype": "Sales Invoice", "name": "SINV-1", "company": "K",
+            "customer": "Customer A", "posting_date": "2026-12-09", "tax_category": "Retail", "taxes": []});
+        let before = server.requests.lock().unwrap().len();
+        for (field, label) in [("company", "Company"), ("customer", "Customer"), ("posting_date", "Posting Date")] {
+            let mut doc = initial.clone();
+            doc[field] = "".into();
+            fixture.state.borrow_mut().frappe_current_document_payload = Some(doc);
+            let app = &fixture.app;
+            assert!(desk_writes::edit_transaction_header(
+                app, &fixture.state.borrow(), &fixture.desk.borrow(), "tax_category", "Link", "New Category",
+            ));
+            events.until("tax category validation", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["tax_category"], "");
+            assert_eq!(app.get_frappe_message_title(), "Cannot apply taxes");
+            assert_eq!(app.get_frappe_message_text().as_str(),
+                format!("{label} is required to apply taxes. Set {label}, then select Tax Category again."));
+            app.set_frappe_message_open(false);
+        }
+        assert_eq!(server.requests.lock().unwrap().len(), before);
+    });
+}
+
+#[test]
+fn quantity_edit_reapplies_selected_shipping_rule_with_updated_weight() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/run_doc_method");
+        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(args["method"], "apply_shipping_rule");
+        let mut doc: Value = serde_json::from_str(&args["docs"]).unwrap();
+        assert_eq!(doc["total_net_weight"].as_f64(), Some(12.0));
+        assert_eq!(doc["items"][0]["total_weight"].as_f64(), Some(12.0));
+        assert_eq!(doc["shipping_rule"], "Freight by weight");
+        doc["taxes"] = json!([{"charge_type": "Actual", "account_head": "Freight", "tax_amount": 24}]);
+        DeskReply::json(json!({"docs": [doc]}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({"doctype": "Sales Invoice", "name": "SINV-1", "conversion_rate": 1,
+        "shipping_rule": "Freight by weight", "total_net_weight": 6,
+        "items": [{"name": "row", "item_code": "ITEM", "qty": 2, "conversion_factor": 2,
+            "rate": 20, "weight_per_unit": 3, "total_weight": 6, "so_detail": "mapped-row"}]});
+    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
+    let updated = apply_item_trigger(Some(&client), &doc, 0, "qty", &settings).unwrap();
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    assert_eq!(updated["taxes"][0]["tax_amount"].as_f64(), Some(24.0));
+    assert_eq!(updated["grand_total"].as_f64(), Some(64.0));
 }
 
 #[test]
