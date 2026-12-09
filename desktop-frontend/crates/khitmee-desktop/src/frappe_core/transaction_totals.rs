@@ -104,6 +104,7 @@ pub(crate) struct TransactionPrecision<'a> {
     base_currency_precision: usize,
     pub(crate) float_precision: usize,
     pub(crate) rounding_method: RoundingMethod,
+    round_row_wise_tax: bool,
     company_currency: &'a str,
     smallest_currency_fraction: Option<f64>,
     metadata: Option<&'a Value>,
@@ -167,6 +168,7 @@ impl<'a> TransactionSettings<'a> {
                 self.defaults.float_precision
             },
             rounding_method: RoundingMethod::from_boot(sys),
+            round_row_wise_tax: num(sys.get("round_row_wise_tax")) != 0.0,
             company_currency,
             smallest_currency_fraction,
             metadata: self.metadata,
@@ -439,7 +441,7 @@ impl<'a> TotalsCalculator<'a> {
             grand_total_diff: 0.0,
             grand_total_for_distributing_discount: None,
             actual_tax_distribution: HashMap::new(),
-            round_row_wise_tax: false,
+            round_row_wise_tax: defaults.round_row_wise_tax,
         }
     }
 
@@ -2011,5 +2013,54 @@ mod tests {
         assert_eq!(out["grand_total"].as_f64(), Some(20.375));
         assert_eq!(out["rounded_total"].as_f64(), Some(20.25));
         assert_eq!(out["base_grand_total"].as_f64(), Some(40.75));
+    }
+
+    #[test]
+    fn taxes_honor_accounts_settings_row_rounding() {
+        let defaults = defaults();
+        let mut boot = json!({"sysdefaults": {"round_row_wise_tax": 1}});
+        let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 0.04}, {"qty": 1, "rate": 0.04}],
+            "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 10}]});
+        let calculate = |boot: &Value| {
+            calculate_example(
+                &doc,
+                &TransactionSettings {
+                    defaults: &defaults,
+                    boot: Some(boot),
+                    metadata: None,
+                },
+            )
+        };
+        let rounded = calculate(&boot);
+        assert_eq!(rounded["taxes"][0]["tax_amount"].as_f64(), Some(0.0));
+        assert_eq!(rounded["grand_total"].as_f64(), Some(0.08));
+
+        boot["sysdefaults"]["round_row_wise_tax"] = json!(0);
+        let accumulated = calculate(&boot);
+        assert_eq!(accumulated["taxes"][0]["tax_amount"].as_f64(), Some(0.01));
+        assert_eq!(accumulated["grand_total"].as_f64(), Some(0.09));
+    }
+
+    #[test]
+    fn inclusive_recalculation_clears_only_recomputed_legacy_tax_details() {
+        let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 110}],
+            "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 10,
+                       "included_in_print_rate": 1, "item_wise_tax_detail": {"ITEM": [10, 9]}}],
+            "item_wise_tax_details": [{"item_row": "ROW", "tax_row": "VAT-ROW", "amount": 9}]});
+        let out = calculate_example(&doc, &settings(&defaults()));
+        assert_eq!(out["net_total"].as_f64(), Some(100.0));
+        assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(10.0));
+        assert_eq!(out["grand_total"].as_f64(), Some(110.0));
+        assert_eq!(out["taxes"][0]["item_wise_tax_detail"], json!({}));
+        assert_eq!(out["item_wise_tax_details"], doc["item_wise_tax_details"]);
+
+        doc["taxes"][0]["dont_recompute_tax"] = json!(1);
+        let out = calculate_example(&doc, &settings(&defaults()));
+        assert_eq!(
+            out["taxes"][0]["item_wise_tax_detail"],
+            doc["taxes"][0]["item_wise_tax_detail"]
+        );
     }
 }
