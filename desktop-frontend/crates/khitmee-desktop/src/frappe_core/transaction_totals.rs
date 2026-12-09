@@ -230,6 +230,7 @@ fn field_precision(field: &str, row: &Value, defaults: &TransactionPrecision<'_>
         "qty"
         | "stock_qty"
         | "rejected_qty"
+        | "received_qty"
         | "total_qty"
         | "total_weight"
         | "weight_per_unit"
@@ -449,6 +450,10 @@ impl<'a> TotalsCalculator<'a> {
         self.calculate_discounted_totals();
         self.calculate_invoice_balances();
         self.calculate_commission();
+        self.finish()
+    }
+
+    fn finish(mut self) -> Value {
         self.cleanup();
         self.doc["items"] = Value::Array(self.items);
         self.doc["taxes"] = Value::Array(self.taxes);
@@ -1692,6 +1697,16 @@ pub(crate) fn calculate_transaction_totals(
     let mut calculator = TotalsCalculator::new(source, &precision);
     calculator.validate_conversion_rate()?;
     Ok(calculator.calculate())
+}
+
+pub(super) fn calculate_transaction_discounted_totals(
+    source: &Value,
+    settings: &TransactionSettings<'_>,
+) -> Value {
+    let precision = settings.precision(source);
+    let mut calculator = TotalsCalculator::new(source, &precision);
+    calculator.calculate_discounted_totals();
+    calculator.finish()
 }
 
 #[cfg(test)]

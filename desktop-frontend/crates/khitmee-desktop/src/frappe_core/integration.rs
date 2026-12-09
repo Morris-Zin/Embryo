@@ -9,6 +9,8 @@ mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
 mod stock_entry;
+mod journal_entry;
+mod stock_warehouses;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
 pub(super) mod update_items;
@@ -1280,6 +1282,7 @@ pub struct FullDeskControllers {
     sidebar: sidebar::DeskSidebar,
     next_sidebar_shell: Option<Option<String>>,
     pub(crate) uncommitted_tax_account: Option<crate::frappe_write::state::GridLinkCell>,
+    pending_tax_accounts: std::collections::VecDeque<(crate::frappe_write::state::GridLinkCell, String)>,
 }
 
 impl FullDeskControllers {
@@ -1327,6 +1330,7 @@ impl FullDeskControllers {
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
             uncommitted_tax_account: None,
+            pending_tax_accounts: Default::default(),
             pending_attachments: attachments::PendingAttachments::default(),
             payment_schedules: Vec::new(),
             payment_allocate: Cell::new(None),
@@ -2052,6 +2056,8 @@ impl FormView {
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     desk.form_draft.open();
+    desk.uncommitted_tax_account = None;
+    desk.pending_tax_accounts.clear();
     state.frappe_section_overrides.clear();
     state.desk_loads.form.bump();
     state.desk_loads.form_feedback = None;
@@ -2081,7 +2087,7 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key)) {
+    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
@@ -2110,6 +2116,18 @@ pub(super) fn spawn_form_write<T: Send + 'static>(
     }, complete)
 }
 
+fn flush_pending_tax_accounts(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    while !desk.form_draft.pending.get() {
+        let Some((cell, account)) = desk.pending_tax_accounts.pop_front() else { break };
+        if state.frappe_current_document_payload.as_ref()
+            .and_then(|doc| cell.row(doc))
+            .is_some_and(|row| row["account_head"] == account)
+        {
+            desk_writes::edit_tax_account(app, state, desk, cell.index);
+        }
+    }
+}
+
 fn spawn_form_job<T: Send + 'static>(
     app: &AppWindow,
     desk: &FullDeskControllers,
@@ -2131,6 +2149,9 @@ fn spawn_form_job<T: Send + 'static>(
             if current {
                 app.set_frappe_form_busy(false);
                 complete(&app, state, desk, result);
+                if view.is_current(desk, app.get_current_screen()) {
+                    flush_pending_tax_accounts(&app, state, desk);
+                }
             }
         });
     });
@@ -4190,7 +4211,7 @@ pub fn bind_full_desk_callbacks(
                         update_items::EditOrigin::LinkPicker,
                     );
                 } else if let Some(cell) = grid_cell {
-                    desk_writes::choose_grid_link(&app, &mut state.borrow_mut(), &desk_ref, &cell, &key, &chosen);
+                    desk_writes::choose_grid_link(&app, &mut state.borrow_mut(), &mut desk_ref, &cell, &key, &chosen);
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
@@ -4320,11 +4341,17 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let mut state = state.borrow_mut();
             if let Some(cell) = desk_ref.uncommitted_tax_account.take() {
-                if state.frappe_current_document_payload.as_ref().is_some_and(|doc| cell.row(doc).is_some()) {
-                    desk_writes::edit_tax_account(&app, &mut state, &desk_ref, cell.index);
+                if let Some(account) = state.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| cell.row(doc))
+                    .and_then(|row| row["account_head"].as_str())
+                    .filter(|account| !account.is_empty())
+                {
+                    desk_ref.pending_tax_accounts.retain(|(pending, _)| pending != &cell);
+                    desk_ref.pending_tax_accounts.push_back((cell, account.to_owned()));
                 }
             }
             desk_ref.write.state.child_row_modal.close();
+            flush_pending_tax_accounts(&app, &mut state, &mut desk_ref);
             if state.frappe_form_dirty {
                 let name = state.frappe_current_document.clone();
                 refresh_frappe_form(&app, &mut state, &name);
@@ -4365,16 +4392,23 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.open && !modal.read_only && modal.table_fieldname == "taxes" && key == "charge_type" {
+            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+                && matches!(key.as_str(), "charge_type" | "included_in_print_rate")
+            {
                 let index = modal.row_index;
-                desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                if key == "included_in_print_rate" {
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                } else {
+                    desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                }
                 let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);
                 if let Some(doc) = &state_ref.frappe_current_document_payload {
                     desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
                 }
             } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
-                desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
-                    modal.row_index, key.to_string());
+                let index = modal.row_index;
+                desk_writes::refresh_transaction_item_edit(&app, &mut state_ref, &mut desk_ref,
+                    index, key.to_string());
             }
             if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
                 let index = desk_ref.write.state.child_row_modal.row_index;
@@ -4529,8 +4563,12 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
+            let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
+            if deleted {
+                desk_writes::refresh_journal_totals(&mut state_ref, &key);
+            }
             if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
