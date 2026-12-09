@@ -4118,6 +4118,11 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
+            if desk_writes::is_tax_account_edit(&desk_ref.write.state.child_row_modal.table_fieldname, key.as_str()) {
+                desk_writes::choose_child_link(&app, &mut state_ref, &mut desk_ref, key.as_str(), val.as_str());
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+                return;
+            }
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
                 state_ref.frappe_form_dirty = true;
@@ -4892,6 +4897,10 @@ mod report_group_tests;
 #[cfg(test)]
 #[path = "form_actions_tests.rs"]
 mod form_actions_tests;
+
+#[cfg(test)]
+#[path = "tax_rows_tests.rs"]
+mod tax_rows_tests;
 #[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
