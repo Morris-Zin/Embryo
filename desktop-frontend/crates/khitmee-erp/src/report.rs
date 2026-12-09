@@ -121,6 +121,12 @@ pub struct ReportChartDataset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportChart {
     pub chart_type: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub colors: Vec<String>,
+    #[serde(default)]
+    pub options: serde_json::Map<String, Value>,
     pub labels: Vec<String>,
     pub datasets: Vec<ReportChartDataset>,
 }
@@ -128,6 +134,8 @@ pub struct ReportChart {
 /// Single rendered row in a report result set.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportRow {
+    #[serde(default)]
+    pub source_index: usize,
     pub values: Vec<Value>,
     pub indent: u32,
     pub is_total_row: bool,
@@ -339,6 +347,21 @@ impl ErpClient {
         self.post_method("erpnext.accounts.utils.get_fiscal_year", &args)
             .ok()
             .and_then(|payload| parse_fiscal_year_response(&payload))
+    }
+
+    pub fn download_query_report_excel(&self, args: &Value) -> ReportApiResult<Vec<u8>> {
+        let mut form: Vec<_> = args.as_object().ok_or("Expected report export arguments")?.iter()
+            .map(|(key, value)| (key.as_str(), value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string())))
+            .collect();
+        if let Some(csrf_token) = self.csrf_token() { form.push(("csrf_token", csrf_token)); }
+        let response = self.http_client().post(format!("{}/", self.base_url()))
+            .form(&form).timeout(std::time::Duration::from_secs(55)).send()?
+            .error_for_status()?;
+        let bytes = response.bytes()?;
+        if !bytes.starts_with(b"PK\x03\x04") {
+            return Err(Box::new(ReportError("Desk did not return an Excel workbook.".into())));
+        }
+        Ok(bytes.to_vec())
     }
 
     /// Executes a Frappe Query Report or Script Report via `frappe.desk.query_report.run`.
@@ -651,6 +674,21 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
         grouped_filters: false,
         filters,
     }
+}
+
+pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportFilterDef> {
+    let script = bundle.as_str().or_else(|| bundle["script"].as_str()).unwrap_or_default();
+    let filters = parse_script_report_filters(script, |pointer| boot.pointer(pointer).cloned());
+    if !filters.is_empty() { return filters; }
+    let mut bundle = bundle.clone();
+    if let Some(fields) = bundle.get_mut("filters").and_then(Value::as_array_mut) {
+        for field in fields {
+            if let Some(config) = field["dashboard_config"].as_object().cloned() {
+                if let Some(field) = field.as_object_mut() { field.extend(config); }
+            }
+        }
+    }
+    parse_report_metadata_doc(&bundle).filters
 }
 
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
@@ -1234,6 +1272,7 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
                 && is_likely_total_label(values.first());
             let is_total_row = explicit_total || inferred_total;
             rows.push(ReportRow {
+                source_index: row_idx,
                 values,
                 indent,
                 is_total_row,
@@ -1247,6 +1286,7 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
             let is_total_row =
                 is_last && !skip_total_row && (add_total_row || is_likely_total_label(values.first()));
             rows.push(ReportRow {
+                source_index: row_idx,
                 values,
                 indent: 0,
                 is_total_row,
@@ -1261,6 +1301,9 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     } else if matches!(report_name, "First Response Time for Issues" | "First Response Time for Opportunity") {
         Some(ReportChart {
             chart_type: "line".into(),
+            title: String::new(),
+            colors: Vec::new(),
+            options: [("type".into(), json!("line")), ("tooltipOptions".into(), json!({}))].into_iter().collect(),
             labels: raw_rows.iter().map(|row| value_to_plain_string(&row["creation_date"])).collect(),
             datasets: vec![ReportChartDataset {
                 name: "First Response Time".into(),
@@ -1341,6 +1384,7 @@ pub fn parse_report_builder_response(
             .collect();
         let is_total_row = add_totals_row && row_idx + 1 == row_count;
         rows.push(ReportRow {
+            source_index: 0,
             values,
             indent: 0,
             is_total_row,
@@ -1483,8 +1527,14 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         .and_then(Value::as_str)
         .unwrap_or("bar")
         .to_owned();
+    let mut options = obj.clone();
+    options.remove("data");
     Some(ReportChart {
         chart_type,
+        title: obj.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        colors: obj.get("colors").and_then(Value::as_array).into_iter().flatten()
+            .map(|color| color.as_str().unwrap_or_default().to_owned()).collect(),
+        options,
         labels,
         datasets,
     })
@@ -2000,12 +2050,14 @@ frappe.query_reports["Gross Profit"] = {
             ],
             rows: vec![
                 ReportRow {
+                    source_index: 0,
                     values: vec![json!("Sales, \"Domestic\""), json!(1500.25)],
                     indent: 0,
                     is_total_row: false,
                     bold: false,
                 },
                 ReportRow {
+                    source_index: 0,
                     values: vec![json!("Retail"), json!(500.0)],
                     indent: 2,
                     is_total_row: false,
