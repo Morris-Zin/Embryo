@@ -229,7 +229,7 @@ mod tests {
                 ]}));
                 state.frappe_boot = Some(json!({"docs":[
                     {"doctype":":Company","name":"Co","default_currency":"MMK"}
-                ],"sysdefaults":{"currency_precision":2}}));
+                ],"sysdefaults":{"currency_precision":2}, "user":{"can_write":["Journal Entry"]}}));
                 state.frappe_current_document_payload = Some(json!({
                     "doctype":"Journal Entry","name":"JV-1","docstatus":0,"company":"Co",
                     "posting_date":"2026-12-09","multi_currency":1,
