@@ -897,7 +897,8 @@ fn load_draft(
                             }
                             response["__unsaved"] = json!(1);
                             state.frappe_current_document_payload = Some(response);
-                            desk_writes::refresh_grid(&app, state);
+                            state.frappe_form_dirty = true;
+                            crate::frappe_core::form::repaint_frappe_form(&app, state);
                             return;
                         }
                         if let Some(name) = saved_mapped_draft_name(&response) {
