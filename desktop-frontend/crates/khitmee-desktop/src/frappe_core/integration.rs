@@ -4043,14 +4043,14 @@ pub fn bind_full_desk_callbacks(
             let mut desk = desk.borrow_mut();
             if matches!(desk.report.state().mode, crate::frappe_report::ReportMode::QueryOrScript) {
                 let Some(export) = desk.report.query_excel_export() else {
-                    crate::services::alerts::show_alert("No data to export", "red");
+                    show_alert("No data to export", "red");
                     return;
                 };
                 let Some(client) = active_client(&mut state.borrow_mut(), &desk) else { return; };
                 spawn_erp(app.as_weak(), move || export.execute(&client, &crate::frappe_report::export::default_export_dir()),
                     |_, result| match result {
-                        Ok(path) => crate::services::alerts::show_alert(format!("Saved to {}", path.display()), "green"),
-                        Err(error) => crate::services::alerts::show_alert(error, "red"),
+                        Ok(path) => show_alert(format!("Saved to {}", path.display()), "green"),
+                        Err(error) => show_alert(error, "red"),
                     },
                 );
             } else {
