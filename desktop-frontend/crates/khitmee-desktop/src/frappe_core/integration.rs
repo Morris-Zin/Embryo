@@ -4327,6 +4327,10 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
+            let modal = &desk_ref.write.state.child_row_modal;
+            let was_inclusive = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                khitmee_erp::write_path::value_is_truthy(doc["taxes"][modal.row_index].get("included_in_print_rate"))
+            });
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
                 state_ref.frappe_form_dirty = true;
@@ -4349,7 +4353,7 @@ pub fn bind_full_desk_callbacks(
             {
                 let index = modal.row_index;
                 if key == "included_in_print_rate" {
-                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index, was_inclusive);
                 } else {
                     desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
                 }
