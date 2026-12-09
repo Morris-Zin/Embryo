@@ -74,6 +74,7 @@ export struct WorkspaceChartPoint {
 
 export struct WorkspaceChartCard {
     chart-name: string,
+    has-filter-dialog: bool,
     label: string,
     source-label: string,
     chart-type: string,
@@ -350,6 +351,7 @@ export component FrappeLoginView inherits Rectangle {
 component WorkspaceChartWidget inherits Rectangle {
     in property <WorkspaceChartCard> chart;
     callback opened(bool);
+    callback edit-filters();
 
     border-radius: 12px;
     border-width: 1px;
@@ -380,17 +382,23 @@ component WorkspaceChartWidget inherits Rectangle {
             icon: index == 0 ? @image-url("icons/filter.svg") : @image-url("icons/more-horizontal.svg");
             accessible-name: control + " " + root.chart.label;
             clicked => {
-                if (index == 1 && root.chart.source-label != "") { source-menu.show(); }
+                if (index == 0 && root.chart.has-filter-dialog) { root.edit-filters(); }
+                else if (index == 1 && (root.chart.source-label != "" || root.chart.has-filter-dialog)) { source-menu.show(); }
                 else { root.opened(false); }
             }
             source-menu := PopupWindow {
                 x: parent.width - self.width; y: parent.height;
-                width: 230px; height: 32px;
-                DSButton {
-                    width: parent.width; height: parent.height;
-                    text: root.chart.source-label;
-                    variant: "secondary";
-                    clicked => { source-menu.close(); root.opened(true); }
+                width: 230px;
+                height: 32px * ((root.chart.source-label != "" ? 1 : 0) + (root.chart.has-filter-dialog ? 1 : 0));
+                VerticalLayout {
+                    if root.chart.source-label != "": DSButton {
+                        text: root.chart.source-label; variant: "secondary";
+                        clicked => { source-menu.close(); root.opened(true); }
+                    }
+                    if root.chart.has-filter-dialog: DSButton {
+                        text: "Set Filters"; variant: "secondary";
+                        clicked => { source-menu.close(); root.edit-filters(); }
+                    }
                 }
             }
         }
@@ -502,6 +510,7 @@ export component FrappeWorkspaceView inherits Rectangle {
     callback number-card-clicked(string, string);
     callback link-clicked(string, string, string);
     callback chart-clicked(string, bool);
+    callback chart-filters(string);
     callback refresh-clicked();
 
     property <length> header-height: 49px;
@@ -601,6 +610,7 @@ export component FrappeWorkspaceView inherits Rectangle {
                         if block.kind == "chart": WorkspaceChartWidget {
                             y: 0px; width: parent.width; height: block.height;
                             chart: root.charts[block.index];
+                            edit-filters => { root.chart-filters(root.charts[block.index].chart-name); }
                             opened(source) => { root.chart-clicked(root.charts[block.index].chart-name, source); }
                         }
                         if block.kind == "shortcut": DeskShortcutCard {

@@ -1,8 +1,9 @@
 use super::boot::{frappe_fields, frappe_root_meta_ref};
 use super::transaction_defaults::company_doc;
 use super::transaction_totals::{
-    apply_pricing_rule_on_item, calculate_transaction_totals, item_tax_map_entries, rounded_field,
-    TransactionPrecision, TransactionSettings, NOT_APPLICABLE_TAX,
+    apply_pricing_rule_on_item, calculate_transaction_discounted_totals,
+    calculate_transaction_totals, item_tax_map_entries, rounded_field, TransactionPrecision,
+    TransactionSettings, NOT_APPLICABLE_TAX,
 };
 use khitmee_erp::write_path::value_is_truthy;
 use khitmee_erp::ErpClient;
@@ -20,6 +21,42 @@ fn num(value: Option<&Value>) -> f64 {
 
 fn txt(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).unwrap_or_default()
+}
+
+// accounts.js: validate_inclusive_tax
+pub(super) fn validate_inclusive_tax(rows: &[Value], index: usize) -> Result<(), String> {
+    let tax = &rows[index];
+    if !value_is_truthy(tax.get("included_in_print_rate")) {
+        return Ok(());
+    }
+    let idx = index + 1;
+    let charge_type = txt(tax.get("charge_type"));
+    if charge_type == "Actual" {
+        return Err(format!("Actual type tax cannot be included in Item rate in row {idx}"));
+    }
+    if matches!(charge_type, "On Previous Row Amount" | "On Previous Row Total") {
+        let reference = num(tax.get("row_id")) as usize;
+        let doctype = txt(tax.get("doctype"));
+        if !(1..idx).contains(&reference) {
+            return Err(format!("Please specify a valid Row ID for row {idx} in table {doctype}"));
+        }
+        let first = if charge_type == "On Previous Row Total" { 0 } else { reference - 1 };
+        if rows[first..reference].iter().any(|row| !value_is_truthy(row.get("included_in_print_rate"))) {
+            let range = if first == 0 && reference > 1 {
+                format!("1 - {reference}")
+            } else {
+                reference.to_string()
+            };
+            return Err(format!("For row {idx} in {doctype}. To include {charge_type} in Item rate, rows {range} must also be included"));
+        }
+        if charge_type == "On Previous Row Total" {
+            return Ok(());
+        }
+    }
+    if tax["category"] == "Valuation" {
+        return Err("Valuation type charges can not marked as Inclusive".to_owned());
+    }
+    Ok(())
 }
 
 fn put(row: &mut Value, field: &str, value: f64) {
@@ -719,6 +756,7 @@ pub(super) fn header_triggers(doctype: &str, field: &str) -> bool {
             | "taxes_and_charges"
             | "company"
             | "tax_category"
+            | "shipping_rule"
     ) || address_display(doctype, field).is_some()
 }
 
@@ -913,6 +951,33 @@ fn apply_tax_template(
     }
     *doc = calculate_transaction_totals(doc, settings)?;
     Ok(())
+}
+
+// transaction.js: shipping_rule
+pub(super) fn apply_shipping_rule(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Option<String> {
+    if txt(doc.get("shipping_rule")).is_empty() {
+        return None;
+    }
+    doc["__unsaved"] = json!(1);
+    let failure = match khitmee_erp::views::retry_when_busy(|| client.apply_shipping_rule(doc)) {
+        Ok(Some(mut updated)) if updated["doctype"] == doc["doctype"] => {
+            for field in ["__islocal", "__onload", "__unsaved"] {
+                if let Some(value) = doc.get(field) {
+                    updated[field] = value.clone();
+                }
+            }
+            *doc = calculate_transaction_discounted_totals(&updated, settings);
+            return None;
+        }
+        Ok(_) => "The server did not return the updated transaction.".to_owned(),
+        Err(error) => khitmee_erp::friendly_message(error.as_ref()),
+    };
+    doc["shipping_rule"] = "".into();
+    Some(failure)
 }
 
 fn apply_server_pricing_rule(

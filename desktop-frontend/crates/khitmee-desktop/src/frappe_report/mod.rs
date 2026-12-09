@@ -222,6 +222,7 @@ pub struct ReportViewState {
     pub mode: ReportMode,
     pub filters: Vec<FilterState>,
     pub result: Option<ReportResult>,
+    result_filters: Value,
     pub sort_column: Option<usize>,
     pub sort_ascending: bool,
     pub default_currency: String,
@@ -243,6 +244,7 @@ impl Default for ReportViewState {
             mode: ReportMode::QueryOrScript,
             filters: Vec::new(),
             result: None,
+            result_filters: Value::Null,
             sort_column: None,
             sort_ascending: true,
             default_currency: "MMK".to_owned(),
@@ -387,6 +389,7 @@ impl ReportController {
             }
             self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
+            self.state.result_filters = run.state.result_filters;
         }
         self.builder_group_dirty = run.builder_group_dirty;
         self.state.is_loading = false;
@@ -929,6 +932,7 @@ impl ReportController {
         self.state.report_name = result.report_name.clone();
         self.state.status_message = result.message.clone();
         self.state.error_message = None;
+        self.state.result_filters = self.filters_json();
         self.state.result = Some(result);
         if let Some(col_idx) = self.state.sort_column {
             self.sort_rows_in_place(col_idx, self.state.sort_ascending);
