@@ -6,7 +6,7 @@ use crate::frappe_views::kanban::{
 use i_slint_backend_testing::ElementHandle;
 use khitmee_erp::views::{KanbanBoard, KanbanColumn};
 use serde_json::{json, Value};
-use slint::{platform::PointerEventButton, LogicalPosition, Model};
+use slint::{platform::{PointerEventButton, WindowEvent}, LogicalPosition, Model};
 
 const SET_VALUE: &str = "POST /api/method/frappe.client.set_value";
 const UPDATE_ORDER: &str = "POST /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_order_for_single_card";
@@ -150,7 +150,19 @@ fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
             lane_origin.y + 56.0f32.min(lane_size.height / 2.0),
         );
         let before = server.requests.lock().unwrap().len();
-        source.mock_drag(target, PointerEventButton::Left);
+        if v2 {
+            source.mock_drag(target, PointerEventButton::Left);
+        } else {
+            let origin = source.absolute_position();
+            let size = source.size();
+            let start = LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+            let button = PointerEventButton::Left;
+            app.window().dispatch_event(WindowEvent::PointerPressed { position: start, button });
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(start.x + 12.0, start.y),
+            });
+            app.window().dispatch_event(WindowEvent::PointerReleased { position: target, button });
+        }
 
         assert!(app.get_kanban_loading());
         events.until("Kanban drop", || !app.get_kanban_loading());
