@@ -62,6 +62,11 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-calendar-options;
     callback frappe-head-action(string);
     callback frappe-form-source-picked(string, string, string);
+    in property <string> stock-source-type;
+    in property <[FrappeDialogField]> stock-source-fields;
+    in property <string> stock-source-error;
+    in property <bool> stock-source-searching;
+    callback stock-source-event(string, string);
     public function copy-form-to-clipboard(value: string) {
         clipboard-input.text = value;
         clipboard-input.select-all();
@@ -1506,6 +1511,21 @@ export component AppWindow inherits Window {
         search(query) => { root.search-report-dashboard(query); }
         save(name, dashboard, field, operation) => { root.save-report-dashboard(name, dashboard, field, operation); }
         close => { root.report-dashboard-dialog = ""; }
+    }
+
+    if root.stock-source-type != "": FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height; open: true;
+        title: "Select " + root.stock-source-type;
+        fields: root.stock-source-fields;
+        error-message: root.stock-source-error;
+        selection-dialog: true;
+        secondary-label: "Search";
+        primary-label: "Get Items";
+        busy: root.stock-source-searching;
+        field-edited(key, value) => { root.stock-source-event(key, value); }
+        edit-full-form-clicked => { root.stock-source-event("", "search"); }
+        save-clicked => { root.stock-source-event("", "submit"); }
+        cancelled => { root.stock-source-event("", "close"); }
     }
 
     if root.quick-entry-open: FrappeQuickEntryDialog {

@@ -2990,9 +2990,11 @@ fn apply_frappe_form(
     } else {
         Vec::new()
     }));
-    app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
+    app.set_frappe_form_source_actions(slint_model(if is_unsaved_new || doctype == "Stock Entry" {
         super::integration::page_head::item_sources(doctype)
             .iter()
+            .filter(|(source, _)| doctype != "Stock Entry"
+                || super::integration::page_head::stock_item_source_visible(document, source))
             .map(|(source, _)| SharedString::from(*source))
             .collect()
     } else {

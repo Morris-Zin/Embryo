@@ -2052,6 +2052,7 @@ impl FormView {
 }
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    page_head::close_stock_picker(app);
     desk.form_draft.open();
     desk.uncommitted_tax_account = None;
     desk.pending_tax_accounts.clear();
@@ -3352,6 +3353,14 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |doctype, name, quantity| page_head::item_source(
             &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), doctype.as_str(), name.as_str(), quantity.as_str(),
+        )
+    });
+    app.on_stock_source_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| page_head::stock_picker_event(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(), key.as_str(), value.as_str(),
         )
     });
     app.on_frappe_action_selected({

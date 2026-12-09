@@ -734,9 +734,13 @@ export component FrappeFormView inherits Rectangle {
                 text: "Get Items From";
                 items: root.source-actions;
                 picked(index, name) => {
-                    root.source-type = name;
-                    root.source-name = "";
-                    root.source-quantity = "1";
+                    if root.doctype-title == "Stock Entry" {
+                        root.action-selected(name);
+                    } else {
+                        root.source-type = name;
+                        root.source-name = "";
+                        root.source-quantity = "1";
+                    }
                 }
             }
             if !root.single-doctype && !root.new-document && root.document-name != "": PageHeadButton {
