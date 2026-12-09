@@ -5,23 +5,29 @@ use serde_json::{json, Value};
 fn tax_form(url: &str) -> DeskFixture {
     let fixture = DeskFixture::signed_in(
         url,
-        Route::Form { doctype: "Sales Order".into(), name: "SO-1".into() },
+        Route::Form {
+            doctype: "Sales Order".into(),
+            name: "SO-1".into(),
+        },
     );
     let mut state = fixture.state.borrow_mut();
     state.frappe_doctypes[0] = "Sales Order".into();
     state.frappe_current_document = "SO-1".into();
     state.desk_loads.form_extras = Some(Default::default());
     state.frappe_boot.as_mut().unwrap()["user"]["can_write"] = json!(["Sales Order"]);
-    state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
-        {"doctype": "DocType", "name": "Sales Order", "fields": [
-            {"fieldname": "taxes", "fieldtype": "Table", "options": "Sales Taxes and Charges"}
-        ]},
-        {"doctype": "DocType", "name": "Sales Taxes and Charges", "fields": [
-            {"fieldname": "rate", "fieldtype": "Float", "in_list_view": 1},
-            {"fieldname": "tax_amount", "fieldtype": "Currency", "in_list_view": 1},
-            {"fieldname": "row_id", "fieldtype": "Int", "in_list_view": 1}
-        ]}
-    ]}));
+    state.frappe_metadata.insert(
+        "Sales Order".into(),
+        json!({"docs": [
+            {"doctype": "DocType", "name": "Sales Order", "fields": [
+                {"fieldname": "taxes", "fieldtype": "Table", "options": "Sales Taxes and Charges"}
+            ]},
+            {"doctype": "DocType", "name": "Sales Taxes and Charges", "fields": [
+                {"fieldname": "rate", "fieldtype": "Float", "in_list_view": 1},
+                {"fieldname": "tax_amount", "fieldtype": "Currency", "in_list_view": 1},
+                {"fieldname": "row_id", "fieldtype": "Int", "in_list_view": 1}
+            ]}
+        ]}),
+    );
     state.frappe_current_document_payload = Some(json!({
         "doctype": "Sales Order", "name": "SO-1", "conversion_rate": 1,
         "items": [{"qty": 1, "rate": 100}],
@@ -40,7 +46,12 @@ fn tax_form(url: &str) -> DeskFixture {
 }
 
 fn tax_draft(fixture: &DeskFixture) -> Value {
-    fixture.state.borrow().frappe_current_document_payload.clone().unwrap()
+    fixture
+        .state
+        .borrow()
+        .frappe_current_document_payload
+        .clone()
+        .unwrap()
 }
 
 #[test]
@@ -77,16 +88,24 @@ fn transaction_tax_edits_apply_desk_validation_before_calculation() {
         assert_eq!(tax_draft(&fixture)["taxes"][2]["row_id"], "");
         assert_eq!(tax_draft(&fixture)["grand_total"].as_f64(), Some(125.5));
         assert!(app.get_frappe_message_open());
-        assert!(app.get_frappe_message_text().contains("Cannot refer row number"));
+        assert!(app
+            .get_frappe_message_text()
+            .contains("Cannot refer row number"));
 
-        fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()
-            ["taxes"][1]["charge_type"] = json!("");
+        fixture
+            .state
+            .borrow_mut()
+            .frappe_current_document_payload
+            .as_mut()
+            .unwrap()["taxes"][1]["charge_type"] = json!("");
         app.invoke_frappe_grid_open("taxes".into(), 1);
         app.invoke_child_modal_field_edited("tax_amount".into(), "8".into());
         let draft = tax_draft(&fixture);
         assert_eq!(draft["taxes"][1]["tax_amount"].as_f64(), Some(0.0));
         assert_eq!(draft["taxes"][1]["rate"].as_f64(), Some(0.0));
-        assert!(app.get_frappe_message_text().contains("Please select Charge Type first"));
+        assert!(app
+            .get_frappe_message_text()
+            .contains("Please select Charge Type first"));
         assert_eq!(server.requests.lock().unwrap().len(), before);
     });
 }
