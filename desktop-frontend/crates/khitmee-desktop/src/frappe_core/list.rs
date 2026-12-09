@@ -2132,7 +2132,8 @@ pub(crate) fn group_filter_value(filters: &[serde_json::Value], field: &str) -> 
         if operator == "is" && key != "_assign" && operand.as_str() == Some("not set") {
             return Some(String::new());
         }
-        if operator != if pattern { "like" } else { "=" } {
+        let selection_operator = if pattern { "like" } else { "=" };
+        if operator != selection_operator {
             return None;
         }
         let mut value = match operand {
