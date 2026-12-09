@@ -108,6 +108,9 @@ fn transaction_tax_edits_apply_desk_validation_before_calculation() {
         let draft = tax_draft(&fixture);
         assert_eq!(draft["taxes"][1]["tax_amount"].as_f64(), Some(0.0));
         assert_eq!(draft["taxes"][1]["rate"].as_f64(), Some(0.0));
+        let shown = slint::Model::iter(&app.get_child_modal_fields())
+            .find(|field| field.key == "tax_amount").map(|field| field.value.to_string());
+        assert_ne!(shown.as_deref(), Some("8"));
         assert!(app
             .get_frappe_message_text()
             .contains("Please select Charge Type first"));
