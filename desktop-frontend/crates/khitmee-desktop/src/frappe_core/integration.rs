@@ -4487,11 +4487,13 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
-                .map(|(_, meta)| meta);
+            let table = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let meta = desk_writes::grid_fields(&state_ref, &table).map(|(_, meta)| meta);
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
-            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None)
+                && !desk_writes::refresh_shipping_after_item_removal(&app, &mut state_ref, &desk_ref, &table)
+            {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);

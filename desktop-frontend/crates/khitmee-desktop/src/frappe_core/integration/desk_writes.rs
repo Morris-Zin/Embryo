@@ -135,6 +135,7 @@ pub(super) fn bind_grid(
     app.on_frappe_grid_delete_selected({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |key| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -152,7 +153,9 @@ pub(super) fn bind_grid(
             for index in selected {
                 changed |= delete_child_row(doc, key.as_str(), index);
             }
-            if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None) {
+            if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None)
+                && !refresh_shipping_after_item_removal(&app, &mut state, &desk.borrow(), key.as_str())
+            {
                 refresh_grid(&app, &mut state);
             }
         }
@@ -358,6 +361,48 @@ pub(super) fn bind_grid(
             }
         }
     });
+}
+
+pub(super) fn refresh_shipping_after_item_removal(
+    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, table: &str,
+) -> bool {
+    let doctype = active_frappe_doctype(state);
+    if table != "items" || !transaction_item_doctype(doctype) {
+        return false;
+    }
+    let (Some(client), Some(original)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.as_ref()
+            .filter(|doc| value_is_truthy(doc.get("shipping_rule"))).cloned(),
+    ) else { return false };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get(doctype).cloned();
+    let mut edited = original.clone();
+    state.frappe_form_dirty = true;
+    spawn_form_operation(app, desk, move || {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        edited = calculate_transaction_totals(&edited, &settings)?;
+        let warning = transaction_triggers::refresh_shipping_for_weight(Some(&client), &mut edited, &settings);
+        Ok((edited, warning))
+    }, move |app, state, _, result: Result<_, String>| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok((doc, warning)) => {
+                state.frappe_current_document_payload = Some(doc);
+                repaint_frappe_form(app, state);
+                if let Some(message) = warning {
+                    show_transaction_header_warning(app, "shipping_rule", &message);
+                }
+            }
+            Err(error) => show_transaction_header_warning(app, "shipping_rule", &error),
+        }
+    });
+    true
 }
 
 fn edit_grid_field(

@@ -831,20 +831,12 @@ pub(super) fn apply_header_trigger(
     apply_tax_template(client, doc, settings, true)
 }
 
-// transaction.js: company
-fn apply_company_header(
+pub(super) fn refresh_company_shipping_address(
     client: &ErpClient,
     doc: &mut Value,
     settings: &TransactionSettings<'_>,
 ) -> Result<(), String> {
-    let company = txt(doc.get("company")).to_owned();
-    if company.is_empty() {
-        return Ok(());
-    }
     let doctype = txt(doc.get("doctype"));
-    let selling = matches!(doctype, "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice");
-    let defaults = settings.boot.and_then(|boot| company_doc(boot, &company));
-    let loaded_from_mapping = value_is_truthy(doc["__onload"].get("load_after_mapping"));
     if matches!(doctype, "Purchase Order" | "Purchase Receipt" | "Purchase Invoice")
         && txt(doc.get("shipping_address")).is_empty()
         && settings.metadata.and_then(|payload| frappe_root_meta_ref(payload, doctype))
@@ -857,13 +849,31 @@ fn apply_company_header(
             .any(|item| value_is_truthy(item.get("delivered_by_supplier")))
     {
         let address = post(client, "erpnext.accounts.custom.address.get_shipping_address", &json!({
-            "company": company, "address": wire_field(doc, "shipping_address"),
+            "company": doc["company"], "address": wire_field(doc, "shipping_address"),
         }))?;
         if let Some(address) = address.as_array().filter(|values| values.len() >= 2) {
             doc["shipping_address"] = address[0].clone();
             doc["shipping_address_display"] = address[1].clone();
         }
     }
+    Ok(())
+}
+
+// transaction.js: company
+fn apply_company_header(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let company = txt(doc.get("company")).to_owned();
+    if company.is_empty() {
+        return Ok(());
+    }
+    refresh_company_shipping_address(client, doc, settings)?;
+    let doctype = txt(doc.get("doctype"));
+    let selling = matches!(doctype, "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice");
+    let defaults = settings.boot.and_then(|boot| company_doc(boot, &company));
+    let loaded_from_mapping = value_is_truthy(doc["__onload"].get("load_after_mapping"));
     if let Some((kind, party_field, account_field)) = match txt(doc.get("doctype")) {
         "Sales Invoice" => Some(("Customer", "customer", "debit_to")),
         "Purchase Invoice" => Some(("Supplier", "supplier", "credit_to")),
@@ -1326,6 +1336,14 @@ fn conversion_factor_fields(
         "total_weight",
         num(item.get("stock_qty")) * num(item.get("weight_per_unit")),
     );
+    refresh_shipping_for_weight(client, doc, settings);
+}
+
+pub(super) fn refresh_shipping_for_weight(
+    client: Option<&ErpClient>,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Option<String> {
     let total_weight = doc["items"]
         .as_array()
         .into_iter()
@@ -1334,9 +1352,7 @@ fn conversion_factor_fields(
         .sum();
     let weight_changed = num(doc.get("total_net_weight")) != total_weight;
     put(doc, "total_net_weight", total_weight);
-    if let Some(client) = client.filter(|_| weight_changed) {
-        apply_shipping_rule(client, doc, settings);
-    }
+    client.filter(|_| weight_changed).and_then(|client| apply_shipping_rule(client, doc, settings))
 }
 
 fn stock_uom_rate(doc: &mut Value, index: usize) {
