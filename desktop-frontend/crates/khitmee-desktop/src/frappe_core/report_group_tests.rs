@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
     use super::desktop_test_support::{run_ui, DeskFixture, DOCTYPE};
     use super::navigate_and_load;
+    use crate::frappe_core::router::RouteTables;
     use crate::Route;
 
     run_ui(|events| {
@@ -40,14 +41,17 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
             }
         });
         let plain = "/app/todo/view/report";
-        let fixture = DeskFixture::signed_in(&server.url, Route::parse(plain).unwrap());
+        let mut tables = RouteTables::new();
+        tables.insert_doctype(DOCTYPE);
+        let route = |path| Route::parse_with_tables(path, &tables).unwrap();
+        let fixture = DeskFixture::signed_in(&server.url, route(plain));
         fixture.state.borrow_mut().frappe_metadata.get_mut(DOCTYPE).unwrap()["docs"][0]["fields"] = json!([
             {"fieldname": "status", "fieldtype": "Select", "label": "Status"},
             {"fieldname": "score", "fieldtype": "Int", "label": "Score"}
         ]);
         let open = |path| {
             navigate_and_load(&fixture.app, &mut fixture.state.borrow_mut(),
-                &mut fixture.desk.borrow_mut(), Route::parse(path).unwrap());
+                &mut fixture.desk.borrow_mut(), route(path));
             events.until("report results", || !fixture.app.get_report_is_loading());
             assert_eq!(fixture.app.get_report_error_message().as_str(), "");
         };
