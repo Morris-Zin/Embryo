@@ -8,6 +8,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+mod journal_entry;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
@@ -2085,7 +2086,7 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse")) {
+    if !modal.open || modal.read_only || !(journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
@@ -4561,8 +4562,12 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
+            let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
+            if deleted {
+                desk_writes::refresh_journal_totals(&mut state_ref, &key);
+            }
             if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
