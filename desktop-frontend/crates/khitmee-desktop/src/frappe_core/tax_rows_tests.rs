@@ -232,3 +232,45 @@ fn deleting_a_tax_row_with_a_typed_account_drops_its_pending_lookup() {
         assert_eq!(taxes.as_array().map(Vec::len), Some(1));
     });
 }
+
+#[test]
+fn tax_account_typed_while_lookup_is_busy_is_refreshed_after_close() {
+    run_ui(|events| {
+        const LOOKUP: &str = "GET /api/method/erpnext.controllers.accounts_controller.get_tax_rate";
+        let server = DeskServer::new(|request| {
+            let message = match request.route.split_once('?').map(|(_, query)| query) {
+                Some("account_head=Account+A") => json!({"tax_rate": 5, "account_name": "Tax A"}),
+                Some("account_head=Account+B") => json!({"tax_rate": 12, "account_name": "Tax B"}),
+                _ => json!({}),
+            };
+            DeskReply::json(json!({"message": message}))
+        });
+        let child = "Sales Taxes and Charges";
+        let fixture = tax_form(&server.url, "Sales Order", child, json!([
+            {"doctype": child, "name": "tax-1", "idx": 1, "charge_type": "On Net Total", "rate": 9},
+        ]));
+        let app = &fixture.app;
+
+        app.invoke_frappe_grid_open("taxes".into(), 0);
+        app.invoke_child_modal_field_edited("account_head".into(), "Account A".into());
+        app.invoke_child_modal_field_accepted("account_head".into(), "Account A".into());
+        assert!(app.get_frappe_form_busy());
+        app.invoke_child_modal_field_edited("account_head".into(), "Account B".into());
+        app.invoke_child_modal_closed();
+        events.until("both tax account lookups", || !app.get_frappe_form_busy());
+
+        let state = fixture.state.borrow();
+        let doc = state.frappe_current_document_payload.as_ref().unwrap();
+        let tax = &doc["taxes"][0];
+        assert_eq!(tax["account_head"], "Account B");
+        assert_eq!(tax["description"], "Tax B");
+        assert_eq!(tax["rate"].as_f64(), Some(12.0));
+        assert_eq!(tax["tax_amount"].as_f64(), Some(12.0));
+        assert_eq!(doc["grand_total"].as_f64(), Some(112.0));
+        let requests = server.requests.lock().unwrap();
+        let lookups: Vec<_> = requests.iter().filter_map(|request| {
+            Some((request.route.strip_prefix(LOOKUP)?, request.body.as_str()))
+        }).collect();
+        assert_eq!(lookups, [("?account_head=Account+A", ""), ("?account_head=Account+B", "")]);
+    });
+}

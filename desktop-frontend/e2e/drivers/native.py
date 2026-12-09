@@ -703,9 +703,17 @@ class NativeDriver:
             self.click_form_control("Create " + label, "Button")
             return
         if label == "Close Error":
-            close = next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+            if card := self.context.get("kanban_open_card"):
+                self.find(re.escape(card), "Button", timeout=25)
+
+            def error_control():
+                return next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+
+            close = error_control()
             if close:
                 self.click(close)
+                if not until(lambda: error_control() is None):
+                    raise ActionError("The native Error dialog stayed open")
             return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
@@ -915,11 +923,25 @@ class NativeDriver:
             raise ActionError(f"Kanban card {card} did not become visible in its lane")
         lane = self.find(re.escape(column), "GroupBox")
         origin, size = lane["absolutePosition"], lane["size"]
+        source_x = source["absolutePosition"]["x"] + source["size"]["width"] / 2
+        source_bottom = source["absolutePosition"]["y"] + source["size"]["height"]
+        lane_x = origin["x"] + size["width"] / 2
         self.mcp.call("drag_element", elementHandle=source["handle"], target={
-            "x": origin["x"] + size["width"] / 2,
-            # Drop in the empty lower part of the lane rather than on its first card.
-            "y": origin["y"] + max(56, size["height"] - 24),
+            "x": origin["x"] + (24 if source_x < lane_x else size["width"] - 24),
+            "y": min(source_bottom + 24, origin["y"] + size["height"] - 24),
         })
+
+        def moved():
+            return any(
+                label(element) == card
+                and (element.get("accessibleRole") or "").casefold() == "button"
+                and origin["x"] <= element["absolutePosition"]["x"] + element["size"]["width"] / 2
+                <= origin["x"] + size["width"]
+                for element in self.tree()
+            )
+
+        if not until(moved, timeout=15):
+            raise ActionError(f"Kanban card {card} did not move to {column}")
 
     def kanban_lane_containing(self, element):
         center = element["absolutePosition"]["x"] + element["size"]["width"] / 2
