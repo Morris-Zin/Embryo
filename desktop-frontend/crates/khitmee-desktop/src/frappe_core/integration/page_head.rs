@@ -584,7 +584,10 @@ pub(super) fn form_action(
             }
         }
         "Accounts Receivable" => report(app, state, desk, action, ledger_filters),
-        _ if !docname.is_empty() && matches!(doctype.as_str(), "Customer" | "Supplier") => {
+        "Quotation" | "Sales Order" | "Opportunity" | "Payment Entry" | "Pricing Rule"
+        | "Bank Account" | "Purchase Order" | "Purchase Invoice" | "Request for Quotation" | "Supplier Quotation"
+            if !docname.is_empty() && matches!(doctype.as_str(), "Customer" | "Supplier") =>
+        {
             let mut draft = json!({"doctype": action, "docstatus": 0});
             match (doctype.as_str(), action) {
                 ("Customer", "Sales Order") => draft["customer"] = json!(docname),

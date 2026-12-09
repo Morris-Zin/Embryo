@@ -2939,12 +2939,6 @@ fn apply_frappe_form(
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
                 &["Get Customer Group Details"],
             ),
-            ("Supplier", false, _) => (
-                &[],
-                &["Purchase Order", "Purchase Invoice", "Request for Quotation", "Supplier Quotation", "Bank Account", "Pricing Rule"],
-                &[],
-            ),
-
             _ => (&[], &[], &[]),
         };
     let mapped = |group| {
@@ -2956,6 +2950,11 @@ fn apply_frappe_form(
             boot.as_ref(),
             has_form_permission("create"),
         ).filter(|_| !is_unsaved_new).map(SharedString::from)
+    };
+    let create_actions = if doctype == "Supplier" && !is_unsaved_new {
+        &["Purchase Order", "Purchase Invoice", "Request for Quotation", "Supplier Quotation", "Bank Account", "Pricing Rule"]
+    } else {
+        create_actions
     };
     let visible_create = create_actions.iter().filter_map(|&label| {
         if label == "Payment Request" {
