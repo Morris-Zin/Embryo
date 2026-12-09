@@ -651,7 +651,8 @@ export component AppWindow inherits Window {
     callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
     callback kanban-card-opened(string);
-    callback kanban-card-moved(string, string, string);
+    callback kanban-card-moved(string, string, string, float);
+    callback kanban-card-positioned(int, int, float);
     callback kanban-refresh-clicked();
     callback calendar-prev-period();
     callback calendar-next-period();
@@ -1272,7 +1273,8 @@ export component AppWindow inherits Window {
         view-selected(v) => { root.frappe-view-selected(v); }
         board-selected(b) => { root.kanban-board-selected(b); }
         card-opened(name) => { root.kanban-card-opened(name); }
-        card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
+        card-moved(name, from-col, to-col, y) => { root.kanban-card-moved(name, from-col, to-col, y); }
+        card-positioned(lane, card, midpoint) => { root.kanban-card-positioned(lane, card, midpoint); }
         refresh-clicked => { root.kanban-refresh-clicked(); }
         filter-changed(key, text) => { root.kanban-filter-changed(key, text); }
         add-clicked(column) => { root.kanban-add-clicked(column); }

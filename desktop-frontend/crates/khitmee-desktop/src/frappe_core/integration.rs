@@ -5082,19 +5082,35 @@ pub fn bind_full_desk_callbacks(
             sync_views_to_ui(&app.unwrap(), &desk);
         }
     });
+    let kanban_midpoints = Rc::new(RefCell::new(std::collections::HashMap::new()));
+    app.on_kanban_card_positioned({
+        let midpoints = kanban_midpoints.clone();
+        move |column, card, midpoint| {
+            midpoints.borrow_mut().insert((column as usize, card as usize), midpoint);
+        }
+    });
     app.on_kanban_card_moved({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |name, from_col, to_col| {
+        move |name, from_col, to_col, y| {
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if desk_ref.views.kanban.loading {
                 return;
             }
+            let slot = {
+                let midpoints = kanban_midpoints.borrow();
+                desk_ref.views.kanban.columns.iter().enumerate()
+                    .find(|(_, lane)| lane.name == to_col.as_str())
+                    .map_or(0, |(index, lane)| lane.cards.iter().enumerate()
+                        .filter(|(_, card)| card.name != name.as_str())
+                        .take_while(|(card, _)| midpoints.get(&(index, *card)).is_some_and(|midpoint| y >= *midpoint))
+                        .count())
+            };
             queue_view_work(&app, &mut state_ref, &mut desk_ref, move |views, client| {
-                let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str());
+                let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str(), slot);
             });
         }
     });
