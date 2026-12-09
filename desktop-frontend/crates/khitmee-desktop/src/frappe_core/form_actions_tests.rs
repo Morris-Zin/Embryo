@@ -710,6 +710,80 @@ fn transaction_triggers_manual_rate_respects_disabled_item_template_taxes() {
 }
 
 #[test]
+fn serial_qty_uses_fractional_factor_and_reprices_unmapped_rows() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            "POST /api/method/erpnext.stock.get_item_details.apply_price_list" => {
+                assert_eq!(args["ctx"]["items"][0]["qty"], 4);
+                assert_eq!(args["ctx"]["items"][0]["stock_qty"], 2);
+                assert_eq!(args["ctx"]["items"][0]["conversion_factor"], 0.5);
+                json!({"children": [{"doctype": "Sales Invoice Item", "name": "row-1", "price_list_rate": 100}]})
+            }
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule" => {
+                assert_eq!(args["args"]["items"][0]["qty"], 4);
+                assert_eq!(args["doc"]["items"][0]["serial_no"], "S1\nS2");
+                json!([{"doctype": "Sales Invoice Item", "name": "row-1", "discount_percentage": 10}])
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
+    let doc = json!({"doctype": "Sales Invoice", "conversion_rate": 1, "selling_price_list": "Selling",
+        "items": [{"doctype": "Sales Invoice Item", "name": "row-1", "item_code": "ITEM",
+                   "serial_no": "S1,S2", "qty": 2, "stock_qty": 1, "conversion_factor": 0.5,
+                   "rate": 100, "price_list_rate": 100}]});
+    let mut out = apply_item_trigger(Some(&client), &doc, 0, "serial_no", &settings).unwrap();
+    assert_eq!(out["items"][0]["qty"].as_f64(), Some(4.0));
+    assert_eq!(out["items"][0]["stock_qty"].as_f64(), Some(2.0));
+    assert_eq!(out["items"][0]["stock_uom_rate"].as_f64(), Some(180.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(360.0));
+
+    out["items"][0]["serial_no"] = json!("");
+    assert_eq!(apply_item_trigger(Some(&client), &out, 0, "serial_no", &settings).unwrap(), out);
+    assert_eq!(server.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn legacy_item_selection_clears_only_the_last_mapped_header_discount() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::select_item;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/erpnext.stock.get_item_details.get_item_details");
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(args["ctx"]["item_code"], "NEW");
+        assert_eq!(args["doc"]["coupon_code"], "COUPON");
+        assert_eq!(args["doc"]["items"][0]["blanket_order"], "BLANKET");
+        assert_eq!(args["doc"]["items"][0]["mapped_additional_discount_amount"], 0);
+        DeskReply::json(json!({"message": {"price_list_rate": 100, "conversion_factor": 1}}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
+    let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1, "coupon_code": "COUPON",
+        "apply_discount_on": "Net Total", "discount_amount": 10,
+        "items": [{"name": "row-1", "item_code": "NEW", "qty": 1, "blanket_order": "BLANKET",
+                   "mapped_additional_discount_amount": 10}]});
+    let out = select_item(&client, doc.clone(), "items", 0, true, &settings).unwrap().unwrap();
+    assert_eq!(out["discount_amount"].as_f64(), Some(0.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(100.0));
+
+    doc["items"].as_array_mut().unwrap().push(json!({"item_code": "MAPPED", "qty": 1,
+        "rate": 50, "conversion_factor": 1, "mapped_additional_discount_amount": 5}));
+    let out = select_item(&client, doc, "items", 0, true, &settings).unwrap().unwrap();
+    assert_eq!(out["discount_amount"].as_f64(), Some(5.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(145.0));
+    assert_eq!(server.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn transaction_triggers_editing_return_serials_preserves_quantities_without_repricing() {
     use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::apply_item_trigger;
