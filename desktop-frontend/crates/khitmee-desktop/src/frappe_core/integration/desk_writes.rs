@@ -1366,6 +1366,9 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if super::journal_voucher::edit(app, state, desk, key, fieldtype, text) {
+        return true;
+    }
     if super::payment_outstanding::edit_amount(app, state, desk, key, fieldtype, text, false) {
         return true;
     }
