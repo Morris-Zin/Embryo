@@ -2483,6 +2483,7 @@ fn build_form_panels(
     fields: &[&str],
     doctype: &str,
     doc: &serde_json::Value,
+    meta: &serde_json::Value,
     extras: &FormExtras,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
@@ -2491,6 +2492,7 @@ fn build_form_panels(
     }
     let action = |label: &str, target: &str, field: &str, name: &str| FrappeFormPanelAction {
         label: label.into(), target: target.into(), field: field.into(), document: name.into(),
+        menu: Default::default(),
     };
     let mut panels = Vec::new();
     let mut push = |kind: &str, title: &str, description: &str, actions, panel_y: f32, height: f32| {
@@ -2524,8 +2526,15 @@ fn build_form_panels(
             let rows = doc["__onload"][list].as_array()
                 .or_else(|| extras.onload.as_ref().and_then(|onload| onload[list].as_array()))
                 .map(Vec::as_slice).unwrap_or_default();
-            let mut actions = rows.iter().filter_map(|row| row["name"].as_str())
-                .map(|name| action(name, target, "", name)).collect::<Vec<_>>();
+            let primary = super::integration::party_cards::primary_name(doc, rows, meta, target);
+            let mut names = rows.iter().filter_map(|row| row["name"].as_str()).collect::<Vec<_>>();
+            names.sort_by_key(|&name| Some(name) != primary);
+            let mut actions = names.into_iter().map(|name| {
+                let mut action = action(name, target, "", name);
+                let primary_label = if Some(name) == primary { "Unset as Primary" } else { "Set as Primary" };
+                action.menu = slint_model(vec!["Edit".into(), primary_label.into(), format!("Unlink {target}").into()]);
+                action
+            }).collect::<Vec<_>>();
             actions.push(action(&format!("New {target}"), target, "links", ""));
             let height = (65.0 + actions.len() as f32 * 33.0).max(162.0);
             push(kind, "", if rows.is_empty() { empty } else { target }, actions, y, height);
@@ -3157,6 +3166,7 @@ fn apply_frappe_form(
         html_by_tab.get(active_tab_label.as_deref().unwrap_or("Details")).map(Vec::as_slice).unwrap_or_default(),
         &doctype,
         &document,
+        meta,
         &extras,
         cursor_y,
     );
@@ -4372,7 +4382,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, 0.0,
         );
 
         assert_eq!(panels.len(), 1);
