@@ -843,7 +843,8 @@ pub(super) fn start_link_search(
         match form.request_with_feedback(query) {
             Ok((request, warning)) => {
                 if let Some(warning) = warning {
-                    show_alert(warning, "orange");
+                    show_alert(warning.message, "orange");
+                    reveal_link_prerequisite(app, desk, warning.field);
                 }
                 Some((request, form.lookup()))
             }
@@ -960,6 +961,20 @@ pub(super) fn choose_child_link(
     } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, modal.row_index, field.to_owned());
     }
+}
+
+fn reveal_link_prerequisite(app: &AppWindow, desk: &FullDeskControllers, field: &'static str) {
+    let view = FormView::capture(desk, app.get_current_screen());
+    let weak = app.as_weak();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        let Some(app) = weak.upgrade() else { return };
+        let Some((state, desk)) = active_session(view.session) else { return };
+        if !view.is_current(&desk.borrow(), app.get_current_screen()) {
+            return;
+        }
+        let mut state = state.borrow_mut();
+        super::super::form::reveal_form_field(&app, &mut state, field);
+    });
 }
 
 pub(super) fn choose_form_link(
