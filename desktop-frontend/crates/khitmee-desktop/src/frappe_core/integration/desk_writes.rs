@@ -399,7 +399,7 @@ fn show_tax_message(app: &AppWindow, message: &str) {
     app.set_frappe_message_open(true);
 }
 
-fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, index: usize) {
+pub(super) fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, index: usize) {
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
     let row = &mut doc["taxes"][index];
     if !matches!(row["doctype"].as_str(), Some("Sales Taxes and Charges" | "Purchase Taxes and Charges"))
@@ -884,6 +884,9 @@ pub(super) fn choose_child_link(
     let tax_account = is_tax_account_edit(&modal.table_fieldname, field);
     if tax_account && app.get_frappe_form_busy() {
         return;
+    }
+    if tax_account {
+        desk.uncommitted_tax_account = None;
     }
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
     if !desk.write.edit_child_row_field(doc, field, value) {

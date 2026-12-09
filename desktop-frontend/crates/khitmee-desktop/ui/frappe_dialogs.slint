@@ -92,6 +92,7 @@ component DialogTextField inherits Rectangle {
     in property <bool> show-search-affordance: false;
     callback edited(string);
     callback accepted(string);
+    callback focus-lost(string);
     callback search-triggered();
 
     height: 32px;
@@ -118,6 +119,7 @@ component DialogTextField inherits Rectangle {
         accessible-role: none;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(self.text); }
+        changed has-focus => { if !self.has-focus { root.focus-lost(self.text); } }
     }
 
     if root.text == "": Text {
@@ -656,6 +658,7 @@ export component FrappeChildRowModal inherits Rectangle {
     in property <bool> show-reorder-actions: true;
     callback field-edited(string, string);
     callback field-accepted(string, string);
+    callback field-committed(string, string);
     callback link-search-requested(string, string);
     callback add-row-clicked();
     callback delete-row-clicked();
@@ -840,6 +843,7 @@ export component FrappeChildRowModal inherits Rectangle {
                             show-search-affordance: !root.read-only && !field.read-only && (field.fieldtype == "Link" || field.fieldtype == "Dynamic Link");
                             edited(val) => { root.field-edited(field.key, val); }
                             accepted(val) => { root.field-accepted(field.key, val); }
+                            focus-lost(val) => { root.field-committed(field.key, val); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
                     }

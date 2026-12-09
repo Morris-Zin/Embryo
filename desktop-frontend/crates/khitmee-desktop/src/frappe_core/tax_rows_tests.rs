@@ -154,3 +154,51 @@ fn tax_rows_account_head_uses_web_rate_lookup_and_charge_type_warning() {
         }
     });
 }
+
+#[test]
+fn tax_account_typed_in_row_modal_is_looked_up_on_focus_loss_or_close() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| {
+            DeskReply::json(json!({"message": {"tax_rate": 5, "account_name": "Output Tax"}}))
+        });
+        let child = "Sales Taxes and Charges";
+        let fixture = tax_form(
+            &server.url,
+            "Sales Order",
+            child,
+            json!([
+                {"doctype": child, "name": "tax-1", "idx": 1, "charge_type": "On Net Total", "rate": 9, "description": "Old"},
+                {"doctype": child, "name": "tax-2", "idx": 2, "charge_type": "On Net Total", "rate": 9, "description": "Old"},
+            ]),
+        );
+        let app = &fixture.app;
+        let row = |index: usize| {
+            fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["taxes"][index].clone()
+        };
+        let lookups = || {
+            server.requests.lock().unwrap().iter()
+                .filter(|request| request.route.contains("accounts_controller.get_tax_rate"))
+                .count()
+        };
+
+        app.invoke_frappe_grid_open("taxes".into(), 0);
+        app.invoke_child_modal_field_committed("account_head".into(), "Old".into());
+        assert_eq!(lookups(), 0);
+        app.invoke_child_modal_field_edited("account_head".into(), "Output Tax - AC".into());
+        app.invoke_child_modal_field_committed("account_head".into(), "Output Tax - AC".into());
+        events.until("focus-loss lookup", || !app.get_frappe_form_busy());
+        assert_eq!(lookups(), 1);
+        assert_eq!(row(0)["description"], "Output Tax");
+        assert_eq!(row(0)["rate"].as_f64(), Some(5.0));
+        app.invoke_child_modal_field_committed("account_head".into(), "Output Tax - AC".into());
+        assert_eq!(lookups(), 1);
+
+        app.invoke_frappe_grid_open("taxes".into(), 1);
+        app.invoke_child_modal_field_edited("account_head".into(), "Output Tax - AC".into());
+        app.invoke_child_modal_closed();
+        events.until("close lookup", || !app.get_frappe_form_busy());
+        assert_eq!(lookups(), 2);
+        assert_eq!(row(1)["description"], "Output Tax");
+        assert_eq!(row(1)["rate"].as_f64(), Some(5.0));
+    });
+}

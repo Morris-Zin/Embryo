@@ -1166,6 +1166,7 @@ pub struct FullDeskControllers {
     sidebar_generation: RouteGeneration,
     sidebar: sidebar::DeskSidebar,
     next_sidebar_shell: Option<Option<String>>,
+    pub(crate) uncommitted_tax_account: Option<usize>,
 }
 
 impl FullDeskControllers {
@@ -1212,6 +1213,7 @@ impl FullDeskControllers {
             login_generation: RouteGeneration::default(),
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
+            uncommitted_tax_account: None,
             pending_attachments: attachments::PendingAttachments::default(),
             payment_schedules: Vec::new(),
             workspace_generation: RouteGeneration::default(),
@@ -4101,8 +4103,11 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
-            desk_ref.write.state.child_row_modal.close();
             let mut state = state.borrow_mut();
+            if let Some(index) = desk_ref.uncommitted_tax_account.take() {
+                desk_writes::edit_tax_account(&app, &mut state, &desk_ref, index);
+            }
+            desk_ref.write.state.child_row_modal.close();
             if state.frappe_form_dirty {
                 let name = state.frappe_current_document.clone();
                 refresh_frappe_form(&app, &mut state, &name);
@@ -4123,6 +4128,10 @@ pub fn bind_full_desk_callbacks(
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
+            if desk_writes::is_tax_account_edit(&modal.table_fieldname, key.as_str()) {
+                desk_ref.uncommitted_tax_account = Some(modal.row_index);
+            }
+            let modal = &desk_ref.write.state.child_row_modal;
             if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     modal.row_index, key.to_string());
@@ -4137,6 +4146,20 @@ pub fn bind_full_desk_callbacks(
         move |key, value| {
             let mut desk = desk.borrow_mut();
             if desk_writes::is_tax_account_edit(&desk.write.state.child_row_modal.table_fieldname, key.as_str()) {
+                desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
+            }
+        }
+    });
+    app.on_child_modal_field_committed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| {
+            let mut desk = desk.borrow_mut();
+            let modal = &desk.write.state.child_row_modal;
+            if desk_writes::is_tax_account_edit(&modal.table_fieldname, key.as_str())
+                && desk.uncommitted_tax_account == Some(modal.row_index)
+            {
                 desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
             }
         }
