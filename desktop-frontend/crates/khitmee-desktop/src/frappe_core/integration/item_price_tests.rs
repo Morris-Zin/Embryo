@@ -6,13 +6,18 @@ use serde_json::{json, Value};
 fn item_prices_panel_reads_prices_and_seeds_a_new_price() {
     const PRICES: &str = "POST /api/method/erpnext.stock.doctype.item.item.get_item_prices";
     run_ui(|events| {
-        let server = DeskServer::new(|request| {
+        let item = json!({"doctype": "Item", "name": "SKU-1", "docstatus": 0, "is_sales_item": 1, "stock_uom": "Box"});
+        let server_item = item.clone();
+        let server = DeskServer::new(move |request| {
             if request.route == PRICES {
                 assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"item_code": "SKU-1"}));
                 return DeskReply::json(json!({"message": {"has_more": true, "prices": [
                     {"name": "Price-1", "price_list": "Retail", "selling": 1, "price_list_rate": 210,
                      "currency": "MMK", "customer": "Buyer", "valid_upto": "2026-12-30"}
                 ]}}));
+            }
+            if request.route == "GET /api/resource/Item/SKU-1" {
+                return DeskReply::json(json!({"data": server_item}));
             }
             DeskReply::json(json!({}))
         });
@@ -21,8 +26,7 @@ fn item_prices_panel_reads_prices_and_seeds_a_new_price() {
             let mut state = fixture.state.borrow_mut();
             state.frappe_doctypes[0] = "Item".into();
             state.frappe_current_document = "SKU-1".into();
-            state.frappe_current_document_payload = Some(json!({"doctype": "Item", "name": "SKU-1",
-                "docstatus": 0, "is_sales_item": 1, "stock_uom": "Box"}));
+            state.frappe_current_document_payload = Some(item);
             state.frappe_boot = Some(json!({"user": {"can_read": ["Item", "Item Price"], "can_create": ["Item Price"]}}));
             state.frappe_metadata.insert("Item".into(), json!({"docs": [{"doctype": "DocType",
                 "name": "Item", "fields": [
@@ -44,12 +48,18 @@ fn item_prices_panel_reads_prices_and_seeds_a_new_price() {
         assert!(price.description.contains("Box"));
         assert_eq!(price.actions.row_data(0).unwrap().document, "Price-1");
         assert_eq!(price.actions.row_data(1).unwrap().document, "Buyer");
+        let read_count = || server.requests.lock().unwrap().iter().filter(|call| call.route == PRICES).count();
+        app.invoke_frappe_action_selected("Reload".into());
+        events.until("prices on the reloaded active tab", || {
+            read_count() == 2 && !app.get_frappe_form_busy()
+                && app.get_frappe_form_panels().iter().any(|panel| panel.title == "Retail")
+        });
         app.invoke_frappe_dashboard_create("Item Price".into(), "item_code".into());
         let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
         assert_eq!(doc["doctype"], "Item Price");
         assert_eq!(doc["item_code"], "SKU-1");
         assert_eq!(doc["uom"], "Box");
-        assert_eq!(server.requests.lock().unwrap().iter().filter(|call| call.route == PRICES).count(), 1);
+        assert_eq!(read_count(), 2);
     });
 }
 
