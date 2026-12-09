@@ -73,10 +73,11 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
                 "report_name": "Task Activity", "use_report_chart": 1
             }]})),
             "POST /api/method/frappe.desk.query_report.get_script" => DeskReply::json(json!({"message": {"filters": [
-                {"fieldname": "status", "fieldtype": "Data", "label": "Status", "reqd": 1}
+                {"fieldname": "status", "fieldtype": "Data", "label": "Status", "reqd": 1},
+                {"fieldname": "scope", "fieldtype": "Data", "hidden": 1}
             ]}})),
             route if route.starts_with("GET /api/method/frappe.desk.reportview.get_list?") => DeskReply::json(json!({
-                "message": [{"chart_config": json!({"Activity": {"timespan": "Last Year", "filters": {"status": "Open"}}}).to_string()}]
+                "message": [{"chart_config": json!({"Activity": {"timespan": "Last Year", "filters": {"status": "Open", "scope": "Accounts", "obsolete": "inactive"}}}).to_string()}]
             })),
             RUN => DeskReply::json(json!({"message": {"chart": {"data": {
                 "labels": ["Monday"], "datasets": [{"name": "Tasks", "values": [8]}]
@@ -91,6 +92,7 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         fixture.app.invoke_workspace_chart_filters("Activity".into());
         events.until("chart filter dialog", || fixture.app.get_workspace_chart_filter_title() == "Set Filters for Activity");
         use slint::Model;
+        assert_eq!(fixture.app.get_workspace_chart_filter_fields().row_count(), 1);
         assert_eq!(fixture.app.get_workspace_chart_filter_fields().row_data(0).unwrap().value, "Open");
         fixture.app.invoke_workspace_chart_filter_edit("status".into(), "Closed".into());
         fixture.app.invoke_workspace_chart_filter_save();
@@ -108,14 +110,14 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect());
         let save = requests.iter().position(|request| request.route == SAVE).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&requests[save].body).unwrap(), json!({
-            "reset": 0, "chart_name": "Activity", "config": {"timespan": "Last Year", "filters": {"status": "Closed"}}
+            "reset": 0, "chart_name": "Activity", "config": {"timespan": "Last Year", "filters": {"status": "Closed", "scope": "Accounts"}}
         }));
         assert_eq!(requests[save + 1].route, RUN);
         assert_eq!(serde_json::from_str::<Value>(&requests[save + 1].body).unwrap(), json!({
-            "report_name": "Task Activity", "ignore_prepared_report": 1, "filters": {"status": "Closed"}
+            "report_name": "Task Activity", "ignore_prepared_report": 1, "filters": {"status": "Closed", "scope": "Accounts"}
         }));
         assert_eq!(fixture.desk.borrow().workspace.workspace.current_page.as_ref().unwrap().charts[0].effective_filters,
-            json!({"status": "Closed"}));
+            json!({"status": "Closed", "scope": "Accounts"}));
     });
 }
 

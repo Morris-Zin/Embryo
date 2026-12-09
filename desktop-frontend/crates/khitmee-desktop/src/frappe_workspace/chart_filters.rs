@@ -41,17 +41,18 @@ impl ChartFilterDialog {
             _ => return Err("This chart uses document filters".into()),
         };
         let mut values = config.get("filters").unwrap_or(effective_filters).as_object().cloned().unwrap_or_default();
-        let fields = dashboard_filter_definitions(&bundle, boot).into_iter()
-            .filter(|def| !def.hidden && !matches!(def.fieldtype.as_str(), "Section Break" | "Column Break" | "Break"))
-            .map(|def| {
+        let mut definitions = dashboard_filter_definitions(&bundle, boot);
+        definitions.retain(|def| !matches!(def.fieldtype.as_str(), "Section Break" | "Column Break" | "Break"));
+        values.retain(|key, _| definitions.iter().any(|def| def.fieldname == *key));
+        let fields = definitions.into_iter().filter_map(|def| {
                 let value = values.entry(def.fieldname.clone()).or_insert_with(|| coerce_field_json_value(&def.fieldtype, &def.default_value));
-                DialogFieldSpec {
+                (!def.hidden).then(|| DialogFieldSpec {
                     key: def.fieldname, label: def.label, fieldtype: def.fieldtype,
                     options: def.options, required: def.mandatory,
                     value: json_value_to_display_string(Some(value)),
                     checked: crate::frappe_core::boot::frappe_boolish(Some(value)),
                     read_only: false, description: String::new(),
-                }
+                })
             }).collect();
         Ok(Self { name, user, doc, config, has_settings: settings.is_some(), values, fields })
     }
@@ -80,8 +81,8 @@ impl ChartFilterDialog {
         if !self.has_settings {
             client.post_method(&format!("{SETTINGS}.create_dashboard_settings"), &json!({"user": self.user}))?;
         }
-        self.values.retain(|key, value| self.fields.iter().any(|field| field.key == *key)
-            && !value.is_null() && value.as_str().is_none_or(|value| !value.trim().is_empty()));
+        self.values.retain(|_, value| !value.is_null()
+            && value.as_str().is_none_or(|value| !value.trim().is_empty()));
         let filters = Value::Object(self.values);
         self.config["filters"] = filters.clone();
         client.post_method(&format!("{SETTINGS}.save_chart_config"), &json!({
