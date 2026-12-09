@@ -14,6 +14,66 @@ const ASSIGN: &str = "POST /api/method/frappe.desk.form.assign_to.add";
 const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
 
 #[test]
+fn accepted_quantity_updates_received_quantities_before_repricing() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    const PRICE_LIST: &str = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
+    const PRICING_RULE: &str =
+        "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+    let server = DeskServer::new(|request| {
+        let message = match request.route.as_str() {
+            PRICE_LIST => json!({"children": []}),
+            PRICING_RULE => json!([]),
+            _ => panic!("Unexpected request: {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    for (doctype, update_stock, received, received_stock) in [
+        ("Purchase Receipt", 0, 10.0, 20.0),
+        ("Purchase Invoice", 1, 10.0, 20.0),
+        ("Purchase Invoice", 0, 3.0, 6.0),
+    ] {
+        let doc = json!({
+            "doctype": doctype, "update_stock": update_stock, "currency": "MMK",
+            "conversion_rate": 1, "buying_price_list": "Standard Buying",
+            "items": [{
+                "doctype": format!("{doctype} Item"), "name": "row-1", "idx": 1,
+                "item_code": "ITEM", "qty": 8, "rejected_qty": 2, "conversion_factor": 2,
+                "received_qty": 3, "received_stock_qty": 6, "rate": 10,
+            }],
+        });
+        let preview = apply_item_trigger(Some(&client), &doc, 0, "qty", &settings).unwrap();
+        let mut requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (request, route, context) in [
+            (&requests[0], PRICE_LIST, "ctx"),
+            (&requests[1], PRICING_RULE, "args"),
+        ] {
+            assert_eq!(request.route, route);
+            let payload: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(payload[context]["items"][0]["qty"].as_f64(), Some(8.0));
+            let row = &payload["doc"]["items"][0];
+            assert_eq!(row["received_qty"].as_f64(), Some(received));
+            assert_eq!(row["received_stock_qty"].as_f64(), Some(received_stock));
+        }
+        requests.clear();
+        let row = &preview["items"][0];
+        assert_eq!(row["received_qty"].as_f64(), Some(received));
+        assert_eq!(row["received_stock_qty"].as_f64(), Some(received_stock));
+        assert_eq!(row["stock_qty"].as_f64(), Some(16.0));
+        assert_eq!(preview["grand_total"].as_f64(), Some(80.0));
+    }
+}
+
+#[test]
 fn item_modal_stays_on_paid_row_when_a_preceding_promotion_is_replaced() {
     run_ui(|events| {
         const REMOVE: &str =
