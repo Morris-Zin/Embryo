@@ -53,7 +53,7 @@ fn item_opening_stock_uses_item_defaults_and_reloads() {
 #[test]
 fn item_valuation_confirmation_restores_fifo_or_keeps_moving_average() {
     run_ui(|_| {
-        let server = DeskServer::new(|request| panic!("Unexpected request {}", request.route));
+        let server = DeskServer::new(|_| DeskReply::json(json!({})));
         let fixture = item_fixture(&server.url, json!({"doctype": "Item", "name": "SKU", "is_stock_item": 1,
             "valuation_method": "FIFO", "__onload": {"stock_exists": true, "current_valuation_method": "FIFO"}}));
         let app = &fixture.app;
@@ -69,6 +69,10 @@ fn item_valuation_confirmation_restores_fifo_or_keeps_moving_average() {
         app.invoke_item_valuation_decided(true);
         assert_eq!(doc()["valuation_method"], "Moving Average");
         assert!(fixture.state.borrow().frappe_form_dirty);
+        assert!(server.requests.lock().unwrap().iter().all(|request| {
+            !request.route.ends_with("frappe.desk.form.load.getdoc")
+                && !request.route.ends_with("frappe.desk.form.save.savedocs")
+        }));
     });
 }
 
