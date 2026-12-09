@@ -852,6 +852,7 @@ pub(super) fn choose_form_link(
         let mut fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
             values.get(source).cloned().map(|value| (destination, value, only_empty))
         }).collect();
+        let mut warning = None;
         let defaults = if let Some((mut draft, boot)) = draft {
             if set_edited_field(&mut draft, &key, "Link", name) {
                 // Customer and supplier links can fetch the fields used to default an in-transit warehouse.
@@ -865,7 +866,7 @@ pub(super) fn choose_form_link(
                         defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
                         metadata: metadata.as_ref(),
                     };
-                    transaction_triggers::apply_header_trigger(&client, &mut draft, &key, &settings)?;
+                    warning = transaction_triggers::apply_header_trigger(&client, &mut draft, &key, &settings)?;
                 } else {
                     transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
                 }
@@ -876,10 +877,10 @@ pub(super) fn choose_form_link(
         } else {
             None
         };
-        Ok((key, name.to_owned(), fetched, defaults))
+        Ok((key, name.to_owned(), fetched, defaults, warning))
     }, move |app, state, _, result: Result<_, String>| {
         match result {
-            Ok((key, name, fetched, defaults)) => {
+            Ok((key, name, fetched, defaults, warning)) => {
                 edit_frappe_form_field(app, state, &key, "Link", &name);
                 if let Some(defaults) = defaults {
                     state.frappe_current_document_payload = Some(defaults);
@@ -893,7 +894,14 @@ pub(super) fn choose_form_link(
                     }
                 }
                 let name = state.frappe_current_document.clone();
-                refresh_frappe_form(app, state, &name);
+                if key == "shipping_rule" {
+                    repaint_frappe_form(app, state);
+                    if let Some(message) = warning {
+                        show_frappe_form_error(app, "Update shipping rule", &message);
+                    }
+                } else {
+                    refresh_frappe_form(app, state, &name);
+                }
             }
             Err(error) => {
                 show_frappe_form_error(app, "Update field", &error);
@@ -923,24 +931,33 @@ pub(crate) fn edit_transaction_header(
     let sysdefaults = state.sysdefaults.clone();
     let metadata = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
     let key = key.to_owned();
-    spawn_form_operation(app, desk, move || -> Result<Value, String> {
-        if transaction_header {
+    let shipping_rule = key == "shipping_rule";
+    spawn_form_operation(app, desk, move || -> Result<_, String> {
+        let warning = if transaction_header {
             let settings = TransactionSettings {
                 defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
                 metadata: metadata.as_ref(),
             };
-            transaction_triggers::apply_header_trigger(&client, &mut doc, &key, &settings)?;
+            transaction_triggers::apply_header_trigger(&client, &mut doc, &key, &settings)?
         } else {
             transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key)?;
-        }
-        Ok(doc)
+            None
+        };
+        Ok((doc, warning))
     }, move |app, state, _, result| {
         match result {
-            Ok(doc) => {
+            Ok((doc, warning)) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
-                let name = state.frappe_current_document.clone();
-                refresh_frappe_form(app, state, &name);
+                if shipping_rule {
+                    repaint_frappe_form(app, state);
+                    if let Some(message) = warning {
+                        show_frappe_form_error(app, "Update shipping rule", &message);
+                    }
+                } else {
+                    let name = state.frappe_current_document.clone();
+                    refresh_frappe_form(app, state, &name);
+                }
             }
             Err(error) => {
                 repaint_frappe_form(app, state);

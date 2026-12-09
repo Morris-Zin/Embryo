@@ -1,8 +1,9 @@
 use super::boot::frappe_root_meta_ref;
 use super::transaction_defaults::company_doc;
 use super::transaction_totals::{
-    apply_pricing_rule_on_item, calculate_transaction_totals, item_tax_map_entries, rounded_field,
-    TransactionPrecision, TransactionSettings, NOT_APPLICABLE_TAX,
+    apply_pricing_rule_on_item, calculate_transaction_discounted_totals,
+    calculate_transaction_totals, item_tax_map_entries, rounded_field, TransactionPrecision,
+    TransactionSettings, NOT_APPLICABLE_TAX,
 };
 use khitmee_erp::write_path::value_is_truthy;
 use khitmee_erp::ErpClient;
@@ -472,7 +473,7 @@ fn refresh_item_tax_rates(client: &ErpClient, doc: &mut Value) -> Result<(), Str
 pub(super) fn header_triggers(field: &str) -> bool {
     matches!(
         field,
-        "selling_price_list" | "buying_price_list" | "taxes_and_charges"
+        "selling_price_list" | "buying_price_list" | "taxes_and_charges" | "shipping_rule"
     )
 }
 
@@ -481,7 +482,10 @@ pub(super) fn apply_header_trigger(
     doc: &mut Value,
     field: &str,
     settings: &TransactionSettings<'_>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
+    if field == "shipping_rule" {
+        return Ok(apply_shipping_rule(client, doc, settings));
+    }
     if field != "taxes_and_charges" {
         let previous_rates = doc["items"]
             .as_array()
@@ -495,10 +499,10 @@ pub(super) fn apply_header_trigger(
                 update_rate_tax_template(client, doc, index, settings)?;
             }
         }
-        return Ok(());
+        return Ok(None);
     }
     let Some(template) = doc[field].as_str().filter(|template| !template.is_empty()) else {
-        return Ok(());
+        return Ok(None);
     };
     let (template_doctype, tax_doctype) = if matches!(
         doc["doctype"].as_str(),
@@ -545,7 +549,34 @@ pub(super) fn apply_header_trigger(
         refresh_item_tax_rates(client, doc)?;
     }
     *doc = calculate_transaction_totals(doc, settings);
-    Ok(())
+    Ok(None)
+}
+
+// transaction.js: shipping_rule
+fn apply_shipping_rule(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Option<String> {
+    if txt(doc.get("shipping_rule")).is_empty() {
+        return None;
+    }
+    doc["__unsaved"] = json!(1);
+    let failure = match khitmee_erp::views::retry_when_busy(|| client.apply_shipping_rule(doc)) {
+        Ok(Some(mut updated)) if updated["doctype"] == doc["doctype"] => {
+            for field in ["__islocal", "__onload", "__unsaved"] {
+                if let Some(value) = doc.get(field) {
+                    updated[field] = value.clone();
+                }
+            }
+            *doc = calculate_transaction_discounted_totals(&updated, settings);
+            return None;
+        }
+        Ok(_) => "The server did not return the updated transaction.".to_owned(),
+        Err(error) => khitmee_erp::friendly_message(error.as_ref()),
+    };
+    doc["shipping_rule"] = "".into();
+    Some(failure)
 }
 
 fn apply_server_pricing_rule(

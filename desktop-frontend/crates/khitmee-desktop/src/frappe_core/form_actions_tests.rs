@@ -903,3 +903,78 @@ fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
         assert!(server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
     });
 }
+
+
+#[test]
+fn transaction_shipping_rule_posts_draft_and_uses_returned_charges() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_header_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let mut doc = json!({
+        "doctype": "Sales Order", "name": "SO-1", "shipping_rule": "Priority",
+        "conversion_rate": 1, "items": [{"qty": 2, "rate": 50}],
+        "taxes": [], "__unsaved": 1
+    });
+    let draft = doc.clone();
+    let server = DeskServer::new(move |request| {
+        assert_eq!(request.route, "POST /api/method/run_doc_method");
+        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args["method"], "apply_shipping_rule");
+        assert_eq!(serde_json::from_str::<Value>(&args["docs"]).unwrap(), draft);
+        let mut returned = draft.clone();
+        returned.as_object_mut().unwrap().remove("__unsaved");
+        returned["taxes"] = json!([{
+            "charge_type": "Actual", "account_head": "Freight", "tax_amount": 14
+        }]);
+        DeskReply::json(json!({"docs": [returned]}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+
+    assert_eq!(apply_header_trigger(&client, &mut doc, "shipping_rule", &settings).unwrap(), None);
+    assert_eq!(doc["taxes"][0]["account_head"], "Freight");
+    assert_eq!(doc["grand_total"].as_f64(), Some(114.0));
+    assert_eq!(doc["__unsaved"], 1);
+
+    doc["shipping_rule"] = json!("");
+    assert_eq!(apply_header_trigger(&client, &mut doc, "shipping_rule", &settings).unwrap(), None);
+    assert_eq!(doc["taxes"][0]["account_head"], "Freight");
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn transaction_shipping_rule_rejection_clears_selection_and_keeps_taxes() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_header_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/run_doc_method");
+        DeskReply::json(json!({"exc_type": "ValidationError", "message": "Country not allowed"}))
+            .status("417 Expectation Failed")
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let mut doc = json!({
+        "doctype": "Sales Order", "shipping_rule": "International",
+        "taxes": [{"charge_type": "Actual", "account_head": "VAT", "tax_amount": 5}],
+        "grand_total": 105
+    });
+    let warning = apply_header_trigger(&client, &mut doc, "shipping_rule", &settings)
+        .unwrap().unwrap();
+    assert!(warning.contains("Country not allowed"));
+    assert_eq!(doc["shipping_rule"], "");
+    assert_eq!(doc["taxes"][0]["account_head"], "VAT");
+    assert_eq!(doc["grand_total"], 105);
+}
