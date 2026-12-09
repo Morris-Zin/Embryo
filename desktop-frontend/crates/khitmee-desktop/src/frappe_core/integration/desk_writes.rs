@@ -848,7 +848,7 @@ fn edit_stock_entry_row(
             return;
         }
         match result {
-            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, None),
             Err(error) => show_alert(error, "red"),
         }
     });
@@ -877,7 +877,7 @@ fn edit_stock_warehouse(
             return;
         }
         match result {
-            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, None),
             Err(error) => show_alert(error, "red"),
         }
     });
