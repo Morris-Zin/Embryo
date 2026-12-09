@@ -538,7 +538,7 @@ impl ReportController {
                         .iter().find(|field| field["fieldname"].as_str() == Some(&fieldname))
                         .and_then(|field| field["options"].as_str()).unwrap_or_default().to_owned();
                     let default_value = request.filters.as_array().into_iter().flatten()
-                        .find(|row| row[1].as_str() == Some(&fieldname) && row[2].as_str() == Some("="))
+                        .find(|row| row[0] == request.doctype && row[1] == fieldname && row[2] == "=")
                         .map(|row| value_to_text(&row[3])).unwrap_or_default();
                     FilterState::from_def(ReportFilterDef {
                         wildcard_filter: matches!(fieldtype.as_str(), "Data" | "Small Text" | "Text"),
@@ -671,7 +671,7 @@ impl ReportController {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
         let Some(filter) = self.state.filters.iter().find(|filter| filter.def.fieldname == fieldname) else { return };
         let Some(rows) = request.filters.as_array_mut() else { return };
-        rows.retain(|row| row[1].as_str() != Some(fieldname));
+        rows.retain(|row| row[0] != request.doctype || row[1] != fieldname);
         let value = filter.value.trim();
         if !value.is_empty() {
             let (operator, value) = if filter.def.wildcard_filter {
@@ -689,13 +689,15 @@ impl ReportController {
     pub fn set_filter_value(&mut self, fieldname: &str, value: impl Into<String>) {
         let value = value.into();
         if let ReportMode::ReportBuilder(request) = &mut self.state.mode {
-            if !self.state.filters.iter().any(|filter| filter.def.fieldname == fieldname)
-                && request.fields.iter().any(|field| field == fieldname)
+            let child_filter = builder_child_filter_key(request, fieldname);
+            if child_filter.is_some() || (!self.state.filters.iter().any(|filter| filter.def.fieldname == fieldname)
+                && request.fields.iter().any(|field| field == fieldname))
             {
+                let (doctype, field) = child_filter.unwrap_or((&request.doctype, fieldname));
                 if let Some(rows) = request.filters.as_array_mut() {
-                    rows.retain(|row| row[1].as_str() != Some(fieldname));
+                    rows.retain(|row| row[0] != doctype || row[1] != field);
                     if !value.trim().is_empty() {
-                        rows.push(json!([request.doctype, fieldname, "like", format!("%{}%", value.trim())]));
+                        rows.push(json!([doctype, field, "like", format!("%{}%", value.trim())]));
                     }
                 }
                 return;
@@ -1111,8 +1113,9 @@ impl ReportController {
 
     fn builder_filter_value(&self, field: &str) -> String {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return String::new() };
+        let (doctype, field) = builder_child_filter_key(request, field).unwrap_or((&request.doctype, field));
         request.filters.as_array().into_iter().flatten()
-            .find(|row| row[1].as_str() == Some(field))
+            .find(|row| row[0] == doctype && row[1] == field)
             .map(|row| {
                 let value = value_to_text(&row[3]);
                 if row[2] == "like" { value.trim_matches('%').to_owned() } else { value }
@@ -1200,6 +1203,12 @@ fn apply_builder_metadata(result: &mut ReportResult, metadata: Option<&Value>) {
             }
         }
     }
+}
+
+fn builder_child_filter_key<'a>(request: &ReportBuilderRequest, column: &'a str) -> Option<(&'a str, &'a str)> {
+    let group = request.group_by.as_ref()?;
+    let (doctype, field) = column.split_once(':')?;
+    (group.field.doctype == doctype && group.field.fieldname == field).then_some((doctype, field))
 }
 
 fn project_explicit_total_row(
