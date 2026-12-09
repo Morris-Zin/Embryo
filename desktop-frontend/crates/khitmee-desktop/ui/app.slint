@@ -52,6 +52,11 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-form-grouped-actions;
     in property <[string]> frappe-form-status-actions;
     in property <[string]> frappe-form-source-actions;
+    in-out property <string> frappe-source-type;
+    in property <[FrappeDialogField]> frappe-source-fields;
+    in property <[FrappeDialogField]> frappe-source-rows;
+    in property <bool> frappe-source-more;
+    callback frappe-source-event(string, string, string);
     in property <bool> frappe-form-create-primary;
     in property <bool> frappe-form-new;
     in property <bool> frappe-form-single;
@@ -974,6 +979,11 @@ export component AppWindow inherits Window {
         grouped-actions: root.frappe-form-grouped-actions;
         status-actions: root.frappe-form-status-actions;
         source-actions: root.frappe-form-source-actions;
+        source-type <=> root.frappe-source-type;
+        source-fields: root.frappe-source-fields;
+        source-rows: root.frappe-source-rows;
+        source-more: root.frappe-source-more;
+        source-event(action, key, value) => { root.frappe-source-event(action, key, value); }
         create-primary: root.frappe-form-create-primary;
         new-document: root.frappe-form-new;
         single-doctype: root.frappe-form-single;

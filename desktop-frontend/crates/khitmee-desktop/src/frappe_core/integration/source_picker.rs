@@ -1,0 +1,221 @@
+use super::*;
+use serde_json::{Value, json};
+
+const PAGE: usize = 20;
+const SEARCH: &str = "frappe.desk.search.search_widget";
+
+#[derive(Default)]
+pub(super) struct SourcePicker {
+    source: String,
+    term: String,
+    fields: Vec<FrappeDialogField>,
+    filters: Vec<Value>,
+    query: &'static str,
+    limit: usize,
+    rows: Vec<FrappeDialogField>,
+    selected: Vec<FrappeDialogField>,
+}
+
+impl SourcePicker {
+    fn new(source: &str, target: &Value) -> Self {
+        let text = |key: &str| target[key].as_str().unwrap_or_default();
+        let company = ("company", "=", target["company"].clone());
+        let submitted = ("docstatus", "=", json!(1));
+        let open = ("status", "not in", json!(["Closed", "On Hold"]));
+        let received = ("per_received", "<", json!(99.99));
+        let customer = ("customer", "Customer", text("customer"));
+        let supplier = ("supplier", "Supplier", text("supplier"));
+        let party = ("party_name", "Customer", text("customer"));
+        let schedule = ("schedule_date", "Required By", "");
+        let (setters, mut filters, query): (&[_], Vec<_>, &str) =
+            match (target["doctype"].as_str().unwrap_or_default(), source) {
+                ("Sales Order", "Quotation") => (
+                    &[party], vec![company, submitted, ("status", "not in", json!(["Lost", "Ordered"]))], "",
+                ),
+                ("Sales Invoice", "Quotation") => (
+                    &[party], vec![submitted, ("status", "not in", json!(["Lost", "Expired"])), company], "",
+                ),
+                ("Sales Invoice", "Sales Order") => (
+                    &[customer], vec![submitted, open, company],
+                    "erpnext.selling.doctype.sales_order.sales_order.get_potentially_billable_sales_orders",
+                ),
+                ("Sales Invoice", "Delivery Note") => (
+                    &[customer], vec![submitted, company, ("is_return", "=", json!(target["is_return"].as_i64().unwrap_or(0)))],
+                    "erpnext.controllers.queries.get_delivery_notes_to_be_billed",
+                ),
+                ("Delivery Note", "Sales Order") => (
+                    &[customer], vec![submitted, open, ("per_delivered", "<", json!(99.99)), company,
+                        ("project", "=", target["project"].clone())], "",
+                ),
+                ("Delivery Note", "Pick List") => (
+                    &[customer, ("sales_order", "Sales Order", "")], vec![company],
+                    "erpnext.stock.doctype.pick_list.pick_list.get_pick_list_query",
+                ),
+                ("Purchase Order", "Material Request") => (
+                    &[schedule], vec![("material_request_type", "=", json!("Purchase")), submitted,
+                        ("status", "!=", json!("Stopped")), ("per_ordered", "<", json!(100)), company], "",
+                ),
+                ("Purchase Order", "Supplier Quotation") => (
+                    &[supplier, ("valid_till", "Valid Till", "")], vec![submitted,
+                        ("status", "not in", json!(["Stopped", "Ordered", "Expired"]))], "",
+                ),
+                ("Purchase Receipt", "Purchase Invoice") => (
+                    &[supplier], vec![submitted, ("per_received", "<", json!(100)), company,
+                        ("update_stock", "=", json!(0))], "",
+                ),
+                ("Purchase Receipt", "Purchase Order") => (
+                    &[supplier, schedule], vec![submitted, open, received, company], "",
+                ),
+                ("Purchase Invoice", "Purchase Order") => (
+                    &[supplier, schedule], vec![submitted, open, ("per_billed", "<", json!(99.99)), company], "",
+                ),
+                ("Purchase Invoice", "Purchase Receipt") => (
+                    &[supplier, ("posting_date", "Posting Date", "")], vec![submitted,
+                        ("status", "not in", json!(["Closed", "Completed", "Return Issued"])),
+                        company, ("is_return", "=", json!(0))], "",
+                ),
+                _ => (&[], Vec::new(), ""),
+            };
+        if source == "Sales Order" && target["doctype"] == "Sales Invoice"
+            && crate::frappe_core::form::frappe_truthy(target.get("has_subcontracted"))
+        {
+            filters.push(("is_subcontracted", "=", json!(1)));
+        }
+        if source == "Delivery Note" && !text("customer").is_empty() {
+            filters.push(("customer", "=", json!(text("customer"))));
+        }
+        Self {
+            source: source.into(),
+            limit: PAGE,
+            query,
+            filters: filters.into_iter().filter(|(_, _, value)| !value.is_null() && value != "")
+                .map(|(field, op, value)| json!([source, field, op, value])).collect(),
+            fields: setters.iter().map(|&(key, label, value)| FrappeDialogField {
+                key: key.into(), label: label.into(), value: value.into(),
+                read_only: source == "Pick List" && key == "customer",
+                ..Default::default()
+            }).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn show_rows(&self, app: &AppWindow) {
+        let rows = self.selected.iter().cloned().chain(self.rows.iter()
+            .filter(|row| !self.selected.iter().any(|selected| selected.key == row.key)).cloned()).collect();
+        app.set_frappe_source_rows(slint_model(rows));
+    }
+}
+
+pub(super) fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
+    desk.source_search.bump();
+    desk.source_picker = None;
+    app.set_frappe_source_type("".into());
+}
+
+pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
+    action: &str, key: &str, value: &str,
+) {
+    if action == "close" {
+        close(app, desk);
+        return;
+    }
+    if action == "open" {
+        let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| doc["docstatus"] == 0) else { return };
+        let target = doc["doctype"].as_str().unwrap_or_default();
+        if !page_head::item_sources(target).iter().any(|(name, _)| *name == key) {
+            return;
+        }
+        let picker = SourcePicker::new(key, doc);
+        app.set_frappe_source_type(key.into());
+        app.set_frappe_source_fields(slint_model(picker.fields.clone()));
+        app.set_frappe_source_more(false);
+        picker.show_rows(app);
+        desk.source_picker = Some(picker);
+        return search(app, state, desk, false);
+    }
+    let Some(picker) = desk.source_picker.as_mut() else { return };
+    match action {
+        "search" => picker.term = value.into(),
+        "filter" => {
+            if let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) {
+                field.value = value.into();
+            }
+        }
+        "more" => picker.limit += PAGE,
+        "check" => {
+            picker.selected.retain(|row| row.key != key);
+            if value == "1" {
+                if let Some(mut row) = picker.rows.iter().find(|row| row.key == key).cloned() {
+                    row.checked = true;
+                    picker.selected.push(row);
+                }
+            }
+            return picker.show_rows(app);
+        }
+        "submit" => {
+            if picker.selected.is_empty() {
+                return show_alert(format!("Please select {}", picker.source), "orange");
+            }
+            let source = picker.source.clone();
+            let names = picker.selected.iter().map(|row| row.key.to_string()).collect::<Vec<_>>();
+            close(app, desk);
+            return page_head::map_item_sources(app, state, desk, &source, &names, "");
+        }
+        _ => return,
+    }
+    search(app, state, desk, action != "more");
+}
+
+fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, debounce: bool) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let Some(picker) = desk.source_picker.as_ref() else { return };
+    let source = picker.source.clone();
+    let term = picker.term.clone();
+    let query = picker.query;
+    let limit = picker.limit;
+    let fields = picker.fields.iter().map(|field| field.key.to_string()).collect::<Vec<_>>();
+    let field_args = json!(fields).to_string();
+    let mut filters = picker.filters.clone();
+    filters.extend(picker.fields.iter().filter(|f| !f.value.is_empty())
+        .map(|f| json!([source, f.key.as_str(), "=", f.value.as_str()])));
+    let filters = json!(filters).to_string();
+    let search = desk.source_search.clone();
+    let generation = search.bump();
+    let view = FormView::capture(desk, app.get_current_screen());
+    let app = app.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(if debounce { 300 } else { 0 }), move || {
+        let Some(app) = app.upgrade() else { return };
+        if !search.is_current(generation) {
+            return;
+        }
+        spawn_erp(app.as_weak(), move || {
+            client.get_method(SEARCH, &[
+                ("doctype", &source), ("txt", &term), ("filters", &filters),
+                ("filter_fields", &field_args), ("page_length", &(limit + 5).to_string()),
+                ("query", query), ("query_filters_as_dict", "true"), ("as_dict", "1"),
+            ])
+        }, move |app, result| {
+            with_desk_state(|_, desk| {
+                if !view.is_current(desk, app.get_current_screen()) || !desk.source_search.is_current(generation) {
+                    return;
+                }
+                let Some(picker) = desk.source_picker.as_mut() else { return };
+                match result {
+                    Ok(rows) => {
+                        let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+                        app.set_frappe_source_more(rows.len() > limit);
+                        picker.rows = rows.iter().take(limit).filter_map(|row| {
+                            let key = row["name"].as_str()?;
+                            let label = std::iter::once(key)
+                                .chain(fields.iter().filter_map(|field| row[field].as_str()))
+                                .collect::<Vec<_>>().join(" · ");
+                            Some(FrappeDialogField { key: key.into(), label: label.into(), ..Default::default() })
+                        }).collect();
+                        picker.show_rows(&app);
+                    }
+                    Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
+                }
+            });
+        });
+    });
+}
