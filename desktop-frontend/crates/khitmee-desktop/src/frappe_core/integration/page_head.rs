@@ -681,7 +681,7 @@ pub(super) fn create_from_transaction(
         return true;
     }
     if (source, target) == ("Sales Order", "Delivery Note") {
-        open_delivery_note(app, state, desk, doc.clone(), args);
+        open_delivery_note(app, state, desk, args);
     } else {
         fetch_draft(app, state, desk, target, endpoint, args);
     }
@@ -689,13 +689,14 @@ pub(super) fn create_from_transaction(
 }
 
 fn open_delivery_note(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
-    doc: Value, args: Value,
+    args: Value,
 ) {
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
     let mut dates = Vec::new();
-    for date in items(&doc).filter_map(|row| row["delivery_date"].as_str()) {
+    for date in items(doc).filter_map(|row| row["delivery_date"].as_str()) {
         if !dates.contains(&date) { dates.push(date); }
     }
-    if dates.len() < 2 || selected_children(app, &doc)["items"].as_array().is_some_and(|rows| !rows.is_empty()) {
+    if dates.len() < 2 || selected_children(app, doc)["items"].as_array().is_some_and(|rows| !rows.is_empty()) {
         send_delivery_note(app, state, desk, args, Vec::new());
         return;
     }
