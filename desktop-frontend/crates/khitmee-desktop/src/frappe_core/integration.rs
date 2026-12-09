@@ -9,6 +9,8 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+#[cfg(test)]
+mod item_price_tests;
 mod journal_entry;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
