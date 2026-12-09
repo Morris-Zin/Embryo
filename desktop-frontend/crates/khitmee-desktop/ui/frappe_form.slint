@@ -11,6 +11,11 @@ import { DeskLineInputPaint, DeskSectionRule } from "generated/desk_live.slint";
 import { DeskTokens } from "generated/desk_tokens.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildRow, FrappeChildTable, FrappeCustomAction, FrappeDashboardGroup, FrappeDashboardLink, FrappeDescriptionBlock, FrappeField, FrappeFormTab, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeSectionBreak, FrappeTimelineEntry } from "frappe.slint";
 
+export struct PaymentAmountEdit {
+    field: string,
+    value: string,
+}
+
 component FormLineInput inherits DeskInputAccessibility {
     in-out property <string> text <=> input.text;
     in property <bool> numeric: false;
@@ -19,10 +24,16 @@ component FormLineInput inherits DeskInputAccessibility {
     in property <bool> bold: false;
     in property <bool> reserve-end: false;
     in property <bool> read-only: false;
+    in property <bool> commit-on-blur: false;
+    callback pending-edited(string);
+    callback edit-finished();
     in property <string> placeholder-text: "";
     callback edited(string);
     callback accepted(string);
     out property <bool> has-focus: input.has-focus;
+    changed has-focus => {
+        if root.commit-on-blur && !root.has-focus { root.edit-finished(); }
+    }
     height: Theme.control-height-sm;
     forward-focus: input;
     accessible-text: root.text;
@@ -56,8 +67,14 @@ component FormLineInput inherits DeskInputAccessibility {
         horizontal-alignment: root.numeric && !root.form-control ? right : left;
         vertical-alignment: center;
         accessible-role: none;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+        edited => {
+            if root.commit-on-blur { root.pending-edited(self.text); }
+            else { root.edited(self.text); }
+        }
+        accepted => {
+            if root.commit-on-blur { root.edit-finished(); }
+            root.accepted(self.text);
+        }
     }
     if root.text == "" && root.placeholder-text != "": Text {
         x: root.form-control ? 8px : Theme.spacing-3;
@@ -123,6 +140,9 @@ component FormTextArea inherits DeskInputAccessibility {
 }
 
 component FormFieldControl inherits Rectangle {
+    in property <bool> commit-on-blur: false;
+    callback pending-payment-edit(string, string);
+    callback payment-edit-finished(string);
     in property <string> focus-field;
     callback focused();
     in property <FrappeField> field;
@@ -260,6 +280,9 @@ component FormFieldControl inherits Rectangle {
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
+            commit-on-blur: root.commit-on-blur;
+            pending-edited(value) => { root.pending-payment-edit(field.key, value); }
+            edit-finished => { root.payment-edit-finished(field.key); }
             read-only: root.busy || field.read-only;
             edited(value) => {
                 if field.link-doctype != "" && value != "" {
@@ -417,6 +440,7 @@ component SidePanelRow inherits Rectangle {
 }
 
 export component FrappeFormView inherits Rectangle {
+    in-out property <PaymentAmountEdit> pending-payment-amount-edit;
     // Top-level custom buttons that the doctype's Desk script adds (e.g. Item "Duplicate").
     in property <[string]> custom-buttons;
     in property <[string]> view-actions;
@@ -941,6 +965,9 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                commit-on-blur: root.doctype-title == "Payment Entry" &&
+                    (field.key == "paid_amount" || field.key == "received_amount" ||
+                     field.key == "source_exchange_rate" || field.key == "target_exchange_rate");
                 focus-field: root.focus-field;
                 focused => {
                     body-scroll.content-y = clamp(root.content-top - field.y, min(0px, body-scroll.height - body-scroll.content-height), 0px);
@@ -951,6 +978,16 @@ export component FrappeFormView inherits Rectangle {
                 height: field.height + 28px + field.desc-height;
                 field: field;
                 busy: root.busy;
+                pending-payment-edit(key, value) => {
+                    root.pending-payment-amount-edit = { field: key, value: value };
+                }
+                payment-edit-finished(key) => {
+                    if root.pending-payment-amount-edit.field == key {
+                        let value = root.pending-payment-amount-edit.value;
+                        root.pending-payment-amount-edit = { field: "", value: "" };
+                        root.field-edited(key, value);
+                    }
+                }
                 field-edited(key, value) => { root.field-edited(key, value); }
                 button-pressed(key) => { root.action-selected(key); }
                 link-opened(dt, name) => { root.link-opened(dt, name); }
