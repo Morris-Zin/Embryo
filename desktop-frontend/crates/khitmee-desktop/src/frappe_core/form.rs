@@ -1598,7 +1598,8 @@ pub(crate) fn append_frappe_child_table(
                         field_key: fieldname.clone().into(),
                         label: label.clone().into(),
                         value: crate::frappe_write::state::json_value_to_display_string(item.get(fieldname)).into(),
-                        editable: *editable && cell_x + 24.0 <= grid_end,
+                        editable: *editable && cell_x + 24.0 <= grid_end
+                            && crate::frappe_write::child_table::tax_value_editable(item, fieldname) != Some(false),
                         link: fieldtype == "Link" && !options.is_empty(),
                         row_index: row_index as i32,
                         x: cell_x,
@@ -1961,6 +1962,9 @@ pub(crate) fn save_frappe_form(
     desk: &mut FullDeskControllers,
 ) {
     if app.get_frappe_form_busy() || desk.write.state.confirm_dialog.open {
+        return;
+    }
+    if super::integration::payment_outstanding::save_pending_amount(app, state, desk) {
         return;
     }
     let doctype = active_frappe_doctype(state).to_owned();
@@ -2460,6 +2464,7 @@ fn build_form_panels(
     fields: &[&str],
     doctype: &str,
     doc: &serde_json::Value,
+    meta: &serde_json::Value,
     extras: &FormExtras,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
@@ -2468,6 +2473,7 @@ fn build_form_panels(
     }
     let action = |label: &str, target: &str, field: &str, name: &str| FrappeFormPanelAction {
         label: label.into(), target: target.into(), field: field.into(), document: name.into(),
+        menu: Default::default(),
     };
     let mut panels = Vec::new();
     let mut push = |kind: &str, title: &str, description: &str, actions, panel_y: f32, height: f32| {
@@ -2501,8 +2507,15 @@ fn build_form_panels(
             let rows = doc["__onload"][list].as_array()
                 .or_else(|| extras.onload.as_ref().and_then(|onload| onload[list].as_array()))
                 .map(Vec::as_slice).unwrap_or_default();
-            let mut actions = rows.iter().filter_map(|row| row["name"].as_str())
-                .map(|name| action(name, target, "", name)).collect::<Vec<_>>();
+            let primary = super::integration::party_cards::primary_name(doc, rows, meta, target);
+            let mut names = rows.iter().filter_map(|row| row["name"].as_str()).collect::<Vec<_>>();
+            names.sort_by_key(|&name| Some(name) != primary);
+            let mut actions = names.into_iter().map(|name| {
+                let mut action = action(name, target, "", name);
+                let primary_label = if Some(name) == primary { "Unset as Primary" } else { "Set as Primary" };
+                action.menu = slint_model(vec!["Edit".into(), primary_label.into(), format!("Unlink {target}").into()]);
+                action
+            }).collect::<Vec<_>>();
             actions.push(action(&format!("New {target}"), target, "links", ""));
             let height = (65.0 + actions.len() as f32 * 33.0).max(162.0);
             push(kind, "", if rows.is_empty() { empty } else { target }, actions, y, height);
@@ -2701,6 +2714,35 @@ pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, ta
         });
     });
 }
+pub(super) fn reveal_form_field(app: &AppWindow, state: &mut PilotState, target: &str) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(meta) = state.frappe_metadata.get(&doctype)
+        .and_then(|payload| frappe_root_meta(payload, &doctype)) else { return };
+    let mut tab = "Details";
+    let mut section = None;
+    for field in frappe_fields(&meta) {
+        match field["fieldtype"].as_str() {
+            Some("Tab Break") => {
+                tab = field["label"].as_str().unwrap_or("Details");
+                section = None;
+            }
+            Some("Section Break") => section = field["fieldname"].as_str(),
+            _ if field["fieldname"] == target => {
+                if let Some(index) = app.get_frappe_form_tabs().iter().position(|item| item.label == tab) {
+                    state.frappe_active_tab = index;
+                }
+                if let Some(section) = section {
+                    state.frappe_section_overrides.insert((doctype, section.to_owned()), false);
+                }
+                repaint_frappe_form(app, state);
+                app.set_frappe_focus_field(target.into());
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     render_frappe_form(app, state, false);
 }
@@ -2792,6 +2834,7 @@ fn apply_frappe_form(
     extras: &FormExtras,
     preserve_editors: bool,
 ) {
+    app.set_frappe_focus_field("".into());
     let is_unsaved_new = document_name.is_empty();
     let projected_totals = empty_transaction_totals(meta, document);
     let document = projected_totals.as_ref().unwrap_or(document);
@@ -3104,6 +3147,7 @@ fn apply_frappe_form(
         html_by_tab.get(active_tab_label.as_deref().unwrap_or("Details")).map(Vec::as_slice).unwrap_or_default(),
         &doctype,
         &document,
+        meta,
         &extras,
         cursor_y,
     );
@@ -4319,7 +4363,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, 0.0,
         );
 
         assert_eq!(panels.len(), 1);

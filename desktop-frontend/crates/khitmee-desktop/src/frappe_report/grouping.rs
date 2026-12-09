@@ -2,6 +2,15 @@ use crate::frappe_core::boot::{frappe_boolish, frappe_fields, frappe_root_meta};
 use khitmee_erp::report::{BuilderAggregate, BuilderField, BuilderGroup, ReportColumn};
 use serde_json::{json, Value};
 
+pub(super) fn setting_values(group: &BuilderGroup) -> (String, Option<String>, &'static str) {
+    let (source, function) = match &group.aggregate {
+        BuilderAggregate::Count => (None, "count"),
+        BuilderAggregate::Sum(field) => (Some(field.sql_name()), "sum"),
+        BuilderAggregate::Average(field) => (Some(field.sql_name()), "avg"),
+    };
+    (group.field.sql_name(), source, function)
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct GroupOption {
     pub field: BuilderField,
@@ -96,16 +105,19 @@ impl GroupOptions {
             "avg" => BuilderAggregate::Average(find(&self.numbers, "aggregate_on")?),
             _ => return None,
         };
-        Some(BuilderGroup { field, aggregate })
+        let source = match &aggregate {
+            BuilderAggregate::Sum(source) | BuilderAggregate::Average(source) => &source.doctype,
+            BuilderAggregate::Count => root,
+        };
+        (source == root || source == field.doctype).then_some(BuilderGroup { field, aggregate })
     }
 
     pub fn apply_columns(&self, group: &BuilderGroup, columns: &mut [ReportColumn]) {
-        if let Some((first, _)) = columns.split_first_mut() {
-            if let Some(option) = self.fields.iter().find(|option| option.field == group.field) {
-                *first = ReportColumn { fieldname: first.fieldname.clone(), ..option.column.clone() };
-            }
+        let Some((group_column, aggregates)) = columns.split_first_mut() else { return };
+        if let Some(option) = self.fields.iter().find(|option| option.field == group.field) {
+            *group_column = ReportColumn { fieldname: group_column.fieldname.clone(), ..option.column.clone() };
         }
-        let Some(column) = columns.iter_mut().find(|column| column.fieldname == "_aggregate_column") else { return };
+        let Some(column) = aggregates.iter_mut().find(|column| column.fieldname == "_aggregate_column") else { return };
         let (field, function) = match &group.aggregate {
             BuilderAggregate::Count => {
                 column.label = "Count".into();
@@ -125,6 +137,13 @@ impl GroupOptions {
                     !column.options.contains(':') && column.options != group.field.fieldname) {
                 column.fieldtype = "Float".into();
                 column.options.clear();
+            }
+            if column.fieldtype == "Currency" && column.options == group.field.fieldname {
+                if field.doctype == group.field.doctype {
+                    column.options.clone_from(&group_column.fieldname);
+                } else {
+                    column.options.clear();
+                }
             }
         }
     }
