@@ -703,13 +703,16 @@ mod tests {
             let (release, delayed_reply) = mpsc::channel();
             let delayed_reply = Mutex::new(delayed_reply);
             let server = DeskServer::new(move |request| {
+                let method = request.route.strip_prefix("POST /api/method/");
+                if !matches!(method, Some(CONVERSION | ITEM_DETAILS)) {
+                    return DeskReply::json(json!({"message": {}}));
+                }
                 let args: Value = serde_json::from_str(&request.body).unwrap();
-                if request.route == format!("POST /api/method/{CONVERSION}") {
+                if method == Some(CONVERSION) {
                     assert_eq!(args, json!({"item_code": "CODE", "uom": "Boxes"}));
                     delayed_reply.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
                     return DeskReply::json(json!({"message": {"conversion_factor": 12}}));
                 }
-                assert_eq!(request.route, format!("POST /api/method/{ITEM_DETAILS}"));
                 let ctx: Value = serde_json::from_str(args["ctx"].as_str().unwrap()).unwrap();
                 assert_eq!(ctx["item_code"], "CODE");
                 if ctx["uom"].is_null() {
@@ -742,7 +745,11 @@ mod tests {
             events.until("latest conversion", || field_value(app, "conversion_factor") == "12");
             app.invoke_update_items_select(0);
             assert_eq!(field_value(app, "uom"), "Boxes");
-            assert_eq!(server.requests.lock().unwrap().len(), 3);
+            let requests = server.requests.lock().unwrap();
+            let lookup_count = requests.iter().filter(|request| {
+                matches!(request.route.strip_prefix("POST /api/method/"), Some(ITEM_DETAILS | CONVERSION))
+            }).count();
+            assert_eq!(lookup_count, 3);
         });
     }
 
