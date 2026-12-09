@@ -3,7 +3,7 @@ import { PageTitle, PageHeadButton, PageHeadMenu } from "page_head.slint";
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
 import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
-import { FrappeConfirmDialog, FrappeDialogField, FrappeEmailDialog } from "frappe_dialogs.slint";
+import { DialogTextField, FrappeConfirmDialog, FrappeDialogField, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskInputAccessibility } from "generated/desk_controls.slint";
@@ -460,6 +460,9 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeDialogField]> source-fields;
     in property <[FrappeDialogField]> source-rows;
     in property <bool> source-more;
+    in property <bool> source-filter-open;
+    in property <[string]> source-filter-fields;
+    in property <[string]> source-custom-filters;
     property <bool> source-lookup: root.source-type != "" && root.source-type != "Product Bundle" && root.source-type != "Timesheet";
     callback source-event(string, string, string);
     function close-source() {
@@ -1490,11 +1493,51 @@ export component FrappeFormView inherits Rectangle {
                     for field in root.source-fields: VerticalLayout {
                         spacing: 4px;
                         Text { text: field.label; color: Theme.text; }
-                        FormLineInput {
+                        field-input := DialogTextField {
                             text: field.value;
-                            accessible-label: field.label;
+                            accessible-name: field.label;
+                            placeholder-text: field.fieldtype == "Date" ? "YYYY-MM-DD" : "";
+                            show-search-affordance: field.fieldtype == "Link" && field.options != "" && !field.read-only;
                             read-only: field.read-only;
                             edited(value) => { root.source-event("filter", field.key, value); }
+                            search-triggered => { root.source-event("link", field.key, self.text); }
+                        }
+                    }
+                }
+                if root.source-lookup: HorizontalLayout {
+                    PageHeadButton {
+                        text: root.source-filter-open ? "Hide Filters" : "Filters";
+                        clicked => { root.source-event("filter-group", "", ""); }
+                    }
+                }
+                if root.source-lookup && root.source-filter-open: HorizontalLayout {
+                    spacing: 8px;
+                    Select {
+                        model: root.source-filter-fields;
+                        accessible-name: "Filter field";
+                        selected(value) => { root.source-event("filter-column", "", value); }
+                    }
+                    Select {
+                        width: 106px;
+                        model: ["=", "!=", "<", "<=", ">", ">=", "like", "not like", "in", "not in", "between", "is"];
+                        selected-index: 0;
+                        accessible-name: "Filter operator";
+                        selected(value) => { root.source-event("filter-operator", "", value); }
+                    }
+                    DialogTextField {
+                        accessible-name: "Filter value";
+                        placeholder-text: "Filter value";
+                        edited(value) => { root.source-event("filter-value", "", value); }
+                        accepted(_) => { root.source-event("filter-add", "", ""); }
+                    }
+                    PageHeadButton { text: "Add Filter"; clicked => { root.source-event("filter-add", "", ""); } }
+                }
+                if root.source-lookup && root.source-custom-filters.length > 0: ScrollView {
+                    height: min(root.source-custom-filters.length * 32px, 72px);
+                    VerticalLayout {
+                        for filter[index] in root.source-custom-filters: HorizontalLayout {
+                            Text { text: filter; color: Theme.text; vertical-alignment: center; }
+                            PageHeadButton { text: "Remove"; clicked => { root.source-event("filter-remove", "\{index}", ""); } }
                         }
                     }
                 }

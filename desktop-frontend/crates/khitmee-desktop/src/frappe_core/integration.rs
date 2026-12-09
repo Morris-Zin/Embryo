@@ -4217,7 +4217,9 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.update_items.is_some() {
+                if desk_ref.source_picker.is_some() {
+                    source_picker::event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose-link", &key, &chosen);
+                } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,
                         &state.borrow(),

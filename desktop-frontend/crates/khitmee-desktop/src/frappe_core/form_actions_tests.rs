@@ -1867,6 +1867,63 @@ fn mapping_picker_imports_opportunities_and_sales_orders_into_the_target_draft()
 }
 
 #[test]
+fn mapping_picker_link_setter_searches_its_doctype_and_filters_the_sources() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            if request.route == "POST /api/method/frappe.desk.search.search_link" {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                assert_eq!(args["doctype"], "Lead");
+                assert_eq!(args["txt"], "Pros");
+                return DeskReply::json(json!({"message": [{"value": "Prospect 1"}]}));
+            }
+            if request.route.starts_with("GET /api/method/frappe.desk.search.search_widget") {
+                let url = reqwest::Url::parse(&format!("http://localhost{}", request.route.strip_prefix("GET ").unwrap())).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                let filters: Value = serde_json::from_str(&args["filters"]).unwrap();
+                let filtered = filters.as_array().unwrap().contains(&json!(["Opportunity", "party_name", "=", "Prospect 1"]));
+                let custom = filters.as_array().unwrap().contains(&json!(["Opportunity", "probability", ">=", 50.0]));
+                let name = if custom && filtered { "CUSTOM" } else if filtered { "MATCH" } else { "UNFILTERED" };
+                return DeskReply::json(json!({"message": [{"name": name}]}));
+            }
+            DeskReply::json(json!({"message": {}}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Quotation".into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_boot = Some(json!({"user": {"can_read": ["Opportunity"]}}));
+            state.frappe_metadata.insert("Opportunity".into(), json!({"docs": [{"name": "Opportunity", "fields": [
+                {"fieldname": "probability", "label": "Probability", "fieldtype": "Percent"}
+            ]}]}));
+            state.frappe_current_document_payload = Some(json!({"doctype": "Quotation", "docstatus": 0,
+                "quotation_to": "Lead"}));
+        }
+        let app = &fixture.app;
+        app.invoke_frappe_source_event("open".into(), "Opportunity".into(), "".into());
+        events.until_with_timers("unfiltered opportunities", || app.get_frappe_source_rows().row_count() == 1);
+        let party = app.get_frappe_source_fields().row_data(0).unwrap();
+        assert_eq!(party.fieldtype, "Link");
+        assert_eq!(party.options, "Lead");
+        app.invoke_frappe_source_event("link".into(), "party_name".into(), "Pros".into());
+        events.until_with_timers("lead result", || app.get_link_popup_options().row_count() == 1);
+        app.invoke_link_popup_option_selected("Prospect 1".into());
+        events.until_with_timers("filtered opportunities", || app.get_frappe_source_rows().row_data(0)
+            .is_some_and(|row| row.key == "MATCH"));
+        assert_eq!(app.get_frappe_source_fields().row_data(0).unwrap().value, "Prospect 1");
+        app.invoke_frappe_source_event("filter-group".into(), "".into(), "".into());
+        assert!(app.get_frappe_source_filter_fields().iter().any(|field| field == "Probability"));
+        app.invoke_frappe_source_event("filter-column".into(), "".into(), "Probability".into());
+        app.invoke_frappe_source_event("filter-operator".into(), "".into(), ">=".into());
+        app.invoke_frappe_source_event("filter-value".into(), "".into(), "50".into());
+        app.invoke_frappe_source_event("filter-add".into(), "".into(), "".into());
+        events.until_with_timers("custom source filter", || app.get_frappe_source_rows().row_data(0)
+            .is_some_and(|row| row.key == "CUSTOM"));
+        app.invoke_frappe_source_event("filter-remove".into(), "0".into(), "".into());
+        events.until_with_timers("removed custom filter", || app.get_frappe_source_rows().row_data(0)
+            .is_some_and(|row| row.key == "MATCH"));
+    });
+}
+
+#[test]
 fn mapping_picker_searches_filters_pages_and_imports_selected_sources() {
     run_ui(|events| {
         const SEARCH: &str = "GET /api/method/frappe.desk.search.search_widget";

@@ -10,6 +10,11 @@ pub(super) struct SourcePicker {
     term: String,
     fields: Vec<FrappeDialogField>,
     filters: Vec<Value>,
+    filter_columns: Vec<FrappeDialogField>,
+    filter_column: String,
+    filter_operator: String,
+    filter_value: String,
+    custom_filters: Vec<Value>,
     query: &'static str,
     limit: usize,
     rows: Vec<FrappeDialogField>,
@@ -101,11 +106,83 @@ impl SourcePicker {
                 .map(|(field, op, value)| json!([source, field, op, value])).collect(),
             fields: setters.iter().map(|&(key, label, value)| FrappeDialogField {
                 key: key.into(), label: label.into(), value: value.into(),
+                fieldtype: match key {
+                    "schedule_date" | "valid_till" | "posting_date" | "delivery_date" => "Date",
+                    _ => "Link",
+                }.into(),
+                options: match key {
+                    "customer" => "Customer",
+                    "supplier" => "Supplier",
+                    "party_name" if source == "Opportunity" => text("quotation_to"),
+                    "party_name" => "Customer",
+                    "opportunity_type" => "Opportunity Type",
+                    "sales_order" => "Sales Order",
+                    _ => "",
+                }.into(),
                 read_only: source == "Pick List" && key == "customer",
                 ..Default::default()
             }).collect(),
             ..Default::default()
         }
+    }
+
+    pub(super) fn link_options(&self, key: &str) -> Option<Value> {
+        self.fields.iter().any(|field| field.key == key && field.fieldtype == "Link" && !field.read_only)
+            .then(|| json!({}))
+    }
+
+    fn show_filter_columns(&mut self, app: &AppWindow, metadata: &Value) {
+        self.filter_columns = vec![FrappeDialogField { key: "name".into(), label: "ID".into(), ..Default::default() }];
+        if let Some(meta) = extract_doctype_meta(metadata, &self.source) {
+            self.filter_columns.extend(frappe_fields(&meta).iter().filter_map(|field| {
+                let key = field["fieldname"].as_str()?;
+                let kind = field["fieldtype"].as_str()?;
+                if !matches!(kind, "Data" | "Link" | "Dynamic Link" | "Select" | "Date" | "Datetime" | "Check" |
+                    "Int" | "Float" | "Currency" | "Percent" | "Small Text" | "Text")
+                    || crate::frappe_core::form::frappe_truthy(field.get("hidden"))
+                {
+                    return None;
+                }
+                let label = field["label"].as_str().unwrap_or(key);
+                Some(FrappeDialogField { key: key.into(), label: label.into(), fieldtype: kind.into(), ..Default::default() })
+            }));
+        }
+        app.set_frappe_source_filter_fields(slint_model(self.filter_columns.iter().map(|field| field.label.clone()).collect()));
+    }
+
+    fn add_filter(&mut self) -> Option<()> {
+        let column = self.filter_columns.iter().find(|field| field.label == self.filter_column.as_str())?;
+        let input = self.filter_value.trim();
+        if input.is_empty() { return None; }
+        let numeric = matches!(column.fieldtype.as_str(), "Int" | "Float" | "Currency" | "Percent" | "Check");
+        let parse = |value: &str| if numeric {
+            value.trim().parse::<f64>().ok().filter(|value| value.is_finite()).map(|value| json!(value))
+        } else { Some(json!(value.trim())) };
+        let operator = match self.filter_operator.as_str() {
+            "" => "=", op @ ("=" | "!=" | "<" | "<=" | ">" | ">=" | "like" | "not like" | "in" | "not in" | "between" | "is") => op,
+            _ => return None,
+        };
+        let value = match operator {
+            "in" | "not in" | "between" => {
+                let values = input.split(',').map(parse).collect::<Option<Vec<_>>>()?;
+                if operator == "between" && values.len() != 2 { return None; }
+                json!(values)
+            }
+            "is" if matches!(input, "set" | "not set") => json!(input),
+            "is" => return None,
+            _ => parse(input)?,
+        };
+        self.custom_filters.push(json!([self.source, column.key.as_str(), operator, value]));
+        Some(())
+    }
+
+    fn show_filters(&self, app: &AppWindow) {
+        app.set_frappe_source_custom_filters(slint_model(self.custom_filters.iter().map(|filter| {
+            let key = filter[1].as_str().unwrap_or_default();
+            let label = self.filter_columns.iter().find(|field| field.key == key).map_or(key, |field| field.label.as_str());
+            format!("{label} {} {}", filter[2].as_str().unwrap_or_default(),
+                filter[3].as_str().map(str::to_owned).unwrap_or_else(|| filter[3].to_string())).into()
+        }).collect()));
     }
 
     fn show_rows(&self, app: &AppWindow) {
@@ -117,8 +194,14 @@ impl SourcePicker {
 
 pub(super) fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
     desk.source_search.bump();
-    desk.source_picker = None;
+    if desk.source_picker.take().is_some() && desk.write.state.link_popup.open {
+        desk.write.dismiss_link_popup();
+        sync_write_dialogs_to_ui(app, desk);
+    }
     app.set_frappe_source_type("".into());
+    app.set_frappe_source_filter_open(false);
+    app.set_frappe_source_filter_fields(Default::default());
+    app.set_frappe_source_custom_filters(Default::default());
 }
 
 pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
@@ -147,9 +230,52 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
     let Some(picker) = desk.source_picker.as_mut() else { return };
     match action {
         "search" => picker.term = value.into(),
-        "filter" => {
+        "filter-group" => {
+            app.set_frappe_source_filter_open(!app.get_frappe_source_filter_open());
+            picker.filter_column.clear();
+            picker.filter_operator.clear();
+            picker.filter_value.clear();
+            if !app.get_frappe_source_filter_open() || !picker.filter_columns.is_empty() { return; }
+            if let Some(meta) = state.frappe_metadata.get(&picker.source) {
+                return picker.show_filter_columns(app, meta);
+            }
+            let Some(client) = state.erp_client.clone() else { return };
+            let source = picker.source.clone();
+            let view = FormView::capture(desk, app.get_current_screen());
+            let requested = source.clone();
+            return spawn_erp(app.as_weak(), move || crate::frappe_fetch_doctype_metadata(&client, &requested),
+                move |app, result| with_desk_state(|_, desk| {
+                    if !view.is_current(desk, app.get_current_screen()) { return; }
+                    let Some(picker) = desk.source_picker.as_mut().filter(|picker| picker.source == source) else { return };
+                    match result {
+                        Ok(meta) => picker.show_filter_columns(&app, &meta),
+                        Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
+                    }
+                }));
+        }
+        "filter-column" => { picker.filter_column = value.into(); return; }
+        "filter-operator" => { picker.filter_operator = value.into(); return; }
+        "filter-value" => { picker.filter_value = value.into(); return; }
+        "filter-add" => {
+            if picker.add_filter().is_none() { return show_alert("Choose a field and enter a valid filter value.", "orange"); }
+            picker.show_filters(app);
+        }
+        "filter-remove" => {
+            let Some(index) = key.parse::<usize>().ok().filter(|index| *index < picker.custom_filters.len()) else { return };
+            picker.custom_filters.remove(index);
+            picker.show_filters(app);
+        }
+        "link" => {
+            let Some(field) = picker.fields.iter().find(|field| field.key == key && field.fieldtype == "Link" && !field.read_only).cloned() else { return };
+            let Some(client) = state.erp_client.clone() else { return };
+            return desk_writes::start_link_search(app, desk, client, key, field.label.as_str(), field.options.as_str(), value, state, None);
+        }
+        "filter" | "choose-link" => {
             if let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) {
                 field.value = value.into();
+            }
+            if action == "choose-link" {
+                app.set_frappe_source_fields(slint_model(picker.fields.clone()));
             }
         }
         "more" => picker.limit += PAGE,
@@ -189,6 +315,7 @@ fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, d
     let mut filters = picker.filters.clone();
     filters.extend(picker.fields.iter().filter(|f| !f.value.is_empty())
         .map(|f| json!([source, f.key.as_str(), "=", f.value.as_str()])));
+    filters.extend(picker.custom_filters.iter().cloned());
     let filters = json!(filters).to_string();
     let search = desk.source_search.clone();
     let generation = search.bump();
