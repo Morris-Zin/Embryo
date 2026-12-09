@@ -9,6 +9,7 @@ mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
 mod stock_entry;
+mod stock_selector;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
@@ -4257,11 +4258,17 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_quick_entry_field_edited({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |key, val| {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
             if desk_ref.write.state.quick_entry.busy {
+                return;
+            }
+            if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE
+                && stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str())
+            {
                 return;
             }
             desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
@@ -4296,7 +4303,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
-            if app.get_payment_outstanding_action().is_empty() {
+            if desk.write.state.quick_entry.doctype == stock_selector::TITLE {
+                stock_selector::submit(&app, &state.borrow(), &mut desk);
+            } else if app.get_payment_outstanding_action().is_empty() {
                 desk_writes::start_quick_entry(&app, &mut desk);
             } else {
                 payment_outstanding::submit(&app, &mut state.borrow_mut(), &mut desk);
@@ -4311,7 +4320,9 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
+            if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE {
+                stock_selector::edit_full_form(&app, &mut state_ref, &mut desk_ref);
+            } else if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
                 let doctype = draft["doctype"].as_str().unwrap_or_default().to_owned();
                 sync_write_dialogs_to_ui(&app, &desk_ref);
                 desk_writes::open_new_form(&app, &mut state_ref, &mut desk_ref, doctype, Some(draft));
@@ -4438,6 +4449,12 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |key, value| {
             let mut desk = desk.borrow_mut();
+            if key == "add_serial_batch_bundle" && desk.write.state.child_row_modal.open
+                && !desk.write.state.child_row_modal.read_only && desk.write.state.child_row_modal.table_fieldname == "items"
+            {
+                stock_selector::open(&app.unwrap(), &state.borrow(), &desk, desk.write.state.child_row_modal.row_index);
+                return;
+            }
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
                 .map(|(previous, field)| {
                     let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());

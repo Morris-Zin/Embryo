@@ -837,6 +837,7 @@ fn edit_stock_entry_row(
     let metadata = state.frappe_metadata.get("Stock Entry").cloned();
     let field = field.to_owned();
     let original = doc.clone();
+    let item_changed = field == "item_code";
     spawn_form_operation(app, desk, move || {
         let settings = TransactionSettings {
             defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
@@ -848,7 +849,12 @@ fn edit_stock_entry_row(
             return;
         }
         match result {
-            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Ok(doc) => {
+                let row = &doc["items"][index];
+                let select = item_changed && (frappe_js_truthy(&row["has_serial_no"]) || frappe_js_truthy(&row["has_batch_no"]));
+                show_transaction_item_result(app, state, desk, doc, None);
+                if select { stock_selector::open(app, state, desk, index); }
+            }
             Err(error) => show_alert(error, "red"),
         }
     });
@@ -877,7 +883,7 @@ fn edit_stock_warehouse(
             return;
         }
         match result {
-            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, None),
             Err(error) => show_alert(error, "red"),
         }
     });
