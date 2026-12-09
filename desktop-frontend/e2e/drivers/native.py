@@ -770,7 +770,8 @@ class NativeDriver:
         else:
             self.click_form_control(f"Edit {label} row {row}", "Button")
             if operation == "edit":
-                self.input(field_label(field), value)
+                caption = "Tax Rate" if (table, field) == ("taxes", "rate") else field_label(field)
+                self.input(caption, value)
             elif operation == "move_up":
                 self.click(self.find("Move Up", "Button"))
             elif operation == "delete":
