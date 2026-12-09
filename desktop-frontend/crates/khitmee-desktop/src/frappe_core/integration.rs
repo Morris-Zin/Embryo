@@ -8,7 +8,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
-mod payment_outstanding;
+pub(super) mod payment_outstanding;
 pub(super) mod update_items;
 
 use crate::frappe_core::{
@@ -1256,6 +1256,8 @@ pub struct FullDeskControllers {
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
     payment_schedules: Vec<serde_json::Value>,
+    payment_allocate: Cell<Option<i64>>,
+    payment_save_after_account: bool,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
@@ -1321,6 +1323,8 @@ impl FullDeskControllers {
             uncommitted_tax_account: None,
             pending_attachments: attachments::PendingAttachments::default(),
             payment_schedules: Vec::new(),
+            payment_allocate: Cell::new(None),
+            payment_save_after_account: false,
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
@@ -2053,6 +2057,9 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
     desk.payment_schedules.clear();
+    desk.payment_allocate.set(None);
+    desk.payment_save_after_account = false;
+    app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);
