@@ -68,6 +68,51 @@ fn group_counts_are_lazy_and_use_desk_count_args_without_their_own_filter() {
 }
 
 #[test]
+fn group_search_matches_labels_and_names_without_refetching_counts() {
+    run_ui(|events| {
+        const COUNT: &str = "POST /api/method/frappe.desk.listview.get_group_by_count";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            COUNT => DeskReply::json(json!({"message": [
+                {"name": "CUST-001", "title": "North Wind", "count": 4},
+                {"name": "CUST-002", "title": "South Coast", "count": 2}
+            ]})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::List { doctype: DOCTYPE.into() });
+        fixture.app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+        fixture.app.show().unwrap();
+        set_group_fields(&fixture.app, vec![group_field("customer", "Customer", "Link")]);
+        fixture.state.borrow_mut().frappe_list_saved_filters =
+            Some(vec![json!([DOCTYPE, "status", "=", "Open"])]);
+        click_element(&fixture.app, "Customer");
+        events.until("customer counts", || fixture.app.get_frappe_group_options().row_count() == 2);
+
+        for (search, expected) in [
+            ("  NORTH  ", Some("CUST-001")),
+            ("002", Some("CUST-002")),
+            ("missing", None),
+        ] {
+            fixture.app.invoke_frappe_group_search_edited(search.into());
+            let options = fixture.app.get_frappe_group_options();
+            assert_eq!(options.row_count(), usize::from(expected.is_some()));
+            assert_eq!(options.row_data(0).map(|row| row.value.to_string()).as_deref(), expected);
+        }
+        fixture.app.invoke_frappe_group_search_edited("".into());
+        assert_eq!(fixture.app.get_frappe_group_options().row_count(), 2);
+
+        let requests = server.requests.lock().unwrap();
+        let bodies = requests.iter().filter(|request| request.route == COUNT)
+            .map(|request| serde_json::from_str::<serde_json::Value>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(bodies, vec![json!({
+            "doctype": DOCTYPE,
+            "field": "customer",
+            "current_filters": json!([[DOCTYPE, "status", "=", "Open"]]).to_string(),
+        })]);
+    });
+}
+
+#[test]
 fn choosing_a_group_option_replaces_the_assignment_filter_and_reselecting_clears_it() {
     run_ui(|_events| {
         let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
