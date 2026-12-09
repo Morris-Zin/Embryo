@@ -394,6 +394,9 @@ export component AppWindow inherits Window {
     in-out property <bool> frappe-message-open: false;
     in property <string> frappe-message-title: "Message";
     in property <string> frappe-message-text: "";
+    in-out property <string> created-order-doctype;
+    in-out property <[string]> created-order-names;
+    callback created-order-picked(string);
     in-out property <bool> comment-panel-open: false;
     in-out property <int> comment-panel-tab: 0;
     in property <[FrappeCommentItem]> comment-panel-comments: [];
@@ -1652,12 +1655,18 @@ export component AppWindow inherits Window {
         open <=> root.frappe-message-open;
         title: root.frappe-message-title;
         message: root.frappe-message-text;
+        links: root.created-order-names;
+        link-picked(name) => { root.created-order-picked(name); }
         action-label: root.report-dashboard-link;
         action => {
             root.go-to-report-dashboard(root.report-dashboard-link);
             root.report-dashboard-link = "";
         }
-        closed => { root.report-dashboard-link = ""; }
+        closed => {
+            root.report-dashboard-link = "";
+            root.created-order-doctype = "";
+            root.created-order-names = [];
+        }
     }
 
     if shell-chrome.visible && root.notifications-open: Rectangle {

@@ -983,7 +983,9 @@ export component FrappeMessageDialog inherits Rectangle {
     in property <string> message: "";
     in property <string> close-label: "Close";
     in property <string> action-label;
+    in property <[string]> links;
     callback action();
+    callback link-picked(string);
     callback closed();
 
     visible: open;
@@ -996,7 +998,7 @@ export component FrappeMessageDialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: min(480px, parent.width - 48px);
-        height: min(320px, max(170px, message-copy.preferred-height + 104px));
+        height: min(320px, max(170px, message-copy.preferred-height + root.links.length * 36px + 104px));
         border-radius: 12px;
         border-width: 1px;
         border-color: FrappeTokens.border;
@@ -1023,7 +1025,8 @@ export component FrappeMessageDialog inherits Rectangle {
             }
 
             Flickable {
-                vertical-stretch: 1;
+                visible: root.links.length == 0;
+                vertical-stretch: root.links.length == 0 ? 1 : 0;
                 content-width: self.width;
                 content-height: message-copy.preferred-height;
                 message-copy := Text {
@@ -1036,6 +1039,19 @@ export component FrappeMessageDialog inherits Rectangle {
                     vertical-alignment: top;
                     accessible-role: text;
                     accessible-label: root.message;
+                }
+            }
+            if root.links.length > 0: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: root.links.length * 36px;
+                VerticalLayout {
+                    width: parent.width;
+                    spacing: 4px;
+                    for name in root.links: DialogActionButton {
+                        text: name;
+                        clicked => { root.link-picked(name); }
+                    }
                 }
             }
 
