@@ -824,7 +824,6 @@ component KanbanCardTile inherits Rectangle {
     in property <FrappeKanbanCard> card;
     in property <string> left-name;
     in property <string> right-name;
-    in property <bool> accepts-pointer: true;
     callback open(string);
     callback drag-to(length, length);
     callback drop();
@@ -863,7 +862,6 @@ component KanbanCardTile inherits Rectangle {
         }
     }
     touch := TouchArea {
-        enabled: root.accepts-pointer;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
         moved => {
             if (self.pressed) {
@@ -1149,7 +1147,6 @@ export component FrappeKanbanView inherits Rectangle {
                                     root.card-positioned(index, card-index, self.midpoint / 1px);
                                 }
                                 card: card;
-                                accepts-pointer: !root.drag-active || root.drag-card.name == card.name;
                                 left-name: index > 0 ? root.columns[index - 1].name : "";
                                 right-name: index + 1 < root.columns.length ? root.columns[index + 1].name : "";
                                 open(name) => { root.card-opened(name); }
