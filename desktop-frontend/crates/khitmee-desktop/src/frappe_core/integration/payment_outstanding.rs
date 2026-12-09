@@ -683,7 +683,7 @@ mod tests {
                     }));
                 }
                 let app = &fixture.app;
-                app.invoke_frappe_action_selected(INVOICES.into());
+                app.invoke_frappe_action_selected("get_outstanding_invoices".into());
                 events.until("outstanding filters", || app.get_quick_entry_open());
                 app.invoke_quick_entry_save_clicked();
                 events.until("outstanding allocation finished", || !app.get_frappe_form_busy());
