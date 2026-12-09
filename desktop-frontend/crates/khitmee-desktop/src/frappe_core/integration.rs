@@ -1266,6 +1266,7 @@ pub struct FullDeskControllers {
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
+    workspace_chart_dialog: Option<crate::frappe_workspace::chart_filters::ChartFilterDialog>,
     pub router: Router,
     list_route_filters: Option<Vec<serde_json::Value>>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
@@ -1332,6 +1333,7 @@ impl FullDeskControllers {
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
+            workspace_chart_dialog: None,
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
@@ -1627,6 +1629,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
         return Ok(());
     }
     let client = desk.workspace.begin_select_workspace()?;
+    let user = desk.workspace.login.logged_user.clone().unwrap_or_else(|| client.username().to_owned());
     let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
     desk.workspace_request = Some(workspace_name.clone());
@@ -1658,7 +1661,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
                         ));
                     };
                     WorkspaceController::hydrate_workspace_page(
-                        &client, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
+                        &client, &user, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
                     );
                     super::route_cache::save_home(&client, &page);
                     page
@@ -2401,6 +2404,7 @@ fn workspace_number_card_item(card: WorkspaceNumberCardViewModel, action_enabled
 
 fn workspace_chart_card(chart: WorkspaceChartCardViewModel) -> WorkspaceChartCard {
     WorkspaceChartCard {
+        has_filter_dialog: chart.has_filter_dialog,
         chart_name: chart.chart_name.into(),
         label: chart.label.into(),
         source_label: chart.source_label.into(),
@@ -3175,6 +3179,7 @@ pub fn bind_full_desk_callbacks(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    workspace_chart_filters::bind(app, state, desk);
     report_charts::bind(app, state, desk);
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
@@ -4044,12 +4049,27 @@ pub fn bind_full_desk_callbacks(
     app.on_report_export_xlsx_clicked({
         let app = app.as_weak();
         let desk = desk.clone();
+        let state = state.clone();
         move || {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let result = desk_ref.report.export_current(ExportFormat::ExcelTsv, None);
-            desk_writes::show_export_outcome(result);
-            sync_report_to_ui(&app, &desk_ref);
+            let mut desk = desk.borrow_mut();
+            if matches!(desk.report.state().mode, crate::frappe_report::ReportMode::QueryOrScript) {
+                let Some(export) = desk.report.query_excel_export() else {
+                    show_alert("No data to export", "red");
+                    return;
+                };
+                let Some(client) = active_client(&mut state.borrow_mut(), &desk) else { return; };
+                spawn_erp(app.as_weak(), move || export.execute(&client, &crate::frappe_report::export::default_export_dir()),
+                    |_, result| match result {
+                        Ok(path) => show_alert(format!("Saved to {}", path.display()), "green"),
+                        Err(error) => show_alert(error, "red"),
+                    },
+                );
+            } else {
+                let result = desk.report.export_current(ExportFormat::ExcelTsv, None);
+                desk_writes::show_export_outcome(result);
+                sync_report_to_ui(&app, &desk);
+            }
         }
     });
     app.on_report_cell_link_clicked({
@@ -4307,8 +4327,9 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
+            let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
+            if updated {
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
@@ -4324,9 +4345,15 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.open && !modal.read_only && modal.table_fieldname == "taxes" && key == "charge_type" {
+            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+                && matches!(key.as_str(), "charge_type" | "included_in_print_rate")
+            {
                 let index = modal.row_index;
-                desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                if key == "included_in_print_rate" {
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                } else {
+                    desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                }
                 let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);
                 if let Some(doc) = &state_ref.frappe_current_document_payload {
                     desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
@@ -4334,6 +4361,25 @@ pub fn bind_full_desk_callbacks(
             } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     modal.row_index, key.to_string());
+            }
+            if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
+                let index = desk_ref.write.state.child_row_modal.row_index;
+                desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index));
+                let stored = state_ref.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| doc["taxes"].get(index)).and_then(|row| row.get(key.as_str())).cloned();
+                let typed = val.trim().parse::<f64>().unwrap_or(0.0);
+                let unchanged = match &stored {
+                    Some(serde_json::Value::Number(number)) => number.as_f64() == Some(typed),
+                    Some(serde_json::Value::String(text)) => text == val.as_str(),
+                    _ => val.trim().is_empty(),
+                };
+                if unchanged {
+                    if let Some(field) = desk_ref.write.state.child_row_modal.fields.iter_mut()
+                        .find(|field| field.key == key.as_str())
+                    {
+                        field.value = val.to_string();
+                    }
+                }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -4439,8 +4485,9 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref());
+            let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
+                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -5119,6 +5166,7 @@ pub fn bind_full_desk_callbacks(
     desk_print::bind(app, state, desk);
 }
 
+mod workspace_chart_filters;
 #[cfg(test)]
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
@@ -5133,6 +5181,9 @@ mod form_actions_tests;
 #[cfg(test)]
 #[path = "tax_rows_tests.rs"]
 mod tax_rows_tests;
+#[cfg(test)]
+#[path = "transaction_tax_edit_tests.rs"]
+mod transaction_tax_edit_tests;
 #[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
@@ -5332,6 +5383,66 @@ mod tests {
     }
 
     #[test]
+    fn report_pie_and_donut_sum_values_across_datasets() {
+        use slint::Model;
+        let mut report = ReportController::new("USD");
+        for kind in ["pie", "donut"] {
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Revenue", &serde_json::json!({
+                    "result": [["East", 2]],
+                    "chart": {"type": kind, "data": {"labels": ["East", "West", "South"], "datasets": [
+                        {"values": [2, 8, -3]}, {"values": [4, -4, 1]}, {"values": [3, 2]}
+                    ]}}
+                }),
+            ));
+            let plot = report.chart_plot();
+            assert_eq!(plot.samples.row_count(), 2);
+            let east = plot.samples.row_data(0).unwrap();
+            let west = plot.samples.row_data(1).unwrap();
+            assert_eq!((east.label.as_str(), east.value.as_str()), ("East", "9"));
+            assert_eq!((west.label.as_str(), west.value.as_str()), ("West", "6"));
+            assert!((east.end - 0.6).abs() < 0.0001);
+            assert_eq!(west.start, east.end);
+            assert_eq!(west.end, 1.0);
+        }
+    }
+
+    #[test]
+    fn grouped_report_bar_tooltips_follow_the_drawn_bars() {
+        use super::desktop_test_support::{run_ui, visible_element};
+        use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
+        run_ui(|_| {
+            let app = AppWindow::new().unwrap();
+            app.window().set_size(LogicalSize::new(1440.0, 1000.0));
+            app.set_current_screen(10);
+            let mut report = ReportController::new("USD");
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Revenue", &serde_json::json!({
+                    "result": [["East", 8]],
+                    "chart": {"type": "bar", "data": {"labels": ["East", "West"], "datasets": [
+                        {"name": "Actual", "values": [8, 3]}, {"name": "Budget", "values": [9, 4]},
+                        {"name": "Forecast", "values": [10, 5]}
+                    ]}}
+                }),
+            ));
+            app.set_report_chart(report.chart_plot());
+            let chart = visible_element(&app, "Bar report chart").unwrap();
+            let origin = chart.absolute_position();
+            let center = origin.x + 60.0 + (chart.size().width - 84.0) / 4.0;
+            for (offset, tip) in [(-32.0, "East · Actual · 8"), (0.0, "East · Budget · 9"), (32.0, "East · Forecast · 10")] {
+                app.window().dispatch_event(WindowEvent::PointerMoved {
+                    position: LogicalPosition::new(center + offset, origin.y + 130.0),
+                });
+                assert!(visible_element(&app, tip).is_some(), "missing {tip}");
+            }
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(center - 80.0, origin.y + 130.0),
+            });
+            assert!(visible_element(&app, "East · Forecast · 10").is_none());
+        });
+    }
+
+    #[test]
     fn query_report_chart_uses_only_the_run_response() {
         use super::desktop_test_support::{DeskReply, DeskServer};
         use serde_json::{json, Value};
@@ -5411,6 +5522,58 @@ mod tests {
             startup_report_route(Some("report"), Some("Item".into()), None),
             Route::Report { name: "General Ledger".into() }
         );
+    }
+
+    #[test]
+    fn query_report_excel_download_preserves_sorted_web_row_indexes() {
+        use super::desktop_test_support::{DeskReply, DeskServer};
+        use serde_json::{json, Value};
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            "GET /app" => DeskReply::download(r#"<script>frappe.csrf_token = "fixture-csrf";</script>"#),
+            "POST /" => DeskReply::download("PK\x03\x04workbook"),
+            _ => DeskReply::json(json!({"message": "ok"})),
+        });
+        let client = khitmee_erp::ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
+        client.app_html().unwrap();
+        let mut report = ReportController::new("USD");
+        report.set_metadata(khitmee_erp::report::parse_report_metadata_doc(&json!({
+            "name": "Sales by Region", "filters": [
+                {"fieldname": "company", "label": "Company", "default": "Fixture Co"},
+                {"fieldname": "with_returns", "label": "With Returns", "fieldtype": "Check", "default": 1},
+                {"fieldname": "include_drafts", "label": "Include Drafts", "fieldtype": "Check", "default": 0},
+            ],
+        })));
+        let mut completed_run = report.for_run();
+        completed_run.apply_report_result(khitmee_erp::report::parse_query_report_response("Sales by Region", &json!({
+            "columns": ["Region", "Amount:Currency"], "result": [["East", 5], {}, ["West", 2], ["Total", 7]],
+            "add_total_row": 1,
+        })));
+        report.set_filter_value("company", "Unapplied Co");
+        report.finish_run(completed_run);
+        report.toggle_sort(1);
+        let dir = tempfile::tempdir().unwrap();
+        let path = report.query_excel_export().unwrap().execute(&client, dir.path()).unwrap();
+        assert_eq!(path.extension().unwrap(), "xlsx");
+        assert_eq!(std::fs::read(path).unwrap(), b"PK\x03\x04workbook");
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests[2].route, "POST /api/method/frappe.core.doctype.access_log.access_log.make_access_log");
+        assert_eq!(serde_json::from_str::<Value>(&requests[2].body).unwrap(), json!({
+            "doctype": "", "report_name": "Sales by Region",
+            "filters": {"company": "Fixture Co", "with_returns": 1}, "file_type": "Excel", "method": "Export"
+        }));
+        assert_eq!(requests[3].route, "POST /");
+        let url = reqwest::Url::parse(&format!("http://fixture/?{}", requests[3].body)).unwrap();
+        let form: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(form, [
+            ("cmd", "frappe.desk.query_report.export_query"), ("report_name", "Sales by Region"),
+            ("custom_columns", "[]"), ("file_format_type", "Excel"),
+            ("filters", r#"{"company":"Fixture Co","with_returns":1}"#),
+            ("applied_filters", r#"{"Company":"Fixture Co","With Returns":"Yes"}"#),
+            ("csrf_token", "fixture-csrf"),
+            ("visible_idx", "[2,0]"), ("ignore_visible_idx", "false"), ("csv_delimiter", ","),
+            ("csv_quoting", "2"), ("csv_decimal_sep", "."), ("include_indentation", "0"),
+            ("include_filters", "0"), ("export_in_background", "0"), ("include_hidden_columns", "0"),
+        ].into_iter().map(|(key, value)| (key.into(), value.into())).collect());
     }
 
     #[test]

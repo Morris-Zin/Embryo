@@ -22,6 +22,42 @@ fn txt(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).unwrap_or_default()
 }
 
+// accounts.js: validate_inclusive_tax
+pub(super) fn validate_inclusive_tax(rows: &[Value], index: usize) -> Result<(), String> {
+    let tax = &rows[index];
+    if !value_is_truthy(tax.get("included_in_print_rate")) {
+        return Ok(());
+    }
+    let idx = index + 1;
+    let charge_type = txt(tax.get("charge_type"));
+    if charge_type == "Actual" {
+        return Err(format!("Actual type tax cannot be included in Item rate in row {idx}"));
+    }
+    if matches!(charge_type, "On Previous Row Amount" | "On Previous Row Total") {
+        let reference = num(tax.get("row_id")) as usize;
+        let doctype = txt(tax.get("doctype"));
+        if !(1..idx).contains(&reference) {
+            return Err(format!("Please specify a valid Row ID for row {idx} in table {doctype}"));
+        }
+        let first = if charge_type == "On Previous Row Total" { 0 } else { reference - 1 };
+        if rows[first..reference].iter().any(|row| !value_is_truthy(row.get("included_in_print_rate"))) {
+            let range = if first == 0 && reference > 1 {
+                format!("1 - {reference}")
+            } else {
+                reference.to_string()
+            };
+            return Err(format!("For row {idx} in {doctype}. To include {charge_type} in Item rate, rows {range} must also be included"));
+        }
+        if charge_type == "On Previous Row Total" {
+            return Ok(());
+        }
+    }
+    if tax["category"] == "Valuation" {
+        return Err("Valuation type charges can not marked as Inclusive".to_owned());
+    }
+    Ok(())
+}
+
 fn put(row: &mut Value, field: &str, value: f64) {
     row[field] = json!(if value == 0.0 { 0.0 } else { value });
 }
