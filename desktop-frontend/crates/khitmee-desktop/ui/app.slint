@@ -1598,6 +1598,7 @@ export component AppWindow inherits Window {
         title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : "Get Items from BOM";
         primary-label: root.frappe-source-type == "Timesheet" ? "Get Timesheets" : "Get Items";
         selection-dialog: true;
+        busy: root.frappe-form-busy;
         fields: root.frappe-source-fields;
         field-edited(key, value) => { root.frappe-source-event("filter", key, value); }
         link-search-requested(key, target) => { root.frappe-source-event("link", key, ""); }

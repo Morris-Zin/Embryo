@@ -122,17 +122,18 @@ impl ItemImport {
                 }
             }
             Ok(draft)
-        }, move |app, state, _, result| {
+        }, move |app, state, desk, result| {
             if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
             match result {
                 Ok(draft) => {
+                    if matches!(self, Self::Bom) { close(app, desk); }
                     state.frappe_current_document_payload = Some(draft);
                     state.frappe_form_dirty = true;
                     crate::frappe_core::form::repaint_frappe_form(app, state);
                 }
                 Err(error) => show_alert(error, "red"),
             }
-        }) {
+        }) && matches!(self, Self::Timesheets) {
             close(app, desk);
         }
     }
