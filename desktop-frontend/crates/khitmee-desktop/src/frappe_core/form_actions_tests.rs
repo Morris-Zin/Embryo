@@ -662,6 +662,90 @@ fn transaction_triggers_stock_qty_updates_only_the_conversion_factor() {
 }
 
 #[test]
+fn blanket_order_pricing_fields_follow_desk_rate_change_events() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let defaults = SysDefaults::default();
+    let settings = TransactionSettings { defaults: &defaults, boot: None, metadata: None };
+    let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+        "items": [{"doctype": "Sales Order Item", "parenttype": "Sales Order", "name": "row",
+                   "qty": 1, "stock_qty": 2, "valuation_rate": 30,
+                   "rate": 72, "price_list_rate": 100, "blanket_order_rate": 40,
+                   "conversion_factor": 2, "discount_percentage": 10}]});
+
+    let out = apply_item_trigger(None, &doc, 0, "discount_percentage", &settings).unwrap();
+    let row = &out["items"][0];
+    assert_eq!(row["rate"].as_f64(), Some(72.0));
+    assert_eq!(row["discount_percentage"].as_f64(), Some(10.0));
+    assert_eq!(row["discount_amount"].as_f64(), Some(8.0));
+    assert_eq!(row["rate_with_margin"].as_f64(), Some(80.0));
+    assert_eq!(row["gross_profit"].as_f64(), Some(84.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(72.0));
+
+    doc["items"][0]["rate"] = json!(75);
+    let out = apply_item_trigger(None, &doc, 0, "price_list_rate", &settings).unwrap();
+    let row = &out["items"][0];
+    assert_eq!(row["rate"].as_f64(), Some(72.0));
+    assert_eq!(row["discount_percentage"].as_f64(), Some(0.0));
+    assert_eq!(row["discount_amount"].as_f64(), Some(0.0));
+    assert_eq!(row["rate_with_margin"].as_f64(), Some(0.0));
+}
+
+#[test]
+fn transaction_triggers_rate_crosses_tax_threshold_and_updates_gross_profit() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template" => {
+                assert_eq!(
+                    args,
+                    json!({"ctx": {
+                        "item_code": "ITEM", "company": "Khitmee", "base_net_rate": 240,
+                        "item_tax_template": "Lower"
+                    }})
+                );
+                json!("Higher")
+            }
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map" => {
+                assert_eq!(args["tax_template"], "Higher");
+                assert_eq!(args["as_json"], true);
+                assert_eq!(args["doc"]["items"][0]["item_tax_template"], "Higher");
+                json!(r#"{"VAT":10}"#)
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({"doctype": "Sales Order", "company": "Khitmee", "conversion_rate": 2,
+        "items": [{"item_code": "ITEM", "qty": 2, "stock_qty": 4, "conversion_factor": 2,
+                   "rate": 120.004, "valuation_rate": 50, "item_tax_template": "Lower",
+                   "item_tax_rate": r#"{"VAT":5}"#}],
+        "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 5}]});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let out = apply_item_trigger(Some(&client), &doc, 0, "rate", &settings).unwrap();
+    let item = &out["items"][0];
+    assert_eq!(item["item_tax_template"], "Higher");
+    assert_eq!(item["item_tax_rate"], r#"{"VAT":10}"#);
+    assert_eq!(item["rate"].as_f64(), Some(120.0));
+    assert_eq!(item["stock_uom_rate"].as_f64(), Some(60.0));
+    assert_eq!(item["gross_profit"].as_f64(), Some(760.0));
+    assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(24.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(264.0));
+    assert_eq!(server.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn party_refresh_addresses_use_desk_display_and_tax_requests() {
     use super::transaction_totals::TransactionSettings;
     use super::transaction_triggers::apply_header_trigger;

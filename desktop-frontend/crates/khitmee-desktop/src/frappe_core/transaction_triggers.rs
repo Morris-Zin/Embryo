@@ -1323,24 +1323,36 @@ pub(crate) fn apply_item_trigger(
                     txt(source.get("doctype")),
                     "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
                 );
+                let discount_edit = field.starts_with("discount_");
+                let previous_rate = num(row.get("rate"));
                 if selling
-                    && field.starts_with("discount_")
+                    && discount_edit
                     && num(row.get("price_list_rate")) == 0.0
                 {
                     put(row, field, 0.0);
                 } else {
-                    let rate = num(row.get("rate"));
                     apply_pricing_rule_on_item(row, &precision);
-                    if rate != num(row.get("rate")) {
+                    if previous_rate != num(row.get("rate")) {
                         manual_rate(row, conversion_rate, &precision);
                     }
+                }
+                if discount_edit || previous_rate != num(row.get("rate")) {
+                    set_gross_profit(
+                        txt(source.get("doctype")),
+                        row,
+                        conversion_rate,
+                        &precision,
+                    );
                 }
             }
             stock_uom_rate(&mut doc, index);
         }
         "rate" => {
             if let Some(row) = item_mut(&mut doc, index) {
+                let rate = rounded_field(num(row.get("rate")), "rate", row, &precision);
+                put(row, "rate", rate);
                 manual_rate(row, conversion_rate, &precision);
+                set_gross_profit(txt(source.get("doctype")), row, conversion_rate, &precision);
             }
             stock_uom_rate(&mut doc, index);
         }
