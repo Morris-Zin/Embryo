@@ -154,6 +154,7 @@ fn tax_category_applies_desk_rule_payload_and_keeps_refreshed_item_taxes() {
     const RULE: &str = "POST /api/method/erpnext.accounts.party.set_taxes";
     const TEMPLATE: &str =
         "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    const ITEM_TAX_MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
     let server = DeskServer::new(|request| {
         let Ok(args) = serde_json::from_str::<Value>(&request.body) else {
             return DeskReply::json(json!({}));
@@ -182,6 +183,10 @@ fn tax_category_applies_desk_rule_payload_and_keeps_refreshed_item_taxes() {
                 }));
                 json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
             }
+            ITEM_TAX_MAP => {
+                assert_eq!(args["tax_template"], "Wholesale VAT");
+                json!(r#"{"VAT":7,"Excise":2}"#)
+            }
             _ => json!({}),
         };
         DeskReply::json(json!({"message": message}))
@@ -208,7 +213,7 @@ fn tax_category_applies_desk_rule_payload_and_keeps_refreshed_item_taxes() {
     assert_eq!(doc["grand_total"].as_f64(), Some(109.0));
     assert_eq!(
         server.requests.lock().unwrap().iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
-        [ITEM_TAX_INFO, RULE, TEMPLATE]
+        [ITEM_TAX_INFO, RULE, TEMPLATE, ITEM_TAX_MAP]
     );
 }
 
@@ -277,5 +282,81 @@ fn company_defaults_keep_item_tax_accounts_and_reprice_saved_and_local_drafts() 
     assert_eq!(
         server.requests.lock().unwrap().iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
         [ITEM_TAX_INFO, DEFAULT_TAX, PRICING, ITEM_TAX_INFO, DEFAULT_TAX]
+    );
+}
+
+#[test]
+fn company_refreshes_purchase_defaults_and_keeps_item_tax_and_product_discount() {
+    const SHIPPING: &str = "POST /api/method/erpnext.accounts.custom.address.get_shipping_address";
+    const ACCOUNT: &str = "POST /api/method/erpnext.accounts.party.get_party_account";
+    const CURRENCY: &str = "POST /api/method/frappe.client.get_value";
+    const TAXES: &str =
+        "POST /api/method/erpnext.controllers.accounts_controller.get_default_taxes_and_charges";
+    const PRICING: &str =
+        "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            SHIPPING => {
+                assert_eq!(args, json!({"company": "New Company", "address": ""}));
+                json!(["New Warehouse", "New warehouse address"])
+            }
+            ACCOUNT => {
+                assert_eq!(args, json!({"company": "New Company", "party_type": "Supplier", "party": "Supplier A"}));
+                json!("New Payable")
+            }
+            CURRENCY => {
+                assert_eq!(args, json!({"doctype": "Supplier", "filters": {"name": "Supplier A"}, "fieldname": "default_currency"}));
+                json!({"default_currency": "USD"})
+            }
+            ITEM_TAX_INFO => {
+                assert_eq!(args["doc"]["shipping_address"], "New Warehouse");
+                assert_eq!(args["doc"]["credit_to"], "New Payable");
+                json!({"paid": {"item_tax_template": "Item Excise", "item_tax_rate": r#"{"Excise":2}"#}})
+            }
+            TAXES => {
+                assert_eq!(args, json!({"master_doctype": "Purchase Taxes and Charges Template",
+                    "tax_template": "", "company": "New Company"}));
+                json!({"taxes_and_charges": "Default VAT", "taxes": [
+                    {"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}
+                ]})
+            }
+            PRICING => {
+                assert_eq!(args["doc"]["taxes"][0]["account_head"], "VAT");
+                assert_eq!(args["doc"]["taxes"][1]["account_head"], "Excise");
+                json!([{"doctype": "Purchase Invoice Item", "name": "paid",
+                    "free_item_data": [{"item_code": "FREE", "qty": 3, "pricing_rules": "Promo"}]}])
+            }
+            _ => panic!("Unexpected request: {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let boot = json!({"sysdefaults": {"add_taxes_from_item_tax_template": 1}, "docs": [
+        {"doctype": ":Company", "name": "New Company", "default_currency": "USD"}
+    ]});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(), boot: Some(&boot), metadata: None,
+    };
+    let mut doc = json!({
+        "doctype": "Purchase Invoice", "name": "PINV-1", "company": "New Company",
+        "supplier": "Supplier A", "credit_to": "Old Payable", "shipping_address": "",
+        "taxes": [], "currency": "USD", "conversion_rate": 1,
+        "items": [
+            {"doctype": "Purchase Invoice Item", "name": "paid", "item_code": "ITEM", "qty": 1, "rate": 100},
+            {"doctype": "Purchase Invoice Item", "name": "free", "item_code": "FREE", "qty": 1,
+                "rate": 0, "is_free_item": 1, "pricing_rules": "Promo"}
+        ]
+    });
+    transaction_triggers::apply_header_trigger(&client, &mut doc, "company", &settings).unwrap();
+    assert_eq!(doc["shipping_address_display"], "New warehouse address");
+    assert_eq!(doc["credit_to"], "New Payable");
+    assert_eq!(doc["taxes_and_charges"], "Default VAT");
+    assert_eq!(doc["items"][1]["qty"].as_f64(), Some(3.0));
+    assert_eq!(doc["grand_total"].as_f64(), Some(112.0));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(
+        requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
+        [SHIPPING, ACCOUNT, CURRENCY, ITEM_TAX_INFO, TAXES, PRICING]
     );
 }

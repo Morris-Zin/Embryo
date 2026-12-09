@@ -14,6 +14,320 @@ const ASSIGN: &str = "POST /api/method/frappe.desk.form.assign_to.add";
 const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
 
 #[test]
+fn accepted_quantity_updates_received_quantities_before_repricing() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    const PRICE_LIST: &str = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
+    const PRICING_RULE: &str =
+        "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+    let server = DeskServer::new(|request| {
+        let message = match request.route.as_str() {
+            PRICE_LIST => json!({"children": []}),
+            PRICING_RULE => json!([]),
+            _ => panic!("Unexpected request: {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    for (doctype, update_stock, received, received_stock) in [
+        ("Purchase Receipt", 0, 10.0, 20.0),
+        ("Purchase Invoice", 1, 10.0, 20.0),
+        ("Purchase Invoice", 0, 3.0, 6.0),
+    ] {
+        let doc = json!({
+            "doctype": doctype, "update_stock": update_stock, "currency": "MMK",
+            "conversion_rate": 1, "buying_price_list": "Standard Buying",
+            "items": [{
+                "doctype": format!("{doctype} Item"), "name": "row-1", "idx": 1,
+                "item_code": "ITEM", "qty": 8, "rejected_qty": 2, "conversion_factor": 2,
+                "received_qty": 3, "received_stock_qty": 6, "rate": 10,
+            }],
+        });
+        let preview = apply_item_trigger(Some(&client), &doc, 0, "qty", &settings).unwrap();
+        let mut requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for (request, route, context) in [
+            (&requests[0], PRICE_LIST, "ctx"),
+            (&requests[1], PRICING_RULE, "args"),
+        ] {
+            assert_eq!(request.route, route);
+            let payload: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(payload[context]["items"][0]["qty"].as_f64(), Some(8.0));
+            let row = &payload["doc"]["items"][0];
+            assert_eq!(row["received_qty"].as_f64(), Some(received));
+            assert_eq!(row["received_stock_qty"].as_f64(), Some(received_stock));
+        }
+        requests.clear();
+        let row = &preview["items"][0];
+        assert_eq!(row["received_qty"].as_f64(), Some(received));
+        assert_eq!(row["received_stock_qty"].as_f64(), Some(received_stock));
+        assert_eq!(row["stock_qty"].as_f64(), Some(16.0));
+        assert_eq!(preview["grand_total"].as_f64(), Some(80.0));
+    }
+}
+
+#[test]
+fn item_modal_stays_on_paid_row_when_a_preceding_promotion_is_replaced() {
+    run_ui(|events| {
+        const REMOVE: &str =
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item";
+        const PRICE_LIST: &str = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
+        const PRICING: &str =
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+        let server = DeskServer::new(|request| {
+            let message = match request.route.as_str() {
+                REMOVE => json!({"remove_free_item": "GIFT"}),
+                PRICE_LIST => json!({"children": []}),
+                PRICING => json!([{"doctype": "Sales Order Item", "name": "paid",
+                    "pricing_rules": "PROMO", "free_item_data": [{
+                        "item_code": "GIFT", "qty": 2, "rate": 0, "is_free_item": 1, "pricing_rules": "PROMO",
+                    }]}]),
+                _ => json!({}),
+            };
+            DeskReply::json(json!({"message": message}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Order".into(), name: "SO-1".into(),
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Sales Order".into()];
+            state.frappe_current_document = "SO-1".into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": "Sales Order", "name": "SO-1", "conversion_rate": 1, "selling_price_list": "Selling",
+                "items": [
+                    {"doctype": "Sales Order Item", "name": "gift", "item_code": "GIFT",
+                        "idx": 1, "qty": 1, "rate": 0, "is_free_item": 1, "pricing_rules": "PROMO"},
+                    {"doctype": "Sales Order Item", "name": "paid", "item_code": "PAID",
+                        "idx": 2, "qty": 5, "rate": 100, "conversion_factor": 1, "pricing_rules": "PROMO"}
+                ],
+            }));
+            state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
+                {"doctype": "DocType", "name": "Sales Order", "fields": [
+                    {"fieldname": "items", "fieldtype": "Table", "options": "Sales Order Item"}
+                ]},
+                {"doctype": "DocType", "name": "Sales Order Item", "fields": [
+                    {"fieldname": "qty", "fieldtype": "Float"},
+                    {"fieldname": "rate", "fieldtype": "Currency"}
+                ]}
+            ]}));
+        }
+        app.set_frappe_show_primary_action(true);
+        app.invoke_frappe_grid_open("items".into(), 1);
+        assert!(app.get_child_modal_open());
+        app.invoke_child_modal_field_edited("qty".into(), "10".into());
+        events.until("promotion repricing", || !app.get_frappe_form_busy());
+        assert_eq!(fixture.desk.borrow().write.state.child_row_modal.row_index, 0);
+        app.invoke_child_modal_field_edited("rate".into(), "110".into());
+        events.until("paid row rate edit", || !app.get_frappe_form_busy());
+        let state = fixture.state.borrow();
+        let items = &state.frappe_current_document_payload.as_ref().unwrap()["items"];
+        assert_eq!(items[0]["name"], "paid");
+        assert_eq!(items[0]["qty"].as_f64(), Some(10.0));
+        assert_eq!(items[0]["rate"].as_f64(), Some(110.0));
+        assert_eq!(items[1]["item_code"], "GIFT");
+        assert_eq!(items[1]["qty"].as_f64(), Some(2.0));
+        assert_eq!(items[1]["rate"].as_f64(), Some(0.0));
+        let requests = server.requests.lock().unwrap();
+        let pricing: Vec<_> = requests.iter()
+            .filter(|request| [REMOVE, PRICE_LIST, PRICING].contains(&request.route.as_str()))
+            .collect();
+        assert_eq!(pricing.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
+            [REMOVE, PRICE_LIST, PRICING]);
+        let remove: Value = serde_json::from_str(&pricing[0].body).unwrap();
+        assert_eq!(remove["item_details"]["name"], "paid");
+        for (request, key) in [(&pricing[1], "ctx"), (&pricing[2], "args")] {
+            let request: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(request[key]["items"][0]["name"], "paid");
+            assert_eq!(request[key]["items"][0]["qty"], 10);
+        }
+    });
+}
+
+#[test]
+fn address_edit_reconciles_header_and_item_taxes() {
+    use super::transaction_totals::TransactionSettings;
+    use super::transaction_triggers::apply_header_trigger;
+
+    const DISPLAY: &str = "POST /api/method/frappe.contacts.doctype.address.address.get_address_display";
+    const CATEGORY: &str = "POST /api/method/erpnext.accounts.party.get_address_tax_category";
+    const ITEMS: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_info";
+    const TEMPLATE: &str = "POST /api/method/erpnext.accounts.party.set_taxes";
+    const TAXES: &str = "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    const MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
+    const OLD: &str = "VAT 5";
+    const NEW: &str = "VAT 10";
+
+    for (category, template, item_response, expected_map, expected_tax) in [
+        ("Alternate", Some(OLD), r#"{"VAT":15}"#, r#"{"VAT":15}"#, 15.0),
+        ("Alternate", None, r#"{"VAT":15}"#, r#"{"VAT":15}"#, 15.0),
+        ("Original", Some(NEW), "", r#"{"VAT":10}"#, 10.0),
+        ("Alternate", Some(NEW), r#"{"VAT":5,"Levy":7}"#, r#"{"VAT":10,"Levy":7}"#, 17.0),
+    ] {
+        let mut doc = json!({
+            "doctype": "Sales Order", "name": "SO-1", "company": "Co",
+            "currency": "MMK", "conversion_rate": 1, "transaction_date": "2026-12-09",
+            "customer": "Party", "customer_address": "Selected", "tax_category": "Original",
+            "taxes_and_charges": OLD, "grand_total": 105,
+            "taxes": [{"charge_type": "On Net Total", "account_head": "VAT", "rate": 5, "tax_amount": 5}],
+            "items": [{
+                "doctype": "Sales Order Item", "name": "row-1", "item_code": "Item",
+                "qty": 1, "rate": 100, "base_net_rate": 100, "item_tax_template": "Item Tax",
+                "item_tax_rate": r#"{"VAT":5}"#,
+            }],
+        });
+        let mut category_doc = doc.clone();
+        category_doc["tax_category"] = json!(category);
+        category_doc["address_display"] = json!("Address<br>City");
+        category_doc["__unsaved"] = json!(1);
+        let server = DeskServer::new(move |request| {
+            let args = serde_json::from_str::<Value>(&request.body).unwrap();
+            let response = match request.route.as_str() {
+                DISPLAY => {
+                    assert_eq!(args, json!({"address_dict": "Selected"}));
+                    json!("Address<br>City")
+                }
+                CATEGORY => {
+                    assert_eq!(args, json!({"tax_category": "Original",
+                        "billing_address": "Selected", "shipping_address": ""}));
+                    json!(category)
+                }
+                ITEMS => {
+                    assert_eq!(args, json!({"doc": category_doc, "tax_category": category,
+                        "item_codes": [["Item", "row-1"]], "item_rates": {"row-1": 100},
+                        "item_tax_templates": {"row-1": "Item Tax"}}));
+                    json!({"row-1": {"item_tax_template": "Item Tax", "item_tax_rate": item_response}})
+                }
+                TEMPLATE => {
+                    assert_eq!(args, json!({
+                        "party": "Party", "party_type": "Customer", "posting_date": "2026-12-09",
+                        "company": "Co", "customer_group": "", "supplier_group": "",
+                        "tax_category": category, "billing_address": "Selected", "shipping_address": "",
+                    }));
+                    json!(template)
+                }
+                TAXES => {
+                    assert_eq!(args, json!({"master_name": NEW, "master_doctype": "Sales Taxes and Charges Template"}));
+                    json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
+                }
+                MAP => {
+                    assert_eq!(args, json!({
+                        "doc": {"company": "Co", "taxes": [{"account_head": "VAT", "rate": 10}]},
+                        "tax_template": "Item Tax", "as_json": true,
+                    }));
+                    json!(expected_map)
+                }
+                _ => panic!("Unexpected address tax request {}", request.route),
+            };
+            DeskReply::json(json!({"message": response}))
+        });
+        let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+        let boot = json!({"sysdefaults": {"add_taxes_from_item_tax_template": 1}});
+        let settings = TransactionSettings {
+            defaults: &Default::default(), boot: Some(&boot), metadata: None,
+        };
+        apply_header_trigger(&client, &mut doc, "customer_address", &settings).unwrap();
+        assert_eq!(doc["tax_category"], category);
+        assert_eq!(doc["taxes_and_charges"], template.unwrap_or(OLD));
+        assert_eq!(doc["items"][0]["item_tax_rate"], expected_map);
+        assert_eq!(doc["grand_total"].as_f64(), Some(100.0 + expected_tax));
+        assert_eq!(doc["taxes"][0]["tax_amount"].as_f64(), Some(if template == Some(NEW) { 10.0 } else { 15.0 }));
+        if expected_tax == 17.0 {
+            assert_eq!(doc["taxes"][1]["account_head"], "Levy");
+            assert_eq!(doc["taxes"][1]["tax_amount"].as_f64(), Some(7.0));
+        }
+        let mut routes = vec![DISPLAY, CATEGORY];
+        if category != "Original" {
+            routes.push(ITEMS);
+        }
+        routes.push(TEMPLATE);
+        if template == Some(NEW) {
+            routes.extend([TAXES, MAP]);
+        }
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(), routes);
+    }
+}
+
+#[test]
+fn rejected_quantity_updates_received_quantities_without_repricing() {
+    run_ui(|_| {
+        for doctype in ["Purchase Invoice", "Purchase Receipt"] {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: doctype.into(), name: "TX-1".into(),
+            });
+            let child = format!("{doctype} Item");
+            let fields = ["qty", "rejected_qty", "conversion_factor", "received_qty", "received_stock_qty"]
+                .map(|key| json!({"fieldname": key, "fieldtype": "Float", "precision": "2"}));
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = doctype.into();
+                state.frappe_current_document = "TX-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": doctype, "name": "TX-1", "docstatus": 0,
+                    "currency": "MMK", "conversion_rate": 1, "update_stock": 1,
+                    "grand_total": 80, "net_total": 80, "bill_for_rejected_quantity_in_purchase_invoice": 1,
+                    "items": [{
+                        "doctype": child, "name": "row-1", "idx": 1, "item_code": "Item",
+                        "qty": 8.004, "rejected_qty": 0, "conversion_factor": 2.004,
+                        "received_qty": 8, "received_stock_qty": 16, "rate": 10, "amount": 80,
+                    }],
+                }));
+                state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                    {"doctype": "DocType", "name": doctype, "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": child},
+                    ]},
+                    {"doctype": "DocType", "name": child, "fields": fields},
+                ]}));
+            }
+            let app = &fixture.app;
+            let before = server.requests.lock().unwrap().len();
+            for (modal, input, rejected, received, received_stock) in [
+                (false, "2.004", 2.0, 10.0, 20.0),
+                (true, "3.004", 3.0, 11.0, 22.0),
+            ] {
+                app.set_frappe_show_primary_action(true);
+                if modal {
+                    app.invoke_frappe_grid_open("items".into(), 0);
+                    assert!(app.get_child_modal_open());
+                    app.invoke_child_modal_field_edited("rejected_qty".into(), input.into());
+                } else {
+                    app.invoke_frappe_grid_edit("items".into(), 0, "rejected_qty".into(), input.into());
+                }
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                let item = &doc["items"][0];
+                assert_eq!(item["qty"].as_f64(), Some(8.0));
+                assert_eq!(item["rejected_qty"].as_f64(), Some(rejected));
+                assert_eq!(item["received_qty"].as_f64(), Some(received));
+                assert_eq!(item["received_stock_qty"].as_f64(), Some(received_stock));
+                assert_eq!(item["amount"], 80);
+                assert_eq!(doc["net_total"], 80);
+                assert_eq!(doc["grand_total"], 80);
+                if modal {
+                    let desk = fixture.desk.borrow();
+                    let fields = &desk.write.state.child_row_modal.fields;
+                    let displayed = |key| fields.iter().find(|field| field.key == key).unwrap().value.as_str();
+                    assert_eq!(displayed("rejected_qty"), input);
+                    assert_eq!(displayed("received_qty").parse::<f64>().unwrap(), received);
+                    assert_eq!(displayed("received_stock_qty").parse::<f64>().unwrap(), received_stock);
+                }
+            }
+            assert_eq!(server.requests.lock().unwrap().len(), before);
+        }
+    });
+}
+
+#[test]
 fn sidebar_actions_write_the_active_document_and_show_feedback() {
     run_ui(|events| {
         let posted = AtomicBool::new(false);
@@ -594,12 +908,80 @@ fn transaction_inclusive_tax_edits_validate_references_and_refresh_totals_withou
         assert_eq!(draft()["grand_total"].as_f64(), Some(115.0));
         app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "1".into());
         assert_eq!(draft()["taxes"][2]["included_in_print_rate"], 1);
+        edit("0".into());
+        assert!(app.get_frappe_message_text().contains("rows 1 must also be included"));
+        assert_eq!(draft()["taxes"][0]["included_in_print_rate"], 1);
+        assert_eq!(draft()["grand_total"].as_f64(), Some(115.0));
+        assert!(fixture.desk.borrow().write.state.child_row_modal.fields[0].checked);
+        app.set_frappe_message_open(false);
         app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "0".into());
         edit("0".into());
         assert_eq!(draft()["net_total"].as_f64(), Some(110.0));
         assert_eq!(draft()["grand_total"].as_f64(), Some(126.0));
         assert_eq!(server.requests.lock().unwrap().len(), before);
     });
+}
+
+#[test]
+fn tax_category_prerequisite_rejection_clears_the_link_and_displays_desk_message() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Invoice".into(), name: "SINV-1".into(),
+        });
+        fixture.state.borrow_mut().frappe_doctypes = vec!["Sales Invoice".into()];
+        fixture.state.borrow_mut().frappe_current_document = "SINV-1".into();
+        let initial = json!({"doctype": "Sales Invoice", "name": "SINV-1", "company": "K",
+            "customer": "Customer A", "posting_date": "2026-12-09", "tax_category": "Retail", "taxes": []});
+        let before = server.requests.lock().unwrap().len();
+        for (field, label) in [("company", "Company"), ("customer", "Customer"), ("posting_date", "Posting Date")] {
+            let mut doc = initial.clone();
+            doc[field] = "".into();
+            fixture.state.borrow_mut().frappe_current_document_payload = Some(doc);
+            let app = &fixture.app;
+            assert!(desk_writes::edit_transaction_header(
+                app, &fixture.state.borrow(), &fixture.desk.borrow(), "tax_category", "Link", "New Category",
+            ));
+            events.until("tax category validation", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["tax_category"], "");
+            assert_eq!(app.get_frappe_message_title(), "Cannot apply taxes");
+            assert_eq!(app.get_frappe_message_text().as_str(),
+                format!("{label} is required to apply taxes. Set {label}, then select Tax Category again."));
+            app.set_frappe_message_open(false);
+        }
+        assert_eq!(server.requests.lock().unwrap().len(), before);
+    });
+}
+
+#[test]
+fn quantity_edit_reapplies_selected_shipping_rule_with_updated_weight() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/run_doc_method");
+        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(args["method"], "apply_shipping_rule");
+        let mut doc: Value = serde_json::from_str(&args["docs"]).unwrap();
+        assert_eq!(doc["total_net_weight"].as_f64(), Some(12.0));
+        assert_eq!(doc["items"][0]["total_weight"].as_f64(), Some(12.0));
+        assert_eq!(doc["shipping_rule"], "Freight by weight");
+        doc["taxes"] = json!([{"charge_type": "Actual", "account_head": "Freight", "tax_amount": 24}]);
+        DeskReply::json(json!({"docs": [doc]}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({"doctype": "Sales Invoice", "name": "SINV-1", "conversion_rate": 1,
+        "shipping_rule": "Freight by weight", "total_net_weight": 6,
+        "items": [{"name": "row", "item_code": "ITEM", "qty": 2, "conversion_factor": 2,
+            "rate": 20, "weight_per_unit": 3, "total_weight": 6, "so_detail": "mapped-row"}]});
+    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
+    let updated = apply_item_trigger(Some(&client), &doc, 0, "qty", &settings).unwrap();
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    assert_eq!(updated["taxes"][0]["tax_amount"].as_f64(), Some(24.0));
+    assert_eq!(updated["grand_total"].as_f64(), Some(64.0));
 }
 
 #[test]
@@ -837,6 +1219,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
     const ITEM_TAXES: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_info";
     const SET_TAXES: &str = "POST /api/method/erpnext.accounts.party.set_taxes";
     const TAX_ROWS: &str = "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    const ITEM_MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
     for (doctype, address, display, party) in [
         ("Sales Order", "customer_address", "address_display", Some("Customer")),
         ("Sales Invoice", "shipping_address_name", "shipping_address", Some("Customer")),
@@ -889,6 +1272,13 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
                     } else { "Sales Taxes and Charges Template" }}));
                     json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
                 }
+                ITEM_MAP => {
+                    assert_eq!(args, json!({
+                        "doc": {"company": "Co", "taxes": [{"account_head": "VAT", "rate": 10}]},
+                        "tax_template": "Item VAT", "as_json": true,
+                    }));
+                    json!(r#"{"VAT": 25}"#)
+                }
                 _ => panic!("Unexpected request {}", request.route),
             };
             DeskReply::json(json!({"message": message}))
@@ -928,7 +1318,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
         let requests = server.requests.lock().unwrap();
         let routes: Vec<_> = requests.iter().map(|request| request.route.as_str()).collect();
         let expected = match (with_items, party) {
-            (true, _) => vec![DISPLAY, CATEGORY, ITEM_TAXES, SET_TAXES, TAX_ROWS],
+            (true, _) => vec![DISPLAY, CATEGORY, ITEM_TAXES, SET_TAXES, TAX_ROWS, ITEM_MAP],
             (false, Some(_)) => vec![DISPLAY, CATEGORY, SET_TAXES, TAX_ROWS],
             (false, None) => vec![DISPLAY],
         };
