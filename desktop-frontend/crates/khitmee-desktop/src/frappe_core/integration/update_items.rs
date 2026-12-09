@@ -344,6 +344,9 @@ fn start_lookup(app: &AppWindow, desk: &mut FullDeskControllers, client: ErpClie
                 }
             };
             let current = &mut dialog.rows[index];
+            if !is_uom && current.get("uom") != row.get("uom") {
+                updates.remove("conversion_factor");
+            }
             updates.retain(|key, _| !pending.edited_fields.contains(key) && current.get(key) == row.get(key));
             if updates.is_empty() {
                 return;
@@ -584,7 +587,7 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
 
 #[cfg(test)]
 mod tests {
-    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use super::super::desktop_test_support::{click_element, run_ui, DeskFixture, DeskReply, DeskServer};
     use super::*;
 
     fn open_dialog(server: &DeskServer, doc: Value, child_fields: Value) -> DeskFixture {
@@ -692,6 +695,65 @@ mod tests {
     }
 
     #[test]
+    fn update_items_conversion_waits_for_the_latest_uom_on_a_new_row() {
+        use std::sync::{mpsc, Mutex};
+
+        run_ui(|events| {
+            let (started, first_request) = mpsc::channel();
+            let (release, delayed_reply) = mpsc::channel();
+            let delayed_reply = Mutex::new(delayed_reply);
+            let server = DeskServer::new(move |request| {
+                let method = request.route.strip_prefix("POST /api/method/");
+                if !matches!(method, Some(CONVERSION | ITEM_DETAILS)) {
+                    return DeskReply::json(json!({"message": {}}));
+                }
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                if method == Some(CONVERSION) {
+                    assert_eq!(args, json!({"item_code": "CODE", "uom": "Boxes"}));
+                    delayed_reply.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+                    return DeskReply::json(json!({"message": {"conversion_factor": 12}}));
+                }
+                let ctx: Value = serde_json::from_str(args["ctx"].as_str().unwrap()).unwrap();
+                assert_eq!(ctx["item_code"], "CODE");
+                if ctx["uom"].is_null() {
+                    started.send(()).unwrap();
+                    delayed_reply.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+                    return DeskReply::json(json!({"message": {
+                        "item_name": "Product", "uom": "Nos", "conversion_factor": 1
+                    }}));
+                }
+                assert_eq!(ctx["uom"], "Boxes");
+                DeskReply::json(json!({"message": {"price_list_rate": 50}}))
+            });
+            let fixture = open_dialog(&server, json!({
+                "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1, "items": []
+            }), json!([]));
+            let app = &fixture.app;
+            app.invoke_update_items_add();
+            app.invoke_update_items_edit("item_code".into(), "CODE".into());
+            std::thread::sleep(LOOKUP_DELAY + Duration::from_millis(10));
+            slint::platform::update_timers_and_animations();
+            first_request.recv_timeout(Duration::from_secs(2)).unwrap();
+            app.invoke_update_items_edit("uom".into(), "Boxes".into());
+            release.send(()).unwrap();
+            std::thread::sleep(LOOKUP_DELAY + Duration::from_millis(10));
+            slint::platform::update_timers_and_animations();
+            events.until("item defaults returned before UOM conversion", || field_value(app, "item_name") == "Product");
+            let pending_conversion = field_value(app, "conversion_factor");
+            release.send(()).unwrap();
+            assert_eq!(pending_conversion, "");
+            events.until("latest conversion", || field_value(app, "conversion_factor") == "12");
+            app.invoke_update_items_select(0);
+            assert_eq!(field_value(app, "uom"), "Boxes");
+            let requests = server.requests.lock().unwrap();
+            let lookup_count = requests.iter().filter(|request| {
+                matches!(request.route.strip_prefix("POST /api/method/"), Some(ITEM_DETAILS | CONVERSION))
+            }).count();
+            assert_eq!(lookup_count, 3);
+        });
+    }
+
+    #[test]
     fn update_items_retains_failed_submission_for_retry() {
         use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -747,6 +809,50 @@ mod tests {
             let rows: Value = serde_json::from_str(args["trans_items"].as_str().unwrap()).unwrap();
             assert_eq!(rows[0]["qty"], 3.5);
             assert_eq!(rows[0]["rate"], 4.0);
+        });
+    }
+
+    #[test]
+    fn update_items_keeps_draft_when_reserved_stock_release_is_declined() {
+        run_ui(|events| {
+            let doc = json!({
+                "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1,
+                "__onload": {"has_reserved_stock": 1}, "delivery_date": "2099-02-01",
+                "items": [{"name": "row-1", "item_code": "CODE", "uom": "Nos",
+                    "delivery_date": "2099-02-01", "qty": 1, "rate": 2}],
+            });
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = open_dialog(&server, doc, json!([]));
+            let app = &fixture.app;
+            app.window().set_size(slint::LogicalSize::new(1440.0, 1000.0));
+            app.show().unwrap();
+            app.invoke_update_items_select(0);
+            app.invoke_update_items_edit("qty".into(), "5".into());
+            app.invoke_update_items_submit(false);
+            assert!(app.get_update_items_confirm());
+            click_element(app, "No");
+            assert!(!app.get_update_items_confirm());
+            assert!(app.get_update_items_open());
+            assert_eq!(app.get_update_items_row(), 0);
+            let row = app.get_update_items_rows().row_data(0).unwrap();
+            assert_eq!(row.qty.parse::<f64>().unwrap(), 5.0);
+            let route = format!("POST /api/method/{METHOD}");
+            assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == route));
+
+            app.invoke_update_items_submit(false);
+            assert!(app.get_update_items_confirm());
+            click_element(app, "Yes");
+            events.until("updated items sent", || !app.get_frappe_form_busy());
+            let requests = server.requests.lock().unwrap();
+            let writes = requests.iter().filter(|request| request.route == route).collect::<Vec<_>>();
+            assert_eq!(writes.len(), 1);
+            let args: Value = serde_json::from_str(&writes[0].body).unwrap();
+            assert_eq!(args["parent_doctype"], "Sales Order");
+            assert_eq!(args["parent_doctype_name"], "ORDER-1");
+            assert_eq!(args["child_docname"], "items");
+            let rows: Value = serde_json::from_str(args["trans_items"].as_str().unwrap()).unwrap();
+            assert_eq!(rows[0]["docname"], "row-1");
+            assert_eq!(rows[0]["qty"], 5.0);
         });
     }
 
