@@ -1153,6 +1153,7 @@ pub(super) fn start_link_search(
     }
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
+    let attribute = super::item_variants::is_attribute_search(desk, target).then(|| key.to_owned());
     let update_items = desk.update_items.as_ref();
     let options = update_items.and_then(|dialog| dialog.search_options(key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
@@ -1217,7 +1218,16 @@ pub(super) fn start_link_search(
     let search = move || spawn_erp(
         weak,
         move || khitmee_erp::views::retry_when_busy(|| {
-            if let Some(options) = &options {
+            if let Some(attribute) = &attribute {
+                client.post_method("erpnext.stock.doctype.item.item.get_item_attribute",
+                    &serde_json::json!({"parent":attribute, "attribute_value":query})).map(|values| {
+                    values.as_array().into_iter().flatten().filter_map(|row| {
+                        Some(khitmee_erp::write_path::LinkSearchOption {
+                            value: row["attribute_value"].as_str()?.to_owned(), description: String::new(),
+                        })
+                    }).collect()
+                })
+            } else if let Some(options) = &options {
                 client.post_method("frappe.desk.search.search_link", &serde_json::json!({
                     "doctype": target, "txt": query, "page_length": 20, "filters": options["filters"],
                     "query": options["query"],

@@ -546,6 +546,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <[FrappeDialogField]> fields: [];
     in property <string> title: "New " + root.doctype;
     in property <string> primary-label: "Save";
+    in property <bool> primary-enabled: true;
     in property <bool> selection-dialog: false;
     in property <string> error-message: "";
     in property <bool> busy: false;
@@ -752,7 +753,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     text: root.busy ? "Saving..." : root.primary-label;
                     width: root.selection-dialog ? 180px : 96px;
                     primary: true;
-                    enabled: !root.busy;
+                    enabled: !root.busy && root.primary-enabled;
                     clicked => { root.save-clicked(); }
                 }
             }
