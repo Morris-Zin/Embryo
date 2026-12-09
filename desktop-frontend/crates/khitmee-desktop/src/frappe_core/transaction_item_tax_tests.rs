@@ -241,7 +241,7 @@ fn company_defaults_keep_item_tax_accounts_and_reprice_saved_and_local_drafts() 
                 assert_eq!(args["args"]["company"], "New Company");
                 assert_eq!(args["args"]["items"][0]["item_code"], "ITEM");
                 assert_eq!(args["doc"]["taxes"][1]["account_head"], "Extra");
-                json!([])
+                json!([{"doctype": "Sales Order Item", "name": "row-1", "price_list_rate": 120}])
             }
             _ => json!({}),
         };
@@ -269,8 +269,10 @@ fn company_defaults_keep_item_tax_accounts_and_reprice_saved_and_local_drafts() 
                 .unwrap();
         }
         assert_eq!(doc["taxes_and_charges"], "New Taxes");
-        assert_eq!(doc["taxes"][1]["tax_amount"].as_f64(), Some(5.0));
-        assert_eq!(doc["grand_total"].as_f64(), Some(115.0));
+        let (rate, extra_tax, total) = if local == 1 { (100.0, 5.0, 115.0) } else { (120.0, 6.0, 138.0) };
+        assert_eq!(doc["items"][0]["rate"].as_f64(), Some(rate));
+        assert_eq!(doc["taxes"][1]["tax_amount"].as_f64(), Some(extra_tax));
+        assert_eq!(doc["grand_total"].as_f64(), Some(total));
     }
     assert_eq!(
         server.requests.lock().unwrap().iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
