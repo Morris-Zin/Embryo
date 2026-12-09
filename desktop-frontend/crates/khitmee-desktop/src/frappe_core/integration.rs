@@ -9,6 +9,7 @@ mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
 mod payment_outstanding;
+pub(super) mod party_cards;
 pub(super) mod update_items;
 
 use crate::frappe_core::{
@@ -3057,6 +3058,7 @@ pub fn bind_full_desk_callbacks(
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
+    party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
         let state = state.clone();

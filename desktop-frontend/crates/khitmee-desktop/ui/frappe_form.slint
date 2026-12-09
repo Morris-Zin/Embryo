@@ -325,6 +325,7 @@ export struct FrappeFormPanelAction {
     target: string,
     field: string,
     document: string,
+    menu: [string],
 }
 
 export struct FrappeFormPanel {
@@ -536,6 +537,9 @@ export component FrappeFormView inherits Rectangle {
     callback link-search(string, string, string, string, length, length);
     callback dashboard-link(string, string, bool);
     callback dashboard-create(string, string);
+    callback party-card-action(string, string, string);
+    property <string> unlink-card-target;
+    property <string> unlink-card-name;
 
     function post-comment(value: string) {
         if value != "" && root.document-name != "" {
@@ -551,6 +555,7 @@ export component FrappeFormView inherits Rectangle {
         root.comment-draft = "";
         root.comment-menu = "";
         root.pending-comment-deletion = "";
+        root.unlink-card-name = "";
     }
 
     background: DeskTokens.background(Theme.dark);
@@ -849,12 +854,33 @@ export component FrappeFormView inherits Rectangle {
                 if address: VerticalLayout {
                     x: 0px; y: 52px; width: parent.width; height: self.preferred-height;
                     spacing: 6px; alignment: start;
-                    for action in panel.actions: FormPanelAction {
-                        label: action.label;
-                        icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
-                        clicked => {
-                            if action.document == "" { root.dashboard-create(action.target, action.field); }
-                            else { root.link-opened(action.target, action.document); }
+                    for action in panel.actions: HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        FormPanelAction {
+                            label: action.label;
+                            icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
+                            clicked => {
+                                if action.document == "" { root.dashboard-create(action.target, action.field); }
+                                else { root.link-opened(action.target, action.document); }
+                            }
+                        }
+                        if action.menu.length > 0: PageHeadMenu {
+                            height: 27px;
+                            enabled: !root.busy;
+                            icon: @image-url("icons/more-horizontal.svg");
+                            accessible-name: action.label + " actions";
+                            items: action.menu;
+                            picked(index, choice) => {
+                                if index == 0 {
+                                    root.link-opened(action.target, action.document);
+                                } else if index == 2 {
+                                    root.unlink-card-target = action.target;
+                                    root.unlink-card-name = action.document;
+                                } else {
+                                    root.party-card-action(action.target, action.document, choice);
+                                }
+                            }
                         }
                     }
                 }
@@ -1428,5 +1454,19 @@ export component FrappeFormView inherits Rectangle {
             root.pending-comment-deletion = "";
         }
         cancelled => { root.pending-comment-deletion = ""; }
+    }
+
+    FrappeConfirmDialog {
+        width: root.width; height: root.height;
+        open: root.unlink-card-name != "";
+        title: "Unlink " + root.unlink-card-target + "?";
+        message: "Unlink " + root.unlink-card-target + " " + root.unlink-card-name + " from " + root.document-name + "?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        confirmed(_) => {
+            root.party-card-action(root.unlink-card-target, root.unlink-card-name, "Unlink");
+            root.unlink-card-name = "";
+        }
+        cancelled => { root.unlink-card-name = ""; }
     }
 }
