@@ -121,6 +121,12 @@ pub struct ReportChartDataset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportChart {
     pub chart_type: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub colors: Vec<String>,
+    #[serde(default)]
+    pub options: serde_json::Map<String, Value>,
     pub labels: Vec<String>,
     pub datasets: Vec<ReportChartDataset>,
 }
@@ -1261,6 +1267,9 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     } else if matches!(report_name, "First Response Time for Issues" | "First Response Time for Opportunity") {
         Some(ReportChart {
             chart_type: "line".into(),
+            title: String::new(),
+            colors: Vec::new(),
+            options: [("type".into(), json!("line")), ("tooltipOptions".into(), json!({}))].into_iter().collect(),
             labels: raw_rows.iter().map(|row| value_to_plain_string(&row["creation_date"])).collect(),
             datasets: vec![ReportChartDataset {
                 name: "First Response Time".into(),
@@ -1483,8 +1492,14 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         .and_then(Value::as_str)
         .unwrap_or("bar")
         .to_owned();
+    let mut options = obj.clone();
+    options.remove("data");
     Some(ReportChart {
         chart_type,
+        title: obj.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        colors: obj.get("colors").and_then(Value::as_array).into_iter().flatten()
+            .map(|color| color.as_str().unwrap_or_default().to_owned()).collect(),
+        options,
         labels,
         datasets,
     })

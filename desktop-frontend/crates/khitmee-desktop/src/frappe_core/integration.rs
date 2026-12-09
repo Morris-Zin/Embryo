@@ -782,6 +782,10 @@ fn open_report_async(
     mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
     let builder = matches!(entry, ReportEntry::Builder);
+    app.set_chart_dialog_open(false);
+    app.set_report_dashboard_dialog("".into());
+    app.set_report_can_set_chart(frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", "Dashboard Chart"));
+    app.set_report_can_create_card(frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", "Number Card"));
     if !builder {
         let defaults = crate::frappe_views::dashboard::DynamicContext::from_boot(
             state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
@@ -2531,7 +2535,9 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_report_builder_page_size(page.map_or(20, |(size, ..)| size as i32));
     app.set_report_builder_ascending(page.is_some_and(|(_, ascending, _)| ascending));
     app.set_report_grouped_filters(desk.report.state().grouped_filters);
-    app.set_report_chart(desk.report.chart_plot());
+    let chart = desk.report.chart_plot();
+    app.set_report_has_dashboard_chart(app.get_report_can_set_chart() && !chart.kind.is_empty());
+    app.set_report_chart(chart);
     app.set_report_builder_has_more(page.is_some_and(|(_, _, more)| more));
     apply_report_filters(app, view.filters);
     app.set_report_summary_cards(slint_model(
@@ -3188,6 +3194,7 @@ pub fn bind_full_desk_callbacks(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    report_charts::bind(app, state, desk);
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
@@ -5140,6 +5147,7 @@ pub fn bind_full_desk_callbacks(
 #[cfg(test)]
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
+mod report_charts;
 #[cfg(test)]
 #[path = "report_group_tests.rs"]
 mod report_group_tests;
