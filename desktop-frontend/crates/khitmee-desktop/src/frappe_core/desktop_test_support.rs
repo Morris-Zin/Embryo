@@ -8,11 +8,13 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 type UiEvent = Box<dyn FnOnce() + Send>;
+
+pub(super) const DESK_TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct HeadlessPlatform(mpsc::Sender<UiEvent>);
 
@@ -42,7 +44,7 @@ pub(super) struct UiEvents(mpsc::Receiver<UiEvent>);
 
 impl UiEvents {
     pub fn until(&self, label: &str, finished: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + DESK_TEST_TIMEOUT;
         while !finished() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let event = self.0.recv_timeout(remaining).unwrap_or_else(|error| {
@@ -57,6 +59,9 @@ pub(super) fn run_ui(test: impl FnOnce(UiEvents)) {
     // Slint's event-loop proxy and the authenticated site's formatting defaults
     // are process-wide. Give each headless UI test its own copies.
     const CHILD: &str = "KHITMEE_DESK_TEST_CHILD";
+    const MAX_UI_CHILDREN: usize = 4;
+    static ACTIVE_CHILDREN: Mutex<usize> = Mutex::new(0);
+    static CHILD_EXITED: Condvar = Condvar::new();
     let thread = thread::current();
     let name = thread.name().expect("libtest names each test thread");
     if std::env::var(CHILD).as_deref() == Ok(name) {
@@ -72,11 +77,18 @@ pub(super) fn run_ui(test: impl FnOnce(UiEvents)) {
             child.env_remove(key);
         }
     }
+    {
+        let active = ACTIVE_CHILDREN.lock().unwrap();
+        let mut active = CHILD_EXITED.wait_while(active, |active| *active == MAX_UI_CHILDREN).unwrap();
+        *active += 1;
+    }
     let child = child
         .args(["--exact", name, "--nocapture"])
         .env(CHILD, name)
-        .output()
-        .expect("launch headless UI test process");
+        .output();
+    *ACTIVE_CHILDREN.lock().unwrap() -= 1;
+    CHILD_EXITED.notify_one();
+    let child = child.expect("launch headless UI test process");
     assert!(
         child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
         "headless UI test {name} exited {}\n{}\n{}",
@@ -311,7 +323,7 @@ impl DeskServer {
                         Ok((stream, _)) => {
                             stream.set_nonblocking(false).unwrap();
                             stream
-                                .set_read_timeout(Some(Duration::from_secs(3)))
+                                .set_read_timeout(Some(DESK_TEST_TIMEOUT))
                                 .unwrap();
                             let request = DeskRequest::read(&stream);
                             let response = reply(&request);
