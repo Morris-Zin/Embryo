@@ -1663,6 +1663,55 @@ mod tests {
     }
 
     #[test]
+    fn taxes_honor_accounts_settings_row_rounding() {
+        let defaults = defaults();
+        let mut boot = json!({"sysdefaults": {"round_row_wise_tax": 1}});
+        let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 0.04}, {"qty": 1, "rate": 0.04}],
+            "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 10}]});
+        let calculate = |boot: &Value| {
+            calculate_transaction_totals(
+                &doc,
+                &TransactionSettings {
+                    defaults: &defaults,
+                    boot: Some(boot),
+                    metadata: None,
+                },
+            )
+        };
+        let rounded = calculate(&boot);
+        assert_eq!(rounded["taxes"][0]["tax_amount"].as_f64(), Some(0.0));
+        assert_eq!(rounded["grand_total"].as_f64(), Some(0.08));
+
+        boot["sysdefaults"]["round_row_wise_tax"] = json!(0);
+        let accumulated = calculate(&boot);
+        assert_eq!(accumulated["taxes"][0]["tax_amount"].as_f64(), Some(0.01));
+        assert_eq!(accumulated["grand_total"].as_f64(), Some(0.09));
+    }
+
+    #[test]
+    fn inclusive_recalculation_clears_only_recomputed_legacy_tax_details() {
+        let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 110}],
+            "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 10,
+                       "included_in_print_rate": 1, "item_wise_tax_detail": {"ITEM": [10, 9]}}],
+            "item_wise_tax_details": [{"item_row": "ROW", "tax_row": "VAT-ROW", "amount": 9}]});
+        let out = calculate_transaction_totals(&doc, &settings(&defaults()));
+        assert_eq!(out["net_total"].as_f64(), Some(100.0));
+        assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(10.0));
+        assert_eq!(out["grand_total"].as_f64(), Some(110.0));
+        assert_eq!(out["taxes"][0]["item_wise_tax_detail"], json!({}));
+        assert_eq!(out["item_wise_tax_details"], doc["item_wise_tax_details"]);
+
+        doc["taxes"][0]["dont_recompute_tax"] = json!(1);
+        let out = calculate_transaction_totals(&doc, &settings(&defaults()));
+        assert_eq!(
+            out["taxes"][0]["item_wise_tax_detail"],
+            doc["taxes"][0]["item_wise_tax_detail"]
+        );
+    }
+
+    #[test]
     fn exclusive_taxes_and_totals_match_desk_rounding() {
         let doc = json!({"doctype":"Sales Order", "currency":"MMK", "conversion_rate":1,
             "items":[{"doctype":"Sales Order Item", "qty":3, "rate":7.025, "conversion_factor":1}],
