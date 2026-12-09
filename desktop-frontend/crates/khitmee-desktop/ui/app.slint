@@ -1588,10 +1588,11 @@ export component AppWindow inherits Window {
         selection-dialog: true;
         fields: root.item-stock-dialog-fields;
         error-message: root.item-stock-dialog-error;
+        busy: root.frappe-form-busy;
         field-edited(key, value) => { root.item-stock-dialog-edit(key, value); }
         link-search-requested(key, target) => { root.item-stock-dialog-search(key); }
         save-clicked => { root.item-stock-dialog-save(); }
-        cancelled => { root.item-stock-dialog-open = false; }
+        cancelled => { if !root.frappe-form-busy { root.item-stock-dialog-open = false; } }
     }
     if root.link-popup-open: FrappeLinkAutocompletePopup {
         property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.item-stock-dialog-open;

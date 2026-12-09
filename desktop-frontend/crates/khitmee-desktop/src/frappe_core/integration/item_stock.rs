@@ -176,8 +176,8 @@ fn save(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers)
     let fields = app.get_item_stock_dialog_fields();
     let value = |key| fields.iter().find(|field| field.key == key).map(|field| field.value).unwrap_or_default();
     let (source, target) = (value("source"), value(TARGET));
-    let qty = value_as_f64(&json!(value("qty"))).filter(|value| value.is_finite()).unwrap_or_default();
-    let rate = value_as_f64(&json!(value("rate"))).filter(|value| value.is_finite()).unwrap_or_default();
+    let qty = value_as_f64(&json!(value("qty").as_str())).filter(|value| value.is_finite()).unwrap_or_default();
+    let rate = value_as_f64(&json!(value("rate").as_str())).filter(|value| value.is_finite()).unwrap_or_default();
     let max = app.get_item_stock_dialog_max().parse::<f64>().unwrap_or_default();
     let error = if qty <= 0.0 {
         "Quantity must be greater than zero".to_owned()
@@ -188,9 +188,8 @@ fn save(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers)
     } else if source == target {
         "Source and target warehouse must be different".to_owned()
     } else {
-        app.set_item_stock_dialog_open(false);
         super::page_head::fetch_draft(app, state, desk, "Stock Entry", ENTRY, json!({
-            "item_code": value("item_code"), "source_warehouse": source, "target_warehouse": target,
+            "item_code": value("item_code").as_str(), "source_warehouse": source.as_str(), "target_warehouse": target.as_str(),
             "qty": qty, "rate": rate,
         }));
         return;
