@@ -203,6 +203,7 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
         else {
             continue;
         };
+        let previous_rate = num(row.get("rate"));
         if let Some(price) = child.get("price_list_rate") {
             row["price_list_rate"] = price.clone();
             if num(Some(price)) == 0.0 {
@@ -237,10 +238,71 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
             if num(row.get("price_list_rate")) != 0.0 {
                 apply_pricing_rule_on_item(row, &precision);
             }
-            manual_rate(row, conversion_rate, &precision);
+            if num(row.get("blanket_order_rate")) == 0.0 || num(row.get("rate")) != previous_rate {
+                manual_rate(row, conversion_rate, &precision);
+            }
             set_stock_uom_rate(row);
         }
     }
+}
+
+fn apply_product_discount(
+    client: &ErpClient,
+    doc: &mut Value,
+    response: &Value,
+) -> Result<(), String> {
+    let Some(free_items) = response["free_item_data"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    else {
+        return Ok(());
+    };
+    let child_doctype = format!("{} Item", txt(doc.get("doctype")));
+    let first = doc["items"][0].clone();
+    let cost_center = if value_is_truthy(doc.get("is_pos")) {
+        let profile = txt(doc.get("pos_profile"));
+        let result = client
+            .get_method(
+                "frappe.client.get_value",
+                &[
+                    ("doctype", "POS Profile"),
+                    ("filters", profile),
+                    ("fieldname", "cost_center"),
+                ],
+            )
+            .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
+        result
+            .get("cost_center")
+            .filter(|value| value_is_truthy(Some(value)))
+            .cloned()
+    } else {
+        None
+    };
+    for free in free_items {
+        let existing = doc["items"].as_array().and_then(|items| {
+            items.iter().position(|row| {
+                value_is_truthy(row.get("is_free_item"))
+                    && row["item_code"] == free["item_code"]
+                    && row["pricing_rules"] == free["pricing_rules"]
+            })
+        });
+        let index = existing.unwrap_or_else(|| {
+            crate::frappe_write::child_table::add_child_row(doc, "items", &child_doctype, None)
+        });
+        let row = &mut doc["items"][index];
+        copy_response_fields(row, free);
+        if let Some(center) = &cost_center {
+            row["cost_center"] = center.clone();
+        }
+        if index != 0 {
+            for field in ["expense_account", "income_account"] {
+                if let Some(value) = first.get(field) {
+                    row[field] = value.clone();
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn post(client: &ErpClient, endpoint: &str, payload: &Value) -> Result<Value, String> {
@@ -425,6 +487,9 @@ fn apply_price_list(
         doc["plc_conversion_rate"] = parent["plc_conversion_rate"].clone();
     }
     apply_pricing_children(doc, &response["children"], settings);
+    for child in response["children"].as_array().into_iter().flatten() {
+        apply_product_discount(client, doc, child)?;
+    }
     if let Some(rows) = doc.get("items").and_then(Value::as_array) {
         if !rows.is_empty() {
             *doc = calculate_transaction_totals(doc, settings)?;
@@ -756,6 +821,9 @@ fn apply_server_pricing_rule(
         &payload,
     )?;
     apply_pricing_children(doc, &response, settings);
+    for child in response.as_array().into_iter().flatten() {
+        apply_product_discount(client, doc, child)?;
+    }
     Ok(())
 }
 
@@ -763,13 +831,14 @@ fn remove_server_pricing_rule(
     client: &ErpClient,
     doc: &mut Value,
     index: usize,
-) -> Result<(), String> {
+) -> Result<Option<usize>, String> {
     let item = doc["items"]
         .get(index)
         .cloned()
         .ok_or_else(|| "Missing transaction item".to_owned())?;
-    if txt(item.get("pricing_rules")).is_empty() {
-        return Ok(());
+    let rules = txt(item.get("pricing_rules"));
+    if rules.is_empty() {
+        return Ok(Some(index));
     }
     let item_details = json!({
         "doctype": item.get("doctype").cloned().unwrap_or(Value::Null),
@@ -791,10 +860,33 @@ fn remove_server_pricing_rule(
         "erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item",
         &payload,
     )?;
+    if let Some(free_item) = response["remove_free_item"]
+        .as_str()
+        .filter(|item| !item.is_empty())
+    {
+        let removed: Vec<_> = doc["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(position, row)| {
+                let rule = txt(row.get("pricing_rules"));
+                (row["item_code"] == free_item
+                    && value_is_truthy(row.get("is_free_item"))
+                    && rules.contains(rule))
+                .then_some(position)
+            })
+            .collect();
+        for &position in removed.iter().rev() {
+            crate::frappe_write::child_table::delete_child_row(doc, "items", position);
+        }
+        return Ok((!removed.contains(&index))
+            .then(|| index - removed.iter().filter(|&&position| position < index).count()));
+    }
     if let Some(row) = item_mut(doc, index) {
         copy_response_fields(row, &response);
     }
-    Ok(())
+    Ok(Some(index))
 }
 
 // transaction.js: process_item_selection
@@ -937,6 +1029,7 @@ pub(super) fn select_item(
     }
     let tax_map = doc["items"][index]["item_tax_rate"].clone();
     add_taxes_from_item_tax_template(&mut doc, &tax_map, settings);
+    apply_product_discount(client, &mut doc, &fields)?;
     conversion_factor_fields(&mut doc, index, &precision);
     stock_uom_rate(&mut doc, index);
     calculate_transaction_totals(&doc, settings).map(Some)
@@ -982,6 +1075,29 @@ fn set_stock_uom_rate(item: &mut Value) {
     let rate = num(item.get("rate"));
     if rate != 0.0 && conversion != 0.0 {
         put(item, "stock_uom_rate", rate / conversion);
+    }
+}
+
+fn set_gross_profit(
+    doctype: &str,
+    row: &mut Value,
+    conversion_rate: f64,
+    precision: &TransactionPrecision<'_>,
+) {
+    let valuation_rate = num(row.get("valuation_rate"));
+    if matches!(doctype, "Sales Order" | "Quotation") && valuation_rate != 0.0 {
+        let conversion_rate = if conversion_rate == 0.0 {
+            1.0
+        } else {
+            conversion_rate
+        };
+        let profit =
+            (num(row.get("rate")) * conversion_rate - valuation_rate) * num(row.get("stock_qty"));
+        put(
+            row,
+            "gross_profit",
+            rounded_field(profit, "amount", row, precision),
+        );
     }
 }
 
@@ -1057,6 +1173,7 @@ pub(crate) fn apply_item_trigger(
     settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
     let mut doc = source.clone();
+    let mut index = index;
     let precision = settings.precision(source);
     let conversion_rate = num(doc.get("conversion_rate"));
     let item = doc["items"]
@@ -1070,10 +1187,14 @@ pub(crate) fn apply_item_trigger(
             }
             return Ok(doc);
         }
-        "qty" => {
+        "qty" => 'quantity: {
             if !is_mapped_item(&doc, &item) {
                 if let Some(client) = client {
-                    remove_server_pricing_rule(client, &mut doc, index)?;
+                    let Some(current_index) = remove_server_pricing_rule(client, &mut doc, index)?
+                    else {
+                        break 'quantity;
+                    };
+                    index = current_index;
                 }
                 conversion_factor_fields(&mut doc, index, &precision);
                 if let Some(client) = client {
@@ -1082,6 +1203,18 @@ pub(crate) fn apply_item_trigger(
                 stock_uom_rate(&mut doc, index);
                 if let Some(client) = client {
                     apply_server_pricing_rule(client, &mut doc, index, settings)?;
+                    stock_uom_rate(&mut doc, index);
+                    if !txt(item.get("item_code")).is_empty()
+                        && !value_is_truthy(doc["__onload"].get("load_after_mapping"))
+                    {
+                        let conversion_rate = num(doc.get("conversion_rate"));
+                        set_gross_profit(
+                            txt(source.get("doctype")),
+                            &mut doc["items"][index],
+                            conversion_rate,
+                            &precision,
+                        );
+                    }
                 }
             } else {
                 conversion_factor_fields(&mut doc, index, &precision);
@@ -1343,6 +1476,29 @@ mod tests {
         assert_eq!(row["margin_type"], "");
         assert_eq!(row["discount_amount"].as_f64(), Some(20.0));
         assert_eq!(row["rate_with_margin"].as_f64(), Some(100.0));
+    }
+
+    #[test]
+    fn blanket_order_discount_survives_repricing_at_the_same_rate() {
+        let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"doctype": "Sales Order Item", "parenttype": "Sales Order", "name": "row",
+                       "rate": 72, "price_list_rate": 100, "blanket_order_rate": 40,
+                       "conversion_factor": 2, "discount_percentage": 10}]});
+        let response =
+            json!([{"doctype": "Sales Order Item", "name": "row", "price_list_rate": 100}]);
+        apply_pricing_children(&mut doc, &response, &settings(&SysDefaults::default()));
+        let item = &doc["items"][0];
+        assert_eq!(item["rate"].as_f64(), Some(72.0));
+        assert_eq!(item["discount_percentage"].as_f64(), Some(10.0));
+        assert_eq!(item["discount_amount"].as_f64(), Some(8.0));
+        assert_eq!(item["rate_with_margin"].as_f64(), Some(80.0));
+
+        doc["items"][0]["rate"] = json!(75);
+        apply_pricing_children(&mut doc, &response, &settings(&SysDefaults::default()));
+        let item = &doc["items"][0];
+        assert_eq!(item["rate"].as_f64(), Some(72.0));
+        assert_eq!(item["discount_percentage"].as_f64(), Some(0.0));
+        assert_eq!(item["discount_amount"].as_f64(), Some(0.0));
     }
 
     #[test]
