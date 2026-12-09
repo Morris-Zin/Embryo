@@ -751,6 +751,51 @@ mod tests {
     }
 
     #[test]
+    fn update_items_keeps_draft_when_reserved_stock_release_is_declined() {
+        use super::super::super::desktop_test_support::click_element;
+
+        run_ui(|events| {
+            let doc = json!({
+                "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1,
+                "__onload": {"has_reserved_stock": 1}, "delivery_date": "2099-02-01",
+                "items": [{"name": "row-1", "item_code": "CODE", "uom": "Nos",
+                    "delivery_date": "2099-02-01", "qty": 1, "rate": 2}],
+            });
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = open_dialog(&server, doc, json!([]));
+            let app = &fixture.app;
+            app.window().set_size(slint::LogicalSize::new(1440.0, 1000.0));
+            app.show().unwrap();
+            app.invoke_update_items_select(0);
+            app.invoke_update_items_edit("qty".into(), "5".into());
+            app.invoke_update_items_submit(false);
+            assert!(app.get_update_items_confirm());
+            click_element(app, "No");
+            assert!(!app.get_update_items_confirm());
+            assert!(app.get_update_items_open());
+            assert_eq!(app.get_update_items_row(), 0);
+            assert_eq!(field_value(app, "qty"), "5");
+            let route = format!("POST /api/method/{METHOD}");
+            assert!(!server.requests.lock().unwrap().iter().any(|request| request.route == route));
+
+            app.invoke_update_items_submit(false);
+            assert!(app.get_update_items_confirm());
+            click_element(app, "Yes");
+            events.until("updated items sent", || !app.get_frappe_form_busy());
+            let requests = server.requests.lock().unwrap();
+            let writes = requests.iter().filter(|request| request.route == route).collect::<Vec<_>>();
+            assert_eq!(writes.len(), 1);
+            let args: Value = serde_json::from_str(&writes[0].body).unwrap();
+            assert_eq!(args["parent_doctype"], "Sales Order");
+            assert_eq!(args["parent_doctype_name"], "ORDER-1");
+            assert_eq!(args["child_docname"], "items");
+            let rows: Value = serde_json::from_str(args["trans_items"].as_str().unwrap()).unwrap();
+            assert_eq!(rows[0]["docname"], "row-1");
+            assert_eq!(rows[0]["qty"], 5.0);
+        });
+    }
+
+    #[test]
     fn update_items_projects_warehouse_and_finished_good_picker_choices() {
         run_ui(|events| {
             let server = DeskServer::new(|request| {

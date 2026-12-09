@@ -1452,7 +1452,7 @@ export component AppWindow inherits Window {
         confirm-label: "Yes";
         cancel-label: "No";
         confirmed(kind) => { root.update-items-submit(true); }
-        cancelled => { root.update-items-close(); }
+        cancelled => { root.update-items-confirm = false; }
     }
 
     if root.link-popup-open: FrappeLinkAutocompletePopup {
