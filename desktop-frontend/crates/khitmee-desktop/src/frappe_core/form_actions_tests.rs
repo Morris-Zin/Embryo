@@ -499,7 +499,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
                             "customer": "Party", "customer_group": "Retail", "supplier_group": "Local Vendors",
                             "customer_address": "New Address", "shipping_address_name": "Ship To",
                             "address_display": "One &amp; Two<br>Yangon", "tax_category": "Local",
-                            "taxes": [], "items": [item()], "conversion_rate": 1,
+                            "taxes": [], "items": [item()], "conversion_rate": 1, "__unsaved": 1,
                         },
                         "tax_category": "Local", "item_codes": [["Item", "row-1"]],
                         "item_rates": {"row-1": 100}, "item_tax_templates": {"row-1": "Old VAT"},
