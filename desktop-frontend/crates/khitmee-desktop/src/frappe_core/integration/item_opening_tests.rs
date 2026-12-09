@@ -40,6 +40,12 @@ fn item_opening_stock_uses_item_defaults_and_reloads() {
         app.invoke_item_opening_stock_edited("company".into(), "B".into());
         assert_eq!(app.get_item_opening_stock_fields().row_data(1).unwrap().value, "Store B");
         app.invoke_item_opening_stock_edited("qty".into(), "3".into());
+        app.invoke_item_opening_stock_edited("valuation_rate".into(), "5O".into());
+        app.invoke_item_opening_stock_save();
+        assert!(app.get_item_opening_stock_open());
+        assert_eq!(app.get_item_opening_stock_error(), "Enter a valid valuation rate.");
+        assert!(server.requests.lock().unwrap().iter().all(|request| request.route != OPENING));
+        app.invoke_item_opening_stock_edited("valuation_rate".into(), "5".into());
         app.invoke_item_opening_stock_save();
         events.until("opening stock reload", || !app.get_frappe_form_busy());
         assert!(!app.get_item_opening_stock_open());
