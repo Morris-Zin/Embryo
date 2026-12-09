@@ -1074,6 +1074,32 @@ fn conversion_factor_fields(doc: &mut Value, index: usize, precision: &Transacti
     put(doc, "total_net_weight", total_weight);
 }
 
+fn calculate_received_qty(
+    doc: &mut Value,
+    index: usize,
+    precision: &TransactionPrecision<'_>,
+) -> Result<(), String> {
+    let is_return = value_is_truthy(doc.get("is_return"));
+    let row = &mut doc["items"][index];
+    let qty = rounded_field(num(row.get("qty")), "qty", row, precision);
+    let rejected = rounded_field(num(row.get("rejected_qty")), "rejected_qty", row, precision);
+    if !is_return && (qty < 0.0 || rejected < 0.0) {
+        let label = if qty < 0.0 { "Accepted Quantity" } else { "Rejected Quantity" };
+        return Err(format!(
+            "Row #{}: {label} can not be negative for item {}",
+            row["idx"],
+            txt(row.get("item_code"))
+        ));
+    }
+    let received = rounded_field(qty + rejected, "received_qty", row, precision);
+    let conversion = rounded_field(num(row.get("conversion_factor")), "conversion_factor", row, precision);
+    put(row, "qty", qty);
+    put(row, "rejected_qty", rejected);
+    put(row, "received_qty", received);
+    put(row, "received_stock_qty", received * conversion);
+    Ok(())
+}
+
 fn stock_uom_rate(doc: &mut Value, index: usize) {
     if let Some(item) = item_mut(doc, index) {
         set_stock_uom_rate(item);
@@ -1192,24 +1218,9 @@ pub(crate) fn apply_item_trigger(
         .ok_or_else(|| "Missing transaction item".to_owned())?;
     match field {
         "rejected_qty" => {
-            if !matches!(txt(doc.get("doctype")), "Purchase Invoice" | "Purchase Receipt") {
-                return Ok(doc);
+            if matches!(txt(doc.get("doctype")), "Purchase Invoice" | "Purchase Receipt") {
+                calculate_received_qty(&mut doc, index, &precision)?;
             }
-            let is_return = value_is_truthy(doc.get("is_return"));
-            let row = &mut doc["items"][index];
-            let qty = rounded_field(num(row.get("qty")), "qty", row, &precision);
-            let rejected = rounded_field(num(row.get("rejected_qty")), "rejected_qty", row, &precision);
-            if !is_return && (qty < 0.0 || rejected < 0.0) {
-                let label = if qty < 0.0 { "Accepted Quantity" } else { "Rejected Quantity" };
-                return Err(format!("Row #{}: {label} can not be negative for item {}",
-                    row["idx"], txt(row.get("item_code"))));
-            }
-            let received = rounded_field(qty + rejected, "received_qty", row, &precision);
-            let conversion = rounded_field(num(row.get("conversion_factor")), "conversion_factor", row, &precision);
-            put(row, "qty", qty);
-            put(row, "rejected_qty", rejected);
-            put(row, "received_qty", received);
-            put(row, "received_stock_qty", received * conversion);
             return Ok(doc);
         }
         "item_tax_template" => {
@@ -1219,6 +1230,12 @@ pub(crate) fn apply_item_trigger(
             return Ok(doc);
         }
         "qty" => 'quantity: {
+            let doctype = txt(doc.get("doctype"));
+            if doctype == "Purchase Receipt"
+                || (doctype == "Purchase Invoice" && value_is_truthy(doc.get("update_stock")))
+            {
+                calculate_received_qty(&mut doc, index, &precision)?;
+            }
             if !is_mapped_item(&doc, &item) {
                 if let Some(client) = client {
                     let Some(current_index) = remove_server_pricing_rule(client, &mut doc, index)?
