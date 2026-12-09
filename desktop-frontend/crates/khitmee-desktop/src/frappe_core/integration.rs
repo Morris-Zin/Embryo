@@ -4347,8 +4347,9 @@ pub fn bind_full_desk_callbacks(
                 }
                 return;
             }
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
+            let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
+            if updated {
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
@@ -4375,6 +4376,25 @@ pub fn bind_full_desk_callbacks(
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     modal.row_index, key.to_string());
             }
+            if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
+                let index = desk_ref.write.state.child_row_modal.row_index;
+                desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index));
+                let stored = state_ref.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| doc["taxes"].get(index)).and_then(|row| row.get(key.as_str())).cloned();
+                let typed = val.trim().parse::<f64>().unwrap_or(0.0);
+                let unchanged = match &stored {
+                    Some(serde_json::Value::Number(number)) => number.as_f64() == Some(typed),
+                    Some(serde_json::Value::String(text)) => text == val.as_str(),
+                    _ => val.trim().is_empty(),
+                };
+                if unchanged {
+                    if let Some(field) = desk_ref.write.state.child_row_modal.fields.iter_mut()
+                        .find(|field| field.key == key.as_str())
+                    {
+                        field.value = val.to_string();
+                    }
+                }
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
@@ -4385,7 +4405,14 @@ pub fn bind_full_desk_callbacks(
         move |key, value| {
             let mut desk = desk.borrow_mut();
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
-                .map(|(previous, field)| *previous != crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str()));
+                .map(|(previous, field)| {
+                    let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
+                    match (previous.as_f64(), next.as_f64()) {
+                        (Some(previous), Some(next)) => previous != next,
+                        _ if previous.is_null() => !value.is_empty(),
+                        _ => *previous != next,
+                    }
+                });
             if let Some(changed) = changed {
                 if changed {
                     desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
@@ -4404,7 +4431,14 @@ pub fn bind_full_desk_callbacks(
         move |key, value| {
             let mut desk = desk.borrow_mut();
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
-                .map(|(previous, field)| *previous != crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str()));
+                .map(|(previous, field)| {
+                    let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
+                    match (previous.as_f64(), next.as_f64()) {
+                        (Some(previous), Some(next)) => previous != next,
+                        _ if previous.is_null() => !value.is_empty(),
+                        _ => *previous != next,
+                    }
+                });
             if let Some(changed) = changed {
                 if changed {
                     desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
@@ -4495,11 +4529,13 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
-                if desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()) {
-                    desk_writes::refresh_journal_totals(&mut state_ref, &key);
-                }
+            let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
+                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
+            if deleted {
+                desk_writes::refresh_journal_totals(&mut state_ref, &key);
+            }
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -5194,6 +5230,9 @@ mod form_actions_tests;
 #[path = "tax_rows_tests.rs"]
 mod tax_rows_tests;
 #[cfg(test)]
+#[path = "transaction_tax_edit_tests.rs"]
+mod transaction_tax_edit_tests;
+#[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
 
@@ -5389,6 +5428,66 @@ mod tests {
     fn report_key_normalization_accepts_tab_prefixed_keys() {
         assert_eq!(normalized_report_key("`tabSales Invoice`.`name`"), "name");
         assert_eq!(normalized_report_key("name"), "name");
+    }
+
+    #[test]
+    fn report_pie_and_donut_sum_values_across_datasets() {
+        use slint::Model;
+        let mut report = ReportController::new("USD");
+        for kind in ["pie", "donut"] {
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Revenue", &serde_json::json!({
+                    "result": [["East", 2]],
+                    "chart": {"type": kind, "data": {"labels": ["East", "West", "South"], "datasets": [
+                        {"values": [2, 8, -3]}, {"values": [4, -4, 1]}, {"values": [3, 2]}
+                    ]}}
+                }),
+            ));
+            let plot = report.chart_plot();
+            assert_eq!(plot.samples.row_count(), 2);
+            let east = plot.samples.row_data(0).unwrap();
+            let west = plot.samples.row_data(1).unwrap();
+            assert_eq!((east.label.as_str(), east.value.as_str()), ("East", "9"));
+            assert_eq!((west.label.as_str(), west.value.as_str()), ("West", "6"));
+            assert!((east.end - 0.6).abs() < 0.0001);
+            assert_eq!(west.start, east.end);
+            assert_eq!(west.end, 1.0);
+        }
+    }
+
+    #[test]
+    fn grouped_report_bar_tooltips_follow_the_drawn_bars() {
+        use super::desktop_test_support::{run_ui, visible_element};
+        use slint::{platform::WindowEvent, LogicalPosition, LogicalSize};
+        run_ui(|_| {
+            let app = AppWindow::new().unwrap();
+            app.window().set_size(LogicalSize::new(1440.0, 1000.0));
+            app.set_current_screen(10);
+            let mut report = ReportController::new("USD");
+            report.apply_report_result(khitmee_erp::report::parse_query_report_response(
+                "Revenue", &serde_json::json!({
+                    "result": [["East", 8]],
+                    "chart": {"type": "bar", "data": {"labels": ["East", "West"], "datasets": [
+                        {"name": "Actual", "values": [8, 3]}, {"name": "Budget", "values": [9, 4]},
+                        {"name": "Forecast", "values": [10, 5]}
+                    ]}}
+                }),
+            ));
+            app.set_report_chart(report.chart_plot());
+            let chart = visible_element(&app, "Bar report chart").unwrap();
+            let origin = chart.absolute_position();
+            let center = origin.x + 60.0 + (chart.size().width - 84.0) / 4.0;
+            for (offset, tip) in [(-32.0, "East · Actual · 8"), (0.0, "East · Budget · 9"), (32.0, "East · Forecast · 10")] {
+                app.window().dispatch_event(WindowEvent::PointerMoved {
+                    position: LogicalPosition::new(center + offset, origin.y + 130.0),
+                });
+                assert!(visible_element(&app, tip).is_some(), "missing {tip}");
+            }
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(center - 80.0, origin.y + 130.0),
+            });
+            assert!(visible_element(&app, "East · Forecast · 10").is_none());
+        });
     }
 
     #[test]
