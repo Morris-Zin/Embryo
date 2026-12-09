@@ -997,7 +997,7 @@ fn transaction_triggers_editing_return_serials_preserves_quantities_without_repr
 }
 
 #[test]
-fn transaction_triggers_legacy_item_selection_adds_template_tax_rows() {
+fn transaction_triggers_legacy_item_selection_updates_promotion_and_adds_template_tax() {
     use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::select_item;
     use khitmee_erp::sysdefaults::SysDefaults;
@@ -1012,6 +1012,10 @@ fn transaction_triggers_legacy_item_selection_adds_template_tax_rows() {
         DeskReply::json(json!({"message": {
             "price_list_rate": 100, "conversion_factor": 1, "uom": "Nos",
             "item_tax_template": "Standard", "item_tax_rate": r#"{"Special - Co": 10}"#,
+            "free_item_data": [{
+                "item_code": "GIFT", "pricing_rules": "PROMO", "qty": 2, "rate": 0,
+                "is_free_item": 1, "conversion_factor": 1,
+            }],
         }}))
     });
     let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
@@ -1023,7 +1027,12 @@ fn transaction_triggers_legacy_item_selection_adds_template_tax_rows() {
     };
     let source = json!({
         "doctype": "Purchase Order", "name": "PO-1", "company": "Khitmee", "conversion_rate": 1,
-        "items": [{"doctype": "Purchase Order Item", "name": "row-1", "item_code": "ITEM", "qty": 1}],
+        "items": [
+            {"doctype": "Purchase Order Item", "name": "row-1", "item_code": "ITEM",
+             "qty": 1, "expense_account": "Purchases"},
+            {"doctype": "Purchase Order Item", "name": "row-2", "item_code": "GIFT",
+             "qty": 1, "pricing_rules": "PROMO", "is_free_item": 1, "rate": 0},
+        ],
         "taxes": [],
     });
 
@@ -1032,6 +1041,10 @@ fn transaction_triggers_legacy_item_selection_adds_template_tax_rows() {
         .unwrap();
 
     assert_eq!(doc["items"][0]["item_tax_template"], "Standard");
+    assert_eq!(doc["items"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["items"][1]["item_code"], "GIFT");
+    assert_eq!(doc["items"][1]["qty"].as_f64(), Some(2.0));
+    assert_eq!(doc["items"][1]["expense_account"], "Purchases");
     assert_eq!(doc["taxes"].as_array().unwrap().len(), 1);
     assert_eq!(doc["taxes"][0]["doctype"], "Purchase Taxes and Charges");
     assert_eq!(doc["taxes"][0]["category"], "Total");

@@ -243,6 +243,65 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
     }
 }
 
+fn apply_product_discount(
+    client: &ErpClient,
+    doc: &mut Value,
+    response: &Value,
+) -> Result<(), String> {
+    let Some(free_items) = response["free_item_data"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    else {
+        return Ok(());
+    };
+    let child_doctype = format!("{} Item", txt(doc.get("doctype")));
+    let first = doc["items"][0].clone();
+    let cost_center = if value_is_truthy(doc.get("is_pos")) {
+        let profile = txt(doc.get("pos_profile"));
+        let result = client
+            .get_method(
+                "frappe.client.get_value",
+                &[
+                    ("doctype", "POS Profile"),
+                    ("filters", profile),
+                    ("fieldname", "cost_center"),
+                ],
+            )
+            .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
+        result
+            .get("cost_center")
+            .filter(|value| value_is_truthy(Some(value)))
+            .cloned()
+    } else {
+        None
+    };
+    for free in free_items {
+        let existing = doc["items"].as_array().and_then(|items| {
+            items.iter().position(|row| {
+                value_is_truthy(row.get("is_free_item"))
+                    && row["item_code"] == free["item_code"]
+                    && row["pricing_rules"] == free["pricing_rules"]
+            })
+        });
+        let index = existing.unwrap_or_else(|| {
+            crate::frappe_write::child_table::add_child_row(doc, "items", &child_doctype, None)
+        });
+        let row = &mut doc["items"][index];
+        copy_response_fields(row, free);
+        if let Some(center) = &cost_center {
+            row["cost_center"] = center.clone();
+        }
+        if index != 0 {
+            for field in ["expense_account", "income_account"] {
+                if let Some(value) = first.get(field) {
+                    row[field] = value.clone();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn post(client: &ErpClient, endpoint: &str, payload: &Value) -> Result<Value, String> {
     let mut payload = payload.clone();
     canonicalize_wire_numbers(&mut payload);
@@ -947,6 +1006,7 @@ pub(super) fn select_item(
     }
     let tax_map = doc["items"][index]["item_tax_rate"].clone();
     add_taxes_from_item_tax_template(&mut doc, &tax_map, settings);
+    apply_product_discount(client, &mut doc, &fields)?;
     conversion_factor_fields(&mut doc, index, &precision);
     stock_uom_rate(&mut doc, index);
     Ok(Some(calculate_transaction_totals(&doc, settings)))
