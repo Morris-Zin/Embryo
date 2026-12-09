@@ -353,6 +353,8 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
 #[test]
 fn party_refresh_contact_selection_and_clear_update_details() {
     use super::desk_writes::edit_transaction_header;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     const VALIDATE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
     const DETAILS: &str = "POST /api/method/frappe.contacts.doctype.contact.contact.get_contact_details";
@@ -364,6 +366,8 @@ fn party_refresh_contact_selection_and_clear_update_details() {
     run_ui(move |events| {
         for doctype in ["Sales Invoice", "Purchase Order", "Payment Entry"] {
             let expected = contact_fields.clone();
+            let (request_arrived, wait_for_request) = mpsc::channel();
+            let (release_reply, wait_for_release) = mpsc::channel();
             let server = DeskServer::new(move |request| match request.route.as_str() {
                 VALIDATE => {
                     assert!(request.body.contains("docname=Contact+Two"));
@@ -372,6 +376,8 @@ fn party_refresh_contact_selection_and_clear_update_details() {
                 DETAILS => {
                     let payload: Value = serde_json::from_str(&request.body).unwrap();
                     assert_eq!(payload, json!({"contact": "Contact Two"}));
+                    request_arrived.send(()).unwrap();
+                    wait_for_release.recv_timeout(Duration::from_secs(30)).unwrap();
                     DeskReply::json(json!({"message": expected}))
                 }
                 _ => DeskReply::json(json!({})),
@@ -394,8 +400,14 @@ fn party_refresh_contact_selection_and_clear_update_details() {
             let app = &fixture.app;
             fixture.desk.borrow_mut().write.state.link_popup.open_for("contact_person", "Contact Person", "Contact", "");
             app.invoke_link_popup_option_selected("Contact Two".into());
-            events.until("contact trigger", || !app.get_frappe_form_busy());
             let payload = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            let release_reply = release_reply;
+            wait_for_request.recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|error| panic!("{doctype} contact details request: {error}"));
+            assert!(app.get_frappe_form_busy(), "{doctype}");
+            assert_eq!(payload()["contact_person"], "Contact One");
+            release_reply.send(()).unwrap();
+            events.until(doctype, || !app.get_frappe_form_busy());
             assert_eq!(payload()["contact_person"], "Contact Two");
             for (key, value) in contact_fields.as_object().unwrap() {
                 assert_eq!(payload()[key], *value);
