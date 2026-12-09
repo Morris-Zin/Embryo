@@ -966,7 +966,9 @@ fn apply_tax_template(
         }
     }
     let address_change = matches!(source, TaxTemplateSource::Address);
-    if replaces_tax_rows && !(address_change && has_return_source(doc)) {
+    if replaces_tax_rows && address_change && has_return_source(doc) {
+        restore_item_template_taxes(doc, settings);
+    } else if replaces_tax_rows {
         refresh_item_tax_rates(client, doc, &source)?;
         if address_change {
             let item_tax_rates = doc["items"].as_array().into_iter().flatten()
