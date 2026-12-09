@@ -1787,19 +1787,19 @@ fn mapping_picker_searches_filters_pages_and_imports_selected_sources() {
         }
         let app = &fixture.app;
         app.invoke_frappe_source_event("open".into(), "Quotation".into(), "".into());
-        events.until("initial 20 sources", || app.get_frappe_source_rows().row_count() == 20);
+        events.until_with_timers("initial 20 sources", || app.get_frappe_source_rows().row_count() == 20);
         assert!(app.get_frappe_source_more());
         assert_eq!(app.get_frappe_source_fields().row_data(0).unwrap().value, "Buyer");
         app.invoke_frappe_source_event("check".into(), "Q-00".into(), "1".into());
         app.invoke_frappe_source_event("filter".into(), "party_name".into(), "New Buyer".into());
         app.invoke_frappe_source_event("search".into(), "".into(), "new".into());
-        events.until("filtered page and retained selection", || app.get_frappe_source_rows().row_count() == 21);
+        events.until_with_timers("filtered page and retained selection", || app.get_frappe_source_rows().row_count() == 21);
         assert!(app.get_frappe_source_rows().row_data(0).unwrap().checked);
         app.invoke_frappe_source_event("more".into(), "".into(), "".into());
-        events.until("40 filtered rows plus checked source", || app.get_frappe_source_rows().row_count() == 41);
+        events.until_with_timers("40 filtered rows plus checked source", || app.get_frappe_source_rows().row_count() == 41);
         app.invoke_frappe_source_event("check".into(), "Q-new25".into(), "1".into());
         app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
-        events.until("mapped draft is displayed", || {
+        events.until_with_timers("mapped draft is displayed", || {
             fixture.state.borrow().frappe_current_document_payload.as_ref()
                 .is_some_and(|doc| doc["items"][0]["item_code"] == "Mapped Item")
         });
