@@ -192,7 +192,7 @@ export component AppWindow inherits Window {
     in property <[FrappeFilterField]> frappe-filter-fields: [];
     in property <[FrappeGroupFieldChoice]> frappe-group-editor-choices: [];
     in property <[FrappeGroupFieldChoice]> frappe-group-editor-matches: [];
-    in property <bool> frappe-group-editor-open: false;
+    in-out property <bool> frappe-group-editor-open: false;
     in property <bool> frappe-group-editor-saving: false;
     in property <string> frappe-group-editor-error: "";
     in property <[FrappeGroupByField]> frappe-group-fields: [];

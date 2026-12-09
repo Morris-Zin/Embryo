@@ -2143,7 +2143,7 @@ pub(crate) fn save_group_fields(app: &AppWindow, state: &PilotState) {
         app.invoke_focus_desk_shortcuts();
         return;
     }
-    let Some(client) = live_erp_client(state).filter(|client| client.username() != "Guest") else {
+    let Some(client) = state.erp_client.clone().filter(|client| client.username() != "Guest") else {
         app.set_frappe_group_editor_error("Sign in to save quick filters.".into());
         return;
     };
