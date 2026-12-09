@@ -2205,7 +2205,16 @@ struct LoadedForm {
     document: serde_json::Value,
     boot: Option<serde_json::Value>,
     stale_metadata: bool,
+    round_row_wise_tax: Option<bool>,
     extras: FormExtras,
+}
+
+pub(super) fn fetch_round_row_wise_tax(client: &ErpClient) -> Option<bool> {
+    let settings = client.post_method(
+        "erpnext.controllers.taxes_and_totals.get_rounding_tax_settings",
+        &serde_json::json!({}),
+    ).ok()?;
+    (!settings.is_null()).then(|| frappe_boolish(Some(&settings)))
 }
 
 pub(super) fn form_is_fresh(state: &PilotState, doctype: &str, name: &str) -> bool {
@@ -2349,11 +2358,18 @@ pub(crate) fn refresh_frappe_form_with_document(
                 timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
                 ..FormExtras::default()
             };
-            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, extras }))
+            let round_row_wise_tax = if uses_transaction_controller(&meta)
+                && boot.as_ref().and_then(|boot| boot["sysdefaults"].get("round_row_wise_tax")).is_none()
+            {
+                fetch_round_row_wise_tax(&client)
+            } else {
+                None
+            };
+            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, round_row_wise_tax, extras }))
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2372,6 +2388,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 state.frappe_metadata.insert(doctype.clone(), metadata);
                 if state.frappe_boot.is_none() {
                     state.frappe_boot = boot;
+                }
+                if let (Some(boot), Some(round_row_wise_tax)) = (state.frappe_boot.as_mut(), round_row_wise_tax) {
+                    boot["sysdefaults"]["round_row_wise_tax"] = serde_json::json!(round_row_wise_tax);
                 }
                 if matches!(desk.router.current(), Route::Form { name: current, .. } if current.is_empty()) && !name.is_empty() {
                     desk.router.replace_current(Route::Form { doctype: doctype.clone(), name: name.clone() });

@@ -7,6 +7,7 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
     let kind = match chart.chart_type.as_str() {
         "pie" => return circular_plot(chart, "Pie"),
         "donut" => return circular_plot(chart, "Donut"),
+        "percentage" => return circular_plot(chart, "Percentage"),
         "line" => "Line",
         _ => "Bar",
     };
@@ -38,12 +39,23 @@ pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
     let ticks = (0..=4).map(|index| short_number(low + range * index as f64 / 4.0).into()).collect();
     ReportChartPlot {
         kind: kind.into(),
+        title: chart.title.as_str().into(),
+        colors: chart_colors(chart),
         zero: (-low / range) as f32,
         ticks: slint_model(ticks),
         labels: slint_model(chart.labels.iter().map(|label| label.as_str().into()).collect()),
         samples: slint_model(samples),
         series: slint_model(series),
     }
+}
+
+fn chart_colors(chart: &ReportChart) -> slint::ModelRc<slint::Color> {
+    slint_model(chart.colors.iter().map(|color| {
+        color.strip_prefix('#').filter(|hex| hex.len() == 6)
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .map(|rgb| slint::Color::from_argb_encoded(0xff00_0000 | rgb))
+            .unwrap_or_default()
+    }).collect())
 }
 
 fn circular_plot(chart: &ReportChart, kind: &str) -> ReportChartPlot {
@@ -53,12 +65,14 @@ fn circular_plot(chart: &ReportChart, kind: &str) -> ReportChartPlot {
     }).collect();
     let total: f64 = slices.iter().map(|(_, value)| value).sum();
     let mut sum = 0.0;
-    let samples = slices.iter().map(|(label, value)| {
+    let samples = slices.iter().enumerate().map(|(slot, (label, value))| {
         let start = if total > 0.0 { (sum / total) as f32 } else { 0.0 };
         sum += value;
         ReportChartSample {
+            slot: slot as i32,
             label: label.as_str().into(),
             value: short_number(*value).into(),
+            detail: format!("{label} · {value}").into(),
             start,
             end: if total > 0.0 { (sum / total) as f32 } else { 0.0 },
             ..Default::default()
@@ -66,6 +80,8 @@ fn circular_plot(chart: &ReportChart, kind: &str) -> ReportChartPlot {
     }).collect();
     ReportChartPlot {
         kind: kind.into(),
+        title: chart.title.as_str().into(),
+        colors: chart_colors(chart),
         labels: slint_model(slices.into_iter().map(|(label, _)| label.as_str().into()).collect()),
         samples: slint_model(samples),
         ..Default::default()
