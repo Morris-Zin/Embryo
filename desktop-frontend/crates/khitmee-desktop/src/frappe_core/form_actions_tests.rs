@@ -1985,6 +1985,11 @@ fn item_setup_duplicate_and_asset_changes_follow_desk() {
                     "conversion_factor":12}],
                 "__onload":{"stock_exists":true,"asset_exists":true},
             }));
+            state.desk_loads.form_extras = Some(Default::default());
+            super::super::form::repaint_frappe_form(app, &mut state);
+        }
+        for key in ["is_stock_item", "is_fixed_asset"] {
+            assert!(app.get_frappe_form_fields().iter().any(|field| field.key == key && field.read_only));
         }
         app.invoke_frappe_action_selected("Duplicate".into());
         events.until("duplicate has editable Item Code", || app.get_frappe_form_fields().iter()
@@ -1995,6 +2000,7 @@ fn item_setup_duplicate_and_asset_changes_follow_desk() {
         assert!(draft()["__onload"].is_null());
         assert_eq!(draft()["uoms"][0]["conversion_factor"], 12);
         assert_ne!(draft()["uoms"][0]["name"], "old-row");
+        assert!(app.get_frappe_form_fields().iter().any(|field| field.key == "serial_no_series"));
 
         assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "item_code", "Data", "COPY"));
         assert_eq!(draft()["item_name"], "COPY");

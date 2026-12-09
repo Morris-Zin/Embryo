@@ -552,7 +552,7 @@ pub(crate) fn frappe_mandatory_depends_on(
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
     if doc["doctype"] == "Item" && field["fieldname"] == "asset_naming_series" {
-        return frappe_boolish(doc.get("is_fixed_asset")) && frappe_boolish(doc.get("auto_create_assets"));
+        return frappe_truthy(doc.get("is_fixed_asset")) && frappe_truthy(doc.get("auto_create_assets"));
     }
     // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
     // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
@@ -1917,7 +1917,7 @@ pub(crate) fn edit_frappe_form_field(
             "item_code" if doc["item_name"].as_str().unwrap_or_default().is_empty() => {
                 doc["item_name"] = doc["item_code"].clone();
             }
-            "is_stock_item" if !frappe_boolish(doc.get("is_stock_item")) => clear_item_tracking(doc),
+            "is_stock_item" if !frappe_truthy(doc.get("is_stock_item")) => clear_item_tracking(doc),
             _ => {}
         }
     }
@@ -2616,7 +2616,7 @@ fn load_form_extras(
             extras.onload = client.get_method("frappe.desk.form.load.getdoc", &[("doctype", "Item"), ("name", name)])
                 .ok().and_then(|reply| reply["docs"][0].get("__onload").cloned());
         }
-        if doctype == "Item" && frappe_boolish(document.get("is_fixed_asset")) {
+        if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
             extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
         }
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
@@ -2895,29 +2895,31 @@ fn apply_frappe_form(
     let item_onload = document.get("__onload").or(extras.onload.as_ref());
     if doctype == "Item" {
         let defaults = boot.as_ref().map(|boot| &boot["user"]["defaults"]);
-        if !frappe_boolish(defaults.and_then(|defaults| defaults.get("enable_serial_and_batch_no_for_item"))) {
+        let item_default = |key: &str| defaults.and_then(|defaults| defaults.get(key))
+            .map(|value| value.as_array().and_then(|values| values.first()).unwrap_or(value));
+        if !khitmee_erp::write_path::value_is_truthy(item_default("enable_serial_and_batch_no_for_item")) {
             form_js_hidden_fields.extend(["serial_no_series", "batch_number_series", "create_new_batch",
                 "has_expiry_date", "retain_sample"].map(str::to_owned));
             form_js_read_only_fields.extend(["has_serial_no", "has_batch_no"].map(str::to_owned));
         }
-        if frappe_boolish(document.get("is_fixed_asset")) {
+        if frappe_truthy(document.get("is_fixed_asset")) {
             form_js_read_only_fields.extend(["has_serial_no", "serial_no_series"].map(str::to_owned));
         }
-        if !frappe_boolish(document.get("auto_create_assets")) {
+        if !frappe_truthy(document.get("auto_create_assets")) {
             form_js_hidden_fields.insert("asset_naming_series".to_owned());
         }
         if is_unsaved_new {
             form_js_hidden_fields.insert("disabled".to_owned());
         } else if let Some(onload) = item_onload {
-            if frappe_boolish(onload.get("stock_exists")) {
+            if frappe_truthy(onload.get("stock_exists")) {
                 form_js_read_only_fields.extend(["is_stock_item", "is_customer_provided_item",
                     "has_serial_no", "has_batch_no", "has_variants"].map(str::to_owned));
             }
-            if frappe_boolish(onload.get("asset_exists")) {
+            if frappe_truthy(onload.get("asset_exists")) {
                 form_js_read_only_fields.insert("is_fixed_asset".to_owned());
             }
         }
-        if defaults.and_then(|defaults| defaults["item_naming_by"].as_str()) != Some("Naming Series")
+        if item_default("item_naming_by").and_then(serde_json::Value::as_str) != Some("Naming Series")
             || frappe_truthy(document.get("variant_of"))
             || (!is_unsaved_new && meta["naming_rule"] == "By \"Naming Series\" field")
         {
