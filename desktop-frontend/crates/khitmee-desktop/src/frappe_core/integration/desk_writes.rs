@@ -674,6 +674,7 @@ pub(super) fn start_link_search(
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
     let options = update_items.and_then(|dialog| dialog.search_options(key));
+    let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if quick.open || update_items.is_some() {
         None
@@ -749,7 +750,7 @@ pub(super) fn start_link_search(
                     None => client.search_form_link(request),
                 }
             } else {
-                client.search_link(&target, &query, Some(&reference), None, 20)
+                client.search_link(&target, &query, Some(&reference), account_filters.as_ref(), 20)
             }
         }).map_err(|err| friendly_message(err.as_ref())),
         move |app, result| {
