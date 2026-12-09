@@ -242,6 +242,7 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
                 Ok(response) => response.as_array().cloned().unwrap_or_default(),
                 Err(error) => return show_alert(error, "red"),
             };
+            if !rows.is_empty() { crate::frappe_core::route_cache::invalidate_after_write(app, state, "Purchase Order", ""); }
             close(app, desk);
             if let [order] = rows.as_slice() {
                 if split {

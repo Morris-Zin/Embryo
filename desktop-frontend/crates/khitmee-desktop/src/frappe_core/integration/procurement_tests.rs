@@ -58,6 +58,70 @@ fn procurement_material_request_maps_with_single_default_supplier() {
     });
 }
 
+#[test]
+fn procurement_material_request_splits_selected_items_by_supplier_and_quantity() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            "POST /api/method/erpnext.stock.doctype.material_request.material_request.get_item_default_suppliers" => {
+                DeskReply::json(json!({"message": [{"material_request_item": "LINE-1", "item_code": "PART", "pending_qty": 4, "supplier": "A"},
+                    {"material_request_item": "LINE-2", "item_code": "OTHER", "pending_qty": 1, "supplier": "B"}]}))
+            }
+            "POST /api/method/erpnext.stock.doctype.material_request.material_request.make_purchase_orders_by_supplier" => {
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"source_name": "MR-1", "item_suppliers": [
+                    {"material_request_item": "LINE-1", "item_code": "PART", "pending_qty": 4, "supplier": "A", "qty": 2.0, "idx": 1, "__checked": 1},
+                    {"material_request_item": "LINE-2", "item_code": "OTHER", "pending_qty": 1, "supplier": "B", "qty": 1.0, "idx": 2, "__checked": 1}
+                ]}));
+                DeskReply::json(json!({"message": ["PO-1", "PO-2"]}))
+            }
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = source_form(&server, "Material Request", "MR-1", json!({"docstatus": 1, "material_request_type": "Subcontracting"}));
+        let app = &fixture.app;
+        app.invoke_frappe_action_selected("Subcontracted Purchase Order".into());
+        events.until("supplier split", || app.get_procurement_dialog_open());
+        app.invoke_procurement_event("edit".into(), "qty:0".into(), "2".into());
+        app.invoke_procurement_event("submit".into(), "".into(), "".into());
+        events.until("created orders", || !app.get_procurement_dialog_open());
+        assert_eq!(fixture.state.borrow().frappe_current_document, "MR-1");
+    });
+}
+
+#[test]
+fn procurement_internal_order_uses_received_quantities_and_the_counterpart_mapper() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            "POST /api/method/erpnext.accounts.doctype.sales_invoice.sales_invoice.get_received_items" => {
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"reference_name": "SO-1",
+                    "doctype": "Purchase Order", "reference_fieldname": "sales_order_item"}));
+                DeskReply::json(json!({"message": {"LINE-1": 1}}))
+            }
+            "POST /api/method/frappe.model.mapper.make_mapped_doc" => {
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"source_name": "SO-1",
+                    "method": "erpnext.selling.doctype.sales_order.sales_order.make_inter_company_purchase_order",
+                    "args": "", "selected_children": "{}"}));
+                DeskReply::json(json!({"message": {"doctype": "Purchase Order", "name": "new-purchase-order-1",
+                    "docstatus": 0, "__islocal": 1, "company": "Counterpart"}}))
+            }
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = source_form(&server, "Sales Order", "SO-1", json!({"docstatus": 1, "is_internal_customer": 1,
+            "company": "Source", "represents_company": "Counterpart", "items": [{"name": "LINE-1", "stock_qty": 2, "conversion_factor": 1}]}));
+        let app = &fixture.app;
+        assert_eq!(app.get_frappe_form_create_actions().row_count(), 0);
+        {
+            let mut state = fixture.state.borrow_mut();
+            let received = procurement::received_items(state.erp_client.as_ref().unwrap(),
+                state.frappe_current_document_payload.as_ref().unwrap(), state.frappe_boot.as_ref());
+            state.desk_loads.form_extras.as_mut().unwrap().received_sales_order_items = received;
+            crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+        }
+        assert!(app.get_frappe_form_create_actions().iter().any(|label| label == "Inter Company Purchase Order"));
+        app.invoke_frappe_action_selected("Inter Company Purchase Order".into());
+        events.until("inter-company Purchase Order", || fixture.state.borrow().frappe_current_document_payload.as_ref()
+            .is_some_and(|doc| doc["doctype"] == "Purchase Order" && doc["company"] == "Counterpart"));
+    });
+}
+
 fn source_form(server: &DeskServer, source: &str, name: &str, mut doc: Value) -> DeskFixture {
     let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: source.into(), name: name.into() });
     {
