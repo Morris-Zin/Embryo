@@ -66,6 +66,8 @@ fn report_builder_group_sends_desk_aggregates_and_rebuilds_columns() {
 
 #[test]
 fn report_builder_child_group_formats_currency_and_filters_the_child_doctype() {
+    use slint::Model;
+
     const RUN: &str = "POST /api/method/frappe.desk.reportview.get";
     const ROOT: &str = "Journal Entry";
     const CHILD: &str = "Journal Entry Account";
@@ -88,6 +90,8 @@ fn report_builder_child_group_formats_currency_and_filters_the_child_doctype() {
     let mut report = ReportController::new("USD");
     report.configure_report_builder(ReportBuilderRequest::new(ROOT, vec!["name".into()]));
     report.set_builder_columns(vec!["name".into()], json!({"fields": [
+        {"fieldname": "account_currency", "label": "Parent Currency", "fieldtype": "Link", "options": "Currency"},
+        {"fieldname": "base_amount", "label": "Base Amount", "fieldtype": "Currency", "options": "account_currency"},
         {"fieldname": "accounts", "fieldtype": "Table", "options": CHILD}
     ]}), &json!({"docs": [{"name": CHILD, "fields": [
         {"fieldname": "account_currency", "label": "Account Currency", "fieldtype": "Link", "options": "Currency"},
@@ -118,10 +122,11 @@ fn report_builder_child_group_formats_currency_and_filters_the_child_doctype() {
     report.run_active_report(&client, false).unwrap();
     assert_eq!(report.project_view().row_count, 2);
 
-    let requests = server.requests.lock().unwrap();
-    let bodies = requests.iter().filter(|request| request.route == RUN)
+    let request_bodies = || server.requests.lock().unwrap().iter()
+        .filter(|request| request.route == RUN)
         .map(|request| serde_json::from_str::<Value>(&request.body).unwrap())
         .collect::<Vec<_>>();
+    let bodies = request_bodies();
     for body in &bodies {
         assert_eq!(body["group_by"], "`tabJournal Entry Account`.`account_currency`");
         assert_eq!(body["aggregate_on_doctype"], CHILD);
@@ -135,4 +140,15 @@ fn report_builder_child_group_formats_currency_and_filters_the_child_doctype() {
             &json!([[ROOT, "account_currency", "=", "USD"]]),
         ]
     );
+
+    let controls = report.builder_group_controls();
+    let parent_amount = controls.numbers.iter().position(|label| label == "Base Amount").unwrap();
+    assert!(report.set_builder_group(controls.field, 1, parent_amount as i32));
+    report.run_active_report(&client, false).unwrap();
+    let body = request_bodies().pop().unwrap();
+    assert_eq!(body["aggregate_on_doctype"], ROOT);
+    assert_eq!(body["aggregate_on_field"], "base_amount");
+    let aggregate = &report.state().result.as_ref().unwrap().columns[1];
+    assert_eq!(aggregate.fieldtype, "Currency");
+    assert_eq!(aggregate.options, "account_currency");
 }

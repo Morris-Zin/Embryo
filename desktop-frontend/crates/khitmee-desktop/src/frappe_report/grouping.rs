@@ -125,7 +125,10 @@ impl GroupOptions {
                 column.fieldtype = "Float".into();
                 column.options.clear();
             }
-            if column.fieldtype == "Currency" && column.options == group.field.fieldname {
+            if column.fieldtype == "Currency"
+                && field.doctype == group.field.doctype
+                && column.options == group.field.fieldname
+            {
                 column.options.clone_from(&group_column.fieldname);
             }
         }
