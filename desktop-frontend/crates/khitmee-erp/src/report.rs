@@ -1496,8 +1496,8 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
     options.remove("data");
     Some(ReportChart {
         chart_type,
-        title: obj["title"].as_str().unwrap_or_default().to_owned(),
-        colors: obj["colors"].as_array().into_iter().flatten()
+        title: obj.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        colors: obj.get("colors").and_then(Value::as_array).into_iter().flatten()
             .map(|color| color.as_str().unwrap_or_default().to_owned()).collect(),
         options,
         labels,
