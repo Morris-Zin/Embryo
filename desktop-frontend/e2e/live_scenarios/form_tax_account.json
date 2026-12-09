@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "form_tax_account",
+  "steps": [
+    "open_route /app/sales-order/{order}",
+    "route_is /app/sales-order/{order}",
+    {"action": "grid_action", "table": "taxes", "label": "Sales Taxes and Charges", "operation": "add"},
+    {"action": "grid_action", "table": "taxes", "label": "Sales Taxes and Charges", "operation": "link", "row": 2, "field": "account_head", "value": "{tax_account}"},
+    {"assert": "feedback_shown", "value": "Please select Charge Type first"}
+  ]
+}

@@ -8,7 +8,8 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
-mod payment_outstanding;
+pub(super) mod payment_outstanding;
+pub(super) mod party_cards;
 pub(super) mod update_items;
 
 use crate::frappe_core::{
@@ -53,6 +54,7 @@ thread_local! {
 pub(crate) struct DeskLoads {
     pub(super) list: RouteGeneration,
     pub(super) group_by: RouteGeneration,
+    pub(super) group_editor: RouteGeneration,
     pub(super) list_pages: std::collections::VecDeque<super::list::CachedListPage>,
     pub(super) list_grid: Option<super::list::ListGrid>,
     pub(super) list_window: Option<(usize, usize)>,
@@ -70,6 +72,7 @@ pub(crate) struct DeskLoads {
     pub(super) hide_empty_read_only_fields: Option<bool>,
     pub(super) form_extras: Option<super::form::FormExtras>,
     report: RouteGeneration,
+    report_settings: std::sync::Arc<std::sync::Mutex<()>>,
     report_filter_search: RouteGeneration,
     view: RouteGeneration,
 }
@@ -87,6 +90,7 @@ impl DeskLoads {
         self.list_scroll_to_restore = None;
         self.list.bump();
         self.group_by.bump();
+        self.group_editor.bump();
         self.form.bump();
         self.report.bump();
         self.report_filter_search.bump();
@@ -311,7 +315,7 @@ pub(crate) fn route_doctype(route: &Route) -> Option<&str> {
         | Route::Dashboard { doctype }
         | Route::Kanban { doctype, .. }
         | Route::Calendar { doctype }
-        | Route::ListReport { doctype }
+        | Route::ListReport { doctype, .. }
         | Route::Print { doctype, .. } => Some(doctype.as_str()),
         Route::Home { .. } | Route::Report { .. } | Route::Page { .. } | Route::Counter(_) | Route::Login => None,
     }
@@ -342,7 +346,7 @@ fn startup_report_route(
 ) -> Route {
     if screen_name == Some("frappe-report") && report.is_none() {
         if let Some(doctype) = doctype {
-            return Route::ListReport { doctype };
+            return Route::list_report(doctype);
         }
     }
     Route::Report {
@@ -431,8 +435,9 @@ fn normalize_route(route: Route, state: &PilotState, desk: &FullDeskControllers)
         Route::List { doctype } => Route::List {
             doctype: contextual_route_doctype(5, &doctype, state),
         },
-        Route::ListReport { doctype } => Route::ListReport {
+        Route::ListReport { doctype, options } => Route::ListReport {
             doctype: contextual_route_doctype(5, &doctype, state),
+            options,
         },
         Route::Form { doctype, name } => Route::Form {
             doctype: contextual_route_doctype(6, &doctype, state),
@@ -486,6 +491,8 @@ pub(crate) fn apply_router_route(
     if !matches!(route, Route::Print { .. }) {
         app.set_print_page_image(slint::Image::default());
     }
+    app.set_frappe_group_editor_open(false);
+    app.set_frappe_group_editor_saving(false);
     app.set_current_screen(route.screen_id());
     if app.get_shell_visible() {
         crate::runtime::perf_trace::shell_ready();
@@ -684,7 +691,7 @@ fn restore_route_context(
             super::tree::reset_frappe_tree_search(app, state);
             refresh_frappe_list(app, state);
         }
-        Route::ListReport { doctype } => {
+        Route::ListReport { doctype, .. } => {
             desk.views.active_view = FrappeViewMode::Report;
             app.set_frappe_active_view(FrappeViewMode::Report.as_str().into());
             open_report_async(app, state, desk, doctype, ReportEntry::Builder, Default::default());
@@ -735,6 +742,31 @@ pub(crate) fn navigate_and_load(
     restore_route_context(app, state, desk, &current);
 }
 
+struct ReportSettingsLoad {
+    generation: RouteGeneration,
+    token: u64,
+    lock: std::sync::Arc<std::sync::Mutex<()>>,
+}
+
+impl ReportSettingsLoad {
+    fn next(loads: &DeskLoads) -> Self {
+        Self {
+            generation: loads.report.clone(),
+            token: loads.report.current().wrapping_add(1),
+            lock: loads.report_settings.clone(),
+        }
+    }
+
+    fn run(&self, report: &mut ReportController, client: &ErpClient, ignore_prepared: bool) {
+        if report.run_active_report(client, ignore_prepared).is_ok() && report.builder_group_is_dirty() {
+            let _locked = self.lock.lock().expect("Report settings lock");
+            if self.generation.is_current(self.token) {
+                report.save_builder_group(client);
+            }
+        }
+    }
+}
+
 enum ReportEntry {
     Builder,
     Query,
@@ -780,6 +812,11 @@ fn open_report_async(
     if let Some((_, columns)) = state.desk_loads.report_columns.iter().find(|(key, _)| key == &route) {
         apply_report_columns(app, columns.iter().cloned());
     }
+    let options = match &route {
+        Route::ListReport { options, .. } => options.clone(),
+        _ => Vec::new(),
+    };
+    let report_settings = ReportSettingsLoad::next(&state.desk_loads);
     let mut report = desk.report.for_run();
     let metadata = state.frappe_metadata.get(name).cloned().filter(|_| builder);
     let name = name.to_owned();
@@ -792,12 +829,23 @@ fn open_report_async(
             report.configure_report_builder(request);
             if let Ok((metadata, _)) = super::route_cache::load_metadata(&client, &name, metadata) {
                 if let Some(meta) = frappe_root_meta(&metadata, &name) {
-                    let settings = client.get_user_settings(&name).ok().map(serde_json::Value::Object)
-                        .or_else(|| super::tree::frappe_user_settings(&metadata));
-                    report.set_builder_columns(report_builder_fields(&meta), meta, &metadata, settings.as_ref().and_then(|settings| settings.get("Report")));
+                    let settings = {
+                        let _locked = report_settings.lock.lock().expect("Report settings lock");
+                        client.get_user_settings(&name).ok().map(serde_json::Value::Object)
+                            .or_else(|| super::tree::frappe_user_settings(&metadata))
+                    };
+                    let mut view = settings.as_ref().and_then(|settings| settings["Report"].as_object())
+                        .cloned().unwrap_or_default();
+                    if !options.is_empty() {
+                        view.insert("filters".into(), report_route_filters(&name, &metadata, &options));
+                    }
+                    report.set_builder_columns(report_builder_fields(&meta), meta, &metadata, Some(&serde_json::Value::Object(view)));
+                    if let Some((_, group)) = options.iter().find(|(key, _)| key == "_group_by") {
+                        report.apply_builder_group_url(group);
+                    }
                 }
             }
-            let _ = report.run_active_report(&client, false);
+            report_settings.run(&mut report, &client, false);
         } else if matches!(entry, ReportEntry::WorkspaceChart) {
             let _ = report.open_query_report_from_chart(&client, &name, &filters);
         } else {
@@ -807,6 +855,7 @@ fn open_report_async(
     }, move |app, state, desk, mut report| {
         report.state_mut().available_reports = std::mem::take(&mut desk.report.state_mut().available_reports);
         desk.report = report;
+        sync_builder_group_route(app, desk);
         if let Some(result) = desk.report.state().result.as_ref()
             .filter(|_| state.desk_loads.write_revision == write_revision)
         {
@@ -849,13 +898,69 @@ fn run_report_page_async(
     let Some(client) = state.erp_client.clone() else { return };
     desk.report.state_mut().is_loading = true;
     app.set_report_is_loading(true);
+    let report_settings = ReportSettingsLoad::next(&state.desk_loads);
     spawn_desk_load(app, &state.desk_loads.report, move || {
-        let _ = report.run_active_report(&client, ignore_prepared);
+        report_settings.run(&mut report, &client, ignore_prepared);
         report
     }, |app, _, desk, report| {
+        let succeeded = report.state().result.is_some();
         desk.report.finish_run(report);
+        if succeeded {
+            sync_builder_group_route(app, desk);
+        }
         sync_report_to_ui(app, desk);
     });
+}
+
+fn sync_builder_group_route(app: &AppWindow, desk: &mut FullDeskControllers) {
+    if desk.report.state().result.is_none() { return; }
+    let Route::ListReport { doctype, .. } = desk.router.current() else { return };
+    let Some(options) = desk.report.builder_search_options() else { return };
+    let route = Route::ListReport { doctype: doctype.clone(), options };
+    if desk.router.current() != &route {
+        app.set_shell_desk_path(route.format().into());
+        desk.router.replace_current(route);
+    }
+}
+
+fn report_route_filters(
+    root: &str,
+    metadata: &serde_json::Value,
+    options: &[(String, String)],
+) -> serde_json::Value {
+    use serde_json::{json, Value};
+    let docs = super::boot::frappe_meta_docs(metadata);
+    let mut rows = Vec::new();
+    for (key, raw) in options {
+        if key == "_group_by" { continue; }
+        let (doctype, field) = if let Some((doctype, field)) = key.split_once('.') {
+            (doctype, field)
+        } else if matches!(key.as_str(), "name" | "owner" | "creation" | "modified" | "modified_by" |
+            "docstatus" | "idx" | "_assign" | "_liked_by" | "_user_tags") {
+            (root, key.as_str())
+        } else {
+            let has_field = |doc: &&Value| {
+                super::boot::frappe_fields(doc).iter().any(|df| df["fieldname"].as_str() == Some(key))
+            };
+            let Some(doctype) = docs.iter().filter(|doc| doc["name"] == root).find(has_field)
+                .or_else(|| docs.iter().find(has_field)).and_then(|doc| doc["name"].as_str()) else { continue };
+            (doctype, key.as_str())
+        };
+        if let Ok(Value::Array(values)) = serde_json::from_str::<Value>(raw) {
+            if values.first().is_some_and(Value::is_array) {
+                rows.extend(values.iter().filter_map(|pair| {
+                    Some(json!([doctype, field, pair.get(0)?.as_str()?, pair.get(1)?]))
+                }));
+            } else if let [Value::String(operator), value] = values.as_slice() {
+                rows.push(json!([doctype, field, operator, value]));
+            }
+        } else if matches!(field, "_assign" | "_liked_by") {
+            rows.push(json!([doctype, field, "like", format!("%{raw}%")]));
+        } else {
+            rows.push(json!([doctype, field, "=", raw]));
+        }
+    }
+    Value::Array(rows)
 }
 
 fn report_builder_fields(meta: &serde_json::Value) -> Vec<String> {
@@ -1152,6 +1257,8 @@ pub struct FullDeskControllers {
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
     payment_schedules: Vec<serde_json::Value>,
+    payment_allocate: Cell<Option<i64>>,
+    payment_save_after_account: bool,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
@@ -1166,6 +1273,7 @@ pub struct FullDeskControllers {
     sidebar_generation: RouteGeneration,
     sidebar: sidebar::DeskSidebar,
     next_sidebar_shell: Option<Option<String>>,
+    pub(crate) uncommitted_tax_account: Option<crate::frappe_write::state::GridLinkCell>,
 }
 
 impl FullDeskControllers {
@@ -1212,8 +1320,11 @@ impl FullDeskControllers {
             login_generation: RouteGeneration::default(),
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
+            uncommitted_tax_account: None,
             pending_attachments: attachments::PendingAttachments::default(),
             payment_schedules: Vec::new(),
+            payment_allocate: Cell::new(None),
+            payment_save_after_account: false,
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
@@ -1581,6 +1692,7 @@ fn force_session_expired(
 ) {
     crate::runtime::services::notifications::stop(app);
     app.set_frappe_form_busy(false);
+    app.set_frappe_focus_field("".into());
     attachments::reset_panel(app);
     {
         let mut desk_ref = desk.borrow_mut();
@@ -1943,6 +2055,9 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
     desk.payment_schedules.clear();
+    desk.payment_allocate.set(None);
+    desk.payment_save_after_account = false;
+    app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);
@@ -2772,7 +2887,7 @@ pub fn dispatch_navigation_target(
             match view.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("tree") => load_desk_route(app, state, desk, Route::Tree { doctype }, true),
                 Some("report") => {
-                    let route = Route::ListReport { doctype };
+                    let route = Route::list_report(doctype);
                     navigate_route(app, state, desk, route.clone());
                     restore_route_context(app, state, desk, &route);
                 }
@@ -3057,6 +3172,7 @@ pub fn bind_full_desk_callbacks(
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
+    party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
         let state = state.clone();
@@ -3566,6 +3682,46 @@ pub fn bind_full_desk_callbacks(
             refresh_frappe_list(&app, &mut state);
         }
     });
+    app.on_frappe_group_editor_search({
+        let weak = app.as_weak();
+        move |search| {
+            let Some(app) = weak.upgrade() else { return };
+            let choices = app.get_frappe_group_editor_choices();
+            let needle = search.trim().to_lowercase();
+            let matches = if needle.is_empty() {
+                choices
+            } else {
+                slint_model(choices.iter().filter(|field| field.label.to_lowercase().contains(&needle)).collect())
+            };
+            app.set_frappe_group_editor_matches(matches);
+        }
+    });
+    app.on_frappe_group_editor_toggle({
+        let weak = app.as_weak();
+        move |key, checked| {
+            let Some(app) = weak.upgrade() else { return };
+            let choices = app.get_frappe_group_editor_choices();
+            let matches = app.get_frappe_group_editor_matches();
+            for model in [choices, matches] {
+                if let Some((index, mut field)) = model.iter().enumerate().find(|(_, field)| field.key == key) {
+                    if field.checked != checked {
+                        field.checked = checked;
+                        model.set_row_data(index, field);
+                    }
+                }
+            }
+        }
+    });
+    app.on_frappe_group_editor_save({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                super::list::save_group_fields(&app, &state.borrow());
+            }
+        }
+    });
+
     app.on_frappe_group_opened({
         let weak = app.as_weak();
         let state = state.clone();
@@ -3600,6 +3756,7 @@ pub fn bind_full_desk_callbacks(
                 )
             };
             let (client, doctype, field_key, fieldtype, filters, current_user, generation) = request;
+            app.set_frappe_group_source_options(slint_model(Vec::new()));
             app.set_frappe_open_group_field(field_key.as_str().into());
             app.set_frappe_group_options(slint_model(Vec::new()));
             app.set_frappe_group_options_loading(true);
@@ -3616,9 +3773,29 @@ pub fn bind_full_desk_callbacks(
                     count: option.count.into(),
                     selected: option.selected,
                 }).collect::<Vec<_>>();
-                app.set_frappe_group_options(slint_model(options));
+                let options = slint_model(options);
+                app.set_frappe_group_options(options.clone());
+                app.set_frappe_group_source_options(options);
                 app.set_frappe_group_options_loading(false);
             });
+        }
+    });
+
+    app.on_frappe_group_search_edited({
+        let weak = app.as_weak();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let options = app.get_frappe_group_source_options();
+            let search = text.trim().to_lowercase();
+            let visible = if search.is_empty() {
+                options
+            } else {
+                slint_model(options.iter().filter(|option| {
+                    option.label.to_lowercase().contains(&search)
+                        || option.value.to_lowercase().contains(&search)
+                }).collect())
+            };
+            app.set_frappe_group_options(visible);
         }
     });
 
@@ -4101,8 +4278,13 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk_ref = desk.borrow_mut();
-            desk_ref.write.state.child_row_modal.close();
             let mut state = state.borrow_mut();
+            if let Some(cell) = desk_ref.uncommitted_tax_account.take() {
+                if state.frappe_current_document_payload.as_ref().is_some_and(|doc| cell.row(doc).is_some()) {
+                    desk_writes::edit_tax_account(&app, &mut state, &desk_ref, cell.index);
+                }
+            }
+            desk_ref.write.state.child_row_modal.close();
             if state.frappe_form_dirty {
                 let name = state.frappe_current_document.clone();
                 refresh_frappe_form(&app, &mut state, &name);
@@ -4123,20 +4305,67 @@ pub fn bind_full_desk_callbacks(
             if updated {
                 state_ref.frappe_form_dirty = true;
             }
-            let index = desk_ref.write.state.child_row_modal.row_index;
+            let modal = &desk_ref.write.state.child_row_modal;
+            if desk_writes::is_tax_account_edit(&modal.table_fieldname, key.as_str()) {
+                let index = modal.row_index;
+                let name = state_ref.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| doc["taxes"].get(index))
+                    .and_then(|row| row["name"].as_str())
+                    .map(str::to_owned);
+                desk_ref.uncommitted_tax_account = Some(crate::frappe_write::state::GridLinkCell {
+                    table: "taxes".to_owned(), index, name,
+                    revision: crate::frappe_write::child_table::child_rows_revision(),
+                });
+            }
+            let modal = &desk_ref.write.state.child_row_modal;
+            let index = modal.row_index;
             if updated && desk_writes::tax_row_trigger_field(key.as_str())
-                && desk_writes::refresh_tax_modal(&app, &mut state_ref, &mut desk_ref, Some(index))
+                && desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index))
             {
                 sync_write_dialogs_to_ui(&app, &desk_ref);
                 return;
             }
-            if desk_ref.write.state.child_row_modal.table_fieldname == "items"
-                && desk_writes::transaction_trigger_field(key.as_str())
-            {
+            let modal = &desk_ref.write.state.child_row_modal;
+            if modal.open && !modal.read_only && modal.table_fieldname == "taxes" && key == "charge_type" {
+                let index = modal.row_index;
+                desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);
+                if let Some(doc) = &state_ref.frappe_current_document_payload {
+                    desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+                }
+            } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     index, key.to_string());
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_field_accepted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| {
+            let mut desk = desk.borrow_mut();
+            if desk_writes::is_tax_account_edit(&desk.write.state.child_row_modal.table_fieldname, key.as_str()) {
+                desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
+            }
+        }
+    });
+    app.on_child_modal_field_committed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| {
+            let mut desk = desk.borrow_mut();
+            let modal = &desk.write.state.child_row_modal;
+            if desk_writes::is_tax_account_edit(&modal.table_fieldname, key.as_str())
+                && desk.uncommitted_tax_account.as_ref().is_some_and(|cell| {
+                    cell.index == modal.row_index
+                        && state.borrow().frappe_current_document_payload.as_ref().is_some_and(|doc| cell.row(doc).is_some())
+                })
+            {
+                desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
+            }
         }
     });
     app.on_child_modal_link_search_requested({
@@ -4214,7 +4443,7 @@ pub fn bind_full_desk_callbacks(
                 .map(|(_, meta)| meta);
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
-            if deleted && !desk_writes::refresh_tax_modal(&app, &mut state_ref, &mut desk_ref, None) {
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -4491,7 +4720,7 @@ pub fn bind_full_desk_callbacks(
                     }
                 }
                 FrappeViewMode::Report => {
-                    let route = Route::ListReport { doctype };
+                    let route = Route::list_report(doctype);
                     navigate_route(&app, &mut state_ref, &mut desk_ref, route.clone());
                     restore_route_context(&app, &mut state_ref, &mut desk_ref, &route);
                 }
@@ -4902,12 +5131,20 @@ mod report_group_tests;
 #[cfg(test)]
 #[path = "form_actions_tests.rs"]
 mod form_actions_tests;
+
+#[cfg(test)]
+#[path = "tax_rows_tests.rs"]
+mod tax_rows_tests;
 #[cfg(test)]
 #[path = "transaction_tax_edit_tests.rs"]
 mod transaction_tax_edit_tests;
 #[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
+
+#[cfg(test)]
+#[path = "transaction_item_tax_tests.rs"]
+mod transaction_item_tax_tests;
 
 #[cfg(test)]
 #[path = "list_group_tests.rs"]
@@ -4924,6 +5161,10 @@ mod session_tests;
 #[cfg(test)]
 #[path = "../app_state/routes_tests.rs"]
 mod routes_tests;
+
+#[cfg(test)]
+#[path = "tax_charge_tests.rs"]
+mod tax_charge_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5165,7 +5406,7 @@ mod tests {
     fn report_startup_distinguishes_doctype_view_from_named_report() {
         assert_eq!(
             startup_report_route(Some("frappe-report"), Some("Item".into()), None),
-            Route::ListReport { doctype: "Item".into() }
+            Route::list_report("Item".into())
         );
         assert_eq!(
             startup_report_route(Some("frappe-report"), Some("Item".into()), Some("Stock Balance".into())),

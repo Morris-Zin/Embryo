@@ -339,6 +339,9 @@ pub(super) fn action(
 ) {
     let doctype = active_frappe_doctype(state).to_owned();
     match action {
+        "Customize Quick Filters" if app.get_current_screen() == 5 => {
+            crate::frappe_core::list::open_group_field_editor(app, state);
+        }
         name if name.starts_with("Settings - ") => {
             navigate_and_load(
                 app,

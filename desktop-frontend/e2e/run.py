@@ -290,7 +290,7 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                     context["item_group"] = alternatives[0]["name"]
                 if scenario["name"] == "form_quick_entry":
                     context["stock_uom"] = bench.item_defaults["stock_uom"]
-                taxed_order = scenario["name"] in {"form_grid_totals", "form_transaction_tax_edits"}
+                taxed_order = scenario["name"] in {"form_grid_totals", "form_tax_account", "form_transaction_tax_edits"}
                 order_scenario = taxed_order or scenario["name"] == "form_lifecycle"
                 if order_scenario or scenario["name"] in {"form_connections", "form_new_delivery_note"}:
                     context["customer"] = cleanup.enter_context(
@@ -301,6 +301,8 @@ def run_target(factory, bench, scenario, context, target, directory, reference):
                         context["document"].lower(), context["document"], context["customer"],
                         tax_rate=10 if taxed_order else None,
                     ))
+                if scenario["name"] == "form_tax_account":
+                    context["tax_account"] = bench.get("Sales Order", context["order"])["taxes"][0]["account_head"]
                 if scenario["name"] == "form_new_delivery_note":
                     context["site_today"] = cleanup.enter_context(
                         bench.delivery_note_draft(context["customer"], context["document"]),
