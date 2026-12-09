@@ -662,6 +662,7 @@ impl ErpClient {
         ])
     }
 
+<<<<<<< HEAD
     pub fn validate_form_link(&self, request: &Value, fields: &[&str]) -> WriteResult<Value> {
         let args: Vec<_> = request.as_object().into_iter().flatten().map(|(key, value)| {
             (key.as_str(), value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
@@ -676,6 +677,14 @@ impl ErpClient {
         } else {
             self.post_form_method(method, &pairs)
         }
+=======
+    pub fn call_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
+        self.post_form_method("run_doc_method", &[
+            ("method", method),
+            ("docs", &doc.to_string()),
+            ("args", &args.to_string()),
+        ])
+>>>>>>> origin/main
     }
 
     pub fn process_transaction_item(
