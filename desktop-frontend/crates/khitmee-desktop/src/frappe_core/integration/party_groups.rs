@@ -18,8 +18,9 @@ pub(in crate::frappe_core) fn action_label(doc: &Value) -> Option<&'static str> 
 }
 
 pub(super) fn run_result(client: &ErpClient, doc: &Value, method: &str) -> Result<Value, String> {
-    client.run_document_method(doc, method)
-        .map_err(|error| friendly_message(error.as_ref()))?
+    let payload = client.call_document_method(doc, method, &Value::Null)
+        .map_err(|error| friendly_message(error.as_ref()))?;
+    payload["docs"].as_array().and_then(|docs| docs.first()).cloned()
         .filter(|result| result["doctype"] == doc["doctype"] && result["name"] == doc["name"])
         .ok_or_else(|| "The server did not return the party document.".into())
 }
