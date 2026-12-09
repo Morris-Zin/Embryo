@@ -85,6 +85,10 @@ pub struct WorkspaceChart {
     pub series_name: String,
     #[serde(default)]
     pub source: Option<WorkspaceChartSource>,
+    #[serde(default)]
+    pub effective_filters: Value,
+    #[serde(default)]
+    pub has_filter_dialog: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1208,6 +1212,8 @@ pub fn parse_workspace_page(page_name: &str, payload: &Value) -> WorkspacePage {
                 series_labels,
                 series_name,
                 source: None,
+                effective_filters: Value::Null,
+                has_filter_dialog: false,
             })
         })
         .collect();
