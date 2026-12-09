@@ -705,8 +705,13 @@ pub(super) fn start_link_search(
             fields: field_meta.as_ref().map(frappe_fields).unwrap_or_default(),
             ignore_user_permissions,
         };
-        match form.request(query) {
-            Ok(request) => Some((request, form.lookup())),
+        match form.request_with_feedback(query) {
+            Ok((request, warning)) => {
+                if let Some(warning) = warning {
+                    show_alert(warning, "orange");
+                }
+                Some((request, form.lookup()))
+            }
             Err(message) => {
                 desk.write.dismiss_link_popup();
                 sync_write_dialogs_to_ui(app, desk);
