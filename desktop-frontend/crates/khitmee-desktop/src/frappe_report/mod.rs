@@ -1,6 +1,10 @@
 pub mod export;
 pub mod format;
 mod chart;
+mod chart_selection;
+mod dashboard_actions;
+pub(crate) use chart_selection::{ChartSelection, CHART_TYPES};
+pub(crate) use dashboard_actions::{DashboardItem, CARD_FUNCTIONS};
 mod grouping;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
@@ -257,6 +261,7 @@ pub struct ReportController {
     state: ReportViewState,
     builder_metadata: Option<Value>,
     builder_group_options: GroupOptions,
+    chart_selection: Option<ChartSelection>,
     builder_group_dirty: bool,
 }
 
@@ -281,6 +286,7 @@ impl ReportController {
             },
             builder_metadata: None,
             builder_group_options: GroupOptions::default(),
+            chart_selection: None,
             builder_group_dirty: false,
         }
     }
@@ -341,6 +347,7 @@ impl ReportController {
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
         self.builder_metadata = None;
         self.builder_group_options = GroupOptions::default();
+        self.chart_selection = None;
         self.builder_group_dirty = false;
         self.state = ReportViewState {
             report_name: name,
@@ -356,6 +363,7 @@ impl ReportController {
         Self {
             builder_metadata: self.builder_metadata.clone(),
             builder_group_options: self.builder_group_options.clone(),
+            chart_selection: None,
             builder_group_dirty: self.builder_group_dirty,
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
@@ -908,6 +916,9 @@ impl ReportController {
 
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
     pub fn apply_report_result(&mut self, mut result: ReportResult) {
+        if result.chart.is_none() {
+            result.chart = self.chart_selection.as_ref().and_then(|selection| selection.chart(&result));
+        }
         if let ReportMode::ReportBuilder(request) = &self.state.mode {
             if let Some(group) = &request.group_by {
                 self.builder_group_options.apply_columns(group, &mut result.columns);
