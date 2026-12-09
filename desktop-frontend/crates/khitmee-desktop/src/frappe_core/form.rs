@@ -2993,7 +2993,7 @@ fn apply_frappe_form(
     app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
         super::integration::page_head::item_sources(doctype)
             .iter()
-            .filter(|(source, _)| super::integration::page_head::item_source_visible(source, boot.as_ref()))
+            .filter(|(source, _)| super::integration::page_head::item_source_visible(source, document, boot.as_ref()))
             .map(|(source, _)| SharedString::from(*source))
             .collect()
     } else {

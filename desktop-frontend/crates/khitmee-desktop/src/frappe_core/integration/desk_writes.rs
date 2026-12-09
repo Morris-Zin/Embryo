@@ -1128,7 +1128,7 @@ pub(super) fn start_link_search(
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
     let options = update_items.and_then(|dialog| dialog.search_options(key))
-        .or_else(|| desk.source_picker.as_ref()?.link_options(key));
+        .or_else(|| desk.source_picker.as_ref()?.link_options(key, state.frappe_current_document_payload.as_ref()?));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if quick.open || update_items.is_some() || options.is_some() {

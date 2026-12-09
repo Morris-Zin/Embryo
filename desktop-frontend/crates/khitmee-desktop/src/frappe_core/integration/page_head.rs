@@ -629,6 +629,7 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
             ("Opportunity", "erpnext.crm.doctype.opportunity.opportunity.make_quotation"),
         ],
         "Material Request" => &[
+            ("Bill of Materials", "erpnext.manufacturing.doctype.bom.bom.get_bom_items"),
             ("Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_material_request"),
         ],
         "Sales Order" => &[
@@ -641,7 +642,7 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
         "Sales Invoice" => &[
             ("Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice"),
             ("Quotation", "erpnext.selling.doctype.quotation.quotation.make_sales_invoice"),
-            ("Timesheet", "erpnext.projects.doctype.timesheet.timesheet.make_sales_invoice"),
+            ("Timesheet", "erpnext.projects.doctype.timesheet.timesheet.get_projectwise_timesheet_data"),
             ("Delivery Note", "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice"),
         ],
         "Purchase Order" => &[
@@ -661,8 +662,12 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
     }
 }
 
-pub(in crate::frappe_core) fn item_source_visible(source: &str, boot: Option<&Value>) -> bool {
-    source != "Opportunity" || frappe_boot_user_can(boot, "can_read", source)
+pub(in crate::frappe_core) fn item_source_visible(source: &str, doc: &Value, boot: Option<&Value>) -> bool {
+    match (doc["doctype"].as_str(), source) {
+        (_, "Opportunity") => frappe_boot_user_can(boot, "can_read", source),
+        (Some("Sales Invoice"), source) => source == "Delivery Note" || !frappe_truthy(doc.get("is_return")),
+        _ => true,
+    }
 }
 
 /// The Create menu and Connections use the same server-side transaction mappers.

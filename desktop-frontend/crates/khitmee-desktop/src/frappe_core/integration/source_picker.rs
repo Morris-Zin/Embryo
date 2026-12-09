@@ -1,12 +1,16 @@
 use super::*;
 use serde_json::{Value, json};
 
+mod imports;
+use imports::ItemImport;
+
 const PAGE: usize = 20;
 const SEARCH: &str = "frappe.desk.search.search_widget";
 
 #[derive(Default)]
 pub(super) struct SourcePicker {
     source: String,
+    direct: Option<ItemImport>,
     term: String,
     fields: Vec<FrappeDialogField>,
     filters: Vec<Value>,
@@ -23,6 +27,9 @@ pub(super) struct SourcePicker {
 
 impl SourcePicker {
     fn new(source: &str, target: &Value) -> Self {
+        if let Some(direct) = ItemImport::for_source(source) {
+            return Self { source: source.into(), direct: Some(direct), fields: direct.fields(target), ..Default::default() };
+        }
         let text = |key: &str| target[key].as_str().unwrap_or_default();
         let company = ("company", "=", target["company"].clone());
         let submitted = ("docstatus", "=", json!(1));
@@ -126,9 +133,9 @@ impl SourcePicker {
         }
     }
 
-    pub(super) fn link_options(&self, key: &str) -> Option<Value> {
+    pub(super) fn link_options(&self, key: &str, doc: &Value) -> Option<Value> {
         self.fields.iter().any(|field| field.key == key && field.fieldtype == "Link" && !field.read_only)
-            .then(|| json!({}))
+            .then(|| self.direct.map_or_else(|| json!({}), |direct| direct.link_options(key, doc)))
     }
 
     fn show_filter_columns(&mut self, app: &AppWindow, metadata: &Value) {
@@ -199,6 +206,7 @@ pub(super) fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
         sync_write_dialogs_to_ui(app, desk);
     }
     app.set_frappe_source_type("".into());
+    app.set_frappe_source_direct(false);
     app.set_frappe_source_filter_open(false);
     app.set_frappe_source_filter_fields(Default::default());
     app.set_frappe_source_custom_filters(Default::default());
@@ -215,16 +223,19 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| doc["docstatus"] == 0) else { return };
         let target = doc["doctype"].as_str().unwrap_or_default();
         if !page_head::item_sources(target).iter().any(|(name, _)| *name == key)
-            || !page_head::item_source_visible(key, state.frappe_boot.as_ref())
+            || !page_head::item_source_visible(key, doc, state.frappe_boot.as_ref())
         {
             return;
         }
         let picker = SourcePicker::new(key, doc);
+        let direct = picker.direct.is_some();
+        app.set_frappe_source_direct(direct);
         app.set_frappe_source_type(key.into());
         app.set_frappe_source_fields(slint_model(picker.fields.clone()));
         app.set_frappe_source_more(false);
         picker.show_rows(app);
         desk.source_picker = Some(picker);
+        if direct { return; }
         return search(app, state, desk, false);
     }
     let Some(picker) = desk.source_picker.as_mut() else { return };
@@ -268,14 +279,16 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         "link" => {
             let Some(field) = picker.fields.iter().find(|field| field.key == key && field.fieldtype == "Link" && !field.read_only).cloned() else { return };
             let Some(client) = state.erp_client.clone() else { return };
-            return desk_writes::start_link_search(app, desk, client, key, field.label.as_str(), field.options.as_str(), value, state, None);
+            let term = if value.is_empty() { field.value.as_str() } else { value };
+            return desk_writes::start_link_search(app, desk, client, key, field.label.as_str(), field.options.as_str(), term, state, None);
         }
         "filter" | "choose-link" => {
             if let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) {
                 field.value = value.into();
-            }
-            if action == "choose-link" {
-                app.set_frappe_source_fields(slint_model(picker.fields.clone()));
+                field.checked = field.fieldtype == "Check" && value == "1";
+                if action == "choose-link" || field.fieldtype == "Check" {
+                    app.set_frappe_source_fields(slint_model(picker.fields.clone()));
+                }
             }
         }
         "more" => picker.limit += PAGE,
@@ -290,6 +303,12 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
             return picker.show_rows(app);
         }
         "submit" => {
+            if let Some(direct) = picker.direct {
+                if let Some(field) = picker.fields.iter().find(|field| field.required && field.value.trim().is_empty()) {
+                    return show_alert(format!("{} is required.", field.label), "orange");
+                }
+                return direct.submit(app, state, desk);
+            }
             if picker.selected.is_empty() {
                 return show_alert(format!("Please select {}", picker.source), "orange");
             }
@@ -300,7 +319,7 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         }
         _ => return,
     }
-    search(app, state, desk, action != "more");
+    if picker.direct.is_none() { search(app, state, desk, action != "more"); }
 }
 
 fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, debounce: bool) {
