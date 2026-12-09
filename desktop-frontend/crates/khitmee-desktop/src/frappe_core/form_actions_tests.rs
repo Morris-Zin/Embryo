@@ -2141,6 +2141,45 @@ fn mapping_picker_fetches_bom_and_timesheet_rows_with_dialog_arguments() {
 }
 
 #[test]
+fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            let Some(path) = request.route.strip_prefix("GET /api/method/erpnext.stock.doctype.packed_item.packed_item.get_items_from_product_bundle") else {
+                return DeskReply::json(json!({"message": {}}));
+            };
+            let url = reqwest::Url::parse(&format!("http://localhost/{path}")).unwrap();
+            let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            let row: Value = serde_json::from_str(&args["row"]).unwrap();
+            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1",
+                "parenttype": "Material Request", "doctype": "Material Request", "company": "Test Co",
+                "transaction_date": "2026-01-02"}));
+            DeskReply::json(json!({"message": [{"item_code": "COMPONENT", "uom": "Nos", "qty": 6}]}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Material Request".into(), name: "MR-1".into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Material Request".into();
+            state.frappe_current_document = "MR-1".into();
+            state.frappe_current_document_payload = Some(json!({"doctype": "Material Request", "name": "MR-1",
+                "docstatus": 0, "company": "Test Co", "transaction_date": "2026-01-02", "items": [{"item_code": ""}]}));
+        }
+        let app = &fixture.app;
+        app.invoke_frappe_source_event("open".into(), "Product Bundle".into(), "".into());
+        assert_eq!(app.get_frappe_source_fields().row_data(0).unwrap().options, "Product Bundle");
+        app.invoke_frappe_source_event("filter".into(), "product_bundle".into(), "BUNDLE-1".into());
+        app.invoke_frappe_source_event("filter".into(), "quantity".into(), "2".into());
+        app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
+        events.until("bundle components", || fixture.state.borrow().frappe_form_dirty);
+        let state = fixture.state.borrow();
+        assert_eq!(state.frappe_current_document, "MR-1");
+        let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["item_code"], "COMPONENT");
+        assert_eq!(rows[0]["qty"], 6);
+    });
+}
+
+#[test]
 fn mapping_picker_searches_filters_pages_and_imports_selected_sources() {
     run_ui(|events| {
         const SEARCH: &str = "GET /api/method/frappe.desk.search.search_widget";

@@ -4,13 +4,14 @@ use crate::frappe_core::{form::frappe_truthy, transaction_totals::TransactionSet
 use crate::frappe_write::child_table::add_child_row;
 
 #[derive(Clone, Copy)]
-pub(super) enum ItemImport { Bom, Timesheets }
+pub(super) enum ItemImport { Bom, Timesheets, ProductBundle }
 
 impl ItemImport {
-    pub(super) fn for_source(source: &str) -> Option<Self> {
+    pub(super) fn for_source(source: &str, target: &Value) -> Option<Self> {
         match source {
             "Bill of Materials" => Some(Self::Bom),
             "Timesheet" => Some(Self::Timesheets),
+            "Product Bundle" if target["doctype"] == "Material Request" => Some(Self::ProductBundle),
             _ => None,
         }
     }
@@ -35,6 +36,10 @@ impl ItemImport {
                 field("item_code", "Item Code", "Link", "Item", "", false),
                 field("project", "Project", "Link", "Project", doc["project"].as_str().unwrap_or_default(), false),
             ],
+            Self::ProductBundle => vec![
+                field("product_bundle", "Product Bundle", "Link", "Product Bundle", "", true),
+                field("quantity", "Quantity", "Currency", "", "1", true),
+            ],
         }
     }
 
@@ -44,17 +49,19 @@ impl ItemImport {
             (Self::Bom, "warehouse") => json!({"filters": {"company": doc["company"]}}),
             (Self::Timesheets, "item_code") => json!({"query": "erpnext.controllers.queries.item_query",
                 "filters": {"is_sales_item": 1, "customer": doc["customer"], "has_variants": 0}}),
+            (Self::ProductBundle, "product_bundle") => json!({"filters": {"disabled": 0}}),
             _ => json!({}),
         }
     }
 
     fn request(self, fields: &[FrappeDialogField], doc: &Value) -> Result<(&'static str, Value), &'static str> {
         let value = |key: &str| fields.iter().find(|field| field.key == key).map(|field| field.value.trim()).unwrap_or_default();
+        let quantity = |key: &str| value(key).parse::<f64>().ok().filter(|qty| qty.is_finite() && *qty > 0.0)
+            .ok_or("Enter a quantity greater than zero.");
         match self {
             Self::Bom => {
                 if doc["company"].as_str().is_none_or(str::is_empty) { return Err("Company field is required"); }
-                let qty = value("qty").parse::<f64>().ok().filter(|qty| qty.is_finite() && *qty > 0.0)
-                    .ok_or("Enter a quantity greater than zero.")?;
+                let qty = quantity("qty")?;
                 Ok(("erpnext.manufacturing.doctype.bom.bom.get_bom_items", json!({
                     "bom": value("bom"), "warehouse": value("warehouse"), "company": doc["company"],
                     "qty": qty, "fetch_exploded": u8::from(value("fetch_exploded") == "1"),
@@ -72,6 +79,8 @@ impl ItemImport {
                 }
                 Ok(("erpnext.projects.doctype.timesheet.timesheet.get_projectwise_timesheet_data", args))
             }
+            Self::ProductBundle => Ok((page_head::PRODUCT_BUNDLE_ITEMS,
+                page_head::product_bundle_row(doc, "Material Request", value("product_bundle"), quantity("quantity")?))),
         }
     }
 
@@ -83,7 +92,7 @@ impl ItemImport {
             Err(error) => return show_alert(error, "orange"),
         };
         let (table, child_type) = match self {
-            Self::Bom => ("items", "Material Request Item"),
+            Self::Bom | Self::ProductBundle => ("items", "Material Request Item"),
             Self::Timesheets => ("timesheets", "Sales Invoice Timesheet"),
         };
         let child = desk_writes::grid_fields(state, table).map(|(_, child)| child);
@@ -94,7 +103,10 @@ impl ItemImport {
         let boot = state.frappe_boot.clone();
         let meta = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
         if spawn_form_operation(app, desk, move || -> Result<Value, String> {
-            let rows = client.post_method(method, &args).map_err(|error| friendly_message(error.as_ref()))?;
+            let rows = match self {
+                Self::ProductBundle => client.get_method(method, &[("row", &args.to_string())]),
+                _ => client.post_method(method, &args),
+            }.map_err(|error| friendly_message(error.as_ref()))?;
             match self {
                 Self::Bom => {
                     let rows = rows.as_array().ok_or("BOM does not contain any stock item")?;
@@ -127,6 +139,21 @@ impl ItemImport {
                         }
                     }
                 }
+                Self::ProductBundle => {
+                    let rows = rows.as_array().ok_or("ERPNext did not return any bundle items.")?;
+                    if let Some(items) = draft[table].as_array_mut().filter(|items| items.first().is_some_and(|row|
+                        row["item_code"].as_str().is_none_or(str::is_empty))) {
+                        items.remove(0);
+                    }
+                    for row in rows.iter().filter_map(Value::as_object) {
+                        let index = add_child_row(&mut draft, table, child_type, child.as_ref());
+                        for (key, value) in row {
+                            if !matches!(key.as_str(), "doctype" | "name" | "parent" | "parenttype" | "parentfield" | "idx") && !value.is_null() {
+                                draft[table][index][key] = value.clone();
+                            }
+                        }
+                    }
+                }
             }
             Ok(draft)
         }, move |app, state, desk, result| {
@@ -140,7 +167,7 @@ impl ItemImport {
                 }
                 Err(error) => show_alert(error, "red"),
             }
-        }) && matches!(self, Self::Timesheets) {
+        }) && !matches!(self, Self::Bom) {
             close(app, desk);
         }
     }
