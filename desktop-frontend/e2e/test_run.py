@@ -690,11 +690,15 @@ class DriverTests(unittest.TestCase):
         hidden = {"handle": "card0", "accessibleRole": "Button", "accessibleLabel": native.context["kanban_open_card"],
                   "absolutePosition": {"x": 380, "y": 700}, "size": {"width": 296, "height": 80}}
         shown = dict(hidden, handle="card1", absolutePosition={"x": 380, "y": 180})
+        moved = dict(shown, absolutePosition={"x": 720, "y": 180})
         scrolled = []
+        cards = []
 
         def call(name, **arguments):
             if name == "scroll_element":
                 scrolled.append(arguments["elementHandle"])
+            elif name == "drag_element":
+                cards.append(moved)
 
         def find(pattern, role):
             if role == "GroupBox":
@@ -704,13 +708,13 @@ class DriverTests(unittest.TestCase):
 
         native.mcp.call.side_effect = call
         with patch.object(native, "find", side_effect=find), patch.object(
-            native, "tree", return_value=[board, source_lane, lane]
+            native, "tree", side_effect=lambda: [board, source_lane, lane, *cards]
         ):
             native.move_kanban_card(native.context["kanban_open_card"], "Closed")
         self.assertEqual(scrolled, ["open-lane"])
         native.mcp.call.assert_any_call("scroll_element", elementHandle="open-lane", deltaY=-236.0)
         native.mcp.call.assert_any_call(
-            "drag_element", elementHandle="card1", target={"x": 860.0, "y": 576.0}
+            "drag_element", elementHandle="card1", target={"x": 724.0, "y": 220.0}
         )
 
     def test_native_rate_limited_login_blocks_setup(self):

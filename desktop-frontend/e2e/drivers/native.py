@@ -914,11 +914,24 @@ class NativeDriver:
             raise ActionError(f"Kanban card {card} did not become visible in its lane")
         lane = self.find(re.escape(column), "GroupBox")
         origin, size = lane["absolutePosition"], lane["size"]
+        source_x = source["absolutePosition"]["x"] + source["size"]["width"] / 2
+        lane_x = origin["x"] + size["width"] / 2
         self.mcp.call("drag_element", elementHandle=source["handle"], target={
-            "x": origin["x"] + size["width"] / 2,
-            # Drop in the empty lower part of the lane rather than on its first card.
-            "y": origin["y"] + max(56, size["height"] - 24),
+            "x": origin["x"] + (24 if source_x < lane_x else size["width"] - 24),
+            "y": max(origin["y"] + 44, min(card_center, origin["y"] + size["height"] - 8)),
         })
+
+        def moved():
+            return any(
+                label(element) == card
+                and (element.get("accessibleRole") or "").casefold() == "button"
+                and origin["x"] <= element["absolutePosition"]["x"] + element["size"]["width"] / 2
+                <= origin["x"] + size["width"]
+                for element in self.tree()
+            )
+
+        if not until(moved, timeout=15):
+            raise ActionError(f"Kanban card {card} did not move to {column}")
 
     def kanban_lane_containing(self, element):
         center = element["absolutePosition"]["x"] + element["size"]["width"] / 2
