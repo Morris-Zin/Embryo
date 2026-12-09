@@ -335,7 +335,7 @@ component FormFieldControl inherits Rectangle {
         x: 0px; y: 0px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
         text: field.label; variant: "secondary";
         enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders"
-            || root.journal-entry && (field.key == "get_balance" || field.key == "get_balance_for_periodic_accounting"));
+            || (root.journal-entry && (field.key == "get_balance" || field.key == "get_balance_for_periodic_accounting")));
         clicked => { root.button-pressed(field.key); }
     }
 }
