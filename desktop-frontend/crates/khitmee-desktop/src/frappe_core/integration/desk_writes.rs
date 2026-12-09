@@ -415,13 +415,17 @@ fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &FullDeskCont
         return;
     }
     let Some(client) = state.erp_client.clone() else { return };
-    let original = doc.clone();
+    let cell = GridLinkCell {
+        table: "taxes".to_owned(), index, name: row["name"].as_str().map(str::to_owned),
+        revision: crate::frappe_write::child_table::child_rows_revision(),
+    };
+    let requested_account = account.clone();
     spawn_form_operation(app, desk, move || {
         client.get_method("erpnext.controllers.accounts_controller.get_tax_rate", &[("account_head", &account)])
     }, move |app, state, desk, result| {
-        if state.frappe_current_document_payload.as_ref() != Some(&original) {
-            return;
-        }
+        let Some(current) = state.frappe_current_document_payload.as_ref().filter(|doc| {
+            cell.row(doc).is_some_and(|row| row["account_head"] == requested_account)
+        }) else { return };
         let account = match result {
             Ok(account) => account,
             Err(error) => {
@@ -429,7 +433,7 @@ fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &FullDeskCont
                 return;
             }
         };
-        let mut doc = original;
+        let mut doc = current.clone();
         let row = &mut doc["taxes"][index];
         let rate = account.get("tax_rate").filter(|rate| frappe_js_truthy(rate))
             .cloned().unwrap_or_else(|| 0.into());
