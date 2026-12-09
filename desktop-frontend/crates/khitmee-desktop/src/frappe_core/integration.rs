@@ -3602,6 +3602,7 @@ pub fn bind_full_desk_callbacks(
                 )
             };
             let (client, doctype, field_key, fieldtype, filters, current_user, generation) = request;
+            app.set_frappe_group_source_options(slint_model(Vec::new()));
             app.set_frappe_open_group_field(field_key.as_str().into());
             app.set_frappe_group_options(slint_model(Vec::new()));
             app.set_frappe_group_options_loading(true);
@@ -3618,9 +3619,29 @@ pub fn bind_full_desk_callbacks(
                     count: option.count.into(),
                     selected: option.selected,
                 }).collect::<Vec<_>>();
-                app.set_frappe_group_options(slint_model(options));
+                let options = slint_model(options);
+                app.set_frappe_group_options(options.clone());
+                app.set_frappe_group_source_options(options);
                 app.set_frappe_group_options_loading(false);
             });
+        }
+    });
+
+    app.on_frappe_group_search_edited({
+        let weak = app.as_weak();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let options = app.get_frappe_group_source_options();
+            let search = text.trim().to_lowercase();
+            let visible = if search.is_empty() {
+                options
+            } else {
+                slint_model(options.iter().filter(|option| {
+                    option.label.to_lowercase().contains(&search)
+                        || option.value.to_lowercase().contains(&search)
+                }).collect())
+            };
+            app.set_frappe_group_options(visible);
         }
     });
 

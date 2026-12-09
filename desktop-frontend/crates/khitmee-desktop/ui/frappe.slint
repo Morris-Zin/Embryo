@@ -488,6 +488,8 @@ export component FrappeListView inherits Rectangle {
     in property <[FrappeFilterField]> filters;
     in property <[FrappeGroupByField]> group-fields;
     in property <[FrappeGroupByOption]> group-options;
+    in property <bool> group-search-available;
+    property <string> group-search-text;
     in property <string> open-group-field: "";
     in property <bool> group-options-loading: false;
     in property <[FrappeNamedField]> applied-filters;
@@ -646,6 +648,7 @@ export component FrappeListView inherits Rectangle {
     callback filter-edited(string);
     callback filter-field-edited(string, string);
     callback group-opened(string);
+    callback group-search-edited(string);
     callback group-option-selected(string, string);
     callback clear-filters();
     callback change-sort(string);
@@ -782,6 +785,7 @@ export component FrappeListView inherits Rectangle {
                     text: group.label;
                     accessible-name: group.label;
                     clicked => {
+                        root.group-search-text = "";
                         root.group-opened(group.key);
                         group-popover.show();
                     }
@@ -789,13 +793,22 @@ export component FrappeListView inherits Rectangle {
                         x: 0px;
                         y: parent.height + 4px;
                         width: max(180px, parent.width);
-                        height: max(34px, min(8, root.group-options.length) * 30px);
+                        height: (root.group-search-available ? 40px : 0px) + max(34px, min(8, root.group-options.length) * 30px);
                         close-policy: close-on-click-outside;
                         Rectangle {
                             background: FrappeTokens.surface;
                             border-color: FrappeTokens.border;
                             border-width: 1px;
                             border-radius: 8px;
+                            group-search := FrappeInput {
+                                x: 6px; y: 5px; width: parent.width - 12px; height: 30px;
+                                visible: root.group-search-available && root.open-group-field == group.key;
+                                placeholder-text: "Search";
+                                text <=> root.group-search-text;
+                                value-font-weight: 420;
+                                edited(text) => { root.group-search-edited(text); }
+                                changed visible => { if self.visible { self.focus(); } }
+                            }
                             if root.group-options-loading && root.open-group-field == group.key: Text {
                                 x: 10px; width: parent.width - 20px; height: 32px;
                                 text: "Loading...";
@@ -805,16 +818,19 @@ export component FrappeListView inherits Rectangle {
                                 vertical-alignment: center;
                             }
                             if !root.group-options-loading && root.group-options.length == 0 && root.open-group-field == group.key: Text {
-                                x: 10px; width: parent.width - 20px; height: 32px;
-                                text: group.key == "tags" ? "No records tagged." : "No filters found";
+                                x: 10px; y: root.group-search-available ? 40px : 0px;
+                                width: parent.width - 20px; height: 32px;
+                                text: root.group-search-available ? "No values to show"
+                                    : group.key == "tags" ? "No records tagged." : "No filters found";
                                 color: FrappeTokens.text;
                                 font-family: "Inter";
                                 font-size: Theme.font-size-12;
                                 vertical-alignment: center;
                             }
                             if !root.group-options-loading && root.open-group-field == group.key: Flickable {
+                                y: root.group-search-available ? 40px : 0px;
                                 width: parent.width;
-                                height: parent.height;
+                                height: parent.height - self.y;
                                 content-height: root.group-options.length * 30px;
                                 for option[option-index] in root.group-options: Rectangle {
                                     y: option-index * 30px;
