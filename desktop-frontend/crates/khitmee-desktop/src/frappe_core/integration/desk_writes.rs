@@ -450,7 +450,13 @@ pub(super) fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &F
                 defaults: &state.sysdefaults, boot: state.frappe_boot.as_ref(),
                 metadata: state.frappe_metadata.get(active_frappe_doctype(state)),
             };
-            doc = super::super::transaction_totals::calculate_transaction_totals(&doc, &settings);
+            match super::super::transaction_totals::calculate_transaction_totals(&doc, &settings) {
+                Ok(totals) => doc = totals,
+                Err(error) => {
+                    show_tax_message(app, &error);
+                    return;
+                }
+            }
         }
         state.frappe_current_document_payload = Some(doc);
         repaint_frappe_form(app, state);
