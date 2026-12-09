@@ -2192,6 +2192,8 @@ pub(super) struct FormExtras {
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
     customer_companies: Option<serde_json::Value>,
+    pub(super) item_prices: Option<serde_json::Value>,
+    pub(super) item_price_filters: Option<(String, serde_json::Value)>,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2485,6 +2487,7 @@ fn build_form_panels(
     doc: &serde_json::Value,
     meta: &serde_json::Value,
     extras: &FormExtras,
+    boot: Option<&serde_json::Value>,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
     if frappe_truthy(doc.get("__islocal")) {
@@ -2577,6 +2580,17 @@ No limits set. Every item can be sold to this customer.".to_owned()
         push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
         y += 250.0;
     }
+    if doctype == "Item" && fields.contains(&"prices_html") {
+        if let Some(prices) = extras.item_prices.as_ref() {
+            let (price_panels, end) = super::integration::item_prices::panels(doc, prices,
+                frappe_boot_user_can(boot, "can_create", "Item Price"), y);
+            panels.extend(price_panels);
+            y = end;
+        }
+    } else if doctype == "Item Price" && fields.contains(&"bulk_import_help") {
+        push("item-price-import", "", "", vec![action("Import in Bulk", "Data Import", "bulk_import_help", "")], y, 42.0);
+        y += 42.0;
+    }
     (panels, y)
 }
 
@@ -2591,6 +2605,12 @@ fn load_form_extras(
     mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+    if doctype == "Item Price" {
+        if let Some(item) = document["item_code"].as_str().filter(|item| !item.is_empty()) {
+            extras.item_price_filters = super::integration::item_prices::price_list_filters(client, item)
+                .ok().map(|filters| (item.to_owned(), filters));
+        }
+    }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
@@ -2686,6 +2706,25 @@ const PARTY_SPECIFIC_METHOD: &str =
 
 /// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
 /// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(super) fn tab_contains(state: &PilotState, tab_label: &str, key: &str) -> bool {
+    let doctype = active_frappe_doctype(state);
+    let Some(meta) = state.frappe_metadata.get(doctype)
+        .and_then(|metadata| super::boot::frappe_root_meta(metadata, doctype)) else { return false; };
+    let mut tab = "Details";
+    for field in frappe_fields(&meta) {
+        if field["fieldtype"] == "Tab Break" {
+            tab = field["label"].as_str().unwrap_or_default();
+        } else if tab == tab_label && field["fieldname"] == key {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn load_item_price_panel(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, tab: &str) {
+    super::integration::item_prices::load_panel(app, state, desk, tab);
+}
+
 pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, tab_label: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(meta) = state.frappe_metadata.get(&doctype)
@@ -3168,6 +3207,7 @@ fn apply_frappe_form(
         &document,
         meta,
         &extras,
+        boot.as_ref(),
         cursor_y,
     );
     cursor_y = panel_end;
@@ -4382,7 +4422,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, None, 0.0,
         );
 
         assert_eq!(panels.len(), 1);

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 mod accounts;
 mod stock;
 mod transaction_links;
+pub(super) use stock::item_sale_purchase_flags;
 
 struct Context<'a> {
     doc: &'a Value,

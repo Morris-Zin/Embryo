@@ -9,6 +9,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
 mod journal_entry;
