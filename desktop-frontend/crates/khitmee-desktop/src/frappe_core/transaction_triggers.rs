@@ -589,11 +589,11 @@ pub(super) fn update_document_item_tax_map(
     client: &ErpClient,
     doc: &mut Value,
     settings: &TransactionSettings<'_>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     use super::list::frappe_js_truthy;
 
     if frappe_js_truthy(&doc["is_return"]) && frappe_js_truthy(&doc["return_against"]) {
-        return Ok(());
+        return Ok(false);
     }
     let mut item_codes = Vec::new();
     let mut item_rates = Map::new();
@@ -614,7 +614,7 @@ pub(super) fn update_document_item_tax_map(
         copy_present(&mut item_tax_templates, name, item.get("item_tax_template"));
     }
     if item_codes.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     doc["__unsaved"] = json!(1);
     let response = post(
@@ -629,6 +629,7 @@ pub(super) fn update_document_item_tax_map(
         }),
     )?;
     let count = doc["items"].as_array().map_or(0, Vec::len);
+    let mut updated = false;
     for index in 0..count {
         let item = &mut doc["items"][index];
         let Some(name) = item["name"].as_str().filter(|name| !name.is_empty()) else {
@@ -639,9 +640,10 @@ pub(super) fn update_document_item_tax_map(
             item["item_tax_template"] = tax["item_tax_template"].clone();
             item["item_tax_rate"] = tax["item_tax_rate"].clone();
             add_taxes_from_item_tax_template(doc, &tax["item_tax_rate"], settings);
+            updated = true;
         }
     }
-    Ok(())
+    Ok(updated)
 }
 
 pub(super) fn header_triggers(doctype: &str, field: &str) -> bool {
@@ -665,10 +667,8 @@ pub(super) fn apply_header_trigger(
         return refresh_address(client, doc, field, display, settings);
     }
     if field == "tax_category" {
-        update_document_item_tax_map(client, doc, settings)?;
-        if !set_party_taxes(client, doc, settings)?
-            && !(value_is_truthy(doc.get("is_return")) && !txt(doc.get("return_against")).is_empty())
-        {
+        let maps_updated = update_document_item_tax_map(client, doc, settings)?;
+        if !set_party_taxes(client, doc, settings)? && maps_updated {
             *doc = calculate_transaction_totals(doc, settings)?;
         }
         return Ok(());
