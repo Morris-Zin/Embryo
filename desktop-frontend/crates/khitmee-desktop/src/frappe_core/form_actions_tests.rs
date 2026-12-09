@@ -14,6 +14,76 @@ const ASSIGN: &str = "POST /api/method/frappe.desk.form.assign_to.add";
 const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
 
 #[test]
+fn rejected_quantity_updates_received_quantities_without_repricing() {
+    run_ui(|_| {
+        for doctype in ["Purchase Invoice", "Purchase Receipt"] {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: doctype.into(), name: "TX-1".into(),
+            });
+            let child = format!("{doctype} Item");
+            let fields = ["qty", "rejected_qty", "conversion_factor", "received_qty", "received_stock_qty"]
+                .map(|key| json!({"fieldname": key, "fieldtype": "Float", "precision": "2"}));
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = doctype.into();
+                state.frappe_current_document = "TX-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": doctype, "name": "TX-1", "docstatus": 0,
+                    "currency": "MMK", "conversion_rate": 1, "update_stock": 1,
+                    "grand_total": 80, "net_total": 80, "bill_for_rejected_quantity_in_purchase_invoice": 1,
+                    "items": [{
+                        "doctype": child, "name": "row-1", "idx": 1, "item_code": "Item",
+                        "qty": 8.004, "rejected_qty": 0, "conversion_factor": 2.004,
+                        "received_qty": 8, "received_stock_qty": 16, "rate": 10, "amount": 80,
+                    }],
+                }));
+                state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                    {"doctype": "DocType", "name": doctype, "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": child},
+                    ]},
+                    {"doctype": "DocType", "name": child, "fields": fields},
+                ]}));
+            }
+            let app = &fixture.app;
+            let before = server.requests.lock().unwrap().len();
+            for (modal, input, rejected, received, received_stock) in [
+                (false, "2.004", 2.0, 10.0, 20.0),
+                (true, "3.004", 3.0, 11.0, 22.0),
+            ] {
+                app.set_frappe_show_primary_action(true);
+                if modal {
+                    app.invoke_frappe_grid_open("items".into(), 0);
+                    assert!(app.get_child_modal_open());
+                    app.invoke_child_modal_field_edited("rejected_qty".into(), input.into());
+                } else {
+                    app.invoke_frappe_grid_edit("items".into(), 0, "rejected_qty".into(), input.into());
+                }
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                let item = &doc["items"][0];
+                assert_eq!(item["qty"].as_f64(), Some(8.0));
+                assert_eq!(item["rejected_qty"].as_f64(), Some(rejected));
+                assert_eq!(item["received_qty"].as_f64(), Some(received));
+                assert_eq!(item["received_stock_qty"].as_f64(), Some(received_stock));
+                assert_eq!(item["amount"], 80);
+                assert_eq!(doc["net_total"], 80);
+                assert_eq!(doc["grand_total"], 80);
+                if modal {
+                    let desk = fixture.desk.borrow();
+                    let fields = &desk.write.state.child_row_modal.fields;
+                    let displayed = |key| fields.iter().find(|field| field.key == key).unwrap().value.as_str();
+                    assert_eq!(displayed("rejected_qty"), input);
+                    assert_eq!(displayed("received_qty").parse::<f64>().unwrap(), received);
+                    assert_eq!(displayed("received_stock_qty").parse::<f64>().unwrap(), received_stock);
+                }
+            }
+            assert_eq!(server.requests.lock().unwrap().len(), before);
+        }
+    });
+}
+
+#[test]
 fn sidebar_actions_write_the_active_document_and_show_feedback() {
     run_ui(|events| {
         let posted = AtomicBool::new(false);
