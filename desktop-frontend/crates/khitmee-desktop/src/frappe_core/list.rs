@@ -1314,11 +1314,11 @@ enum BrowserData {
 }
 
 fn list_group_by_fields(user_settings: Option<&serde_json::Value>) -> Vec<String> {
-    let Some(configured) = user_settings.and_then(|settings| settings["group_by_fields"].as_array()) else {
+    let Some(configured) = user_settings.and_then(|settings| settings.get("group_by_fields")) else {
         return vec!["owner".into(), "assigned_to".into()];
     };
     let mut fields = Vec::new();
-    for field in configured.iter().filter_map(serde_json::Value::as_str) {
+    for field in configured.as_array().into_iter().flatten().filter_map(serde_json::Value::as_str) {
         if !fields.iter().any(|existing| existing == field) {
             fields.push(field.to_owned());
         }
