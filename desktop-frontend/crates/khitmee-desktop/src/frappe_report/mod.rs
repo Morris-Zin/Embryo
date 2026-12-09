@@ -1,6 +1,10 @@
 pub mod export;
 pub mod format;
 mod chart;
+mod chart_selection;
+mod dashboard_actions;
+pub(crate) use chart_selection::{ChartSelection, CHART_TYPES};
+pub(crate) use dashboard_actions::{DashboardItem, CARD_FUNCTIONS};
 mod grouping;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};
@@ -218,6 +222,7 @@ pub struct ReportViewState {
     pub mode: ReportMode,
     pub filters: Vec<FilterState>,
     pub result: Option<ReportResult>,
+    result_filters: Value,
     pub sort_column: Option<usize>,
     pub sort_ascending: bool,
     pub default_currency: String,
@@ -239,6 +244,7 @@ impl Default for ReportViewState {
             mode: ReportMode::QueryOrScript,
             filters: Vec::new(),
             result: None,
+            result_filters: Value::Null,
             sort_column: None,
             sort_ascending: true,
             default_currency: "MMK".to_owned(),
@@ -257,6 +263,7 @@ pub struct ReportController {
     state: ReportViewState,
     builder_metadata: Option<Value>,
     builder_group_options: GroupOptions,
+    chart_selection: Option<ChartSelection>,
     builder_group_dirty: bool,
 }
 
@@ -281,6 +288,7 @@ impl ReportController {
             },
             builder_metadata: None,
             builder_group_options: GroupOptions::default(),
+            chart_selection: None,
             builder_group_dirty: false,
         }
     }
@@ -341,6 +349,7 @@ impl ReportController {
     pub(crate) fn begin_route_load(&mut self, name: String, builder: bool) {
         self.builder_metadata = None;
         self.builder_group_options = GroupOptions::default();
+        self.chart_selection = None;
         self.builder_group_dirty = false;
         self.state = ReportViewState {
             report_name: name,
@@ -356,6 +365,7 @@ impl ReportController {
         Self {
             builder_metadata: self.builder_metadata.clone(),
             builder_group_options: self.builder_group_options.clone(),
+            chart_selection: None,
             builder_group_dirty: self.builder_group_dirty,
             state: ReportViewState {
                 report_name: self.state.report_name.clone(),
@@ -379,6 +389,7 @@ impl ReportController {
             }
             self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
+            self.state.result_filters = run.state.result_filters;
         }
         self.builder_group_dirty = run.builder_group_dirty;
         self.state.is_loading = false;
@@ -908,6 +919,9 @@ impl ReportController {
 
     /// Stores a `ReportResult` directly in state (re-applying active sort if any).
     pub fn apply_report_result(&mut self, mut result: ReportResult) {
+        if result.chart.is_none() {
+            result.chart = self.chart_selection.as_ref().and_then(|selection| selection.chart(&result));
+        }
         if let ReportMode::ReportBuilder(request) = &self.state.mode {
             if let Some(group) = &request.group_by {
                 self.builder_group_options.apply_columns(group, &mut result.columns);
@@ -918,6 +932,7 @@ impl ReportController {
         self.state.report_name = result.report_name.clone();
         self.state.status_message = result.message.clone();
         self.state.error_message = None;
+        self.state.result_filters = self.filters_json();
         self.state.result = Some(result);
         if let Some(col_idx) = self.state.sort_column {
             self.sort_rows_in_place(col_idx, self.state.sort_ascending);

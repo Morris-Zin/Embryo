@@ -269,6 +269,10 @@ impl DeskReply {
         }
     }
 
+    pub fn download(body: &str) -> Self {
+        Self { status: "200 OK", headers: "Content-Type: application/octet-stream\r\n", body: body.to_owned() }
+    }
+
     pub fn status(mut self, status: &'static str) -> Self {
         self.status = status;
         self
