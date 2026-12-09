@@ -68,6 +68,7 @@ fn tax_charge_type_validates_references_and_resets_web_fields_without_rpc() {
             let app = &fixture.app;
             let row = (idx - 1) as i32;
             app.set_frappe_show_primary_action(true);
+            let request_count = server.requests.lock().unwrap().len();
             if case % 2 == 0 {
                 app.invoke_frappe_grid_edit(
                     "taxes".into(),
@@ -109,7 +110,13 @@ fn tax_charge_type_validates_references_and_resets_web_fields_without_rpc() {
                 assert_eq!(amount.required, expected_type == "Actual");
                 assert_eq!(amount.read_only, expected_type != "Actual");
             }
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(
+                requests.len(),
+                request_count,
+                "case {case}: {:?}",
+                &requests[request_count..]
+            );
         }
-        assert!(server.requests.lock().unwrap().is_empty());
     });
 }
