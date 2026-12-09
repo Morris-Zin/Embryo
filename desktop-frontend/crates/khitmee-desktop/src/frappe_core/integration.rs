@@ -4157,7 +4157,7 @@ pub fn bind_full_desk_callbacks(
                         update_items::EditOrigin::LinkPicker,
                     );
                 } else if let Some(cell) = grid_cell {
-                    desk_writes::choose_grid_link(&app, &mut state.borrow_mut(), &desk_ref, &cell, &key, &chosen);
+                    desk_writes::choose_grid_link(&app, &mut state.borrow_mut(), &mut desk_ref, &cell, &key, &chosen);
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
@@ -4332,8 +4332,9 @@ pub fn bind_full_desk_callbacks(
                     desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
                 }
             } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
-                desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
-                    modal.row_index, key.to_string());
+                let index = modal.row_index;
+                desk_writes::refresh_transaction_item_edit(&app, &mut state_ref, &mut desk_ref,
+                    index, key.to_string());
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
