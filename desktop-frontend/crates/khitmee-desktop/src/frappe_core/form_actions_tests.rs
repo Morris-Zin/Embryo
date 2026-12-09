@@ -351,6 +351,71 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
 }
 
 #[test]
+fn party_refresh_contact_selection_and_clear_update_details() {
+    use super::desk_writes::edit_transaction_header;
+
+    const VALIDATE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
+    const DETAILS: &str = "POST /api/method/frappe.contacts.doctype.contact.contact.get_contact_details";
+    let contact_fields = json!({
+        "contact_display": "Contact Two", "contact_email": "new@example.test",
+        "contact_mobile": "09123", "contact_phone": "01555",
+        "contact_designation": "Buyer", "contact_department": "Purchasing",
+    });
+    run_ui(move |events| {
+        for doctype in ["Sales Invoice", "Purchase Order", "Payment Entry"] {
+            let expected = contact_fields.clone();
+            let server = DeskServer::new(move |request| match request.route.as_str() {
+                VALIDATE => {
+                    assert!(request.body.contains("docname=Contact+Two"));
+                    DeskReply::json(json!({"message": {"name": "Contact Two"}}))
+                }
+                DETAILS => {
+                    let payload: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(payload, json!({"contact": "Contact Two"}));
+                    DeskReply::json(json!({"message": expected}))
+                }
+                _ => DeskReply::json(json!({})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: doctype.into(), name: "DOC-1".into(),
+            });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec![doctype.into()];
+                state.frappe_current_document = "DOC-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": doctype, "name": "DOC-1", "docstatus": 0,
+                    "contact_person": "Contact One", "contact_email": "old@example.test",
+                }));
+                state.frappe_metadata.insert(doctype.into(), json!({
+                    "docs": [{"name": doctype, "doctype": "DocType", "fields": []}],
+                }));
+            }
+            let app = &fixture.app;
+            fixture.desk.borrow_mut().write.state.link_popup.open_for("contact_person", "Contact Person", "Contact", "");
+            app.invoke_link_popup_option_selected("Contact Two".into());
+            events.until("contact trigger", || !app.get_frappe_form_busy());
+            let payload = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            assert_eq!(payload()["contact_person"], "Contact Two");
+            for (key, value) in contact_fields.as_object().unwrap() {
+                assert_eq!(payload()[key], *value);
+            }
+            assert!(edit_transaction_header(app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                "contact_person", "Link", ""));
+            events.until("clear contact", || !app.get_frappe_form_busy());
+            assert_eq!(payload()["contact_person"], "");
+            for key in contact_fields.as_object().unwrap().keys() {
+                assert_eq!(payload()[key], "");
+            }
+            let requests = server.requests.lock().unwrap();
+            let routes: Vec<_> = requests.iter().filter_map(|request|
+                [VALIDATE, DETAILS].contains(&request.route.as_str()).then_some(request.route.as_str())).collect();
+            assert_eq!(routes, [VALIDATE, DETAILS]);
+        }
+    });
+}
+
+#[test]
 fn tax_rounding_flag_uses_desk_settings_request_without_arguments() {
     use super::form::fetch_round_row_wise_tax;
     use khitmee_erp::ErpClient;
