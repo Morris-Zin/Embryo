@@ -217,6 +217,7 @@ mod tests {
                 let state = fixture.state.borrow();
                 assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()[field], "Match");
                 assert!(state.frappe_form_dirty);
+                assert_eq!(app.get_frappe_focus_field(), "");
             }
         });
     }

@@ -873,7 +873,6 @@ pub(super) fn choose_child_link(
 fn reveal_link_prerequisite(app: &AppWindow, desk: &FullDeskControllers, field: &'static str) {
     let view = FormView::capture(desk, app.get_current_screen());
     let weak = app.as_weak();
-    app.set_frappe_focus_field("".into());
     slint::Timer::single_shot(std::time::Duration::ZERO, move || {
         let Some(app) = weak.upgrade() else { return };
         let Some((state, desk)) = active_session(view.session) else { return };
