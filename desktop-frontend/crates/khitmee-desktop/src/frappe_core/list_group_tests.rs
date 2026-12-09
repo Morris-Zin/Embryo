@@ -172,15 +172,19 @@ fn group_options_only_toggle_off_matching_positive_filters() {
             ("assigned_to", "_assign", "not like", USER, json!([DOCTYPE, "_assign", "like", format!("%{USER}%")])),
         ] {
             let fixture = DeskFixture::signed_in(&server.url, Route::List { doctype: DOCTYPE.into() });
+            fixture.app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+            fixture.app.show().unwrap();
             set_group_fields(&fixture.app, vec![group_field(group, group, "")]);
             fixture.state.borrow_mut().frappe_list_saved_filters = Some(vec![
                 json!([DOCTYPE, filter, operator, value]),
                 json!([DOCTYPE, "status", "=", "Open"]),
             ]);
-            fixture.app.invoke_frappe_group_opened(group.into());
+            click_element(&fixture.app, group);
             events.until("group options", || fixture.app.get_frappe_group_options().row_count() == 2);
             assert!(fixture.app.get_frappe_group_options().iter().all(|option| !option.selected));
-            fixture.app.invoke_frappe_group_option_selected(group.into(), USER.into());
+            visible_element(&fixture.app, "Me")
+                .expect("the positive owner or assignment option")
+                .invoke_accessible_default_action();
             assert_eq!(fixture.state.borrow().frappe_list_route_filters.as_ref().unwrap(), &vec![
                 json!([DOCTYPE, "status", "=", "Open"]),
                 expected,
