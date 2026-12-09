@@ -140,6 +140,7 @@ component FormTextArea inherits DeskInputAccessibility {
 }
 
 component FormFieldControl inherits Rectangle {
+    in property <bool> journal-entry: false;
     in property <bool> commit-on-blur: false;
     callback pending-payment-edit(string, string);
     callback payment-edit-finished(string);
@@ -333,7 +334,8 @@ component FormFieldControl inherits Rectangle {
     if field.fieldtype == "Button": Button {
         x: 0px; y: 0px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
         text: field.label; variant: "secondary";
-        enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders");
+        enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders"
+            || (root.journal-entry && (field.key == "get_balance" || field.key == "get_balance_for_periodic_accounting")));
         clicked => { root.button-pressed(field.key); }
     }
 }
@@ -1006,6 +1008,7 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                journal-entry: root.doctype-title == "Journal Entry";
                 commit-on-blur: root.doctype-title == "Payment Entry" &&
                     (field.key == "paid_amount" || field.key == "received_amount" ||
                      field.key == "source_exchange_rate" || field.key == "target_exchange_rate");
