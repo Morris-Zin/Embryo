@@ -2988,7 +2988,8 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
-    let onload = document.get("__onload").or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
+    let onload = document.get("__onload").filter(|onload| onload.is_object())
+        .or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
     let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
         && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()

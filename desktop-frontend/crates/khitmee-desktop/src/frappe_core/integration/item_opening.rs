@@ -53,8 +53,8 @@ pub(super) fn open(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     if state.frappe_current_document.is_empty() || !can_open(doc, state.frappe_boot.as_ref(), &doc["__onload"]) {
         return;
     }
-    if let Some(onload) = cached_onload(state, doc) {
-        open_loaded(app, state, desk, onload.clone());
+    if let Some(onload) = cached_onload(state, doc).cloned() {
+        open_loaded(app, state, desk, onload);
     } else {
         load_onload(app, state, desk, open_loaded);
     }
