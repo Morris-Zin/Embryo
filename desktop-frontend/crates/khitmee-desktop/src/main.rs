@@ -972,7 +972,7 @@ fn main() -> Result<(), slint::PlatformError> {
         frappe_list_preferences_doctype: String::new(),
         frappe_list_saved_filters: None,
         frappe_list_layout_columns: None,
-        frappe_list_group_by_fields: Vec::new(),
+        frappe_list_group_by_fields: HashMap::new(),
         frappe_list_route_filters: None,
         frappe_sort_field: String::new(),
         frappe_sort_ascending: false,
