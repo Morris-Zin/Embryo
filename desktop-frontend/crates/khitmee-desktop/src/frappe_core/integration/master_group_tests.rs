@@ -118,9 +118,9 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
         });
         let fixture = master_fixture(&server.url, &json!({"name": "Buyer", "doctype": "Customer",
             "docstatus": 0, "credit_limits": [{"company": "Company A", "credit_limit": 500}]}));
-        fixture.state.borrow_mut().desk_loads.form_extras = Some(super::super::form::FormExtras {
-            customer_companies: Some(json!(["Company A", "Company B"])), ..Default::default()
-        });
+        let mut extras = super::super::form::FormExtras::default();
+        extras.customer_companies = Some(json!(["Company A", "Company B"]));
+        fixture.state.borrow_mut().desk_loads.form_extras = Some(extras);
         let app = &fixture.app;
         let open = || app.invoke_frappe_dashboard_create("Customer".into(), "credit_limits".into());
         let amount = || app.get_customer_credit_fields().row_data(1).unwrap().value;

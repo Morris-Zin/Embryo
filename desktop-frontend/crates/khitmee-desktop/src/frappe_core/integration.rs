@@ -2058,6 +2058,7 @@ impl FormView {
 }
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    app.set_customer_credit_open(false);
     desk.form_draft.open();
     desk.uncommitted_tax_account = None;
     desk.pending_tax_accounts.clear();
@@ -3221,6 +3222,7 @@ pub fn bind_full_desk_callbacks(
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
+    party_groups::bind_credit_prompt(app, state, desk);
     party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();

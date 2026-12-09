@@ -49,6 +49,10 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if target == "Customer" && field == "credit_limits" {
+                super::party_groups::open_credit_prompt(&app, &state);
+                return;
+            }
             if super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str()) {
                 return;
             }
