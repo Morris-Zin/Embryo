@@ -4118,12 +4118,21 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
+            let changed = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc| {
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str())
+            });
+            if changed {
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
+            if changed && modal.table_fieldname == "taxes" && key == "charge_type" {
+                let index = modal.row_index;
+                desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);
+                if let Some(doc) = &state_ref.frappe_current_document_payload {
+                    desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+                }
+            } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     modal.row_index, key.to_string());
             }
@@ -4911,6 +4920,10 @@ mod session_tests;
 #[cfg(test)]
 #[path = "../app_state/routes_tests.rs"]
 mod routes_tests;
+
+#[cfg(test)]
+#[path = "tax_charge_tests.rs"]
+mod tax_charge_tests;
 
 #[cfg(test)]
 mod tests {
