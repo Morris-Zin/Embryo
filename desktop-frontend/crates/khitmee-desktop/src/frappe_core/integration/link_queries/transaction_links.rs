@@ -190,20 +190,32 @@ mod tests {
                 let search = || {
                     app.invoke_frappe_link_search(field.into(), field.into(), target.into(), "".into());
                     slint::platform::update_timers_and_animations();
-                    events.until(&format!("{kind} {field} search result"), || {
-                        fixture.desk.borrow().write.state.link_popup.options.len() == 1
-                    });
                 };
                 search();
-                events.until("prerequisite field revealed", || app.get_frappe_focus_field() == party_field.as_str());
+                events.until(&format!("{kind} {field} prerequisite revealed"), || {
+                    app.get_frappe_focus_field() == party_field.as_str()
+                });
+                events.until(&format!("{kind} {field} missing-party search"), || {
+                    server.requests.lock().unwrap().iter().any(|request| {
+                        request.route.starts_with("GET /api/method/frappe.desk.search.search_link?")
+                    })
+                });
                 assert!(app.get_frappe_form_fields().iter().any(|field| field.key == party_field.as_str()));
                 assert!(app.get_frappe_form_tabs().row_data(0).unwrap().active);
                 let alerts = app.global::<Theme>().get_desk_alerts();
                 let alert = alerts.row_data(0).expect("missing party warning");
                 assert_eq!(alert.text.as_str(), format!("Please set {party} first."));
                 assert_eq!(alert.kind, "warning");
-                fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()[&party_field] = json!("Party-1");
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload.as_mut().unwrap()[&party_field] = json!("Party-1");
+                    state.frappe_active_tab = 1;
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
                 search();
+                events.until(&format!("{kind} {field} search result for Party-1"), || {
+                    fixture.desk.borrow().write.state.link_popup.options.len() == 1
+                });
                 let requests = server.requests.lock().unwrap();
                 let searches = requests.iter().filter_map(|request| {
                     request.route.strip_prefix("GET /api/method/frappe.desk.search.search_link?")
