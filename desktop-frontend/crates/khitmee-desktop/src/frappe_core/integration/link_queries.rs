@@ -12,6 +12,7 @@ struct Context<'a> {
     field: &'a str,
     target: &'a str,
     fields: &'a [Value],
+    parent_fields: &'a [Value],
 }
 
 impl Context<'_> {
@@ -24,16 +25,16 @@ impl Context<'_> {
 }
 
 enum Query {
-    Search(Option<&'static str>, Value),
+    Search(Option<&'static str>, Value, Option<String>),
     Blocked(&'static str),
 }
 
 fn filtered(filters: Value) -> Query {
-    Query::Search(None, filters)
+    Query::Search(None, filters, None)
 }
 
 fn custom(method: &'static str, filters: Value) -> Query {
-    Query::Search(Some(method), filters)
+    Query::Search(Some(method), filters, None)
 }
 
 struct Rule {
@@ -170,10 +171,15 @@ pub(super) struct FormLink<'a> {
 }
 
 impl FormLink<'_> {
+    #[cfg(test)]
     pub fn request(&self, text: &str) -> Result<Value, &'static str> {
+        self.request_with_feedback(text).map(|(request, _)| request)
+    }
+
+    pub fn request_with_feedback(&self, text: &str) -> Result<(Value, Option<String>), &'static str> {
         let context = Context {
             doc: self.doc, row: self.row, boot: self.boot, field: self.field,
-            target: self.target, fields: self.fields,
+            target: self.target, fields: self.fields, parent_fields: self.parent_fields,
         };
         let rule = accounts::RULES.iter().chain(stock::RULES)
             .chain(transaction_links::RULES).chain(CONTROLLER_QUERIES)
@@ -188,11 +194,13 @@ impl FormLink<'_> {
         if let Some(ignore) = self.ignore_user_permissions {
             request["ignore_user_permissions"] = ignore.clone();
         }
+        let mut warning = None;
         if let Some(rule) = rule {
-            let (method, mut filters) = match (rule.resolve)(&context) {
-                Query::Search(method, filters) => (method, filters),
+            let (method, mut filters, feedback) = match (rule.resolve)(&context) {
+                Query::Search(method, filters, feedback) => (method, filters, feedback),
                 Query::Blocked(message) => return Err(message),
             };
+            warning = feedback;
             if let Some(method) = method {
                 request["query"] = json!(method);
             }
@@ -205,7 +213,7 @@ impl FormLink<'_> {
                 request["filters"] = filters;
             }
         }
-        Ok(request)
+        Ok((request, warning))
     }
 
     pub fn lookup(&self) -> Option<stock::Lookup> {

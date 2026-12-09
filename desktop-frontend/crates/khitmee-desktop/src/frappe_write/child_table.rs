@@ -199,6 +199,20 @@ pub fn reorder_child_row(
     true
 }
 
+pub fn tax_value_editable(row: &Value, field: &str) -> Option<bool> {
+    if !matches!(
+        row["doctype"].as_str(),
+        Some("Sales Taxes and Charges" | "Purchase Taxes and Charges")
+    ) {
+        return None;
+    }
+    match field {
+        "rate" => Some(row["charge_type"] != "Actual"),
+        "tax_amount" => Some(row["charge_type"] == "Actual"),
+        _ => None,
+    }
+}
+
 pub fn extract_child_row_fields(
     row: &Value,
     child_meta: Option<&Value>,
@@ -235,6 +249,7 @@ pub fn extract_child_row_fields(
                         .unwrap_or(&key)
                         .to_owned();
                     let val = row.get(&key);
+                    let tax_editable = tax_value_editable(row, &key);
                     Some(DialogFieldSpec {
                         key,
                         label,
@@ -245,9 +260,9 @@ pub fn extract_child_row_fields(
                             .and_then(Value::as_str)
                             .unwrap_or_default()
                             .to_owned(),
-                        required: value_is_truthy(field.get("reqd")),
+                        required: tax_editable.unwrap_or_else(|| value_is_truthy(field.get("reqd"))),
                         checked: value_is_truthy(val),
-                        read_only: value_is_truthy(field.get("read_only")),
+                        read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false),
                         description: field
                             .get("description")
                             .and_then(Value::as_str)
