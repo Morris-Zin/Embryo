@@ -458,6 +458,82 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
 }
 
 #[test]
+fn party_refresh_addresses_use_desk_display_and_tax_requests() {
+    use super::transaction_totals::TransactionSettings;
+    use super::transaction_triggers::apply_header_trigger;
+
+    const DISPLAY: &str = "POST /api/method/frappe.contacts.doctype.address.address.get_address_display";
+    const CATEGORY: &str = "POST /api/method/erpnext.accounts.party.get_address_tax_category";
+    const SET_TAXES: &str = "POST /api/method/erpnext.accounts.party.set_taxes";
+    const TAX_ROWS: &str = "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    for (doctype, address, display, party) in [
+        ("Sales Order", "customer_address", "address_display", Some("Customer")),
+        ("Sales Invoice", "shipping_address_name", "shipping_address", Some("Customer")),
+        ("Purchase Order", "supplier_address", "address_display", Some("Supplier")),
+        ("Sales Invoice", "company_address", "company_address_display", None),
+        ("Delivery Note", "dispatch_address_name", "dispatch_address", None),
+        ("Purchase Invoice", "dispatch_address", "dispatch_address_display", None),
+    ] {
+        let buying = party == Some("Supplier");
+        let server = DeskServer::new(move |request| {
+            let args: Value = serde_json::from_str(&request.body).unwrap();
+            let message = match request.route.as_str() {
+                DISPLAY => {
+                    assert_eq!(args, json!({"address_dict": "New Address"}));
+                    json!("One &amp; Two<br>Yangon")
+                }
+                CATEGORY => {
+                    assert_eq!(args, json!({"tax_category": "Old", "billing_address": "New Address",
+                        "shipping_address": if buying || address == "shipping_address_name" { "New Address" } else { "Ship To" }}));
+                    json!("Local")
+                }
+                SET_TAXES => {
+                    assert_eq!(args, json!({"party": "Party", "party_type": party, "posting_date": "2026-12-09",
+                        "company": "Co", "customer_group": "Retail", "supplier_group": "Local Vendors",
+                        "tax_category": "Local", "billing_address": "New Address",
+                        "shipping_address": if buying { "" } else if address == "shipping_address_name" { "New Address" } else { "Ship To" }}));
+                    json!("Local VAT")
+                }
+                TAX_ROWS => {
+                    assert_eq!(args, json!({"master_name": "Local VAT", "master_doctype": if buying {
+                        "Purchase Taxes and Charges Template"
+                    } else { "Sales Taxes and Charges Template" }}));
+                    json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
+                }
+                _ => panic!("Unexpected request {}", request.route),
+            };
+            DeskReply::json(json!({"message": message}))
+        });
+        let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+        let mut doc = json!({"doctype": doctype, "company": "Co", "transaction_date": "2026-12-09",
+            "customer_group": "Retail", "supplier_group": "Local Vendors", "tax_category": "Old", "taxes": [],
+            "shipping_address_name": if buying { "" } else { "Ship To" }});
+        if buying {
+            doc["supplier"] = json!("Party");
+        } else {
+            doc["customer"] = json!("Party");
+            doc["customer_address"] = json!("New Address");
+        }
+        doc[address] = json!("New Address");
+        let settings = TransactionSettings { defaults: &Default::default(), boot: None, metadata: None };
+        apply_header_trigger(&client, &mut doc, address, &settings).unwrap();
+        assert_eq!(doc[display], if address == "company_address" { "One & TwoYangon" } else { "One &amp; Two<br>Yangon" });
+        if party.is_some() {
+            assert_eq!(doc["tax_category"], "Local");
+            assert_eq!(doc["taxes_and_charges"], "Local VAT");
+            assert_eq!(doc["taxes"][0]["account_head"], "VAT");
+        } else {
+            doc[address] = json!("");
+            apply_header_trigger(&client, &mut doc, address, &settings).unwrap();
+            assert_eq!(doc[display], "");
+        }
+        let requests = server.requests.lock().unwrap();
+        let routes: Vec<_> = requests.iter().map(|request| request.route.as_str()).collect();
+        assert_eq!(routes, if party.is_some() { vec![DISPLAY, CATEGORY, SET_TAXES, TAX_ROWS] } else { vec![DISPLAY] });
+    }
+}
+
+#[test]
 fn transaction_triggers_header_tax_template_refreshes_shared_and_item_specific_rates() {
     use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::apply_header_trigger;
