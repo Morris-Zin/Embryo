@@ -141,14 +141,18 @@ pub(super) fn edit_header(
             if let Some(value) = template.get(key) { doc[key] = value.clone(); }
         }
         doc["accounts"] = json!([]);
+        let child = settings.metadata.and_then(|meta| khitmee_erp::write_path::extract_doctype_meta(meta, "Journal Entry Account"));
         for fields in template["accounts"].as_array().into_iter().flatten().filter_map(Value::as_object) {
-            let index = crate::frappe_write::child_table::add_child_row(doc, "accounts", "Journal Entry Account", None);
+            let index = crate::frappe_write::child_table::add_child_row(doc, "accounts", "Journal Entry Account", child.as_ref());
             for (key, value) in fields {
                 if !matches!(key.as_str(), "idx" | "name" | "owner" | "parent" | "parenttype" | "parentfield"
                     | "creation" | "modified" | "modified_by" | "doctype" | "docstatus")
                 {
                     doc["accounts"][index][key] = value.clone();
                 }
+            }
+            if truthy(&doc["accounts"][index]["account"]) {
+                edit_account(client, doc, index, "account", settings)?;
             }
         }
     }
@@ -263,9 +267,11 @@ mod tests {
                 if request.route.starts_with("GET /api/method/frappe.client.get?") {
                     return DeskReply::json(json!({"message": {
                         "company":"Co","voucher_type":"Journal Entry","naming_series":"JV-","is_opening":"No","multi_currency":1,
-                        "accounts":[{"name":"TEMPLATE-LINE","parent":"TEMPLATE","account":"Bank USD","account_type":"Bank",
-                            "account_currency":"USD","exchange_rate":2,"debit_in_account_currency":12,"debit":24}]
+                        "accounts":[{"name":"TEMPLATE-LINE","parent":"TEMPLATE","account":"Bank USD"}]
                     }}));
+                }
+                if request.route.ends_with(".get_account_details_and_party_type") {
+                    return DeskReply::json(json!({"message": {"account_type":"Bank","account_currency":"USD","exchange_rate":2}}));
                 }
                 if request.route.ends_with(".get_exchange_rate") {
                     return DeskReply::json(json!({"message": 5}));
@@ -302,10 +308,12 @@ mod tests {
             app.invoke_frappe_grid_edit("accounts".into(), 0, "party".into(), "Buyer".into());
             events.until("party account defaults", || !app.get_frappe_form_busy());
             assert_eq!(document()["accounts"][0]["account"], "Receivables");
-            for (key, fieldtype, value) in [("from_template","Link","TEMPLATE"), ("posting_date","Date","2026-12-10")] {
-                assert!(desk_writes::edit_transaction_header(app, &fixture.state.borrow(), &fixture.desk.borrow(), key, fieldtype, value));
-                events.until(key, || !app.get_frappe_form_busy());
-            }
+            assert!(desk_writes::edit_transaction_header(app, &fixture.state.borrow(), &fixture.desk.borrow(), "from_template", "Link", "TEMPLATE"));
+            events.until("template accounts", || !app.get_frappe_form_busy());
+            assert_eq!(document()["accounts"][0]["account_currency"], "USD");
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["accounts"][0]["debit_in_account_currency"] = json!(12);
+            assert!(desk_writes::edit_transaction_header(app, &fixture.state.borrow(), &fixture.desk.borrow(), "posting_date", "Date", "2026-12-10"));
+            events.until("posting date exchange rate", || !app.get_frappe_form_busy());
             assert_eq!(document()["naming_series"], "JV-");
             assert_eq!(document()["accounts"][0]["parent"], "JV-1");
             assert_ne!(document()["accounts"][0]["name"], "TEMPLATE-LINE");
@@ -320,6 +328,10 @@ mod tests {
             assert_eq!(serde_json::from_str::<Value>(&party.body).unwrap(),
                 json!({"company":"Co","party_type":"Customer","party":"Buyer"}));
             assert!(requests.iter().any(|req| req.route == "GET /api/method/frappe.client.get?doctype=Journal+Entry+Template&name=TEMPLATE"));
+            let account = requests.iter().find(|req| req.route.ends_with(".get_account_details_and_party_type")).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&account.body).unwrap(), json!({
+                "account":"Bank USD","date":"2026-12-09","company":"Co","debit":0.0,"credit":0.0
+            }));
             let rate = requests.iter().find(|req| req.route.ends_with(".get_exchange_rate")).unwrap();
             assert_eq!(serde_json::from_str::<Value>(&rate.body).unwrap(), json!({
                 "posting_date":"2026-12-10","account":"Bank USD","account_currency":"USD","company":"Co",
