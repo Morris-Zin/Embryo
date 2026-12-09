@@ -101,7 +101,7 @@ pub(super) const RULES: &[Rule] = &[
     )),
     rule(&["Item"], "reorder_levels", "warehouse", |c| {
         let mut filters = json!({"is_group":0});
-        if value_is_truthy(c.row.get("parent_warehouse")) {
+        if nonempty(&c.row["parent_warehouse"]).is_some() {
             filters["parent_warehouse"] = c.row["warehouse_group"].clone();
         }
         filtered(filters)

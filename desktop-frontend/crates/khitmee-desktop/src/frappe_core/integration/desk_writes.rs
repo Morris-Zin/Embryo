@@ -192,6 +192,7 @@ pub(super) fn bind_grid(
                 return;
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
                 journal_entry::initialize_account(doc, index);
                 refresh_journal_totals(&mut state, key.as_str());
@@ -258,6 +259,7 @@ pub(super) fn bind_grid(
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
+                super::master_fields::initialize_child(&mut draft, key.as_str(), index);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
                 }
@@ -404,6 +406,10 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
+    if super::master_fields::child_edited(app, state, desk, table_key, row, field) {
+        return true;
+    }
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
     if stock_entry::handles(doc, table_key, field) {
         edit_stock_entry_row(app, state, desk, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
@@ -1213,6 +1219,9 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
+    if super::master_fields::child_edited(app, state, desk, &modal.table_fieldname, modal.row_index, field) {
+        return;
+    }
     if stock_item {
         edit_stock_entry_row(app, state, desk, modal.row_index, field);
     } else if journal_account {
@@ -1265,7 +1274,7 @@ pub(super) fn choose_form_link(
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
-    let fields: Vec<_> = state.frappe_metadata.get(&reference)
+    let mut fields: Vec<_> = state.frappe_metadata.get(&reference)
         .and_then(|payload| extract_doctype_meta(payload, &reference))
         .map(|meta| {
             frappe_fields(&meta).iter().filter_map(|field| {
@@ -1276,6 +1285,14 @@ pub(super) fn choose_form_link(
             }).collect()
         })
         .unwrap_or_default();
+    let fetch = match (reference.as_str(), key.as_str()) {
+        ("Customer", "lead_name") => Some(("company_name", "customer_name")),
+        ("Customer", "default_sales_partner") => Some(("commission_rate", "default_commission_rate")),
+        _ => None,
+    };
+    if let Some((source, destination)) = fetch.filter(|(_, destination)| !fields.iter().any(|(_, name, _)| name.as_str() == *destination)) {
+        fields.push((source.into(), destination.into(), false));
+    }
     spawn_form_operation(app, desk, move || {
         let sources: Vec<_> = fields.iter().map(|(source, _, _)| source.as_str()).collect();
         let values = khitmee_erp::views::retry_when_busy(|| {
@@ -1350,6 +1367,10 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    if super::master_fields::restrict_to_companies(doc, key) {
+        super::master_fields::apply_company_restriction(doc);
+        return Ok(None);
+    }
     if transaction_header && key == "shipping_rule" {
         return Ok(transaction_triggers::apply_shipping_rule(client, doc, settings));
     }
@@ -1378,6 +1399,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::master_fields::restrict_to_companies(doc, key)
             || stock_warehouses::handles(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
