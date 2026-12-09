@@ -100,12 +100,11 @@ impl GroupOptions {
     }
 
     pub fn apply_columns(&self, group: &BuilderGroup, columns: &mut [ReportColumn]) {
-        if let Some((first, _)) = columns.split_first_mut() {
-            if let Some(option) = self.fields.iter().find(|option| option.field == group.field) {
-                *first = ReportColumn { fieldname: first.fieldname.clone(), ..option.column.clone() };
-            }
+        let Some((group_column, aggregates)) = columns.split_first_mut() else { return };
+        if let Some(option) = self.fields.iter().find(|option| option.field == group.field) {
+            *group_column = ReportColumn { fieldname: group_column.fieldname.clone(), ..option.column.clone() };
         }
-        let Some(column) = columns.iter_mut().find(|column| column.fieldname == "_aggregate_column") else { return };
+        let Some(column) = aggregates.iter_mut().find(|column| column.fieldname == "_aggregate_column") else { return };
         let (field, function) = match &group.aggregate {
             BuilderAggregate::Count => {
                 column.label = "Count".into();
@@ -125,6 +124,9 @@ impl GroupOptions {
                     !column.options.contains(':') && column.options != group.field.fieldname) {
                 column.fieldtype = "Float".into();
                 column.options.clear();
+            }
+            if column.fieldtype == "Currency" && column.options == group.field.fieldname {
+                column.options.clone_from(&group_column.fieldname);
             }
         }
     }
