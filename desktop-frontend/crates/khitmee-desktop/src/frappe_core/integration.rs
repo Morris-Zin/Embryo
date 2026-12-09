@@ -3,11 +3,15 @@
 
 mod attachments;
 mod desk_print;
+mod journal_voucher;
 mod desk_services;
 pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+mod stock_entry;
+mod journal_entry;
+mod stock_warehouses;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
 pub(super) mod update_items;
@@ -2077,6 +2081,18 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     update_items::close(app, desk);
     app.set_link_popup_open(false);
     app.set_child_modal_open(false);
+}
+
+fn reactive_modal_field<'a>(
+    state: &'a PilotState, desk: &'a FullDeskControllers, key: &str,
+) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
+    let modal = &desk.write.state.child_row_modal;
+    let doc = state.frappe_current_document_payload.as_ref()?;
+    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
+        return None;
+    }
+    let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
+    Some((&doc[&modal.table_fieldname][modal.row_index][key], field))
 }
 
 pub(crate) fn spawn_form_operation<T: Send + 'static>(
@@ -4352,6 +4368,17 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
+            if let Some((_, field)) = reactive_modal_field(&state_ref, &desk_ref, key.as_str()) {
+                let field = field.key.clone();
+                if let Some(spec) = desk_ref.write.state.child_row_modal.fields.iter_mut().find(|spec| spec.key == field) {
+                    spec.value = val.to_string();
+                }
+                return;
+            }
+            let modal = &desk_ref.write.state.child_row_modal;
+            let was_inclusive = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                khitmee_erp::write_path::value_is_truthy(doc["taxes"][modal.row_index].get("included_in_print_rate"))
+            });
             let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
             if updated {
@@ -4370,12 +4397,12 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+            if updated && modal.open && !modal.read_only && modal.table_fieldname == "taxes"
                 && matches!(key.as_str(), "charge_type" | "included_in_print_rate")
             {
                 let index = modal.row_index;
                 if key == "included_in_print_rate" {
-                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index, was_inclusive);
                 } else {
                     desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
                 }
@@ -4416,6 +4443,21 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |key, value| {
             let mut desk = desk.borrow_mut();
+            let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
+                .map(|(previous, field)| {
+                    let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
+                    match (previous.as_f64(), next.as_f64()) {
+                        (Some(previous), Some(next)) => previous != next,
+                        _ if previous.is_null() => !value.is_empty(),
+                        _ => *previous != next,
+                    }
+                });
+            if let Some(changed) = changed {
+                if changed {
+                    desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
+                }
+                return;
+            }
             if desk_writes::is_tax_account_edit(&desk.write.state.child_row_modal.table_fieldname, key.as_str()) {
                 desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
             }
@@ -4427,6 +4469,21 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |key, value| {
             let mut desk = desk.borrow_mut();
+            let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
+                .map(|(previous, field)| {
+                    let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
+                    match (previous.as_f64(), next.as_f64()) {
+                        (Some(previous), Some(next)) => previous != next,
+                        _ if previous.is_null() => !value.is_empty(),
+                        _ => *previous != next,
+                    }
+                });
+            if let Some(changed) = changed {
+                if changed {
+                    desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
+                }
+                return;
+            }
             let modal = &desk.write.state.child_row_modal;
             if desk_writes::is_tax_account_edit(&modal.table_fieldname, key.as_str())
                 && desk.uncommitted_tax_account.as_ref().is_some_and(|cell| {
@@ -4509,11 +4566,16 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
-                .map(|(_, meta)| meta);
+            let table = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let meta = desk_writes::grid_fields(&state_ref, &table).map(|(_, meta)| meta);
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
-            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
+            if deleted {
+                desk_writes::refresh_journal_totals(&mut state_ref, &table);
+            }
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None)
+                && !desk_writes::refresh_shipping_after_item_removal(&app, &mut state_ref, &desk_ref, &table)
+            {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);

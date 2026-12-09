@@ -662,6 +662,21 @@ impl ErpClient {
         ])
     }
 
+    pub fn update_draft_from_document_method(&self, doc: &Value, method: &str) -> WriteResult<Value> {
+        let result = self.post_form_method("run_doc_method", &[("method", method), ("docs", &doc.to_string()), ("args", "")])?;
+        result["docs"].as_array().into_iter().flatten().find(|record| {
+            record["doctype"] == doc["doctype"] && record["name"] == doc["name"]
+        }).cloned().ok_or_else(|| Box::new(ErpError(format!("{method} did not return the draft document"))).into())
+    }
+
+    pub fn call_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
+        self.post_form_method("run_doc_method", &[
+            ("method", method),
+            ("docs", &doc.to_string()),
+            ("args", &args.to_string()),
+        ])
+    }
+
     pub fn process_transaction_item(
         &self,
         doc: &Value,
