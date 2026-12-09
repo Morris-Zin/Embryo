@@ -881,6 +881,7 @@ pub(super) fn choose_form_link(
     let reference = active_frappe_doctype(state).to_owned();
     let transaction_header = transaction_item_doctype(&reference)
         && transaction_triggers::header_triggers(&key);
+    let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let sysdefaults = state.sysdefaults.clone();
     let metadata = state.frappe_metadata.get(&reference).cloned();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
@@ -915,15 +916,11 @@ pub(super) fn choose_form_link(
                         draft[field] = value;
                     }
                 }
-                if transaction_header {
-                    let settings = TransactionSettings {
-                        defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
-                        metadata: metadata.as_ref(),
-                    };
-                    transaction_triggers::apply_header_trigger(&client, &mut draft, &key, &settings)?;
-                } else {
-                    transaction_defaults::apply_trigger(&client, &boot, &mut draft, &key)?;
-                }
+                let settings = TransactionSettings {
+                    defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
+                    metadata: metadata.as_ref(),
+                };
+                apply_edited_header(&client, &boot, &mut draft, &key, &settings, transaction_header, company_defaults)?;
                 Some(draft)
             } else {
                 None
@@ -958,12 +955,24 @@ pub(super) fn choose_form_link(
     });
 }
 
+fn apply_edited_header(
+    client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
+    settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
+) -> Result<(), String> {
+    if transaction_header && !company_defaults {
+        return transaction_triggers::apply_header_trigger(client, doc, key, settings);
+    }
+    transaction_defaults::apply_trigger(client, boot, doc, key,
+        (transaction_header && company_defaults).then_some(settings))
+}
+
 pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
     let transaction_header = transaction_item_doctype(active_frappe_doctype(state))
         && transaction_triggers::header_triggers(key);
+    let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
@@ -979,15 +988,11 @@ pub(crate) fn edit_transaction_header(
     let metadata = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
     let key = key.to_owned();
     spawn_form_operation(app, desk, move || -> Result<Value, String> {
-        if transaction_header {
-            let settings = TransactionSettings {
-                defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
-                metadata: metadata.as_ref(),
-            };
-            transaction_triggers::apply_header_trigger(&client, &mut doc, &key, &settings)?;
-        } else {
-            transaction_defaults::apply_trigger(&client, &boot, &mut doc, &key)?;
-        }
+        let settings = TransactionSettings {
+            defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
+            metadata: metadata.as_ref(),
+        };
+        apply_edited_header(&client, &boot, &mut doc, &key, &settings, transaction_header, company_defaults)?;
         Ok(doc)
     }, move |app, state, _, result| {
         match result {
