@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn journal_draft_actions_use_party_template_posting_date_and_balance_requests() {
-        use super::super::desk_writes;
+        use super::super::{desk_writes, desktop_test_support::click_element};
         use std::collections::HashMap;
         run_ui(|events| {
             let server = DeskServer::new(|request| {
@@ -294,10 +294,14 @@ mod tests {
                 state.frappe_doctypes = vec!["Journal Entry".into()];
                 state.frappe_current_document = "JV-1".into();
                 state.frappe_metadata.insert("Journal Entry".into(), json!({"docs":[
-                    {"name":"Journal Entry","fields":[{"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"}]},
+                    {"name":"Journal Entry","fields":[
+                        {"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"},
+                        {"fieldname":"get_balance","fieldtype":"Button","label":"Make Difference Entry"}
+                    ]},
                     {"name":"Journal Entry Account","fields":[{"fieldname":"party","fieldtype":"Dynamic Link","options":"party_type"}]}
                 ]}));
-                state.frappe_boot = Some(json!({"docs":[{"doctype":":Company","name":"Co","default_currency":"MMK"}]}));
+                state.frappe_boot = Some(json!({"docs":[{"doctype":":Company","name":"Co","default_currency":"MMK"}],
+                    "user":{"can_write":["Journal Entry"]}}));
                 state.frappe_current_document_payload = Some(json!({
                     "doctype":"Journal Entry","name":"JV-1","docstatus":0,"company":"Co","posting_date":"2026-12-09",
                     "accounts":[{"doctype":"Journal Entry Account","name":"line","idx":1,"party_type":"Customer"}]
@@ -319,7 +323,12 @@ mod tests {
             assert_ne!(document()["accounts"][0]["name"], "TEMPLATE-LINE");
             assert_eq!(document()["accounts"][0]["exchange_rate"], 5);
             assert_eq!(document()["total_debit"].as_f64(), Some(60.0));
-            app.invoke_frappe_action_selected("get_balance".into());
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.desk_loads.form_extras = Some(Default::default());
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            click_element(app, "Make Difference Entry");
             events.until("balance document result", || !app.get_frappe_form_busy());
             assert_eq!(document()["accounts"][1]["account"], "Offset");
             assert_eq!(document()["difference"], 0);
