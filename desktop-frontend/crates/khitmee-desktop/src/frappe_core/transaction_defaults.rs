@@ -202,7 +202,7 @@ pub(super) fn initialize(
             doc["status"] = json!("Draft");
         }
     }
-    apply_trigger(client, boot, doc, "company")
+    apply_trigger(client, boot, doc, "company", None)
 }
 
 pub(crate) fn triggers(doc: &Value, field: &str) -> bool {
@@ -231,6 +231,7 @@ pub(crate) fn apply_trigger(
     boot: &Value,
     doc: &mut Value,
     field: &str,
+    item_tax_settings: Option<&super::transaction_totals::TransactionSettings<'_>>,
 ) -> Result<(), String> {
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     if doctype == "Payment Entry" {
@@ -273,6 +274,9 @@ pub(crate) fn apply_trigger(
         .map(str::to_owned);
     if field == "company" {
         doc["currency"] = json!(company_currency);
+        if let Some(settings) = item_tax_settings {
+            super::transaction_triggers::update_document_item_tax_map(client, doc, settings)?;
+        }
         let terms = if selling {
             "default_selling_terms"
         } else {
