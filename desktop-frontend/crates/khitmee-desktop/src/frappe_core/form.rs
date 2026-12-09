@@ -2372,7 +2372,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2400,6 +2400,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
+                if let Some(current) = state.desk_loads.form_extras.as_ref().filter(|_| dirty && matching) {
+                    extras.item_stock_loaded = current.item_stock_loaded;
+                    extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                    extras.item_stock_more = current.item_stock_more;
+                }
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
@@ -2409,6 +2414,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+                if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
+                    load_item_stock_panel(app, state, desk, &tab.label);
+                }
             }
             Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
             Err(message) => show_frappe_form_error(app, "Open document", &message),
@@ -2462,9 +2470,14 @@ fn load_deferred_form_data(
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
         let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
-    }, |app, state, _, (extras, sprites, currencies)| {
+    }, |app, state, _, (mut extras, sprites, currencies)| {
         state.desk_loads.form_enriched = true;
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
+        if let Some(current) = state.desk_loads.form_extras.as_ref().filter(|current| current.item_stock_loaded) {
+            extras.item_stock_loaded = true;
+            extras.item_stock_rows.clone_from(&current.item_stock_rows);
+            extras.item_stock_more = current.item_stock_more;
+        }
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
             state.frappe_icon_cache.clear();
             state.frappe_icon_sprites.extend(sprites);
