@@ -6,6 +6,7 @@ use slint::Model;
 
 const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
 const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
+const REQUEST_STOCK_ENTRY: &str = "erpnext.stock.doctype.material_request.material_request.make_stock_entry";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::frappe_core) enum ActionGroup {
@@ -39,8 +40,41 @@ const PURCHASE_RETURN: MappedAction = MappedAction {
     visible: |doc, _| !frappe_truthy(doc.get("is_return")) && doc["status"] != "Closed",
 };
 
+const fn request_action(label: &'static str, target: &'static str, mapper: &'static str,
+    visible: fn(&Value, &Value) -> bool) -> MappedAction {
+    MappedAction { source: "Material Request", label, target, group: ActionGroup::Create,
+        mapper, permission: CreatePermission::Unrestricted, visible }
+}
+
 const MAPPED_ACTIONS: &[MappedAction] = &[
     PURCHASE_RETURN,
+    request_action("Pick List", "Pick List", "erpnext.stock.doctype.material_request.material_request.create_pick_list",
+        |doc, _| doc["material_request_type"] == "Material Transfer"
+            && items(doc).any(|row| number(&row["stock_qty"]) > number(&row["picked_qty"]))),
+    request_action("Material Transfer", "Stock Entry", REQUEST_STOCK_ENTRY,
+        |doc, _| doc["material_request_type"] == "Material Transfer"),
+    request_action("Issue Material", "Stock Entry", REQUEST_STOCK_ENTRY,
+        |doc, _| doc["material_request_type"] == "Material Issue"),
+    request_action("Material Receipt", "Stock Entry", REQUEST_STOCK_ENTRY,
+        |doc, _| doc["material_request_type"] == "Customer Provided"),
+    request_action("Request for Quotation", "Request for Quotation",
+        "erpnext.stock.doctype.material_request.material_request.make_request_for_quotation",
+        |doc, _| doc["material_request_type"] == "Purchase"),
+    request_action("Supplier Quotation", "Supplier Quotation",
+        "erpnext.stock.doctype.material_request.material_request.make_supplier_quotation",
+        |doc, _| doc["material_request_type"] == "Purchase"),
+    MappedAction {
+        source: "Sales Order",
+        label: "Material Request",
+        target: "Material Request",
+        group: ActionGroup::Create,
+        mapper: "erpnext.selling.doctype.sales_order.sales_order.make_material_request",
+        permission: CreatePermission::Target,
+        visible: |doc, _| doc["status"] != "Closed" && doc["status"] != "On Hold"
+            && !frappe_truthy(doc.get("is_subcontracted"))
+            && (!frappe_truthy(doc.get("order_type"))
+                || (doc["order_type"] != "Maintenance" && number(&doc["per_delivered"]) < 100.0)),
+    },
     MappedAction {
         source: "Sales Invoice",
         label: "Return / Credit Note",
@@ -134,6 +168,13 @@ fn items(doc: &Value) -> impl Iterator<Item = &Value> {
     doc["items"].as_array().into_iter().flatten()
 }
 
+fn request_can_create(doc: &Value, boot: Option<&Value>) -> bool {
+    let precision = boot.and_then(|boot| boot["sysdefaults"].get("float_precision"))
+        .map_or(3.0, number).clamp(0.0, 15.0) as i32;
+    let factor = 10_f64.powi(precision);
+    doc["status"] != "Stopped" && (number(&doc["per_ordered"]) * factor).round() < 100.0 * factor
+}
+
 pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
     !frappe_truthy(doc.get("is_return"))
         && number(&doc["per_returned"]) != 100.0
@@ -158,6 +199,7 @@ pub(in crate::frappe_core) fn visible_mapped_actions<'a>(
 ) -> impl Iterator<Item = &'static str> + 'a {
     MAPPED_ACTIONS.iter().filter(move |action| {
         action.source == source && action.group == group && number(&doc["docstatus"]) == 1.0
+            && (source != "Material Request" || request_can_create(doc, boot))
             && match action.permission {
                 CreatePermission::Target => frappe_boot_user_can(boot, "can_create", action.target),
                 CreatePermission::CurrentForm => can_create_current,
@@ -529,6 +571,12 @@ pub(super) fn form_action(
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;
         };
+        if (doctype == "Material Request" || action == "Material Request")
+            && !visible_mapped_actions(&doctype, ActionGroup::Create, doc, &Value::Null,
+                state.frappe_boot.as_ref(), false).any(|label| label == action)
+        {
+            return;
+        }
         if mapped.label == PURCHASE_RETURN.label {
             if !docname.is_empty() && number(&doc["docstatus"]) == 1.0 && (mapped.visible)(doc, &Value::Null) {
                 if items(doc).any(|row| number(&row["rejected_qty"]) > 0.0) {
@@ -954,6 +1002,28 @@ mod tests {
              "erpnext.stock.doctype.stock_entry.stock_entry.make_stock_in_entry",
              json!({"add_to_transit": 1, "purpose": "Material Transfer", "per_transferred": 1}),
              json!({"per_transferred": 100})),
+            ("Material Request", "Pick List", "Pick List",
+             "erpnext.stock.doctype.material_request.material_request.create_pick_list",
+             json!({"material_request_type": "Material Transfer", "items": [{"stock_qty": 5, "picked_qty": 3}]}),
+             json!({"items": [{"stock_qty": 5, "picked_qty": 5}]})),
+            ("Material Request", "Material Transfer", "Stock Entry",
+             "erpnext.stock.doctype.material_request.material_request.make_stock_entry",
+             json!({"material_request_type": "Material Transfer"}), json!({"status": "Stopped"})),
+            ("Material Request", "Issue Material", "Stock Entry",
+             "erpnext.stock.doctype.material_request.material_request.make_stock_entry",
+             json!({"material_request_type": "Material Issue"}), json!({"per_ordered": 100})),
+            ("Material Request", "Material Receipt", "Stock Entry",
+             "erpnext.stock.doctype.material_request.material_request.make_stock_entry",
+             json!({"material_request_type": "Customer Provided"}), json!({"material_request_type": "Purchase"})),
+            ("Material Request", "Request for Quotation", "Request for Quotation",
+             "erpnext.stock.doctype.material_request.material_request.make_request_for_quotation",
+             json!({"material_request_type": "Purchase"}), json!({"per_ordered": 100})),
+            ("Material Request", "Supplier Quotation", "Supplier Quotation",
+             "erpnext.stock.doctype.material_request.material_request.make_supplier_quotation",
+             json!({"material_request_type": "Purchase"}), json!({"status": "Stopped"})),
+            ("Sales Order", "Material Request", "Material Request",
+             "erpnext.selling.doctype.sales_order.sales_order.make_material_request",
+             json!({"order_type": "Sales", "per_delivered": 50}), json!({"status": "On Hold"})),
         ];
 
         run_ui(|events| {
