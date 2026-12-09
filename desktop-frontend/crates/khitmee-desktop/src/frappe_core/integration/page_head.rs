@@ -595,7 +595,10 @@ pub(super) fn form_action(
                     let row = crate::frappe_write::child_table::add_child_row(
                         &mut draft, "suppliers", "Request for Quotation Supplier", state.frappe_metadata.get(action),
                     );
-                    draft["suppliers"][row]["supplier"] = json!(docname);
+                    let fields = draft["suppliers"][row].as_object_mut().unwrap();
+                    fields.entry("send_email").or_insert(json!(1));
+                    fields.entry("email_sent").or_insert(json!(0));
+                    fields.insert("supplier".into(), json!(docname));
                 }
                 ("Customer", "Pricing Rule") => {
                     draft["applicable_for"] = json!("Customer");
@@ -1029,7 +1032,6 @@ mod tests {
         });
     }
 
-
     #[test]
     fn customer_create_actions_use_the_desk_mapper_and_keep_its_draft() {
         const ROUTE: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
@@ -1135,6 +1137,8 @@ mod tests {
                         assert_eq!(draft[field].as_array().unwrap().len(), 1);
                         assert_eq!(draft[field][0]["supplier"], value[0]["supplier"]);
                         assert_eq!(draft[field][0]["doctype"], value[0]["doctype"]);
+                        assert_eq!(draft[field][0]["send_email"], 1);
+                        assert_eq!(draft[field][0]["email_sent"], 0);
                     } else {
                         assert_eq!(&draft[field], value);
                     }
