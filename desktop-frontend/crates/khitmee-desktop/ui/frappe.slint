@@ -825,8 +825,8 @@ export component FrappeListView inherits Rectangle {
                                         width: parent.width; height: parent.height;
                                         label: option.label;
                                         activated => {
-                                            group-popover.close();
                                             root.group-option-selected(group.key, option.value);
+                                            group-popover.close();
                                         }
                                     }
                                     Text {
