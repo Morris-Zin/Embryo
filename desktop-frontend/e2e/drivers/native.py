@@ -755,10 +755,10 @@ class NativeDriver:
             self.input("Search Item", value)
             self.click_current(lambda: self.named_action(value, {"ListItem"}))
         elif operation == "inline":
-            field_label = {
+            caption = {
                 "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
             }[field]
-            name = f"{field_label} row {row}"
+            name = f"{caption} row {row}"
             self.click_current(
                 lambda: self.form_control("Edit " + name, "Button", require_enabled=True), activate_roles={"Button"},
             )
@@ -769,7 +769,9 @@ class NativeDriver:
             self.named_action(f"Edit {label} row {row}", {"Button"}, require_enabled=True)
         else:
             self.click_form_control(f"Edit {label} row {row}", "Button")
-            if operation == "move_up":
+            if operation == "edit":
+                self.input(field_label(field), value)
+            elif operation == "move_up":
                 self.click(self.find("Move Up", "Button"))
             elif operation == "delete":
                 self.click(self.find("Delete Row", "Button"))

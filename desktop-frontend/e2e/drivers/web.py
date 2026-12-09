@@ -577,6 +577,16 @@ class WebDriver:
             editor_title.wait_for()
             if operation == "delete":
                 self.page.get_by_role("button", name="Delete", exact=True).filter(visible=True).first.click()
+            elif operation == "edit":
+                editor = grid.locator(f'.grid-row-open input[data-fieldname="{field}"]:visible').first
+                editor.fill(value)
+                editor.press("Tab")
+                self.page.wait_for_function(
+                    "([table, row, field, value]) => String(cur_frm.doc[table][row - 1][field]) === value",
+                    arg=[table, row, field, value],
+                )
+                self.page.keyboard.press("Escape")
+                editor_title.wait_for(state="hidden")
             elif operation == "open":
                 self.page.keyboard.press("Escape")
                 editor_title.wait_for(state="hidden")

@@ -4,7 +4,7 @@
   "steps": [
     "open_route /app/sales-order/{order}",
     "route_is /app/sales-order/{order}",
-    {"action": "grid_action", "table": "taxes", "label": "Sales Taxes and Charges", "operation": "inline", "row": 1, "field": "rate", "value": "20"},
+    {"action": "grid_action", "table": "taxes", "label": "Sales Taxes and Charges", "operation": "edit", "row": 1, "field": "rate", "value": "20"},
     {"assert": "form_number", "field": "total_taxes_and_charges", "label": "Total Taxes and Charges", "value": 0.2},
     {"assert": "form_number", "field": "grand_total", "label": "Grand Total", "value": 1.2},
     {"action": "grid_action", "table": "taxes", "label": "Sales Taxes and Charges", "operation": "delete", "row": 1},
