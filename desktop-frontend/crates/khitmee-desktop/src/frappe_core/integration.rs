@@ -53,6 +53,7 @@ thread_local! {
 pub(crate) struct DeskLoads {
     pub(super) list: RouteGeneration,
     pub(super) group_by: RouteGeneration,
+    pub(super) group_editor: RouteGeneration,
     pub(super) list_pages: std::collections::VecDeque<super::list::CachedListPage>,
     pub(super) list_grid: Option<super::list::ListGrid>,
     pub(super) list_window: Option<(usize, usize)>,
@@ -87,6 +88,7 @@ impl DeskLoads {
         self.list_scroll_to_restore = None;
         self.list.bump();
         self.group_by.bump();
+        self.group_editor.bump();
         self.form.bump();
         self.report.bump();
         self.report_filter_search.bump();
@@ -486,6 +488,8 @@ pub(crate) fn apply_router_route(
     if !matches!(route, Route::Print { .. }) {
         app.set_print_page_image(slint::Image::default());
     }
+    app.set_frappe_group_editor_open(false);
+    app.set_frappe_group_editor_saving(false);
     app.set_current_screen(route.screen_id());
     if app.get_shell_visible() {
         crate::runtime::perf_trace::shell_ready();
@@ -3566,6 +3570,46 @@ pub fn bind_full_desk_callbacks(
             refresh_frappe_list(&app, &mut state);
         }
     });
+    app.on_frappe_group_editor_search({
+        let weak = app.as_weak();
+        move |search| {
+            let Some(app) = weak.upgrade() else { return };
+            let choices = app.get_frappe_group_editor_choices();
+            let needle = search.trim().to_lowercase();
+            let matches = if needle.is_empty() {
+                choices
+            } else {
+                slint_model(choices.iter().filter(|field| field.label.to_lowercase().contains(&needle)).collect())
+            };
+            app.set_frappe_group_editor_matches(matches);
+        }
+    });
+    app.on_frappe_group_editor_toggle({
+        let weak = app.as_weak();
+        move |key, checked| {
+            let Some(app) = weak.upgrade() else { return };
+            let choices = app.get_frappe_group_editor_choices();
+            let matches = app.get_frappe_group_editor_matches();
+            for model in [choices, matches] {
+                if let Some((index, mut field)) = model.iter().enumerate().find(|(_, field)| field.key == key) {
+                    if field.checked != checked {
+                        field.checked = checked;
+                        model.set_row_data(index, field);
+                    }
+                }
+            }
+        }
+    });
+    app.on_frappe_group_editor_save({
+        let weak = app.as_weak();
+        let state = state.clone();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                super::list::save_group_fields(&app, &state.borrow());
+            }
+        }
+    });
+
     app.on_frappe_group_opened({
         let weak = app.as_weak();
         let state = state.clone();

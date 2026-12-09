@@ -213,3 +213,74 @@ fn tag_counts_use_sidebar_stats_lazily_and_tag_selection_uses_like() {
         assert!(filters.iter().any(|row| row == &json!([DOCTYPE, "_user_tags", "like", "%urgent%"])));
     });
 }
+
+#[test]
+fn group_field_editor_saves_the_root_setting_and_restores_the_chosen_fields() {
+    run_ui(|events| {
+        const SAVE: &str = "POST /api/method/frappe.model.utils.user_settings.save";
+        let settings = std::sync::Arc::new(std::sync::Mutex::new(json!({
+            "group_by_fields": ["owner"], "List": {"sort_by": "modified"}
+        })));
+        let stored = settings.clone();
+        let server = DeskServer::new(move |request| {
+            if request.route.starts_with("GET /api/method/frappe.model.utils.user_settings.get?") {
+                return DeskReply::json(json!({"message": stored.lock().unwrap().to_string()}));
+            }
+            if request.route == SAVE {
+                let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
+                let changes: serde_json::Value = serde_json::from_str(body["user_settings"].as_str().unwrap()).unwrap();
+                stored.lock().unwrap()["group_by_fields"] = changes["group_by_fields"].clone();
+                return DeskReply::json(json!({"message": changes}));
+            }
+            DeskReply::json(json!({"message": {}}))
+        });
+        let route = Route::List { doctype: DOCTYPE.into() };
+        let fixture = DeskFixture::signed_in(&server.url, route.clone());
+        fixture.state.borrow_mut().frappe_metadata.get_mut(DOCTYPE).unwrap()["docs"][0]["fields"] = json!([
+            {"fieldname": "status", "label": "Status", "fieldtype": "Select"},
+            {"fieldname": "notes", "label": "Notes", "fieldtype": "Text"}
+        ]);
+        fixture.app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+        fixture.app.show().unwrap();
+        let groups = || fixture.app.get_frappe_group_fields().iter()
+            .map(|field| field.key.to_string()).collect::<Vec<_>>();
+        let load = || {
+            fixture.state.borrow_mut().frappe_list_preferences_doctype.clear();
+            refresh_frappe_list(&fixture.app, &mut fixture.state.borrow_mut());
+            events.until("list fields", || !fixture.app.get_frappe_list_loading());
+        };
+        load();
+        assert_eq!(groups(), ["owner"]);
+        fixture.app.invoke_frappe_head_action("Customize Quick Filters".into());
+        assert!(fixture.app.get_frappe_group_editor_open());
+        fixture.app.invoke_frappe_group_editor_search("  sta ".into());
+        let filtered = fixture.app.get_frappe_group_editor_matches();
+        assert_eq!(filtered.row_count(), 1);
+        assert_eq!(filtered.row_data(0).unwrap().key.as_str(), "status");
+        fixture.app.invoke_frappe_group_editor_toggle("status".into(), true);
+        fixture.app.invoke_frappe_group_editor_search("".into());
+        assert!(fixture.app.get_frappe_group_editor_matches().iter().all(|field| field.key != "notes"));
+        fixture.app.invoke_frappe_group_editor_toggle("owner".into(), false);
+        click_element(&fixture.app, "Save");
+        events.until("field preferences saved", || !fixture.app.get_frappe_group_editor_open());
+        assert_eq!(groups(), ["status"]);
+        load();
+        assert_eq!(groups(), ["status"]);
+
+        fixture.app.invoke_frappe_head_action("Customize Quick Filters".into());
+        fixture.app.invoke_frappe_group_editor_toggle("status".into(), false);
+        click_element(&fixture.app, "Save");
+        events.until("empty field preferences saved", || !fixture.app.get_frappe_group_editor_open());
+        load();
+        assert!(groups().is_empty());
+
+        let requests = server.requests.lock().unwrap();
+        let bodies = requests.iter().filter(|request| request.route == SAVE)
+            .map(|request| serde_json::from_str::<serde_json::Value>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(bodies, [json!(["status"]), json!([])].map(|fields| json!({
+            "doctype": DOCTYPE, "user_settings": json!({"group_by_fields": fields}).to_string()
+        })));
+        assert_eq!(settings.lock().unwrap()["List"]["sort_by"], "modified");
+    });
+}
