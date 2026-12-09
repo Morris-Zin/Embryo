@@ -112,7 +112,11 @@ fn tax_rows_account_head_uses_web_rate_lookup_and_charge_type_warning() {
             assert_eq!(row(1)["tax_amount"].as_f64(), Some(7.5));
 
             app.invoke_frappe_grid_open("taxes".into(), 2);
-            app.invoke_child_modal_field_edited("account_head".into(), "Output Tax - AC".into());
+            app.invoke_child_modal_field_edited("account_head".into(), "Output".into());
+            assert_eq!(row(2)["account_head"], "Output");
+            assert!(!app.get_frappe_form_busy());
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            app.invoke_child_modal_field_accepted("account_head".into(), "Output Tax - AC".into());
             events.until("actual account lookup", || !app.get_frappe_form_busy());
             assert_eq!(row(2)["description"], "Output Tax");
             assert_eq!(row(2)["rate"].as_f64(), Some(3.0));

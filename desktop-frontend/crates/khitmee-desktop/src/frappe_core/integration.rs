@@ -4118,11 +4118,6 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if desk_writes::is_tax_account_edit(&desk_ref.write.state.child_row_modal.table_fieldname, key.as_str()) {
-                desk_writes::choose_child_link(&app, &mut state_ref, &mut desk_ref, key.as_str(), val.as_str());
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-                return;
-            }
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
                 state_ref.frappe_form_dirty = true;
@@ -4133,6 +4128,17 @@ pub fn bind_full_desk_callbacks(
                     modal.row_index, key.to_string());
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_child_modal_field_accepted({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key, value| {
+            let mut desk = desk.borrow_mut();
+            if desk_writes::is_tax_account_edit(&desk.write.state.child_row_modal.table_fieldname, key.as_str()) {
+                desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
+            }
         }
     });
     app.on_child_modal_link_search_requested({

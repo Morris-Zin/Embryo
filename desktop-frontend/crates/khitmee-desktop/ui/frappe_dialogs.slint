@@ -655,6 +655,7 @@ export component FrappeChildRowModal inherits Rectangle {
     in property <bool> read-only: false;
     in property <bool> show-reorder-actions: true;
     callback field-edited(string, string);
+    callback field-accepted(string, string);
     callback link-search-requested(string, string);
     callback add-row-clicked();
     callback delete-row-clicked();
@@ -838,6 +839,7 @@ export component FrappeChildRowModal inherits Rectangle {
                             read-only: root.read-only || field.read-only;
                             show-search-affordance: !root.read-only && !field.read-only && (field.fieldtype == "Link" || field.fieldtype == "Dynamic Link");
                             edited(val) => { root.field-edited(field.key, val); }
+                            accepted(val) => { root.field-accepted(field.key, val); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
                     }
