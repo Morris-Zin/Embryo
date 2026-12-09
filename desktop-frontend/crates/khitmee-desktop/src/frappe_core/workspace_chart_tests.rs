@@ -61,3 +61,51 @@ fn workspace_chart_source_routes_to_list_or_report_with_chart_filters() {
         }));
     });
 }
+
+#[test]
+fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
+    run_ui(|events| {
+        const RUN: &str = "POST /api/method/frappe.desk.query_report.run";
+        const SAVE: &str = "POST /api/method/frappe.desk.doctype.dashboard_settings.dashboard_settings.save_chart_config";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            "POST /api/method/frappe.desk.form.load.getdoc" => DeskReply::json(json!({"docs": [{
+                "name": "Activity", "chart_name": "Activity", "type": "Bar", "chart_type": "Report",
+                "report_name": "Task Activity", "use_report_chart": 1
+            }]})),
+            "POST /api/method/frappe.desk.query_report.get_script" => DeskReply::json(json!({"message": {"filters": [
+                {"fieldname": "status", "fieldtype": "Data", "label": "Status", "reqd": 1}
+            ]}})),
+            route if route.starts_with("GET /api/method/frappe.desk.reportview.get_list?") => DeskReply::json(json!({
+                "message": [{"chart_config": json!({"Activity": {"timespan": "Last Year", "filters": {"status": "Open"}}}).to_string()}]
+            })),
+            RUN => DeskReply::json(json!({"message": {"chart": {"data": {
+                "labels": ["Monday"], "datasets": [{"name": "Tasks", "values": [8]}]
+            }}}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Home { workspace: "Desk Fixture".into() });
+        let mut page = parse_workspace_page("Desk Fixture", &json!({"charts": {"items": [{"chart_name": "Activity"}]}}));
+        page.charts[0].effective_filters = json!({"status": "Draft"});
+        page.charts[0].has_filter_dialog = true;
+        fixture.desk.borrow_mut().workspace.workspace.set_current_page(page);
+        fixture.app.invoke_workspace_chart_filters("Activity".into());
+        events.until("chart filter dialog", || fixture.app.get_workspace_chart_filter_title() == "Set Filters for Activity");
+        use slint::Model;
+        assert_eq!(fixture.app.get_workspace_chart_filter_fields().row_data(0).unwrap().value, "Open");
+        fixture.app.invoke_workspace_chart_filter_edit("status".into(), "Closed".into());
+        fixture.app.invoke_workspace_chart_filter_save();
+        events.until("refreshed chart", || fixture.desk.borrow().workspace.workspace.current_page.as_ref()
+            .is_some_and(|page| page.charts[0].series_values == [8.0]));
+        let requests = server.requests.lock().unwrap();
+        let save = requests.iter().position(|request| request.route == SAVE).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&requests[save].body).unwrap(), json!({
+            "reset": 0, "chart_name": "Activity", "config": {"timespan": "Last Year", "filters": {"status": "Closed"}}
+        }));
+        assert_eq!(requests[save + 1].route, RUN);
+        assert_eq!(serde_json::from_str::<Value>(&requests[save + 1].body).unwrap(), json!({
+            "report_name": "Task Activity", "ignore_prepared_report": 1, "filters": {"status": "Closed"}
+        }));
+        assert_eq!(fixture.desk.borrow().workspace.workspace.current_page.as_ref().unwrap().charts[0].effective_filters,
+            json!({"status": "Closed"}));
+    });
+}

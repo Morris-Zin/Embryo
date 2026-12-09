@@ -1,7 +1,7 @@
+use super::chart_filters::{apply_chart_data, chart_settings, fetch_filtered_chart};
 use crate::frappe_core::boot::{frappe_extract_boot, frappe_html_description_text};
 use crate::frappe_views::dashboard::{is_currency_field, merged_filters, DynamicContext};
 use khitmee_erp::sysdefaults::SysDefaults;
-use khitmee_erp::views::parse_dashboard_chart_response;
 use serde_json::{json, Value};
 use crate::frappe_workspace::state::{
     default_config_path, load_remembered_server, save_remembered_server, AwesomebarState,
@@ -77,6 +77,7 @@ pub struct WorkspaceChartCardViewModel {
     pub label: String,
     pub source_label: String,
     pub chart_type: String,
+    pub has_filter_dialog: bool,
     pub summary_text: String,
     pub legend_text: String,
     pub ticks: Vec<String>,
@@ -375,6 +376,9 @@ impl WorkspaceController {
                     }
                 }
             }
+            let settings = if page.charts.is_empty() { Value::Null } else {
+                chart_settings(client).ok().flatten().unwrap_or_default()
+            };
             for (index, chart) in page.charts.iter_mut().enumerate() {
                 let previous = publish.map(|_| chart.clone());
                 let Ok(bundle) = retry_when_busy(|| client.load_doc_with_info("Dashboard Chart", &chart.chart_name)) else { continue };
@@ -398,33 +402,33 @@ impl WorkspaceController {
                     };
                     if let Some(value) = value { filters.insert(key, value); }
                 }
-                let filters = Value::Object(filters);
+                let config = &settings[&chart.chart_name];
+                let override_filters = config.get("filters");
+                let filters = override_filters.cloned().unwrap_or_else(|| Value::Object(filters));
                 chart.source = khitmee_erp::workspace::WorkspaceChartSource::from_doc(doc, &filters);
-                let data = match doc["chart_type"].as_str() {
-                    Some("Custom") => {
-                        doc["source"].as_str().and_then(|source| workspace_chart_source(client, source)).and_then(|method| {
-                            retry_when_busy(|| client.post_method(&method, &json!({
-                                "chart_name": chart.chart_name,
-                                "filters": filters.to_string(),
-                                "refresh": 1,
-                            }))).ok()
-                        })
+                chart.effective_filters = filters.clone();
+                chart.has_filter_dialog = matches!(doc["chart_type"].as_str(), Some("Report" | "Custom"));
+                let data = if override_filters.is_some() {
+                    fetch_filtered_chart(client, doc, config, &filters, false).ok()
+                } else {
+                    match doc["chart_type"].as_str() {
+                        Some("Custom") => {
+                            doc["source"].as_str().and_then(|source| workspace_chart_source(client, source)).and_then(|method| {
+                                retry_when_busy(|| client.post_method(&method, &json!({
+                                    "chart_name": chart.chart_name,
+                                    "filters": filters.to_string(),
+                                    "refresh": 1,
+                                }))).ok()
+                            })
+                        }
+                        Some("Report") if filters["company"].as_str() == Some("") => None,
+                        _ => retry_when_busy(|| {
+                            client.dashboard_chart_get_raw(&chart.chart_name, Some(&filters), false, None, None, None, None)
+                        }).ok(),
                     }
-                    Some("Report") if filters["company"].as_str() == Some("") => None,
-                    _ => retry_when_busy(|| {
-                        client.dashboard_chart_get_raw(&chart.chart_name, Some(&filters), false, None, None, None, None)
-                    }).ok(),
                 };
                 if let Some(payload) = data {
-                    let chart_type = doc["type"].as_str().unwrap_or(&chart.chart_type);
-                    let data = parse_dashboard_chart_response(&chart.chart_name, chart_type, &payload);
-                    if let Some(series) = data.datasets.first().filter(|series| series.values.iter().any(|value| *value != 0.0)) {
-                        chart.series_values = series.values.clone();
-                        chart.series_labels = data.labels;
-                        chart.series_name = series.name.clone();
-                        chart.chart_type = data.chart_type;
-                        chart.summary_text = "Last synced just now".to_owned();
-                    }
+                    apply_chart_data(chart, &payload);
                 }
                 if let Some(publish) = publish.filter(|_| previous.as_ref() != Some(&*chart)) {
                     publish(WorkspaceWidget::Chart(index, chart.clone()));
@@ -768,6 +772,7 @@ impl WorkspaceController {
                         label: c.label.clone(),
                         source_label: c.source.as_ref().map_or_else(String::new, |source| source.label()),
                         chart_type: c.chart_type.clone(),
+                        has_filter_dialog: c.has_filter_dialog,
                         summary_text: c.summary_text.clone(),
                         legend_text: if c.series_name.is_empty() { c.label.clone() } else { c.series_name.clone() },
                         ticks: chart_axis_ticks(&c.series_values),

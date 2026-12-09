@@ -1259,6 +1259,7 @@ pub struct FullDeskControllers {
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
+    workspace_chart_dialog: Option<crate::frappe_workspace::chart_filters::ChartFilterDialog>,
     pub router: Router,
     list_route_filters: Option<Vec<serde_json::Value>>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
@@ -1323,6 +1324,7 @@ impl FullDeskControllers {
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
+            workspace_chart_dialog: None,
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
@@ -2388,6 +2390,7 @@ fn workspace_number_card_item(card: WorkspaceNumberCardViewModel, action_enabled
 
 fn workspace_chart_card(chart: WorkspaceChartCardViewModel) -> WorkspaceChartCard {
     WorkspaceChartCard {
+        has_filter_dialog: chart.has_filter_dialog,
         chart_name: chart.chart_name.into(),
         label: chart.label.into(),
         source_label: chart.source_label.into(),
@@ -3160,6 +3163,7 @@ pub fn bind_full_desk_callbacks(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    workspace_chart_filters::bind(app, state, desk);
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
@@ -5102,6 +5106,7 @@ pub fn bind_full_desk_callbacks(
     desk_print::bind(app, state, desk);
 }
 
+mod workspace_chart_filters;
 #[cfg(test)]
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
