@@ -350,7 +350,7 @@ fn update_item_tax_map(
     };
     add_taxes_from_item_tax_template(doc, &tax_map, settings);
     doc["items"][index]["item_tax_rate"] = tax_map;
-    *doc = calculate_transaction_totals(doc, settings);
+    *doc = calculate_transaction_totals(doc, settings)?;
     Ok(())
 }
 
@@ -427,7 +427,7 @@ fn apply_price_list(
     apply_pricing_children(doc, &response["children"], settings);
     if let Some(rows) = doc.get("items").and_then(Value::as_array) {
         if !rows.is_empty() {
-            *doc = calculate_transaction_totals(doc, settings);
+            *doc = calculate_transaction_totals(doc, settings)?;
         }
     }
     Ok(())
@@ -730,7 +730,7 @@ fn apply_tax_template(
     if refresh_item_maps && txt(doc.get("shipping_rule")).is_empty() {
         refresh_item_tax_rates(client, doc)?;
     }
-    *doc = calculate_transaction_totals(doc, settings);
+    *doc = calculate_transaction_totals(doc, settings)?;
     Ok(())
 }
 
@@ -939,7 +939,7 @@ pub(super) fn select_item(
     add_taxes_from_item_tax_template(&mut doc, &tax_map, settings);
     conversion_factor_fields(&mut doc, index, &precision);
     stock_uom_rate(&mut doc, index);
-    Ok(Some(calculate_transaction_totals(&doc, settings)))
+    calculate_transaction_totals(&doc, settings).map(Some)
 }
 
 fn conversion_factor_fields(doc: &mut Value, index: usize, precision: &TransactionPrecision<'_>) {
@@ -1250,7 +1250,7 @@ pub(crate) fn apply_item_trigger(
         }
         _ => {}
     }
-    doc = calculate_transaction_totals(&doc, settings);
+    doc = calculate_transaction_totals(&doc, settings)?;
     if let Some(client) = client {
         if field == "rate"
             || (matches!(
@@ -1279,6 +1279,28 @@ mod tests {
             boot: None,
             metadata: None,
         }
+    }
+
+    #[test]
+    fn foreign_rate_edit_requires_conversion_and_domestic_defaults_to_one() {
+        let defaults = SysDefaults {
+            default_currency: "JPY".into(),
+            ..SysDefaults::default()
+        };
+        let settings = settings(&defaults);
+        let mut doc = json!({"doctype": "Sales Order", "currency": "USD",
+            "items": [{"qty": 1, "rate": 100}]});
+        for rate in [Value::Null, json!(0)] {
+            doc["conversion_rate"] = rate;
+            assert_eq!(
+                apply_item_trigger(None, &doc, 0, "rate", &settings).unwrap_err(),
+                "Exchange Rate is mandatory. Maybe Currency Exchange record is not created for USD to JPY"
+            );
+        }
+        doc["currency"] = json!("JPY");
+        let result = apply_item_trigger(None, &doc, 0, "rate", &settings).unwrap();
+        assert_eq!(result["conversion_rate"].as_f64(), Some(1.0));
+        assert_eq!(result["base_grand_total"].as_f64(), Some(100.0));
     }
 
     #[test]
