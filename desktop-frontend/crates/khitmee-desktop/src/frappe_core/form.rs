@@ -2939,6 +2939,12 @@ fn apply_frappe_form(
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
                 &["Get Customer Group Details"],
             ),
+            ("Supplier", false, _) => (
+                &[],
+                &["Purchase Order", "Purchase Invoice", "Request for Quotation", "Supplier Quotation", "Bank Account", "Pricing Rule"],
+                &[],
+            ),
+
             _ => (&[], &[], &[]),
         };
     let mapped = |group| {
