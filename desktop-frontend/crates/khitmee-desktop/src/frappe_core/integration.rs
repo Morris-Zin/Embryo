@@ -4027,12 +4027,27 @@ pub fn bind_full_desk_callbacks(
     app.on_report_export_xlsx_clicked({
         let app = app.as_weak();
         let desk = desk.clone();
+        let state = state.clone();
         move || {
             let app = app.unwrap();
-            let mut desk_ref = desk.borrow_mut();
-            let result = desk_ref.report.export_current(ExportFormat::ExcelTsv, None);
-            desk_writes::show_export_outcome(result);
-            sync_report_to_ui(&app, &desk_ref);
+            let mut desk = desk.borrow_mut();
+            if matches!(desk.report.state().mode, crate::frappe_report::ReportMode::QueryOrScript) {
+                let Some(export) = desk.report.query_excel_export() else {
+                    crate::services::alerts::show_alert("No data to export", "red");
+                    return;
+                };
+                let Some(client) = active_client(&mut state.borrow_mut(), &desk) else { return; };
+                spawn_erp(app.as_weak(), move || export.execute(&client, &crate::frappe_report::export::default_export_dir()),
+                    |_, result| match result {
+                        Ok(path) => crate::services::alerts::show_alert(format!("Saved to {}", path.display()), "green"),
+                        Err(error) => crate::services::alerts::show_alert(error, "red"),
+                    },
+                );
+            } else {
+                let result = desk.report.export_current(ExportFormat::ExcelTsv, None);
+                desk_writes::show_export_outcome(result);
+                sync_report_to_ui(&app, &desk);
+            }
         }
     });
     app.on_report_cell_link_clicked({
@@ -5393,6 +5408,42 @@ mod tests {
             startup_report_route(Some("report"), Some("Item".into()), None),
             Route::Report { name: "General Ledger".into() }
         );
+    }
+
+    #[test]
+    fn query_report_excel_download_preserves_sorted_web_row_indexes() {
+        use super::desktop_test_support::{DeskReply, DeskServer};
+        use serde_json::{json, Value};
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            "POST /" => DeskReply::download("PK\x03\x04workbook"),
+            _ => DeskReply::json(json!({"message": "ok"})),
+        });
+        let client = khitmee_erp::ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
+        let mut report = ReportController::new("USD");
+        report.apply_report_result(khitmee_erp::report::parse_query_report_response("Sales by Region", &json!({
+            "columns": ["Region", "Amount:Currency"], "result": [["East", 5], {}, ["West", 2], ["Total", 7]],
+            "add_total_row": 1,
+        })));
+        report.toggle_sort(1);
+        let dir = tempfile::tempdir().unwrap();
+        let path = report.query_excel_export().unwrap().execute(&client, dir.path()).unwrap();
+        assert_eq!(path.extension().unwrap(), "xlsx");
+        assert_eq!(std::fs::read(path).unwrap(), b"PK\x03\x04workbook");
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests[1].route, "POST /api/method/frappe.core.doctype.access_log.access_log.make_access_log");
+        assert_eq!(serde_json::from_str::<Value>(&requests[1].body).unwrap(), json!({
+            "doctype": "", "report_name": "Sales by Region", "filters": {}, "file_type": "Excel", "method": "Export"
+        }));
+        assert_eq!(requests[2].route, "POST /");
+        let url = reqwest::Url::parse(&format!("http://fixture/?{}", requests[2].body)).unwrap();
+        let form: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(form, [
+            ("cmd", "frappe.desk.query_report.export_query"), ("report_name", "Sales by Region"),
+            ("custom_columns", "[]"), ("file_format_type", "Excel"), ("filters", "{}"), ("applied_filters", "{}"),
+            ("visible_idx", "[2,0]"), ("ignore_visible_idx", "false"), ("csv_delimiter", ","),
+            ("csv_quoting", "2"), ("csv_decimal_sep", "."), ("include_indentation", "0"),
+            ("include_filters", "0"), ("export_in_background", "0"), ("include_hidden_columns", "0"),
+        ].into_iter().map(|(key, value)| (key.into(), value.into())).collect());
     }
 
     #[test]

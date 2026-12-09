@@ -598,6 +598,7 @@ fn export_grid_csv(doc: &Value, key: &str, table: &Value, child: &Value) -> Resu
         hidden: false,
     })).collect();
     let rows = doc[key].as_array().into_iter().flatten().map(|row| ReportRow {
+        source_index: 0,
         values: columns.iter().map(|column| row[&column.fieldname].clone()).collect(),
         indent: 0,
         is_total_row: false,
