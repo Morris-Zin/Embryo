@@ -42,11 +42,13 @@ fn linked(method: &'static str, doctype: &str, name: &Value) -> Query {
 
 fn selling_party(c: &Context<'_>, method: &'static str) -> Query {
     if c.doc["doctype"] == "Quotation" {
-        let target = string(&c.doc["quotation_to"]);
-        if method == CONTACT {
-            return dynamic_link(c, method, target, "party_name");
-        }
-        custom(method, json!({"link_doctype":c.doc["quotation_to"],"link_name":c.doc["party_name"]}))
+        let filters = json!({"link_doctype":c.doc["quotation_to"],"link_name":c.doc["party_name"]});
+        let warning = if method == CONTACT {
+            missing_party(c, "party_name", string(&c.doc["quotation_to"]))
+        } else {
+            None
+        };
+        Query::Search(Some(method), filters, warning)
     } else {
         dynamic_link(c, method, "Customer", "customer")
     }
