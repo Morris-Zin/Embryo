@@ -50,6 +50,9 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if target == "Stock Entry" && super::item_stock::invoke(&app, &mut state, &mut desk, &field) {
+                return;
+            }
             if super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str()) {
                 return;
             }
@@ -1066,7 +1069,12 @@ pub(super) fn start_link_search(
     let options = update_items.and_then(|dialog| dialog.search_options(key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
-    let request = if quick.open || update_items.is_some() {
+    let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
+        let page_length = state.frappe_boot.as_ref().and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
+            .filter(|limit| *limit > 0).unwrap_or(10);
+        Some((serde_json::json!({"doctype": target, "txt": query, "page_length": page_length,
+            "reference_doctype": "", "link_fieldname": key, "filters": {"is_group": 0}}), None))
+    } else if quick.open || update_items.is_some() {
         None
     } else {
         let child = &desk.write.state.child_row_modal;
@@ -1158,7 +1166,7 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
-            app.set_link_popup_allow_create(desk.update_items.is_none() && !desk.write.state.quick_entry.open
+            app.set_link_popup_allow_create(!app.get_item_stock_dialog_open() && desk.update_items.is_none() && !desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
                 && desk.write.state.link_popup.grid_cell.is_none()
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",

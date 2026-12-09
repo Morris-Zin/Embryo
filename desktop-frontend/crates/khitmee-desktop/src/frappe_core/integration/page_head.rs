@@ -824,7 +824,7 @@ pub(super) fn item_source(
     );
 }
 
-fn fetch_draft(
+pub(super) fn fetch_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,

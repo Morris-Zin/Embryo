@@ -2192,6 +2192,9 @@ pub(super) struct FormExtras {
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
     customer_companies: Option<serde_json::Value>,
+    pub(super) item_stock_rows: Vec<serde_json::Value>,
+    pub(super) item_stock_loaded: bool,
+    pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2485,6 +2488,7 @@ fn build_form_panels(
     doc: &serde_json::Value,
     meta: &serde_json::Value,
     extras: &FormExtras,
+    boot: Option<&serde_json::Value>,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
     if frappe_truthy(doc.get("__islocal")) {
@@ -2576,6 +2580,12 @@ No limits set. Every item can be sold to this customer.".to_owned()
         };
         push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
         y += 250.0;
+    }
+    if doctype == "Item" && fields.contains(&"stock_levels_html") && extras.item_stock_loaded {
+        let (stock_panels, end) = super::integration::item_stock::panels(&extras.item_stock_rows,
+            extras.item_stock_more, frappe_boot_user_can(boot, "can_write", "Stock Entry"), y);
+        panels.extend(stock_panels);
+        y = end;
     }
     (panels, y)
 }
@@ -2686,6 +2696,12 @@ const PARTY_SPECIFIC_METHOD: &str =
 
 /// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
 /// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(crate) fn load_item_stock_panel(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, tab: &str) {
+    if tab == "Inventory" {
+        super::integration::item_stock::load_panel(app, state, desk, 0);
+    }
+}
+
 pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, tab_label: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(meta) = state.frappe_metadata.get(&doctype)
@@ -3168,6 +3184,7 @@ fn apply_frappe_form(
         &document,
         meta,
         &extras,
+        boot.as_ref(),
         cursor_y,
     );
     cursor_y = panel_end;
@@ -4382,7 +4399,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, None, 0.0,
         );
 
         assert_eq!(panels.len(), 1);

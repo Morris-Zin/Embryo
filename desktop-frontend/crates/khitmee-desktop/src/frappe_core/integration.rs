@@ -10,6 +10,7 @@ mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
 mod stock_entry;
+pub(super) mod item_stock;
 #[cfg(test)]
 mod item_stock_tests;
 mod journal_entry;
@@ -2058,6 +2059,7 @@ impl FormView {
 }
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    app.set_item_stock_dialog_open(false);
     desk.form_draft.open();
     desk.uncommitted_tax_account = None;
     desk.pending_tax_accounts.clear();
@@ -3221,6 +3223,7 @@ pub fn bind_full_desk_callbacks(
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
+    item_stock::bind(app, state, desk);
     party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
@@ -4204,7 +4207,9 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.update_items.is_some() {
+                if app.get_item_stock_dialog_open() && key == item_stock::TARGET {
+                    item_stock::edit(&app, &key, chosen.into());
+                } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,
                         &state.borrow(),
