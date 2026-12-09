@@ -119,6 +119,76 @@ fn address_edit_reconciles_header_and_item_taxes() {
 }
 
 #[test]
+fn rejected_quantity_updates_received_quantities_without_repricing() {
+    run_ui(|_| {
+        for doctype in ["Purchase Invoice", "Purchase Receipt"] {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: doctype.into(), name: "TX-1".into(),
+            });
+            let child = format!("{doctype} Item");
+            let fields = ["qty", "rejected_qty", "conversion_factor", "received_qty", "received_stock_qty"]
+                .map(|key| json!({"fieldname": key, "fieldtype": "Float", "precision": "2"}));
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = doctype.into();
+                state.frappe_current_document = "TX-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": doctype, "name": "TX-1", "docstatus": 0,
+                    "currency": "MMK", "conversion_rate": 1, "update_stock": 1,
+                    "grand_total": 80, "net_total": 80, "bill_for_rejected_quantity_in_purchase_invoice": 1,
+                    "items": [{
+                        "doctype": child, "name": "row-1", "idx": 1, "item_code": "Item",
+                        "qty": 8.004, "rejected_qty": 0, "conversion_factor": 2.004,
+                        "received_qty": 8, "received_stock_qty": 16, "rate": 10, "amount": 80,
+                    }],
+                }));
+                state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                    {"doctype": "DocType", "name": doctype, "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": child},
+                    ]},
+                    {"doctype": "DocType", "name": child, "fields": fields},
+                ]}));
+            }
+            let app = &fixture.app;
+            let before = server.requests.lock().unwrap().len();
+            for (modal, input, rejected, received, received_stock) in [
+                (false, "2.004", 2.0, 10.0, 20.0),
+                (true, "3.004", 3.0, 11.0, 22.0),
+            ] {
+                app.set_frappe_show_primary_action(true);
+                if modal {
+                    app.invoke_frappe_grid_open("items".into(), 0);
+                    assert!(app.get_child_modal_open());
+                    app.invoke_child_modal_field_edited("rejected_qty".into(), input.into());
+                } else {
+                    app.invoke_frappe_grid_edit("items".into(), 0, "rejected_qty".into(), input.into());
+                }
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                let item = &doc["items"][0];
+                assert_eq!(item["qty"].as_f64(), Some(8.0));
+                assert_eq!(item["rejected_qty"].as_f64(), Some(rejected));
+                assert_eq!(item["received_qty"].as_f64(), Some(received));
+                assert_eq!(item["received_stock_qty"].as_f64(), Some(received_stock));
+                assert_eq!(item["amount"], 80);
+                assert_eq!(doc["net_total"], 80);
+                assert_eq!(doc["grand_total"], 80);
+                if modal {
+                    let desk = fixture.desk.borrow();
+                    let fields = &desk.write.state.child_row_modal.fields;
+                    let displayed = |key| fields.iter().find(|field| field.key == key).unwrap().value.as_str();
+                    assert_eq!(displayed("rejected_qty"), input);
+                    assert_eq!(displayed("received_qty").parse::<f64>().unwrap(), received);
+                    assert_eq!(displayed("received_stock_qty").parse::<f64>().unwrap(), received_stock);
+                }
+            }
+            assert_eq!(server.requests.lock().unwrap().len(), before);
+        }
+    });
+}
+
+#[test]
 fn sidebar_actions_write_the_active_document_and_show_feedback() {
     run_ui(|events| {
         let posted = AtomicBool::new(false);
@@ -383,6 +453,96 @@ fn save_then_submit_clears_the_saved_strip() {
             .iter()
             .any(|request| request.route == SAVE && request.body.contains("action=Submit")));
     });
+}
+
+#[test]
+fn transaction_shipping_rule_posts_draft_and_uses_returned_charges() {
+    run_ui(|events| {
+        const METHOD: &str = "POST /api/method/run_doc_method";
+        let initial = json!({
+            "doctype": "Sales Order", "name": "SO-1", "shipping_rule": "",
+            "conversion_rate": 1, "items": [{"qty": 2, "rate": 50}],
+            "taxes": [], "__unsaved": 1
+        });
+        let mut expected = initial.clone();
+        expected["shipping_rule"] = "Priority".into();
+        let mut returned = expected.clone();
+        returned.as_object_mut().unwrap().remove("__unsaved");
+        returned["taxes"] = json!([{
+            "charge_type": "Actual", "account_head": "Freight", "tax_amount": 14
+        }]);
+        let server = DeskServer::new(move |request| {
+            if request.route == METHOD {
+                DeskReply::json(json!({"docs": [returned]}))
+            } else {
+                DeskReply::json(json!({}))
+            }
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Order".into(), name: "SO-1".into(),
+        });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Sales Order".into()];
+            state.frappe_current_document = "SO-1".into();
+            state.frappe_current_document_payload = Some(initial);
+        }
+        let app = &fixture.app;
+        let edit = |value| {
+            assert!(desk_writes::edit_transaction_header(
+                app, &fixture.state.borrow(), &fixture.desk.borrow(), "shipping_rule", "Link", value,
+            ));
+            events.until("shipping rule update", || !app.get_frappe_form_busy());
+        };
+        let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        edit("Priority");
+        let updated = draft();
+        assert_eq!(updated["shipping_rule"], "Priority");
+        assert_eq!(updated["taxes"][0]["account_head"], "Freight");
+        assert_eq!(updated["grand_total"].as_f64(), Some(114.0));
+        assert_eq!(updated["__unsaved"], 1);
+
+        edit("");
+        assert_eq!(draft()["shipping_rule"], "");
+        assert_eq!(draft()["taxes"][0]["account_head"], "Freight");
+        let requests = server.requests.lock().unwrap();
+        let calls: Vec<_> = requests.iter().filter(|request| request.route == METHOD).collect();
+        assert_eq!(calls.len(), 1);
+        let url = reqwest::Url::parse(&format!("http://localhost/?{}", calls[0].body)).unwrap();
+        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args["method"], "apply_shipping_rule");
+        assert_eq!(serde_json::from_str::<Value>(&args["docs"]).unwrap(), expected);
+    });
+}
+
+#[test]
+fn transaction_shipping_rule_rejection_clears_selection_and_keeps_taxes() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_shipping_rule;
+    use khitmee_erp::sysdefaults::SysDefaults;
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/run_doc_method");
+        DeskReply::json(json!({"exc_type": "ValidationError", "message": "Country not allowed"}))
+            .status("417 Expectation Failed")
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let mut doc = json!({
+        "doctype": "Sales Order", "shipping_rule": "International",
+        "taxes": [{"charge_type": "Actual", "account_head": "VAT", "tax_amount": 5}],
+        "grand_total": 105
+    });
+    let warning = apply_shipping_rule(&client, &mut doc, &settings).unwrap();
+    assert!(warning.contains("Country not allowed"));
+    assert_eq!(doc["shipping_rule"], "");
+    assert_eq!(doc["taxes"][0]["account_head"], "VAT");
+    assert_eq!(doc["grand_total"], 105);
 }
 
 #[test]
