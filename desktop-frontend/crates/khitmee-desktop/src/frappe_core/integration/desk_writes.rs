@@ -1,5 +1,6 @@
 use super::*;
 use super::link_queries::FormLink;
+use super::stock_warehouses;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::list::frappe_js_truthy;
 use super::super::{transaction_defaults, transaction_triggers};
@@ -187,7 +188,10 @@ pub(super) fn bind_grid(
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
             }
-            add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            if key == "items" && doc["doctype"] == "Stock Entry" {
+                stock_warehouses::inherit_row_defaults(doc, index);
+            }
             state.frappe_form_dirty = true;
             let name = state.frappe_current_document.clone();
             refresh_frappe_form(&app, &mut state, &name);
@@ -248,6 +252,9 @@ pub(super) fn bind_grid(
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
+                if key == "items" && draft["doctype"] == "Stock Entry" {
+                    stock_warehouses::inherit_row_defaults(&mut draft, index);
+                }
                 for (field, value) in row {
                     let fieldtype = fields.iter().find(|definition| definition["fieldname"] == field.as_str())
                         .and_then(|definition| definition["fieldtype"].as_str()).unwrap_or_default();
@@ -379,7 +386,9 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    if is_tax_account_edit(table_key, field) {
+    if stock_warehouse_cell(doc, table_key, field) {
+        edit_stock_warehouse(app, state, desk, row, field);
+    } else if is_tax_account_edit(table_key, field) {
         edit_tax_account(app, state, desk, row);
     } else if table_key == "taxes" && field == "included_in_print_rate" {
         refresh_transaction_inclusive_tax(app, state, row);
@@ -799,6 +808,39 @@ pub(super) fn refresh_transaction_item_edit(
     );
 }
 
+fn stock_warehouse_cell(doc: &Value, table: &str, field: &str) -> bool {
+    doc["doctype"] == "Stock Entry" && table == "items" && matches!(field, "s_warehouse" | "t_warehouse")
+}
+
+fn edit_stock_warehouse(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone())
+    else { return };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get("Stock Entry").cloned();
+    let original = doc.clone();
+    if field == "s_warehouse" && frappe_js_truthy(&doc["items"][index][field]) {
+        doc["items"][index]["allow_zero_valuation_rate"] = serde_json::json!(0);
+    }
+    spawn_form_operation(app, desk, move || {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        let precision = settings.precision(&doc);
+        stock_warehouses::revalue_warehouse(&client, &mut doc, index, &precision).map(|()| doc)
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Err(error) => show_alert(error, "red"),
+        }
+    });
+}
+
 fn show_transaction_item_result(
     app: &AppWindow,
     state: &mut PilotState,
@@ -1064,7 +1106,9 @@ pub(super) fn choose_child_link(
 ) {
     let modal = &desk.write.state.child_row_modal;
     let tax_account = is_tax_account_edit(&modal.table_fieldname, field);
-    if tax_account && app.get_frappe_form_busy() {
+    let stock_warehouse = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
+    if (tax_account || stock_warehouse) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {
@@ -1078,7 +1122,9 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
-    if tax_account {
+    if stock_warehouse {
+        edit_stock_warehouse(app, state, desk, modal.row_index, field);
+    } else if tax_account {
         let index = modal.row_index;
         edit_tax_account(app, state, desk, index);
         refresh_tax_modal(app, state, desk, index);
@@ -1120,6 +1166,7 @@ pub(super) fn choose_form_link(
     let metadata = state.frappe_metadata.get(&reference).cloned();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || stock_warehouses::handles(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
@@ -1145,7 +1192,8 @@ pub(super) fn choose_form_link(
         }).collect();
         let mut warning = None;
         let defaults = if let Some((mut draft, boot)) = draft {
-            if set_edited_field(&mut draft, &key, "Link", name) {
+            if set_edited_field(&mut draft, &key, "Link", name) || stock_warehouses::handles(&draft, &key) {
+                let previous_purpose = draft["purpose"].clone();
                 // Customer and supplier links can fetch the fields used to default an in-transit warehouse.
                 for (field, value, only_empty) in fetched.drain(..) {
                     if !only_empty || !value_is_truthy(draft.get(&field)) {
@@ -1156,7 +1204,12 @@ pub(super) fn choose_form_link(
                     defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
                     metadata: metadata.as_ref(),
                 };
-                warning = apply_edited_header(&client, &boot, &mut draft, &key, &settings, transaction_header, company_defaults)?;
+                if stock_warehouses::handles(&draft, &key) {
+                    let precision = settings.precision(&draft);
+                    stock_warehouses::apply_header(&client, &mut draft, &key, &previous_purpose, &precision)?;
+                } else {
+                    warning = apply_edited_header(&client, &boot, &mut draft, &key, &settings, transaction_header, company_defaults)?;
+                }
                 Some(draft)
             } else {
                 None
@@ -1227,6 +1280,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || stock_warehouses::handles(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
@@ -1246,7 +1300,14 @@ pub(crate) fn edit_transaction_header(
             defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
             metadata: metadata.as_ref(),
         };
-        let warning = apply_edited_header(&client, &boot, &mut doc, &key, &settings, transaction_header, company_defaults)?;
+        let warning = if stock_warehouses::handles(&doc, &key) {
+            let previous_purpose = doc["purpose"].clone();
+            let precision = settings.precision(&doc);
+            stock_warehouses::apply_header(&client, &mut doc, &key, &previous_purpose, &precision)?;
+            None
+        } else {
+            apply_edited_header(&client, &boot, &mut doc, &key, &settings, transaction_header, company_defaults)?
+        };
         Ok((doc, warning))
     }, move |app, state, _, result| {
         match result {
