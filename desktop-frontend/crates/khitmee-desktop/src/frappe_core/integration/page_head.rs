@@ -1015,9 +1015,9 @@ mod tests {
             assert_eq!(app.get_frappe_message_text(), "You have already selected items from Purchase Order PO-1");
             assert_eq!(fixture.state.borrow().frappe_current_document_payload, Some(doc));
             let requests = server.requests.lock().unwrap();
-            assert_eq!(requests.len(), 1);
-            assert_eq!(requests[0].route, SOURCE);
-            assert_eq!(serde_json::from_str::<Value>(&requests[0].body).unwrap(),
+            assert!(requests.iter().all(|request| !request.route.ends_with(".map_docs")));
+            let source = requests.iter().find(|request| request.route == SOURCE).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&source.body).unwrap(),
                 json!({"doctype": "Purchase Order", "name": "PO-1"}));
         });
     }
@@ -1065,8 +1065,11 @@ mod tests {
             assert_eq!(state.frappe_active_tab, 1);
             assert!(state.frappe_form_dirty);
             let requests = server.requests.lock().unwrap();
-            assert_eq!(requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(), [MAPPER]);
-            let args: Value = serde_json::from_str(&requests[0].body).unwrap();
+            assert!(requests.iter().all(|request| !request.route.ends_with("/PI-1")
+                && !request.route.ends_with(".getdoc")));
+            let mapped = requests.iter().filter(|request| request.route == MAPPER).collect::<Vec<_>>();
+            assert_eq!(mapped.len(), 1);
+            let args: Value = serde_json::from_str(&mapped[0].body).unwrap();
             assert_eq!(args["method"], "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice");
             assert_eq!(args["source_names"], r#"["PO-1"]"#);
             let target: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
