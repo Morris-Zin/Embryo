@@ -4332,6 +4332,11 @@ pub fn bind_full_desk_callbacks(
             if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
                 let index = desk_ref.write.state.child_row_modal.row_index;
                 desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index));
+                if let Some(field) = desk_ref.write.state.child_row_modal.fields.iter_mut()
+                    .find(|field| field.key == key.as_str())
+                {
+                    field.value = val.to_string();
+                }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }

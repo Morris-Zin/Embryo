@@ -69,6 +69,11 @@ fn transaction_tax_edits_recalculate_rates_amounts_and_references_without_rpc() 
         app.invoke_frappe_grid_open("taxes".into(), 1);
         app.invoke_child_modal_field_edited("tax_amount".into(), "8".into());
         assert_eq!(tax_draft(&fixture)["grand_total"].as_f64(), Some(128.8));
+        app.invoke_child_modal_field_edited("tax_amount".into(), "8.".into());
+        let typed = slint::Model::iter(&app.get_child_modal_fields())
+            .find(|field| field.key == "tax_amount").map(|field| field.value.to_string());
+        assert_eq!(typed.as_deref(), Some("8."));
+        app.invoke_child_modal_field_edited("tax_amount".into(), "8".into());
 
         app.invoke_frappe_grid_edit("taxes".into(), 2, "row_id".into(), "1".into());
         assert_eq!(tax_draft(&fixture)["grand_total"].as_f64(), Some(130.0));
