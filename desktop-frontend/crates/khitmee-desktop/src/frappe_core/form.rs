@@ -1964,6 +1964,9 @@ pub(crate) fn save_frappe_form(
     if app.get_frappe_form_busy() || desk.write.state.confirm_dialog.open {
         return;
     }
+    if super::integration::payment_outstanding::save_pending_amount(app, state, desk) {
+        return;
+    }
     let doctype = active_frappe_doctype(state).to_owned();
     let name = state.frappe_current_document.clone();
     let action = app.get_frappe_primary_action_text();
