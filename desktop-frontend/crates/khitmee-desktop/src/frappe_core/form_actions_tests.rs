@@ -586,7 +586,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
                     assert!(with_items);
                     assert_eq!(args, json!({
                         "doc": {
-                            "doctype": "Sales Order", "company": "Co", "transaction_date": "2026-12-09",
+                            "doctype": "Sales Order", "company": "Co", "currency": "MMK", "transaction_date": "2026-12-09",
                             "customer": "Party", "customer_group": "Retail", "supplier_group": "Local Vendors",
                             "customer_address": "New Address", "shipping_address_name": "Ship To",
                             "address_display": "One &amp; Two<br>Yangon", "tax_category": "Local",
@@ -615,7 +615,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
             DeskReply::json(json!({"message": message}))
         });
         let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
-        let mut doc = json!({"doctype": doctype, "company": "Co", "transaction_date": "2026-12-09",
+        let mut doc = json!({"doctype": doctype, "company": "Co", "currency": "MMK", "transaction_date": "2026-12-09",
             "customer_group": "Retail", "supplier_group": "Local Vendors", "tax_category": "Old", "taxes": [],
             "shipping_address_name": if buying { "" } else { "Ship To" }});
         if buying {
