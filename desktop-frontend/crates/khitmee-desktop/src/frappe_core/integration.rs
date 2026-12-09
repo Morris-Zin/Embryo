@@ -10,6 +10,7 @@ mod sidebar;
 pub(crate) mod desk_writes;
 pub(super) mod party_configuration;
 mod item_transactions;
+mod party_items;
 mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
@@ -4367,6 +4368,7 @@ pub fn bind_full_desk_callbacks(
             if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
                 stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
             }
+            party_items::edited(&mut desk_ref, key.as_str());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
@@ -4404,6 +4406,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if party_items::submit(&app, &state.borrow(), &mut desk) {
+                return;
+            }
             if party_configuration::submit(&app, &state.borrow(), &mut desk) {
                 return;
             }
@@ -4836,6 +4841,9 @@ pub fn bind_full_desk_callbacks(
                 || !desk.write.state.confirm_dialog.open
                 || desk.write.state.confirm_dialog.kind != Some(kind)
             {
+                return;
+            }
+            if kind == ConfirmActionKind::Delete && party_items::remove(&app, &state, &mut desk) {
                 return;
             }
             let action = match kind {

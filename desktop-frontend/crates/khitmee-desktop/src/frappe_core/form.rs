@@ -2234,7 +2234,7 @@ pub(super) struct FormExtras {
     pub(super) item_stock_loaded: bool,
     pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
-    party_specific_items: Option<serde_json::Value>,
+    pub(super) party_specific_items: Option<serde_json::Value>,
     pub(super) item_asset_naming_series: Option<String>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2633,8 +2633,16 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
 
 {}", doctype.to_lowercase(), names.join(", "))
         };
-        push("items", "Frequently Bought", &description, Vec::new(), y, 218.0);
-        y += 218.0;
+        let orders = if doctype == "Supplier" { "Purchase Order" } else { "Sales Order" };
+        let actions = rows.iter().filter_map(|row| {
+            let name = row["item_code"].as_str().or_else(|| row["name"].as_str())?;
+            let label = row["item_name"].as_str().unwrap_or(name);
+            Some([action(label, "Item", "", name),
+                action(&format!("Orders for {label}"), orders, &format!("orders:{name}"), "")])
+        }).flatten().collect::<Vec<_>>();
+        let height = (114.0 + actions.len() as f32 * 32.0).max(218.0);
+        push("items", "Frequently Bought", &description, actions, y, height);
+        y += height;
     }
     if fields.contains(&"party_specific_items_html") {
         let rows = extras.party_specific_items.as_ref().and_then(|value| value.as_array()).map(Vec::as_slice).unwrap_or_default();
@@ -2653,8 +2661,28 @@ No limits set. Every item can be sold to this customer.".to_owned()
 
 {}", names.join(", "))
         };
-        push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
-        y += 250.0;
+        let mut actions = Vec::new();
+        let can = |permission| frappe_boot_user_can(boot, permission, "Party Specific Item");
+        if can("can_create") {
+            actions.push(action("Add", "Party Specific Item", "party", ""));
+        }
+        for row in rows {
+            let Some(value) = row["based_on_value"].as_str() else { continue };
+            let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
+            let label = row["item_name"].as_str().unwrap_or(value);
+            actions.push(action(label, kind, "", value));
+            if let Some(name) = row["name"].as_str() {
+                if kind != "Item" && frappe_truthy(row.get("item_count")) {
+                    actions.push(action(&format!("View items in {label}"), "Party Specific Item", &format!("show:{name}"), ""));
+                }
+                if can("can_delete") && !frappe_truthy(row.get("party")) {
+                    actions.push(action(&format!("Remove {label}"), "Party Specific Item", &format!("remove:{name}"), ""));
+                }
+            }
+        }
+        let height = (114.0 + actions.len() as f32 * 32.0).max(250.0);
+        push("items", &format!("{doctype} Specific Items"), &description, actions, y, height);
+        y += height;
     }
     if doctype == "Item" && fields.contains(&"prices_html") {
         if let Some(prices) = extras.item_prices.as_ref() {
