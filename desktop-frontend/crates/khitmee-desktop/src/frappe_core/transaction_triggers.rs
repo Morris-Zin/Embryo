@@ -1083,6 +1083,8 @@ fn calculate_received_qty(
     let row = &mut doc["items"][index];
     let qty = rounded_field(num(row.get("qty")), "qty", row, precision);
     let rejected = rounded_field(num(row.get("rejected_qty")), "rejected_qty", row, precision);
+    put(row, "qty", qty);
+    put(row, "rejected_qty", rejected);
     if !is_return && (qty < 0.0 || rejected < 0.0) {
         let label = if qty < 0.0 { "Accepted Quantity" } else { "Rejected Quantity" };
         return Err(format!(
@@ -1093,8 +1095,6 @@ fn calculate_received_qty(
     }
     let received = rounded_field(qty + rejected, "received_qty", row, precision);
     let conversion = rounded_field(num(row.get("conversion_factor")), "conversion_factor", row, precision);
-    put(row, "qty", qty);
-    put(row, "rejected_qty", rejected);
     put(row, "received_qty", received);
     put(row, "received_stock_qty", received * conversion);
     Ok(())
@@ -1208,6 +1208,17 @@ pub(crate) fn apply_item_trigger(
     field: &str,
     settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
+    apply_item_trigger_with_feedback(client, source, index, field, settings, &mut None)
+}
+
+pub(super) fn apply_item_trigger_with_feedback(
+    client: Option<&ErpClient>,
+    source: &Value,
+    index: usize,
+    field: &str,
+    settings: &TransactionSettings<'_>,
+    warning: &mut Option<String>,
+) -> Result<Value, String> {
     let mut doc = source.clone();
     let mut index = index;
     let precision = settings.precision(source);
@@ -1234,7 +1245,7 @@ pub(crate) fn apply_item_trigger(
             if doctype == "Purchase Receipt"
                 || (doctype == "Purchase Invoice" && value_is_truthy(doc.get("update_stock")))
             {
-                calculate_received_qty(&mut doc, index, &precision)?;
+                *warning = calculate_received_qty(&mut doc, index, &precision).err();
             }
             if !is_mapped_item(&doc, &item) {
                 if let Some(client) = client {
@@ -1440,7 +1451,7 @@ pub(crate) fn apply_item_trigger(
             put(row, "qty", qty);
             put(row, "stock_qty", count);
             if qty != num(item.get("qty")) {
-                return apply_item_trigger(client, &doc, index, "qty", settings);
+                return apply_item_trigger_with_feedback(client, &doc, index, "qty", settings, warning);
             }
             return Ok(doc);
         }
