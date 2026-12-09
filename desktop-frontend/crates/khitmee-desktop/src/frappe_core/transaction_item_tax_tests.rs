@@ -1,8 +1,38 @@
 use super::desktop_test_support::*;
 use super::*;
+use crate::frappe_core::{transaction_totals::TransactionSettings, transaction_triggers};
 use serde_json::{json, Value};
 
 const ITEM_TAX_INFO: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_info";
+
+#[test]
+fn transaction_item_tax_map_skips_blank_items_and_linked_returns() {
+    let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+    let client = ErpClient::from_session_sid(&server.url, SID).unwrap();
+    let request_count = server.requests.lock().unwrap().len();
+    let settings = TransactionSettings {
+        defaults: &Default::default(),
+        boot: None,
+        metadata: None,
+    };
+    for original in [
+        json!({"doctype": "Sales Invoice", "items": [{"name": "row-1", "item_code": ""}]}),
+        json!({"doctype": "Sales Invoice", "is_return": 1, "return_against": "SI-1",
+            "items": [{"name": "row-1", "item_code": "ITEM", "item_tax_template": "Keep"}]}),
+    ] {
+        let mut doc = original.clone();
+        transaction_triggers::apply_header_trigger(&client, &mut doc, "tax_category", &settings)
+            .unwrap();
+        assert_eq!(doc, original);
+    }
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        request_count,
+        "{:?}",
+        &requests[request_count..]
+    );
+}
 
 #[test]
 fn transaction_item_tax_map_refreshes_duplicate_item_codes_on_company_and_category_edits() {
