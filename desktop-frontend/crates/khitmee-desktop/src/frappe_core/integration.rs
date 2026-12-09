@@ -4318,14 +4318,6 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            let index = modal.row_index;
-            if updated && desk_writes::tax_row_trigger_field(key.as_str())
-                && desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index))
-            {
-                sync_write_dialogs_to_ui(&app, &desk_ref);
-                return;
-            }
-            let modal = &desk_ref.write.state.child_row_modal;
             if modal.open && !modal.read_only && modal.table_fieldname == "taxes" && key == "charge_type" {
                 let index = modal.row_index;
                 desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
@@ -4335,7 +4327,11 @@ pub fn bind_full_desk_callbacks(
                 }
             } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
-                    index, key.to_string());
+                    modal.row_index, key.to_string());
+            }
+            if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
+                let index = desk_ref.write.state.child_row_modal.row_index;
+                desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index));
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }

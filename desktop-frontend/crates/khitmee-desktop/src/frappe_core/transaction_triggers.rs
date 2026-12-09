@@ -22,7 +22,6 @@ fn txt(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).unwrap_or_default()
 }
 
-// accounts.js: validate_taxes_and_charges
 fn put(row: &mut Value, field: &str, value: f64) {
     row[field] = json!(if value == 0.0 { 0.0 } else { value });
 }
