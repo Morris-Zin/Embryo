@@ -205,13 +205,14 @@ mod tests {
                 fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()[&party_field] = json!("Party-1");
                 search();
                 let requests = server.requests.lock().unwrap();
-                let searches = requests.iter().filter(|request| request.route == "POST /api/method/frappe.desk.search.search_link")
-                    .collect::<Vec<_>>();
+                let searches = requests.iter().filter_map(|request| {
+                    request.route.strip_prefix("GET /api/method/frappe.desk.search.search_link?")
+                }).collect::<Vec<_>>();
                 let reference = kind.replace(' ', "+");
                 let expected = |filters: &str| format!("doctype={target}&filters={filters}&ignore_user_permissions=0&link_fieldname={field}&page_length=10&query={query}&reference_doctype={reference}&txt=");
                 assert_eq!(searches.len(), 2);
-                assert_eq!(searches[0].body, expected(missing_filters));
-                assert_eq!(searches[1].body, expected(&format!("%7B%22link_doctype%22%3A%22{party}%22%2C%22link_name%22%3A%22Party-1%22%7D")));
+                assert_eq!(searches[0], expected(missing_filters));
+                assert_eq!(searches[1], expected(&format!("%7B%22link_doctype%22%3A%22{party}%22%2C%22link_name%22%3A%22Party-1%22%7D")));
                 drop(requests);
                 assert_eq!(app.global::<Theme>().get_desk_alerts().row_count(), 1);
                 app.invoke_link_popup_option_selected("Match".into());
