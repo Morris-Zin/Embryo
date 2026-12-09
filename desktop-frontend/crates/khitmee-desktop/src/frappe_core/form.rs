@@ -2990,7 +2990,7 @@ fn apply_frappe_form(
     } else {
         Vec::new()
     }));
-    app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
+    app.set_frappe_form_source_actions(slint_model(if docstatus == 0 {
         super::integration::page_head::item_sources(doctype)
             .iter()
             .map(|(source, _)| SharedString::from(*source))

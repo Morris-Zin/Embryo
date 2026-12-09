@@ -730,8 +730,9 @@ pub(super) fn item_source(
     name: &str,
     quantity: &str,
 ) {
-    let Route::NewForm { doctype } = desk.router.current() else {
-        return;
+    let doctype = match desk.router.current() {
+        Route::Form { doctype, .. } | Route::NewForm { doctype } => doctype,
+        _ => return,
     };
     let name = name.trim();
     if name.is_empty() {
@@ -740,7 +741,9 @@ pub(super) fn item_source(
     let Some(method) = item_source_method(doctype, source) else {
         return;
     };
-    let Some(mut draft) = state.frappe_current_document_payload.clone() else {
+    let Some(mut draft) = state.frappe_current_document_payload.clone()
+        .filter(|draft| draft["docstatus"] == 0 && draft["doctype"] == doctype.as_str())
+    else {
         return;
     };
     let target = doctype.clone();
@@ -769,7 +772,7 @@ pub(super) fn item_source(
             "transaction_date": draft["transaction_date"], "ignore_pricing_rule": draft["ignore_pricing_rule"],
             "doctype": target,
         });
-        load_draft(app, state, desk, target, move |client| {
+        load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
             let items = khitmee_erp::views::retry_when_busy(|| {
                 client.get_method(method, &[("row", &row.to_string())])
             }).map_err(|error| friendly_message(error.as_ref()))?;
@@ -814,14 +817,15 @@ pub(super) fn item_source(
         ("Delivery Note", "Pick List") => args["args"] = json!({"customer": draft["customer"]}).to_string().into(),
         _ => {}
     }
-    fetch_draft(
-        app,
-        state,
-        desk,
-        &target,
-        "frappe.model.mapper.map_docs",
-        args,
-    );
+    load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
+        client.post_method("frappe.model.mapper.map_docs", &args)
+            .map_err(|error| friendly_message(error.as_ref()))
+    });
+}
+
+enum DraftDestination {
+    Created(String),
+    Current(String),
 }
 
 fn fetch_draft(
@@ -832,7 +836,7 @@ fn fetch_draft(
     endpoint: &'static str,
     args: Value,
 ) {
-    load_draft(app, state, desk, target.to_owned(), move |client| {
+    load_draft(app, state, desk, DraftDestination::Created(target.to_owned()), move |client| {
         client
             .post_method(endpoint, &args)
             .map_err(|error| friendly_message(error.as_ref()))
@@ -843,7 +847,7 @@ fn load_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
-    target: String,
+    destination: DraftDestination,
     load: impl FnOnce(khitmee_erp::ErpClient) -> Result<Value, String> + Send + 'static,
 ) {
     let Some(client) = state.erp_client.clone() else {
@@ -872,13 +876,33 @@ fn load_draft(
                     );
                     return;
                 }
+                let target = match &destination {
+                    DraftDestination::Created(target) | DraftDestination::Current(target) => target,
+                };
                 match result {
-                    Ok(mut response) if response["doctype"] == target
+                    Ok(mut response) if response["doctype"] == target.as_str()
                         && response["docstatus"].as_i64().unwrap_or(0) == 0 =>
                     {
+                        if matches!(&destination, DraftDestination::Current(_)) {
+                            if let Some(before) = current_document.as_ref() {
+                                if !response["name"].is_null() && response["name"] != before["name"] {
+                                    show_alert("ERPNext returned a different draft document", "red");
+                                    return;
+                                }
+                                for key in ["name", "__islocal", "__onload"] {
+                                    if let Some(value) = before.get(key) {
+                                        response[key] = value.clone();
+                                    }
+                                }
+                            }
+                            response["__unsaved"] = json!(1);
+                            state.frappe_current_document_payload = Some(response);
+                            desk_writes::refresh_grid(&app, state);
+                            return;
+                        }
                         if let Some(name) = saved_mapped_draft_name(&response) {
                             navigate_and_load(&app, state, desk, Route::Form {
-                                doctype: target,
+                                doctype: target.clone(),
                                 name: name.to_owned(),
                             });
                             return;
@@ -888,13 +912,13 @@ fn load_draft(
                         response["__islocal"] = json!(1);
                         response["__unsaved"] = json!(1);
                         if response["name"].as_str().is_none_or(str::is_empty) {
-                            response["name"] = khitmee_erp::write_path::local_doc_name(&target, 1).into();
+                            response["name"] = khitmee_erp::write_path::local_doc_name(target, 1).into();
                         }
                         desk_writes::open_new_form(
                             &app,
                             state,
                             desk,
-                            target,
+                            target.clone(),
                             Some(response),
                         );
                     }
@@ -916,6 +940,59 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn item_mapping_refreshes_the_current_saved_draft_without_reloading_it() {
+        const MAPPER: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                match request.route.as_str() {
+                    MAPPER => DeskReply::json(json!({"message": {
+                        "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                        "items": [{"item_code": "Imported", "purchase_order": "PO-1"}],
+                        "remarks": "Unsaved note",
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                }
+            });
+            let route = Route::Form { doctype: "Purchase Invoice".into(), name: "PI-1".into() };
+            let fixture = DeskFixture::signed_in(&server.url, route.clone());
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Purchase Invoice".into()];
+                state.frappe_current_document = "PI-1".into();
+                state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Purchase Invoice", "fields": []}
+                ]}));
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                    "remarks": "Unsaved note", "items": [],
+                }));
+                state.desk_loads.form_extras = Some(Default::default());
+                state.frappe_active_tab = 1;
+                state.frappe_form_dirty = true;
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            assert!(app.get_frappe_form_source_actions().iter().any(|action| action == "Purchase Order"));
+            app.invoke_frappe_form_source_picked("Purchase Order".into(), "PO-1".into(), "".into());
+            events.until("imported items", || fixture.state.borrow().frappe_current_document_payload.as_ref()
+                .is_some_and(|doc| doc["items"][0]["item_code"] == "Imported"));
+            let state = fixture.state.borrow();
+            assert_eq!(fixture.desk.borrow().router.current(), &route);
+            assert_eq!(state.frappe_current_document, "PI-1");
+            assert_eq!(state.frappe_active_tab, 1);
+            assert!(state.frappe_form_dirty);
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(), [MAPPER]);
+            let args: Value = serde_json::from_str(&requests[0].body).unwrap();
+            assert_eq!(args["method"], "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice");
+            assert_eq!(args["source_names"], r#"["PO-1"]"#);
+            let target: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+            assert_eq!(target["name"], "PI-1");
+            assert_eq!(target["remarks"], "Unsaved note");
+        });
+    }
 
     #[test]
     fn mapped_actions_render_and_send_desk_mapper_arguments() {
