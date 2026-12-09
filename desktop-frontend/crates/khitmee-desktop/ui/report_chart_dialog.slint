@@ -20,6 +20,7 @@ export component ReportChartDialog inherits Rectangle {
     callback edit-axis(int, int, string);
     callback change-rows(int);
     callback apply(int, int, bool);
+    callback add-to-dashboard();
     callback close();
     background: #0006;
 
@@ -56,6 +57,10 @@ export component ReportChartDialog inherits Rectangle {
                     }
                     Button { text: "Add Row"; variant: "secondary"; clicked => { root.change-rows(-1); } }
                     if root.preview.kind != "": QueryReportChart { plot: root.preview; }
+                    if root.preview.kind != "": Button {
+                        text: "Add Chart to Dashboard"; width: 172px; variant: "secondary";
+                        clicked => { root.add-to-dashboard(); }
+                    }
                 }
             }
             if root.error != "": Text { text: root.error; color: Theme.text; }
@@ -64,6 +69,48 @@ export component ReportChartDialog inherits Rectangle {
                 Button { text: "Cancel"; variant: "secondary"; clicked => { root.close(); } }
                 Button { text: "Preview Chart"; width: 120px; variant: "secondary"; clicked => { root.apply(label.selected-index, kind.selected-index, true); } }
                 Button { text: "Create"; clicked => { root.apply(label.selected-index, kind.selected-index, false); } }
+            }
+        }
+    }
+}
+
+export component ReportDashboardDialog inherits Rectangle {
+    in property <bool> card;
+    in property <[string]> numbers;
+    in property <[string]> functions;
+    in property <[string]> dashboards;
+    in property <string> error;
+    callback search(string);
+    callback save(string, string, int, string);
+    callback close();
+    background: #0006;
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        width: min(500px, parent.width - 48px); height: root.card ? 282px : 230px;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        background: Theme.surface; border-radius: 12px;
+        TouchArea {}
+        VerticalLayout {
+            padding: 20px; spacing: 10px;
+            Text { text: root.card ? "Create Card" : "Create Chart"; color: Theme.text; font-size: 20px; }
+            HorizontalLayout {
+                visible: root.card;
+                spacing: 8px;
+                field := Select { model: root.numbers; selected-index: 0; accessible-name: "Field"; }
+                operation := Select { model: root.functions; selected-index: 0; accessible-name: "Function"; }
+            }
+            name := LineEdit { placeholder-text: root.card ? "Card Label" : "Chart Name"; accessible-label: self.placeholder-text; }
+            HorizontalLayout {
+                spacing: 8px;
+                query := LineEdit { placeholder-text: "Search Dashboards"; accessible-label: self.placeholder-text; accepted => { root.search(self.text); } }
+                Button { text: "Search"; variant: "secondary"; clicked => { root.search(query.text); } }
+            }
+            dashboard := Select { model: root.dashboards; accessible-name: "Select Dashboard"; placeholder-text: "Select Dashboard"; }
+            if root.error != "": Text { text: root.error; color: Theme.text; overflow: elide; }
+            HorizontalLayout {
+                alignment: end; spacing: 8px;
+                Button { text: "Cancel"; variant: "secondary"; clicked => { root.close(); } }
+                Button { text: "Add"; clicked => { root.save(name.text, dashboard.current-value, field.selected-index, operation.current-value); } }
             }
         }
     }

@@ -38,6 +38,7 @@ impl ChartSelection {
             title: format!("{}: {} vs {}", result.report_name, datasets[0].name, result.columns[x].label),
             colors: self.axes.iter().filter(|(field, _)| numbers.iter().any(|(_, column)| column.fieldname == *field))
                 .map(|(_, color)| color.clone()).collect(),
+            options: Default::default(),
             datasets,
         })
     }

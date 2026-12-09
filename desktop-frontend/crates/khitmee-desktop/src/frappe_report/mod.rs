@@ -2,7 +2,9 @@ pub mod export;
 pub mod format;
 mod chart;
 mod chart_selection;
+mod dashboard_actions;
 pub(crate) use chart_selection::{ChartSelection, CHART_TYPES};
+pub(crate) use dashboard_actions::{DashboardItem, CARD_FUNCTIONS};
 mod grouping;
 
 use self::export::{default_export_dir, export_report_to_dir, ExportFormat, ExportOutcome};

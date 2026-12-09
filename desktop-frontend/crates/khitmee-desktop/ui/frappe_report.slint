@@ -242,6 +242,9 @@ export component FrappeReportPanel inherits Rectangle {
     in property <ReportChartPlot> chart;
     in property <bool> can-set-chart;
     callback edit-chart();
+    in property <bool> can-create-card;
+    in property <bool> has-dashboard-chart;
+    callback add-to-dashboard(bool);
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
     in property <int> row-count: 0;
@@ -462,13 +465,24 @@ export component FrappeReportPanel inherits Rectangle {
                         }
                     }
                 }
-                if !root.builder && root.can-set-chart && root.row-count > 0 && !root.is-loading: ReportActionButton {
+                if !root.builder && (root.can-create-card || (root.can-set-chart && root.row-count > 0)) && !root.is-loading: ReportActionButton {
                     text: "Actions";
                     clicked => { chart-menu.show(); }
                     chart-menu := PopupWindow {
                         x: parent.width - self.width; y: parent.height;
-                        width: 160px; height: 28px;
-                        ReportActionButton { text: "Set Chart"; clicked => { chart-menu.close(); root.edit-chart(); } }
+                        width: 178px;
+                        height: 28px * ((root.can-create-card ? 1 : 0) + (root.can-set-chart && root.row-count > 0 ? 1 : 0) + (root.has-dashboard-chart ? 1 : 0));
+                        VerticalLayout {
+                            if root.can-set-chart && root.row-count > 0: ReportActionButton {
+                                text: "Set Chart"; clicked => { chart-menu.close(); root.edit-chart(); }
+                            }
+                            if root.has-dashboard-chart: ReportActionButton {
+                                text: "Add Chart to Dashboard"; clicked => { chart-menu.close(); root.add-to-dashboard(false); }
+                            }
+                            if root.can-create-card: ReportActionButton {
+                                text: "Create Card"; clicked => { chart-menu.close(); root.add-to-dashboard(true); }
+                            }
+                        }
                     }
                 }
                 if root.builder: ReportActionButton {
@@ -1365,6 +1379,9 @@ export component FrappeReportView inherits Rectangle {
     in property <ReportChartPlot> chart;
     in property <bool> can-set-chart;
     callback edit-chart();
+    in property <bool> can-create-card;
+    in property <bool> has-dashboard-chart;
+    callback add-to-dashboard(bool);
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
     in property <int> row-count: 0;
@@ -1438,6 +1455,9 @@ export component FrappeReportView inherits Rectangle {
             summary-cards: root.summary-cards;
             chart: root.chart;
             can-set-chart: root.can-set-chart;
+            can-create-card: root.can-create-card;
+            has-dashboard-chart: root.has-dashboard-chart;
+            add-to-dashboard(card) => { root.add-to-dashboard(card); }
             edit-chart => { root.edit-chart(); }
             columns: root.columns;
             rows: root.rows;
