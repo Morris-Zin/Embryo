@@ -489,6 +489,7 @@ export component FrappeListView inherits Rectangle {
     in property <[FrappeGroupByField]> group-fields;
     in property <[FrappeGroupByOption]> group-options;
     in property <bool> group-search-available;
+    property <string> group-search-text;
     in property <string> open-group-field: "";
     in property <bool> group-options-loading: false;
     in property <[FrappeNamedField]> applied-filters;
@@ -784,7 +785,7 @@ export component FrappeListView inherits Rectangle {
                     text: group.label;
                     accessible-name: group.label;
                     clicked => {
-                        group-search.text = "";
+                        root.group-search-text = "";
                         root.group-opened(group.key);
                         group-popover.show();
                     }
@@ -803,6 +804,7 @@ export component FrappeListView inherits Rectangle {
                                 x: 6px; y: 5px; width: parent.width - 12px; height: 30px;
                                 visible: root.group-search-available && root.open-group-field == group.key;
                                 placeholder-text: "Search";
+                                text <=> root.group-search-text;
                                 value-font-weight: 420;
                                 edited(text) => { root.group-search-edited(text); }
                                 changed visible => { if self.visible { self.focus(); } }
