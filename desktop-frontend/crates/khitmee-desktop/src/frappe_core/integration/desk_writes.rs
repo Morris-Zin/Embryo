@@ -381,6 +381,8 @@ fn edit_grid_field(
     app.set_frappe_primary_action_text("Save".into());
     if is_tax_account_edit(table_key, field) {
         edit_tax_account(app, state, desk, row);
+    } else if table_key == "taxes" && field == "included_in_print_rate" {
+        refresh_transaction_inclusive_tax(app, state, row);
     } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
     } else if table_key == "items" && transaction_trigger_field(field) {
@@ -624,6 +626,45 @@ fn export_grid_csv(doc: &Value, key: &str, table: &Value, child: &Value) -> Resu
         message: None,
     };
     export_report_to_dir(&result, &default_export_dir(), ExportFormat::Csv).map_err(|error| error.to_string())
+}
+
+pub(super) fn refresh_transaction_inclusive_tax(
+    app: &AppWindow, state: &mut PilotState, index: usize,
+) {
+    let doctype = active_frappe_doctype(state);
+    if !transaction_item_doctype(doctype) {
+        return;
+    }
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults,
+        boot: state.frappe_boot.as_ref(),
+        metadata: state.frappe_metadata.get(doctype),
+    };
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+    let Some(rows) = doc["taxes"].as_array_mut() else { return };
+    let Some(row) = rows.get_mut(index) else { return };
+    let validation = validate_tax_charge_type(row).map_or(Ok(()), |message| Err(message.to_owned()))
+        .and_then(|()| transaction_triggers::validate_inclusive_tax(rows, index));
+    let validation = match validation {
+        Err(error) => {
+            rows[index]["included_in_print_rate"] = 0.into();
+            Err(error)
+        }
+        Ok(()) => (0..rows.len()).try_for_each(|i| {
+            if let Some(message) = validate_tax_charge_type(&mut rows[i]) {
+                return Err(message.to_owned());
+            }
+            transaction_triggers::validate_inclusive_tax(rows, i)
+        }),
+    };
+    let result = validation.and_then(|()| calculate_transaction_totals(doc, &settings));
+    if let Ok(totals) = &result {
+        *doc = totals.clone();
+    }
+    repaint_frappe_form(app, state);
+    if let Err(message) = result {
+        show_tax_message(app, &message);
+    }
 }
 
 fn transaction_item_doctype(doctype: &str) -> bool {
