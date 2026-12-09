@@ -2928,7 +2928,6 @@ fn apply_frappe_form(
             ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
                 (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
-            ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
             ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
             ("Item" | "Warehouse", false, _) if
@@ -3001,7 +3000,7 @@ fn apply_frappe_form(
     app.set_frappe_form_create_primary(
         (doctype == "Sales Invoice" && docstatus == 1)
             || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
-            || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| label == "Purchase Return")),
+            || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| matches!(label.as_str(), "Purchase Return" | "Debit Note"))),
     );
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));

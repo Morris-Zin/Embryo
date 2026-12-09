@@ -36,11 +36,58 @@ const PURCHASE_RETURN: MappedAction = MappedAction {
     group: ActionGroup::Create,
     mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return",
     permission: CreatePermission::Unrestricted,
-    visible: |doc, _| !frappe_truthy(doc.get("is_return")) && doc["status"] != "Closed",
+    visible: |doc, _| purchase_receipt_open(doc),
 };
 
 const MAPPED_ACTIONS: &[MappedAction] = &[
     PURCHASE_RETURN,
+    MappedAction {
+        source: "Purchase Invoice",
+        label: "Purchase Receipt",
+        target: "Purchase Receipt",
+        group: ActionGroup::Create,
+        mapper: "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_purchase_receipt",
+        permission: CreatePermission::Target,
+        visible: |doc, _| number(&doc["per_received"]) < 100.0
+            && number(&doc["update_stock"]) == 0.0,
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Purchase Invoice",
+        target: "Purchase Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| purchase_receipt_open(doc) && number(&doc["per_billed"]) < 100.0,
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Debit Note",
+        target: "Purchase Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| number(&doc["is_return"]) == 1.0 && number(&doc["per_billed"]) != 100.0,
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Delivery Note",
+        target: "Delivery Note",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_inter_company_delivery_note",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| frappe_truthy(doc.get("is_internal_supplier"))
+            && !frappe_truthy(doc.get("inter_company_reference")),
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Make Stock Entry",
+        target: "Stock Entry",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_stock_entry",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| purchase_receipt_open(doc),
+    },
     MappedAction {
         source: "Sales Invoice",
         label: "Return / Credit Note",
@@ -140,6 +187,10 @@ pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
         && doc["status"] != "Closed"
         && number(&doc["per_billed"]) < 100.0
         && !items(doc).any(|item| frappe_truthy(item.get("against_sales_invoice")))
+}
+
+fn purchase_receipt_open(doc: &Value) -> bool {
+    !frappe_truthy(doc.get("is_return")) && doc["status"] != "Closed"
 }
 
 fn can_return_invoice(doc: &Value, _: &Value) -> bool {
@@ -936,6 +987,18 @@ mod tests {
             ("Purchase Invoice", "Return / Debit Note", "Purchase Invoice",
              "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_debit_note",
              json!({"outstanding_amount": -5, "grand_total": 10}), json!({"outstanding_amount": -10})),
+            ("Purchase Invoice", "Purchase Receipt", "Purchase Receipt",
+             "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_purchase_receipt",
+             json!({"update_stock": 0, "per_received": 20}), json!({"update_stock": 1})),
+            ("Purchase Receipt", "Debit Note", "Purchase Invoice",
+             "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice",
+             json!({"is_return": 1, "per_billed": 20}), json!({"per_billed": 100})),
+            ("Purchase Receipt", "Delivery Note", "Delivery Note",
+             "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_inter_company_delivery_note",
+             json!({"is_internal_supplier": 1}), json!({"inter_company_reference": "DN-1"})),
+            ("Purchase Receipt", "Make Stock Entry", "Stock Entry",
+             "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_stock_entry",
+             json!({"status": "To Bill"}), json!({"status": "Closed"})),
             ("Sales Order", "Pick List", "Pick List",
              "erpnext.selling.doctype.sales_order.sales_order.create_pick_list",
              json!({"per_delivered": 99.9}), json!({"__onload": {"has_reserved_stock": true}})),
@@ -985,6 +1048,9 @@ mod tests {
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 assert!(rendered(), "{source}: {label}");
+                if label == "Debit Note" {
+                    assert!(!app.get_frappe_form_create_actions().iter().any(|item| item == "Purchase Invoice"));
+                }
                 if label == "Credit Note" {
                     assert!(!app.get_frappe_form_create_actions().iter().any(|item| item == "Sales Invoice"));
                 }
