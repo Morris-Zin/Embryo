@@ -1374,7 +1374,7 @@ fn apply_edited_header(
             return Ok(None);
         }
         Some(PartyPrimaryLink::Contact) => {
-            if !value_is_truthy(doc.get(key)) {
+            if doc[key].as_str().is_none_or(str::is_empty) {
                 doc["mobile_no"] = "".into();
                 doc["email_id"] = "".into();
                 if let Some(meta) = settings.metadata.and_then(|payload|
