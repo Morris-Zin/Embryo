@@ -658,7 +658,7 @@ pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportF
     let filters = parse_script_report_filters(script, |pointer| boot.pointer(pointer).cloned());
     if !filters.is_empty() { return filters; }
     let mut bundle = bundle.clone();
-    if let Some(fields) = bundle["filters"].as_array_mut() {
+    if let Some(fields) = bundle.get_mut("filters").and_then(Value::as_array_mut) {
         for field in fields {
             if let Some(config) = field["dashboard_config"].as_object().cloned() {
                 if let Some(field) = field.as_object_mut() { field.extend(config); }
