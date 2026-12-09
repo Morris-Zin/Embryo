@@ -67,7 +67,7 @@ fn apply_default(
         "account":account, "date":doc["posting_date"], "company":doc["company"],
         "debit":number(&row["debit_in_account_currency"]), "credit":number(&row["credit_in_account_currency"]),
     });
-    if let Some(rate) = row.get("exchange_rate") {
+    if let Some(rate) = row.get("exchange_rate").filter(|rate| truthy(rate)) {
         args["exchange_rate"] = rate.clone();
     }
     if !truthy(&doc["posting_date"]) {
