@@ -1,8 +1,9 @@
 use super::boot::{frappe_fields, frappe_root_meta_ref};
 use super::transaction_defaults::company_doc;
 use super::transaction_totals::{
-    apply_pricing_rule_on_item, calculate_transaction_totals, item_tax_map_entries, rounded_field,
-    TransactionPrecision, TransactionSettings, NOT_APPLICABLE_TAX,
+    apply_pricing_rule_on_item, calculate_transaction_discounted_totals,
+    calculate_transaction_totals, item_tax_map_entries, rounded_field, TransactionPrecision,
+    TransactionSettings, NOT_APPLICABLE_TAX,
 };
 use khitmee_erp::write_path::value_is_truthy;
 use khitmee_erp::ErpClient;
@@ -768,6 +769,7 @@ pub(super) fn header_triggers(doctype: &str, field: &str) -> bool {
             | "taxes_and_charges"
             | "company"
             | "tax_category"
+            | "shipping_rule"
     ) || address_display(doctype, field).is_some()
 }
 
@@ -981,6 +983,33 @@ fn apply_tax_template(
     }
     *doc = calculate_transaction_totals(doc, settings)?;
     Ok(())
+}
+
+// transaction.js: shipping_rule
+pub(super) fn apply_shipping_rule(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Option<String> {
+    if txt(doc.get("shipping_rule")).is_empty() {
+        return None;
+    }
+    doc["__unsaved"] = json!(1);
+    let failure = match khitmee_erp::views::retry_when_busy(|| client.apply_shipping_rule(doc)) {
+        Ok(Some(mut updated)) if updated["doctype"] == doc["doctype"] => {
+            for field in ["__islocal", "__onload", "__unsaved"] {
+                if let Some(value) = doc.get(field) {
+                    updated[field] = value.clone();
+                }
+            }
+            *doc = calculate_transaction_discounted_totals(&updated, settings);
+            return None;
+        }
+        Ok(_) => "The server did not return the updated transaction.".to_owned(),
+        Err(error) => khitmee_erp::friendly_message(error.as_ref()),
+    };
+    doc["shipping_rule"] = "".into();
+    Some(failure)
 }
 
 fn apply_server_pricing_rule(
@@ -1375,6 +1404,27 @@ pub(crate) fn apply_item_trigger(
         .cloned()
         .ok_or_else(|| "Missing transaction item".to_owned())?;
     match field {
+        "rejected_qty" => {
+            if !matches!(txt(doc.get("doctype")), "Purchase Invoice" | "Purchase Receipt") {
+                return Ok(doc);
+            }
+            let is_return = value_is_truthy(doc.get("is_return"));
+            let row = &mut doc["items"][index];
+            let qty = rounded_field(num(row.get("qty")), "qty", row, &precision);
+            let rejected = rounded_field(num(row.get("rejected_qty")), "rejected_qty", row, &precision);
+            if !is_return && (qty < 0.0 || rejected < 0.0) {
+                let label = if qty < 0.0 { "Accepted Quantity" } else { "Rejected Quantity" };
+                return Err(format!("Row #{}: {label} can not be negative for item {}",
+                    row["idx"], txt(row.get("item_code"))));
+            }
+            let received = rounded_field(qty + rejected, "received_qty", row, &precision);
+            let conversion = rounded_field(num(row.get("conversion_factor")), "conversion_factor", row, &precision);
+            put(row, "qty", qty);
+            put(row, "rejected_qty", rejected);
+            put(row, "received_qty", received);
+            put(row, "received_stock_qty", received * conversion);
+            return Ok(doc);
+        }
         "item_tax_template" => {
             if let Some(client) = client {
                 update_item_tax_map(client, &mut doc, index, settings)?;
