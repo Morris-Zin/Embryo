@@ -101,7 +101,7 @@ fn dragging_a_legacy_kanban_card_writes_both_column_orders() {
     drag_to_closed(false, UPDATE_ORDER, json!({
         "board_name": BOARD, "docname": OPEN_CARD, "from_colname": "Open", "to_colname": "Closed",
         "from_order": ["TODO-OPEN-OTHER"],
-        "to_order": [OPEN_CARD, CLOSED_CARD, "TODO-CLOSED-OTHER"],
+        "to_order": [CLOSED_CARD, OPEN_CARD, "TODO-CLOSED-OTHER"],
     }));
 }
 
@@ -142,12 +142,12 @@ fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
         });
 
         let source = visible_element(app, OPEN_CARD).expect("visible source card");
-        let lane = visible_lane(app, "Closed");
-        let lane_origin = lane.absolute_position();
-        let lane_size = lane.size();
+        let destination = visible_element(app, CLOSED_CARD).expect("visible destination card");
+        let origin = destination.absolute_position();
+        let size = destination.size();
         let target = LogicalPosition::new(
-            lane_origin.x + lane_size.width / 2.0,
-            lane_origin.y + 56.0f32.min(lane_size.height / 2.0),
+            origin.x + size.width / 2.0,
+            origin.y + 0.75 * size.height,
         );
         let before = server.requests.lock().unwrap().len();
         if v2 {
@@ -172,7 +172,61 @@ fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
         let source = app.get_kanban_columns().row_data(0).unwrap();
         let destination = app.get_kanban_columns().row_data(1).unwrap();
         assert_eq!(source.cards.row_count(), 0);
-        assert_eq!(destination.cards.row_data(0).unwrap().name, OPEN_CARD);
-        assert_eq!(destination.cards.row_data(0).unwrap().column_name, "Closed");
+        assert_eq!(destination.cards.row_data(0).unwrap().name, CLOSED_CARD);
+        assert_eq!(destination.cards.row_data(1).unwrap().name, OPEN_CARD);
+        assert_eq!(destination.cards.row_data(1).unwrap().column_name, "Closed");
+    });
+}
+
+#[test]
+fn dragging_within_a_legacy_kanban_lane_persists_the_new_order() {
+    run_ui(|events| {
+        const OTHER: &str = "TODO-OPEN-OTHER";
+        let server = DeskServer::new(|request| {
+            if request.route == UPDATE_ORDER {
+                let order = [OTHER, OPEN_CARD, "TODO-NOT-LOADED"];
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                    "board_name": BOARD, "docname": OPEN_CARD,
+                    "from_colname": "Open", "to_colname": "Open",
+                    "from_order": order, "to_order": order,
+                }));
+            }
+            DeskReply::json(json!({"message": {}}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Kanban {
+            doctype: DOCTYPE.into(), board: BOARD.into(),
+        });
+        let app = &fixture.app;
+        app.window().set_size(slint::LogicalSize::new(1366.0, 768.0));
+        {
+            let mut desk = fixture.desk.borrow_mut();
+            desk.views.active_doctype = DOCTYPE.into();
+            desk.views.active_view = FrappeViewMode::Kanban;
+            let mut kanban = kanban_state(false);
+            kanban.columns[0].cards.push(card(OTHER, "Open"));
+            kanban.columns[0].count_text = "3".into();
+            kanban.boards[0].columns[0].order.push("TODO-NOT-LOADED".into());
+            desk.views.kanban = kanban;
+            sync_views_to_ui(app, &desk);
+        }
+        app.show().unwrap();
+        events.until("both open cards", || visible_element(app, OTHER).is_some());
+        let source = visible_element(app, OPEN_CARD).unwrap();
+        let destination = visible_element(app, OTHER).unwrap();
+        let origin = destination.absolute_position();
+        let size = destination.size();
+        let before = server.requests.lock().unwrap().len();
+        source.mock_drag(
+            LogicalPosition::new(origin.x + size.width / 2.0, origin.y + 0.75 * size.height),
+            PointerEventButton::Left,
+        );
+        events.until("in-lane drop", || !app.get_kanban_loading());
+        let lane = app.get_kanban_columns().row_data(0).unwrap();
+        assert_eq!(lane.cards.row_data(0).unwrap().name, OTHER);
+        assert_eq!(lane.cards.row_data(1).unwrap().name, OPEN_CARD);
+        assert_eq!(lane.count_text, "3");
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), before + 1);
+        assert_eq!(requests[before].route, UPDATE_ORDER);
     });
 }
