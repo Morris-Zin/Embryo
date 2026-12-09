@@ -6,10 +6,10 @@ use crate::frappe_views::kanban::{
 use i_slint_backend_testing::ElementHandle;
 use khitmee_erp::views::{KanbanBoard, KanbanColumn};
 use serde_json::{json, Value};
-use slint::platform::{PointerEventButton, WindowEvent};
-use slint::LogicalPosition;
+use slint::{platform::PointerEventButton, LogicalPosition, Model};
 
 const SET_VALUE: &str = "POST /api/method/frappe.client.set_value";
+const UPDATE_ORDER: &str = "POST /api/method/frappe.desk.doctype.kanban_board.kanban_board.update_order_for_single_card";
 const BOARD: &str = "ToDo Status";
 const OPEN_CARD: &str = "TODO-OPEN-1";
 const CLOSED_CARD: &str = "TODO-CLOSED-1";
@@ -30,19 +30,19 @@ fn card(name: &str, column: &str) -> KanbanCardViewModel {
     }
 }
 
-fn kanban_state() -> KanbanViewState {
+fn kanban_state(use_kanban_v2: bool) -> KanbanViewState {
     let columns = vec![
         KanbanColumn {
             column_name: "Open".into(),
             status: "Active".into(),
             indicator: "Orange".into(),
-            order: vec![],
+            order: vec![OPEN_CARD.into(), "TODO-OPEN-OTHER".into()],
         },
         KanbanColumn {
             column_name: "Closed".into(),
             status: "Active".into(),
             indicator: "Green".into(),
-            order: vec![],
+            order: vec![CLOSED_CARD.into(), "TODO-CLOSED-OTHER".into()],
         },
     ];
     let mut state = KanbanViewState::default();
@@ -56,7 +56,7 @@ fn kanban_state() -> KanbanViewState {
         title_field: "name".into(),
         card_fields: vec![],
         filters: "[]".into(),
-        use_kanban_v2: true,
+        use_kanban_v2,
         show_assigned_to: false,
         footer_date_field: "modified".into(),
     }];
@@ -89,39 +89,28 @@ fn visible_lane(app: &AppWindow, name: &str) -> ElementHandle {
         .unwrap_or_else(|| panic!("missing visible Kanban lane {name:?}"))
 }
 
-fn drag_like_slint_mcp(app: &AppWindow, source: &ElementHandle, target: LogicalPosition) {
-    let origin = source.absolute_position();
-    let size = source.size();
-    let start = LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
-    let button = PointerEventButton::Left;
-    app.window()
-        .dispatch_event(WindowEvent::PointerMoved { position: start });
-    app.window()
-        .dispatch_event(WindowEvent::PointerPressed { position: start, button });
-    let dx = target.x - start.x;
-    let dy = target.y - start.y;
-    let distance = (dx * dx + dy * dy).sqrt();
-    let steps = (distance / 5.0).ceil().max(1.0) as usize;
-    for step in 1..=steps {
-        let position = LogicalPosition::new(
-            start.x + dx * step as f32 / steps as f32,
-            start.y + dy * step as f32 / steps as f32,
-        );
-        app.window()
-            .dispatch_event(WindowEvent::PointerMoved { position });
-    }
-    app.window()
-        .dispatch_event(WindowEvent::PointerMoved { position: target });
-    app.window()
-        .dispatch_event(WindowEvent::PointerReleased { position: target, button });
+#[test]
+fn dragging_a_card_to_the_closed_lane_writes_its_status() {
+    drag_to_closed(true, SET_VALUE, json!({
+        "doctype": DOCTYPE, "name": OPEN_CARD, "fieldname": "status", "value": "Closed",
+    }));
 }
 
 #[test]
-fn dragging_a_card_to_the_closed_lane_writes_its_status() {
-    run_ui(|events| {
-        let server = DeskServer::new(|request| match request.route.as_str() {
-            SET_VALUE => DeskReply::json(json!({"message": {"name": OPEN_CARD}})),
-            _ => DeskReply::json(json!({"message": {}})),
+fn dragging_a_legacy_kanban_card_writes_both_column_orders() {
+    drag_to_closed(false, UPDATE_ORDER, json!({
+        "board_name": BOARD, "docname": OPEN_CARD, "from_colname": "Open", "to_colname": "Closed",
+        "from_order": ["TODO-OPEN-OTHER"],
+        "to_order": [OPEN_CARD, CLOSED_CARD, "TODO-CLOSED-OTHER"],
+    }));
+}
+
+fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
+    run_ui(move |events| {
+        let server = DeskServer::new(move |request| {
+            assert_eq!(request.route, method);
+            assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), args);
+            DeskReply::json(json!({"message": {"name": OPEN_CARD, "status": "Closed"}}))
         });
         let fixture = DeskFixture::signed_in(
             &server.url,
@@ -137,7 +126,7 @@ fn dragging_a_card_to_the_closed_lane_writes_its_status() {
             let mut desk = fixture.desk.borrow_mut();
             desk.views.active_doctype = DOCTYPE.into();
             desk.views.active_view = FrappeViewMode::Kanban;
-            desk.views.kanban = kanban_state();
+            desk.views.kanban = kanban_state(v2);
             sync_views_to_ui(app, &desk);
         }
         app.show().unwrap();
@@ -159,28 +148,13 @@ fn dragging_a_card_to_the_closed_lane_writes_its_status() {
         );
         source.mock_drag(target, PointerEventButton::Left);
 
-        events.until("kanban status write", || {
-            server
-                .requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|request| request.route == SET_VALUE)
-        });
-        let requests = server.requests.lock().unwrap();
-        let write = requests
-            .iter()
-            .find(|request| request.route == SET_VALUE)
-            .expect("status write request");
-        let body: Value = serde_json::from_str(&write.body).unwrap();
-        assert_eq!(
-            body,
-            json!({
-                "doctype": DOCTYPE,
-                "name": OPEN_CARD,
-                "fieldname": "status",
-                "value": "Closed",
-            })
-        );
+        assert!(app.get_kanban_loading());
+        events.until("Kanban drop", || !app.get_kanban_loading());
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+        let source = app.get_kanban_columns().row_data(0).unwrap();
+        let destination = app.get_kanban_columns().row_data(1).unwrap();
+        assert_eq!(source.cards.row_count(), 0);
+        assert_eq!(destination.cards.row_data(0).unwrap().name, OPEN_CARD);
+        assert_eq!(destination.cards.row_data(0).unwrap().column_name, "Closed");
     });
 }
