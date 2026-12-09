@@ -1,5 +1,6 @@
 use super::*;
-use crate::frappe_core::{transaction_totals::TransactionSettings, transaction_triggers::apply_item_trigger};
+use crate::frappe_core::{form::frappe_truthy, transaction_totals::TransactionSettings,
+    transaction_triggers::{apply_item_trigger, select_item}};
 use crate::frappe_write::child_table::add_child_row;
 
 #[derive(Clone, Copy)]
@@ -117,7 +118,13 @@ impl ItemImport {
                         draft["items"][index]["item_code"] = json!(item_code);
                         draft["items"][index]["qty"] = json!(hours);
                         let settings = TransactionSettings { defaults: &defaults, boot: boot.as_ref(), metadata: meta.as_ref() };
-                        draft = apply_item_trigger(Some(&client), &draft, index, "item_code", &settings)?;
+                        let legacy = frappe_truthy(boot.as_ref().and_then(|boot| boot["sysdefaults"].get("use_legacy_js_reactivity")));
+                        draft = select_item(&client, draft, "items", index, legacy, &settings)?
+                            .ok_or("ERPNext did not return the initialized invoice item.")?;
+                        if number(&draft["items"][index]["qty"]) != hours {
+                            draft["items"][index]["qty"] = json!(hours);
+                            draft = apply_item_trigger(Some(&client), &draft, index, "qty", &settings)?;
+                        }
                     }
                 }
             }

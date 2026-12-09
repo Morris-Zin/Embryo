@@ -2011,8 +2011,8 @@ fn mapping_picker_fetches_bom_and_timesheet_rows_with_dialog_arguments() {
                 "POST /api/method/erpnext.manufacturing.doctype.bom.bom.get_bom_items",
                 json!([{"item_code": "PART", "qty": 4, "stock_uom": "Nos"}]), "items", "Material Request Item",
                 json!({"item_code": "PART", "qty": 4, "uom": "Nos", "warehouse": "Stores", "conversion_factor": 1})),
-            ("Sales Invoice", "Timesheet", vec![("from_time", "2026-01-01"), ("to_time", "2026-01-05")],
-                json!({"from_time": "2026-01-01", "to_time": "2026-01-05", "project": "PROJ-1"}),
+            ("Sales Invoice", "Timesheet", vec![("from_time", "2026-01-01"), ("to_time", "2026-01-05"), ("item_code", "SERVICE")],
+                json!({"from_time": "2026-01-01", "to_time": "2026-01-05", "project": "PROJ-1", "item_code": "SERVICE"}),
                 "POST /api/method/erpnext.projects.doctype.timesheet.timesheet.get_projectwise_timesheet_data",
                 json!([{"time_sheet": "TS-1", "name": "LOG-1", "billing_hours": 3, "billing_amount": 25, "currency": "USD"}]),
                 "timesheets", "Sales Invoice Timesheet", json!({"time_sheet": "TS-1", "timesheet_detail": "LOG-1", "billing_hours": 3, "billing_amount": 50.0})),
@@ -2025,6 +2025,20 @@ fn mapping_picker_fetches_bom_and_timesheet_rows_with_dialog_arguments() {
                 if request.route == "POST /api/method/erpnext.setup.utils.get_exchange_rate" {
                     assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"from_currency": "USD", "to_currency": "EUR"}));
                     return DeskReply::json(json!({"message": 2}));
+                }
+                if request.route == "POST /api/method/run_doc_method" {
+                    let args = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                    let args: std::collections::HashMap<_, _> = args.query_pairs().collect();
+                    assert_eq!(args["method"], "process_item_selection");
+                    assert_eq!(serde_json::from_str::<Value>(&args["args"]).unwrap(),
+                        json!({"item_idx": 1, "reset_item_details": true, "parentfield": "items"}));
+                    let mut doc: Value = serde_json::from_str(&args["docs"]).unwrap();
+                    assert_eq!(doc["items"][0]["item_code"], "SERVICE");
+                    assert_eq!(doc["items"][0]["qty"], json!(3.0));
+                    doc["items"][0]["uom"] = json!("Hour");
+                    doc["items"][0]["rate"] = json!(20.0);
+                    doc["grand_total"] = json!(60.0);
+                    return DeskReply::json(json!({"docs": [doc]}));
                 }
                 DeskReply::json(json!({"message": {}}))
             });
@@ -2058,6 +2072,9 @@ fn mapping_picker_fetches_bom_and_timesheet_rows_with_dialog_arguments() {
             if table == "timesheets" {
                 assert_eq!(doc["total_billing_amount"], json!(50.0));
                 assert_eq!(doc["total_billing_hours"], json!(3.0));
+                assert_eq!(doc["items"][0]["uom"], "Hour");
+                assert_eq!(doc["items"][0]["rate"], json!(20.0));
+                assert_eq!(doc["grand_total"], json!(60.0));
             }
         }
     });
