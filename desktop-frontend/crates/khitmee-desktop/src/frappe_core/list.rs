@@ -2140,6 +2140,7 @@ pub(crate) fn save_group_fields(app: &AppWindow, state: &PilotState) {
         .map(|field| field.key.to_string()).collect::<Vec<_>>();
     if state.frappe_list_group_by_fields.get(&doctype) == Some(&fields) {
         app.set_frappe_group_editor_open(false);
+        app.invoke_focus_desk_shortcuts();
         return;
     }
     let Some(client) = live_erp_client(state).filter(|client| client.username() != "Guest") else {
@@ -2171,6 +2172,7 @@ pub(crate) fn save_group_fields(app: &AppWindow, state: &PilotState) {
             refresh_frappe_list(app, state);
         }
         app.set_frappe_group_editor_open(false);
+        app.invoke_focus_desk_shortcuts();
     });
 }
 

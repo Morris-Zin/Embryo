@@ -190,12 +190,12 @@ export component AppWindow inherits Window {
     in-out property <bool> frappe-tree-include-disabled;
     in property <string> frappe-tree-company: "";
     in property <[FrappeFilterField]> frappe-filter-fields: [];
-    in property <[FrappeGroupByField]> frappe-group-fields: [];
     in property <[FrappeGroupFieldChoice]> frappe-group-editor-choices: [];
     in property <[FrappeGroupFieldChoice]> frappe-group-editor-matches: [];
     in property <bool> frappe-group-editor-open: false;
     in property <bool> frappe-group-editor-saving: false;
     in property <string> frappe-group-editor-error: "";
+    in property <[FrappeGroupByField]> frappe-group-fields: [];
     in property <[FrappeGroupByOption]> frappe-group-options: [];
     in property <string> frappe-open-group-field: "";
     in property <bool> frappe-group-options-loading: false;
@@ -470,10 +470,10 @@ export component AppWindow inherits Window {
     callback frappe-nav-selected(int);
     callback frappe-filter-edited(string);
     callback frappe-filter-field-edited(string, string);
-    callback frappe-group-opened(string);
     callback frappe-group-editor-search(string);
     callback frappe-group-editor-toggle(string, bool);
     callback frappe-group-editor-save();
+    callback frappe-group-opened(string);
     callback frappe-group-option-selected(string, string);
     callback frappe-sort-column(int);
     callback frappe-open-row(string);

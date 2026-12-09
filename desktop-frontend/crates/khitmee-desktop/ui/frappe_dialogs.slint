@@ -61,17 +61,25 @@ export component FrappeGroupFieldEditor inherits FocusScope {
             }
             Flickable {
                 vertical-stretch: 1;
+                content-width: self.width;
                 content-height: max(32px, ceil(root.choices.length / 2) * 32px);
-                for choice[index] in root.choices: DeskCheck {
+                for choice[index] in root.choices: Rectangle {
                     x: mod(index, 2) * parent.width / 2;
                     y: floor(index / 2) * 32px;
                     width: parent.width / 2;
                     height: 32px;
-                    dark: Theme.dark;
-                    enabled: !root.saving;
-                    text: choice.label;
-                    checked: choice.checked;
-                    toggled(checked) => { root.toggle(choice.key, checked); }
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: check.has-focus ? FrappeTokens.focus : transparent;
+                    check := DeskCheck {
+                        width: parent.width;
+                        height: parent.height;
+                        dark: Theme.dark;
+                        enabled: !root.saving;
+                        text: choice.label;
+                        checked: choice.checked;
+                        toggled(checked) => { root.toggle(choice.key, checked); }
+                    }
                 }
                 if root.choices.length == 0: Text {
                     text: "No values to show";
