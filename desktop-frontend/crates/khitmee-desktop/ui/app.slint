@@ -8,7 +8,7 @@ import { DateText, Design, Theme } from "theme.slint";
 import { BrowserButton, DeskAlertHost, DeskRequestProgress, NavPill, PanelBox, PrintRadio } from "design-system.slint";
 import { DeskNotificationsDropdown } from "notifications.slint";
 import { FrappeChildCell, FrappeChildColumn, FrappeChildTable, FrappeChildRow, FrappeCustomAction, FrappeDescriptionBlock, FrappeDashboardGroup, FrappeDashboardLink, FrappeHeatmapCell, FrappeHeatmapMonth, FrappeTimelineEntry, FrappeField, FrappeFormTab, FrappeSectionBreak, FrappeFilterField, FrappeGroupByField, FrappeGroupByOption, FrappeListColumn, FrappeListRow, FrappeListView, FrappeTreeView, FrappeTreeNode, FrappeNavItem, FrappeDockItem, FrappeSection, FrappeTokens } from "frappe.slint";
-import { FrappeFormView, FrappeFormPanel } from "frappe_form.slint";
+import { FrappeFormView, FrappeFormPanel, PaymentAmountEdit } from "frappe_form.slint";
 import { FrappeNamedField } from "frappe.slint";
 import { WorkspaceSidebarEntry, WorkspaceShortcutTile, WorkspaceNumberCardItem, WorkspaceLinkCardGroup, WorkspaceChartCard, WorkspaceRow, AwesomebarItem, FrappeLoginView, FrappeWorkspaceView, FrappeAwesomebarOverlay } from "frappe_workspace.slint";
 import { ReportFilterItem, ReportSummaryCard, ReportGridColumn, ReportGridRow, ReportGridCell, ReportTotalCell, FrappeReportView, ReportGroupingControls } from "frappe_report.slint";
@@ -218,6 +218,7 @@ export component AppWindow inherits Window {
     in property <[FrappeSectionBreak]> frappe-section-breaks: [];
     in property <[FrappeSection]> frappe-form-sections: [];
     in property <[FrappeField]> frappe-form-fields: [];
+    in property <string> frappe-focus-field;
     in property <[FrappeDescriptionBlock]> frappe-description-blocks: [];
     in property <[FrappeChildTable]> frappe-child-tables: [];
     in property <[FrappeChildColumn]> frappe-child-columns: [];
@@ -498,6 +499,7 @@ export component AppWindow inherits Window {
     callback frappe-back-to-list();
     callback frappe-tab-selected(int);
     callback frappe-section-toggled(string);
+    in-out property <PaymentAmountEdit> pending-payment-amount-edit;
     callback frappe-field-edited(string, string);
     callback frappe-link-opened(string, string);
     callback frappe-primary-action();
@@ -931,6 +933,7 @@ export component AppWindow inherits Window {
     }
 
     if current-screen == 6: FrappeFormView {
+        pending-payment-amount-edit <=> root.pending-payment-amount-edit;
         actions: root.frappe-form-actions;
         custom-buttons: root.frappe-form-custom-buttons;
         view-actions: root.frappe-form-view-actions;
@@ -978,6 +981,7 @@ export component AppWindow inherits Window {
         section-breaks: root.frappe-section-breaks;
         sections: root.frappe-form-sections;
         fields: root.frappe-form-fields;
+        focus-field: root.frappe-focus-field;
         description-blocks: root.frappe-description-blocks;
         child-tables: root.frappe-child-tables;
         child-columns: root.frappe-child-columns;

@@ -124,6 +124,7 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
         sync_write_dialogs_to_ui(app, desk);
         return;
     }
+    desk.payment_allocate.set(filters.get("allocate_payment_amount").and_then(Value::as_i64));
     dialog.close();
     app.set_payment_outstanding_action("".into());
     desk.write.dismiss_link_popup();
@@ -157,7 +158,7 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
                 update_totals(&mut doc, &round);
                 apply(app, state, doc);
                 if needs_account {
-                    open_exchange_account_prompt(app, desk);
+                    open_exchange_account_prompt(app, desk, false);
                 }
             }
             Err(error) => show_alert(error, "red"),
@@ -282,6 +283,122 @@ fn fetch(
     Ok(base_amounts(doc) != before)
 }
 
+pub(in crate::frappe_core) fn save_pending_amount(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
+) -> bool {
+    let pending = app.get_pending_payment_amount_edit();
+    let kind = match pending.field.as_str() {
+        "paid_amount" | "received_amount" => "Currency",
+        "source_exchange_rate" | "target_exchange_rate" => "Float",
+        _ => return false,
+    };
+    app.set_pending_payment_amount_edit(Default::default());
+    edit_amount(app, state, desk, pending.field.as_str(), kind, pending.value.as_str(), true)
+}
+
+pub(super) fn edit_amount(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, key: &str, fieldtype: &str, value: &str,
+    save_after: bool,
+) -> bool {
+    if active_frappe_doctype(state) != "Payment Entry"
+        || !matches!(key, "paid_amount" | "received_amount" | "source_exchange_rate" | "target_exchange_rate")
+    {
+        return false;
+    }
+    let (Some(client), Some(mut doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone()) else {
+        return false;
+    };
+    if app.get_frappe_form_busy() {
+        return true;
+    }
+    if !super::super::form::set_edited_field(&mut doc, key, fieldtype, value) {
+        return !save_after;
+    }
+    let key = key.to_owned();
+    let currency = crate::frappe_core::boot::frappe_company_currency(state.frappe_boot.as_ref(), &doc)
+        .map(str::to_owned);
+    let allocate = desk.payment_allocate.get().map_or(json!(true), |flag| json!(flag));
+    spawn_form_operation(app, desk, move || {
+        let recalculate = refresh_payment_amount(&client, &mut doc, &key, &allocate, currency.as_deref())?;
+        Ok::<_, String>((doc, recalculate))
+    }, move |app, state, desk, result| match result {
+        Ok((mut doc, recalculate)) => {
+            let needs_account = if recalculate {
+                let round = BaseAmountRound::for_payment(state);
+                let needs_account = !sync_exchange_deduction(state, &mut doc, &round, None);
+                update_totals(&mut doc, &round);
+                needs_account
+            } else {
+                false
+            };
+            apply(app, state, doc);
+            if needs_account {
+                open_exchange_account_prompt(app, desk, save_after);
+            } else if save_after {
+                super::super::form::save_frappe_form(app, state, desk);
+            }
+        }
+        Err(error) => {
+            repaint_frappe_form(app, state);
+            show_frappe_form_error(app, "Update field", &error);
+        }
+    });
+    true
+}
+
+fn refresh_payment_amount(
+    client: &ErpClient, doc: &mut Value, key: &str, allocate: &Value, company_currency: Option<&str>,
+) -> Result<bool, String> {
+    let paid_before = number(&doc["paid_amount"]);
+    let received_before = number(&doc["received_amount"]);
+    let from_paid = matches!(key, "paid_amount" | "source_exchange_rate");
+    let rate_edit = matches!(key, "source_exchange_rate" | "target_exchange_rate");
+    let (amount, rate, base, currency, other_amount, other_rate, other_base, other_currency) = if from_paid {
+        ("paid_amount", "source_exchange_rate", "base_paid_amount", "paid_from_account_currency",
+         "received_amount", "target_exchange_rate", "base_received_amount", "paid_to_account_currency")
+    } else {
+        ("received_amount", "target_exchange_rate", "base_received_amount", "paid_to_account_currency",
+         "paid_amount", "source_exchange_rate", "base_paid_amount", "paid_from_account_currency")
+    };
+    let same_currency = doc[currency] == doc[other_currency];
+    let primary_amount = number(&doc[amount]);
+    let primary_rate = number(&doc[rate]);
+    if rate_edit && (primary_amount == 0.0 || primary_rate == 0.0) {
+        return Ok(false);
+    }
+    let base_amount = primary_amount * primary_rate;
+    doc[base] = json!(base_amount);
+    if same_currency && (rate_edit || from_paid) {
+        doc[other_amount] = doc[amount].clone();
+        if primary_rate != 0.0 {
+            doc[other_rate] = doc[rate].clone();
+        }
+        doc[other_base] = doc[base].clone();
+    } else if rate_edit || number(&doc[other_amount]) == 0.0 {
+        let configured_rate = number(&doc[other_rate]);
+        let is_company_currency = company_currency.is_some_and(|home| doc[other_currency] == home);
+        let other_rate = if is_company_currency && (!rate_edit || configured_rate == 0.0) {
+            1.0
+        } else {
+            configured_rate
+        };
+        doc[other_base] = doc[base].clone();
+        if other_rate != 0.0 {
+            doc[other_amount] = json!(base_amount / other_rate);
+        }
+    }
+    let receive = doc["payment_type"] == "Receive";
+    let pay = doc["payment_type"] == "Pay";
+    let allocate_changed = (receive && (key == "paid_amount" || number(&doc["paid_amount"]) != paid_before))
+        || (pay && (key == "received_amount" || number(&doc["received_amount"]) != received_before));
+    if allocate_changed {
+        if let Some(references) = allocate_references(client, doc, receive, allocate, true)? {
+            doc["references"] = references;
+        }
+    }
+    Ok(true)
+}
+
 fn allocate_references(
     client: &ErpClient,
     doc: &Value,
@@ -403,7 +520,8 @@ fn sync_exchange_deduction(
     true
 }
 
-fn open_exchange_account_prompt(app: &AppWindow, desk: &mut FullDeskControllers) {
+fn open_exchange_account_prompt(app: &AppWindow, desk: &mut FullDeskControllers, save_after: bool) {
+    desk.payment_save_after_account = save_after;
     let mut account = field(EXCHANGE_ACCOUNT, "Exchange Gain Loss Account", "Link", "Account");
     account.required = true;
     desk.write.state.quick_entry = QuickEntryState {
@@ -438,6 +556,9 @@ fn submit_exchange_account(app: &AppWindow, state: &mut PilotState, desk: &mut F
     desk.write.dismiss_link_popup();
     sync_write_dialogs_to_ui(app, desk);
     apply(app, state, doc);
+    if std::mem::take(&mut desk.payment_save_after_account) {
+        super::super::form::save_frappe_form(app, state, desk);
+    }
 }
 
 fn update_totals(doc: &mut Value, round: &BaseAmountRound) {
@@ -494,6 +615,167 @@ fn update_totals(doc: &mut Value, round: &BaseAmountRound) {
 mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use super::*;
+
+    #[test]
+    fn party_refresh_payment_amount_and_rate_edits_reconcile_exchange_deductions() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                if request.route != "POST /api/method/run_doc_method" {
+                    return DeskReply::json(json!({"message": {}}));
+                }
+                let payload: Value = serde_json::from_str(&request.body).unwrap();
+                assert_eq!(payload["method"], "allocate_amount_to_references");
+                let doc: Value = serde_json::from_str(payload["docs"].as_str().unwrap()).unwrap();
+                assert_eq!(doc["base_paid_amount"], json!(120.0));
+                assert_eq!(doc["base_received_amount"], 110);
+                let args: Value = serde_json::from_str(payload["args"].as_str().unwrap()).unwrap();
+                assert_eq!(args, json!({
+                    "paid_amount": 120.0, "paid_amount_change": true, "allocate_payment_amount": true,
+                }));
+                DeskReply::json(json!({"docs":[{"references":[{"allocated_amount":100}]}]}))
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Payment Entry".into(), name: "PE-1".into(),
+            });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Payment Entry".into();
+                state.frappe_current_document = "PE-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Payment Entry", "name": "PE-1", "docstatus": 0, "company": "Co",
+                    "payment_type": "Receive", "party": "Customer",
+                    "paid_amount": 110, "received_amount": 55, "source_exchange_rate": 1, "target_exchange_rate": 2,
+                    "base_paid_amount": 110, "base_received_amount": 110, "paid_from_account_currency": "MMK",
+                    "paid_to_account_currency": "USD", "references": [{"allocated_amount": 90}], "deductions": [],
+                }));
+                state.frappe_boot = Some(json!({"docs": [{
+                    "doctype": ":Company", "name": "Co", "default_currency": "MMK",
+                    "exchange_gain_loss_account": "Exchange", "cost_center": "Main",
+                }]}));
+            }
+            let payload = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            let edit = |key: &str, kind: &str, value: &str| {
+                assert!(super::super::desk_writes::edit_transaction_header(
+                    &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), key, kind, value,
+                ));
+                events.until(key, || !fixture.app.get_frappe_form_busy());
+            };
+
+            edit("paid_amount", "Currency", "120");
+            assert_eq!(payload()["deductions"][0]["account"], "Exchange");
+            assert_eq!(payload()["deductions"][0]["cost_center"], "Main");
+            assert_eq!(payload()["deductions"][0]["amount"], json!(10.0));
+            assert_eq!(payload()["references"][0]["allocated_amount"], 100);
+            assert!(fixture.state.borrow().frappe_form_dirty);
+
+            edit("received_amount", "Currency", "65");
+            assert_eq!(payload()["deductions"].as_array().unwrap().len(), 1);
+            assert_eq!(payload()["deductions"][0]["amount"], json!(-10.0));
+
+            edit("source_exchange_rate", "Float", "1.5");
+            assert_eq!(payload()["received_amount"], json!(90.0));
+            assert_eq!(payload()["deductions"], json!([]));
+
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["payment_type"] = json!("Pay");
+            edit("target_exchange_rate", "Float", "3");
+            assert_eq!(payload()["paid_amount"], json!(180.0));
+            assert_eq!(payload()["deductions"], json!([]));
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.iter().filter(|request| request.route == "POST /api/method/run_doc_method").count(), 1);
+        });
+    }
+
+    #[test]
+    fn party_refresh_save_flushes_the_focused_amount_before_savedocs() {
+        use super::super::desktop_test_support::click_element;
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+        run_ui(|events| {
+            const ALLOCATE: &str = "POST /api/method/run_doc_method";
+            const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                ALLOCATE => {
+                    let payload: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(payload["method"], "allocate_amount_to_references");
+                    let args: Value = serde_json::from_str(payload["args"].as_str().unwrap()).unwrap();
+                    assert_eq!(args["paid_amount"].as_f64(), Some(120.0));
+                    DeskReply::json(json!({"docs":[{"references":[{"allocated_amount":100}]}]}))
+                }
+                SAVE => {
+                    assert!(request.body.contains("%22paid_amount%22%3A120.0%2C"));
+                    assert!(request.body.contains("%22amount%22%3A10.0%2C"));
+                    assert!(request.body.contains("%22allocated_amount%22%3A100%7D"));
+                    DeskReply::json(json!({"docs":[{"doctype":"Payment Entry","name":"PE-SAVE"}]}))
+                }
+                _ => DeskReply::json(json!({"message":{}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Payment Entry".into(), name: "PE-SAVE".into(),
+            });
+            let app = &fixture.app;
+            apply_router_route(app, fixture.desk.borrow().router.current(), false, false);
+            app.window().set_size(slint::LogicalSize::new(1440.0, 1000.0));
+            app.show().unwrap();
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Payment Entry".into();
+                state.frappe_current_document = "PE-SAVE".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype":"Payment Entry", "name":"PE-SAVE", "docstatus":0, "company":"Co",
+                    "payment_type":"Receive", "party":"Customer", "paid_amount":100, "received_amount":55,
+                    "base_paid_amount":100, "base_received_amount":110, "source_exchange_rate":1, "target_exchange_rate":2,
+                    "paid_from_account_currency":"MMK", "paid_to_account_currency":"USD",
+                    "references":[{"allocated_amount":90}], "deductions":[],
+                }));
+                state.frappe_boot = Some(json!({"user":{"name":"Administrator","can_write":["Payment Entry"]},
+                    "docs":[{"doctype":":Company","name":"Co","default_currency":"MMK","exchange_gain_loss_account":"Exchange"}]}));
+                state.frappe_metadata.insert("Payment Entry".into(), json!({"docs":[{
+                    "doctype":"DocType","name":"Payment Entry",
+                    "fields":[{"fieldtype":"Currency","fieldname":"paid_amount","label":"Paid Amount"}],
+                }]}));
+                state.desk_loads.form_extras = Some(Default::default());
+                repaint_frappe_form(app, &mut state);
+            }
+            app.on_frappe_primary_action({
+                let weak = app.as_weak();
+                let state = fixture.state.clone();
+                let desk = fixture.desk.clone();
+                move || super::super::super::form::save_frappe_form(
+                    &weak.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
+                )
+            });
+            let input = ElementHandle::find_by_accessible_label(app, "Paid Amount")
+                .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+                .expect("paid-amount editor");
+            let origin = input.absolute_position();
+            let size = input.size();
+            let position = slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+            let button = PointerEventButton::Left;
+            let window = app.window();
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(input.testable_property_value("test-keyboard-focused").as_deref(), Some("true"));
+            window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            window.dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+            window.dispatch_event(WindowEvent::KeyPressed { text: "120".into() });
+            let pending = app.get_pending_payment_amount_edit();
+            assert_eq!(pending.field, "paid_amount");
+            assert_eq!(pending.value, "120");
+            assert!(!fixture.state.borrow().frappe_form_dirty);
+
+            click_element(app, "Save document");
+            events.until("payment saved after the pending edit", || app.get_frappe_banner_text() == "Saved");
+            assert!(app.get_pending_payment_amount_edit().field.is_empty());
+            let requests = server.requests.lock().unwrap();
+            let writes: Vec<_> = requests.iter().map(|request| request.route.as_str())
+                .filter(|route| matches!(*route, ALLOCATE | SAVE)).collect();
+            assert_eq!(writes, [ALLOCATE, SAVE]);
+        });
+    }
 
     #[test]
     fn payment_outstanding_filters_allocate_references_and_update_totals() {
