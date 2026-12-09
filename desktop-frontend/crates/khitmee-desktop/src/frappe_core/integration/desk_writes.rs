@@ -848,11 +848,13 @@ pub(super) fn refresh_transaction_item_edit(
             let settings = TransactionSettings {
                 defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
             };
-            transaction_triggers::apply_item_trigger_with_row(
-                Some(&client), &draft, index, &field, &settings,
-            )
+            let mut warning = None;
+            let preview = transaction_triggers::apply_item_trigger_with_feedback(
+                Some(&client), &draft, index, &field, &settings, &mut warning,
+            );
+            (preview, warning)
         },
-        move |app, state, desk, result| {
+        move |app, state, desk, (result, warning)| {
             if state.frappe_current_document_payload.as_ref() != Some(&original) {
                 return;
             }
@@ -866,6 +868,11 @@ pub(super) fn refresh_transaction_item_edit(
                     show_transaction_item_result(app, state, desk, preview, Some((index, row)), None);
                 }
                 Err(error) => show_alert(error, "red"),
+            }
+            if let Some(warning) = warning {
+                app.set_frappe_message_title("Message".into());
+                app.set_frappe_message_text(warning.into());
+                app.set_frappe_message_open(true);
             }
         },
     );
