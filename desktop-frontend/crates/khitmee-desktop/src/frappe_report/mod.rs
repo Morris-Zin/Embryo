@@ -571,9 +571,8 @@ impl ReportController {
         }
     }
 
-    pub(crate) fn builder_search_options(&self, was_grouped: bool) -> Option<Vec<(String, String)>> {
+    pub(crate) fn builder_search_options(&self) -> Option<Vec<(String, String)>> {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
-        if request.group_by.is_none() && !was_grouped { return None; }
         let mut options = request.filters.as_array().into_iter().flatten().filter_map(|row| {
             let [doctype, field, operator, value, ..] = row.as_array()?.as_slice() else { return None };
             let (doctype, field) = (doctype.as_str()?, field.as_str()?);

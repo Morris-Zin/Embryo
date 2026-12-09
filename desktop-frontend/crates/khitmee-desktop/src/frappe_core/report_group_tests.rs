@@ -46,7 +46,7 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
         let route = |path| Route::parse_with_tables(path, &tables).unwrap();
         let fixture = DeskFixture::signed_in(&server.url, route(plain));
         fixture.state.borrow_mut().frappe_metadata.get_mut(DOCTYPE).unwrap()["docs"][0]["fields"] = json!([
-            {"fieldname": "status", "fieldtype": "Select", "label": "Status"},
+            {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Open\nClosed", "in_standard_filter": 1},
             {"fieldname": "score", "fieldtype": "Int", "label": "Score"}
         ]);
         let open = |path| {
@@ -81,14 +81,32 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
         assert_eq!(settings.lock().unwrap()["Report"]["column_widths"]["status"], 175);
         assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Open");
 
+        fixture.app.invoke_report_filter_accepted("status".into(), "Closed".into());
+        events.until("changed report filter", || !fixture.app.get_report_is_loading());
+        assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Closed");
+
+        fixture.app.invoke_report_clear_filters_clicked();
+        events.until("cleared report filters", || !fixture.app.get_report_is_loading());
+        assert_eq!(fixture.app.get_shell_desk_path(), plain);
+
+        fixture.app.invoke_report_filter_accepted("status".into(), "Open".into());
+        events.until("added report filter", || !fixture.app.get_report_is_loading());
+        let link = fixture.app.get_shell_desk_path();
+        assert_eq!(link, "/app/todo/view/report?status=Open");
+        assert_eq!(fixture.desk.borrow().router.current().format(), link.as_str());
+        open(link.as_str());
+
         let requests = server.requests.lock().unwrap();
         let bodies = |route| requests.iter().filter(|request| request.route == route)
             .map(|request| serde_json::from_str::<Value>(&request.body).unwrap()).collect::<Vec<_>>();
         let runs = bodies(RUN);
         assert_eq!(runs.iter().map(|body| body["aggregate_function"].as_str()).collect::<Vec<_>>(),
-            [None, Some("count"), Some("count"), Some("sum"), None]);
+            [None, Some("count"), Some("count"), Some("sum"), None, None, None, None, None]);
         assert_eq!(runs[3]["aggregate_on_field"], "score");
         assert_eq!(runs[3]["filters"], json!([[DOCTYPE, "status", "=", "Open"]]));
+        assert_eq!(runs[5]["filters"], json!([[DOCTYPE, "status", "=", "Closed"]]));
+        assert_eq!(runs[6]["filters"], json!([]));
+        assert_eq!(runs[8]["filters"], json!([[DOCTYPE, "status", "=", "Open"]]));
         let saves = bodies(SAVE);
         assert_eq!(saves.len(), 3);
         assert!(saves.iter().all(|body| body["doctype"] == DOCTYPE));

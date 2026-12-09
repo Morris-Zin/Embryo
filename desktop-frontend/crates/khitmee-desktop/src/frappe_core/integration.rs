@@ -909,9 +909,8 @@ fn run_report_page_async(
 
 fn sync_builder_group_route(app: &AppWindow, desk: &mut FullDeskControllers) {
     if desk.report.state().result.is_none() { return; }
-    let Route::ListReport { doctype, options } = desk.router.current() else { return };
-    let was_grouped = options.iter().any(|(key, _)| key == "_group_by");
-    let Some(options) = desk.report.builder_search_options(was_grouped) else { return };
+    let Route::ListReport { doctype, .. } = desk.router.current() else { return };
+    let Some(options) = desk.report.builder_search_options() else { return };
     let route = Route::ListReport { doctype: doctype.clone(), options };
     if desk.router.current() != &route {
         app.set_shell_desk_path(route.format().into());
