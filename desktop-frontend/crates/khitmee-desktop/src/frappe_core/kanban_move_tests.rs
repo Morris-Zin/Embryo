@@ -144,6 +144,7 @@ fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
         if v2 {
             source.mock_drag(target, PointerEventButton::Left);
         } else {
+            slint::platform::update_timers_and_animations();
             let origin = source.absolute_position();
             let size = source.size();
             let start = LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);

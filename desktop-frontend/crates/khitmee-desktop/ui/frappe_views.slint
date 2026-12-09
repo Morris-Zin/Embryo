@@ -1140,6 +1140,9 @@ export component FrappeKanbanView inherits Rectangle {
                             alignment: start;
                             for card[card-index] in column.cards: KanbanCardTile {
                                 property <length> midpoint: self.absolute-position.y + self.height / 2;
+                                init => {
+                                    root.card-positioned(index, card-index, self.midpoint / 1px);
+                                }
                                 changed midpoint => {
                                     root.card-positioned(index, card-index, self.midpoint / 1px);
                                 }
