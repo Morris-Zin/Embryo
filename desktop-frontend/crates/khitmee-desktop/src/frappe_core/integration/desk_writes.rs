@@ -666,7 +666,7 @@ pub(super) fn refresh_transaction_item_edit(
             let settings = TransactionSettings {
                 defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
             };
-            crate::frappe_core::transaction_triggers::apply_item_trigger(
+            transaction_triggers::apply_item_trigger_with_row(
                 Some(&client), &draft, index, &field, &settings,
             )
         },
@@ -675,13 +675,13 @@ pub(super) fn refresh_transaction_item_edit(
                 return;
             }
             match result {
-                Ok(mut preview) => {
+                Ok((mut preview, row)) => {
                     for key in ["__islocal", "__onload"] {
                         if let Some(value) = original.get(key) {
                             preview[key] = value.clone();
                         }
                     }
-                    show_transaction_item_result(app, state, desk, preview);
+                    show_transaction_item_result(app, state, desk, preview, Some((index, row)));
                 }
                 Err(error) => show_alert(error, "red"),
             }
@@ -694,18 +694,35 @@ fn show_transaction_item_result(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
     doc: Value,
+    edited_row: Option<(usize, Option<usize>)>,
 ) {
+    let modal = &desk.write.state.child_row_modal;
+    let table = &modal.table_fieldname;
+    let row = modal.row_index;
+    let row_name = state.frappe_current_document_payload.as_ref()
+        .and_then(|original| original[table][row]["name"].as_str())
+        .filter(|name| !name.is_empty());
+    let next_row = if table == "items" && edited_row.is_some_and(|(old, _)| old == row) {
+        edited_row.and_then(|(_, new)| new)
+    } else if let Some(row_name) = row_name {
+        doc[table].as_array().and_then(|rows| {
+            rows.iter().position(|row| row["name"].as_str() == Some(row_name))
+        })
+    } else {
+        Some(row)
+    };
     let name = state.frappe_current_document.clone();
     state.frappe_current_document_payload = Some(doc.clone());
     crate::frappe_core::form::refresh_frappe_form_with_document(app, state, &name, Some(doc));
     let modal = &desk.write.state.child_row_modal;
     if modal.open {
-        let index = modal.row_index;
         let meta = grid_fields(state, &modal.table_fieldname).map(|(_, meta)| meta);
-        if let Some(doc) = &state.frappe_current_document_payload {
-            desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
-            sync_write_dialogs_to_ui(app, desk);
+        let reopened = next_row.zip(state.frappe_current_document_payload.as_ref())
+            .is_some_and(|(index, doc)| desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref()));
+        if !reopened {
+            desk.write.state.child_row_modal.close();
         }
+        sync_write_dialogs_to_ui(app, desk);
     }
 }
 
@@ -739,7 +756,7 @@ pub(super) fn process_grid_item(
             return;
         }
         match result {
-            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc),
+            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc, Some((index, Some(index)))),
             Ok(None) => {}
             Err(error) => show_alert(error, "red"),
         }

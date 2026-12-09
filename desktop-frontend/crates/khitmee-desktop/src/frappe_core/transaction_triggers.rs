@@ -1175,6 +1175,7 @@ fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &TransactionPre
 }
 
 // transaction.js: qty, conversion_factor, uom and rate
+#[cfg(test)]
 pub(crate) fn apply_item_trigger(
     client: Option<&ErpClient>,
     source: &Value,
@@ -1182,8 +1183,17 @@ pub(crate) fn apply_item_trigger(
     field: &str,
     settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
+    apply_item_trigger_with_row(client, source, index, field, settings).map(|(doc, _)| doc)
+}
+
+pub(super) fn apply_item_trigger_with_row(
+    client: Option<&ErpClient>,
+    source: &Value,
+    index: usize,
+    field: &str,
+    settings: &TransactionSettings<'_>,
+) -> Result<(Value, Option<usize>), String> {
     let mut doc = source.clone();
-    let mut index = index;
     let precision = settings.precision(source);
     let conversion_rate = num(doc.get("conversion_rate"));
     let item = doc["items"]
@@ -1195,17 +1205,18 @@ pub(crate) fn apply_item_trigger(
             if let Some(client) = client {
                 update_item_tax_map(client, &mut doc, index, settings)?;
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
-        "qty" => 'quantity: {
+        "qty" => {
             if !is_mapped_item(&doc, &item) {
-                if let Some(client) = client {
-                    let Some(current_index) = remove_server_pricing_rule(client, &mut doc, index)?
-                    else {
-                        break 'quantity;
+                let index = if let Some(client) = client {
+                    let Some(index) = remove_server_pricing_rule(client, &mut doc, index)? else {
+                        return calculate_transaction_totals(&doc, settings).map(|doc| (doc, None));
                     };
-                    index = current_index;
-                }
+                    index
+                } else {
+                    index
+                };
                 conversion_factor_fields(&mut doc, index, &precision);
                 if let Some(client) = client {
                     apply_price_list(client, &mut doc, Some(index), settings)?;
@@ -1226,6 +1237,7 @@ pub(crate) fn apply_item_trigger(
                         );
                     }
                 }
+                return calculate_transaction_totals(&doc, settings).map(|doc| (doc, Some(index)));
             } else {
                 conversion_factor_fields(&mut doc, index, &precision);
                 stock_uom_rate(&mut doc, index);
@@ -1242,7 +1254,7 @@ pub(crate) fn apply_item_trigger(
                 };
                 put(row, "conversion_factor", conversion);
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
         "conversion_factor" => {
             conversion_factor_fields(&mut doc, index, &precision);
@@ -1380,7 +1392,7 @@ pub(crate) fn apply_item_trigger(
             let is_return = value_is_truthy(doc.get("is_return"));
             let serial = txt(item.get("serial_no"));
             if serial.is_empty() || item["doctype"] == "Purchase Receipt Item Supplied" {
-                return Ok(doc);
+                return Ok((doc, Some(index)));
             }
             let row = &mut doc["items"][index];
             row["use_serial_batch_fields"] = json!(1);
@@ -1392,7 +1404,7 @@ pub(crate) fn apply_item_trigger(
                 put(row, "conversion_factor", conversion);
             }
             if is_return {
-                return Ok(doc);
+                return Ok((doc, Some(index)));
             }
             let count = serial
                 .split('\n')
@@ -1402,9 +1414,9 @@ pub(crate) fn apply_item_trigger(
             put(row, "qty", qty);
             put(row, "stock_qty", count);
             if qty != num(item.get("qty")) {
-                return apply_item_trigger(client, &doc, index, "qty", settings);
+                return apply_item_trigger_with_row(client, &doc, index, "qty", settings);
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
         _ => {}
     }
@@ -1423,7 +1435,7 @@ pub(crate) fn apply_item_trigger(
             update_rate_tax_template(client, &mut doc, index, settings)?;
         }
     }
-    Ok(doc)
+    Ok((doc, Some(index)))
 }
 
 #[cfg(test)]
