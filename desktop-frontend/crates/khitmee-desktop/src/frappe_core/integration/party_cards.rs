@@ -139,6 +139,19 @@ mod tests {
                     ]}]}));
                 }
                 let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_form_dirty = true;
+                    state.frappe_current_document_payload.as_mut().unwrap()["description"] = json!("Unsaved edit");
+                }
+                app.invoke_party_card_action(target.into(), "Card".into(), "Set as Primary".into());
+                assert!(server.requests.lock().unwrap().is_empty());
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    assert!(state.frappe_form_dirty);
+                    assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["description"], "Unsaved edit");
+                    state.frappe_form_dirty = false;
+                }
                 for (action, is_primary, card_count) in [
                     ("Set as Primary", true, 1), ("Unset as Primary", false, 1), ("Unlink", false, 0),
                 ] {
@@ -212,6 +225,10 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
         let state = state.borrow();
         let doctype = active_frappe_doctype(&state).to_owned();
         if app.get_frappe_form_busy() {
+            return;
+        }
+        if state.frappe_form_dirty {
+            show_alert("Save your changes before updating an address or contact card.", "orange");
             return;
         }
         let (wrapper, list) = match target.as_str() {
