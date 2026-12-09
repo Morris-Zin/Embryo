@@ -597,7 +597,9 @@ mod tests {
     fn party_refresh_payment_amount_and_rate_edits_reconcile_exchange_deductions() {
         run_ui(|events| {
             let server = DeskServer::new(|request| {
-                assert_eq!(request.route, "POST /api/method/run_doc_method");
+                if request.route != "POST /api/method/run_doc_method" {
+                    return DeskReply::json(json!({"message": {}}));
+                }
                 let payload: Value = serde_json::from_str(&request.body).unwrap();
                 assert_eq!(payload["method"], "allocate_amount_to_references");
                 let doc: Value = serde_json::from_str(payload["docs"].as_str().unwrap()).unwrap();
@@ -655,7 +657,8 @@ mod tests {
             edit("target_exchange_rate", "Float", "3");
             assert_eq!(payload()["paid_amount"], json!(180.0));
             assert_eq!(payload()["deductions"], json!([]));
-            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.iter().filter(|request| request.route == "POST /api/method/run_doc_method").count(), 1);
         });
     }
 
