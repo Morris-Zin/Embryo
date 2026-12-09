@@ -805,7 +805,7 @@ pub(super) fn item_source(
                 }
                 draft = preview;
             }
-            Ok(draft)
+            Ok(DraftOutcome::Mapped(draft))
         });
         return;
     }
@@ -817,10 +817,40 @@ pub(super) fn item_source(
         ("Delivery Note", "Pick List") => args["args"] = json!({"customer": draft["customer"]}).to_string().into(),
         _ => {}
     }
+    let mut imported = std::collections::HashMap::new();
+    let source_field = items_meta.as_ref().and_then(|(_, child)| {
+        crate::frappe_core::boot::frappe_fields(child).iter().rev()
+            .find(|field| field["options"] == source)?.get("fieldname")?.as_str()
+    });
+    if let Some(field) = source_field {
+        for row in items(&draft).filter(|row| row[field] == name) {
+            if let Some(item) = row["item_code"].as_str() {
+                *imported.entry(item.to_owned()).or_insert(0.0) += number(&row["qty"]);
+            }
+        }
+    }
+    let source = source.to_owned();
+    let name = name.to_owned();
     load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
+        if !imported.is_empty() {
+            let source_doc = client.load_doc_with_info(&source, &name)
+                .map_err(|error| friendly_message(error.as_ref()))?.doc;
+            if items(&source_doc).all(|row| {
+                let item = row["item_code"].as_str().unwrap_or_default();
+                number(&row["qty"]) <= imported.get(item).copied().unwrap_or_default()
+            }) {
+                return Ok(DraftOutcome::DuplicateSource(format!("{source} {name}")));
+            }
+        }
         client.post_method("frappe.model.mapper.map_docs", &args)
+            .map(DraftOutcome::Mapped)
             .map_err(|error| friendly_message(error.as_ref()))
     });
+}
+
+enum DraftOutcome {
+    Mapped(Value),
+    DuplicateSource(String),
 }
 
 enum DraftDestination {
@@ -839,6 +869,7 @@ fn fetch_draft(
     load_draft(app, state, desk, DraftDestination::Created(target.to_owned()), move |client| {
         client
             .post_method(endpoint, &args)
+            .map(DraftOutcome::Mapped)
             .map_err(|error| friendly_message(error.as_ref()))
     });
 }
@@ -848,7 +879,7 @@ fn load_draft(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
     destination: DraftDestination,
-    load: impl FnOnce(khitmee_erp::ErpClient) -> Result<Value, String> + Send + 'static,
+    load: impl FnOnce(khitmee_erp::ErpClient) -> Result<DraftOutcome, String> + Send + 'static,
 ) {
     let Some(client) = state.erp_client.clone() else {
         return;
@@ -880,7 +911,12 @@ fn load_draft(
                     DraftDestination::Created(target) | DraftDestination::Current(target) => target,
                 };
                 match result {
-                    Ok(mut response) if response["doctype"] == target.as_str()
+                    Ok(DraftOutcome::DuplicateSource(source)) => {
+                        app.set_frappe_message_title("Message".into());
+                        app.set_frappe_message_text(format!("You have already selected items from {source}").into());
+                        app.set_frappe_message_open(true);
+                    }
+                    Ok(DraftOutcome::Mapped(mut response)) if response["doctype"] == target.as_str()
                         && response["docstatus"].as_i64().unwrap_or(0) == 0 =>
                     {
                         if matches!(&destination, DraftDestination::Current(_)) {
@@ -941,6 +977,50 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn item_mapping_shows_feedback_for_a_fully_imported_source() {
+        const SOURCE: &str = "POST /api/method/frappe.desk.form.load.getdoc";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                SOURCE => DeskReply::json(json!({"docs": [{
+                    "name": "PO-1", "doctype": "Purchase Order", "items": [{"item_code": "Widget", "qty": 3}],
+                }]})),
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Purchase Invoice".into(), name: "PI-1".into(),
+            });
+            let app = &fixture.app;
+            let doc = json!({"doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                "items": [{"item_code": "Widget", "qty": 1, "purchase_order": "PO-1"},
+                          {"item_code": "Widget", "qty": 2, "purchase_order": "PO-1"}],
+            });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Purchase Invoice".into()];
+                state.frappe_current_document = "PI-1".into();
+                state.frappe_current_document_payload = Some(doc.clone());
+                state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Purchase Invoice", "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": "Purchase Invoice Item"},
+                    ]},
+                    {"doctype": "DocType", "name": "Purchase Invoice Item", "fields": [
+                        {"fieldname": "purchase_order", "fieldtype": "Link", "options": "Purchase Order"},
+                    ]},
+                ]}));
+            }
+            app.invoke_frappe_form_source_picked("Purchase Order".into(), "PO-1".into(), "".into());
+            events.until("duplicate source message", || app.get_frappe_message_open());
+            assert_eq!(app.get_frappe_message_text(), "You have already selected items from Purchase Order PO-1");
+            assert_eq!(fixture.state.borrow().frappe_current_document_payload, Some(doc));
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].route, SOURCE);
+            assert_eq!(serde_json::from_str::<Value>(&requests[0].body).unwrap(),
+                json!({"doctype": "Purchase Order", "name": "PO-1"}));
+        });
+    }
 
     #[test]
     fn item_mapping_refreshes_the_current_saved_draft_without_reloading_it() {
