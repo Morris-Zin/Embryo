@@ -4344,10 +4344,20 @@ pub fn bind_full_desk_callbacks(
             if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
                 let index = desk_ref.write.state.child_row_modal.row_index;
                 desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index));
-                if let Some(field) = desk_ref.write.state.child_row_modal.fields.iter_mut()
-                    .find(|field| field.key == key.as_str())
-                {
-                    field.value = val.to_string();
+                let stored = state_ref.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| doc["taxes"].get(index)).and_then(|row| row.get(key.as_str())).cloned();
+                let typed = val.trim().parse::<f64>().unwrap_or(0.0);
+                let unchanged = match &stored {
+                    Some(serde_json::Value::Number(number)) => number.as_f64() == Some(typed),
+                    Some(serde_json::Value::String(text)) => text == val.as_str(),
+                    _ => val.trim().is_empty(),
+                };
+                if unchanged {
+                    if let Some(field) = desk_ref.write.state.child_row_modal.fields.iter_mut()
+                        .find(|field| field.key == key.as_str())
+                    {
+                        field.value = val.to_string();
+                    }
                 }
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
