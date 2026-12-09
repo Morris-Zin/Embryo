@@ -1521,6 +1521,16 @@ pub(crate) fn apply_item_trigger(
     field: &str,
     settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
+    apply_item_trigger_with_feedback(client, source, index, field, settings, &mut None).map(|(doc, _)| doc)
+}
+
+pub(super) fn apply_item_trigger_with_row(
+    client: Option<&ErpClient>,
+    source: &Value,
+    index: usize,
+    field: &str,
+    settings: &TransactionSettings<'_>,
+) -> Result<(Value, Option<usize>), String> {
     apply_item_trigger_with_feedback(client, source, index, field, settings, &mut None)
 }
 
@@ -1531,9 +1541,8 @@ pub(super) fn apply_item_trigger_with_feedback(
     field: &str,
     settings: &TransactionSettings<'_>,
     warning: &mut Option<String>,
-) -> Result<Value, String> {
+) -> Result<(Value, Option<usize>), String> {
     let mut doc = source.clone();
-    let mut index = index;
     let precision = settings.precision(source);
     let conversion_rate = num(doc.get("conversion_rate"));
     let item = doc["items"]
@@ -1545,15 +1554,15 @@ pub(super) fn apply_item_trigger_with_feedback(
             if matches!(txt(doc.get("doctype")), "Purchase Invoice" | "Purchase Receipt") {
                 calculate_received_qty(&mut doc, index, &precision)?;
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
         "item_tax_template" => {
             if let Some(client) = client {
                 update_item_tax_map(client, &mut doc, index, settings)?;
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
-        "qty" => 'quantity: {
+        "qty" => {
             let doctype = txt(doc.get("doctype"));
             if doctype == "Purchase Receipt"
                 || (doctype == "Purchase Invoice" && value_is_truthy(doc.get("update_stock")))
@@ -1561,13 +1570,14 @@ pub(super) fn apply_item_trigger_with_feedback(
                 *warning = calculate_received_qty(&mut doc, index, &precision).err();
             }
             if !is_mapped_item(&doc, &item) {
-                if let Some(client) = client {
-                    let Some(current_index) = remove_server_pricing_rule(client, &mut doc, index)?
-                    else {
-                        break 'quantity;
+                let index = if let Some(client) = client {
+                    let Some(index) = remove_server_pricing_rule(client, &mut doc, index)? else {
+                        return calculate_transaction_totals(&doc, settings).map(|doc| (doc, None));
                     };
-                    index = current_index;
-                }
+                    index
+                } else {
+                    index
+                };
                 conversion_factor_fields(client, &mut doc, index, &precision, settings);
                 if let Some(client) = client {
                     apply_price_list(client, &mut doc, Some(index), settings)?;
@@ -1588,6 +1598,7 @@ pub(super) fn apply_item_trigger_with_feedback(
                         );
                     }
                 }
+                return calculate_transaction_totals(&doc, settings).map(|doc| (doc, Some(index)));
             } else {
                 conversion_factor_fields(client, &mut doc, index, &precision, settings);
                 stock_uom_rate(&mut doc, index);
@@ -1604,7 +1615,7 @@ pub(super) fn apply_item_trigger_with_feedback(
                 };
                 put(row, "conversion_factor", conversion);
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
         "conversion_factor" => {
             conversion_factor_fields(client, &mut doc, index, &precision, settings);
@@ -1742,7 +1753,7 @@ pub(super) fn apply_item_trigger_with_feedback(
             let is_return = value_is_truthy(doc.get("is_return"));
             let serial = txt(item.get("serial_no"));
             if serial.is_empty() || item["doctype"] == "Purchase Receipt Item Supplied" {
-                return Ok(doc);
+                return Ok((doc, Some(index)));
             }
             let row = &mut doc["items"][index];
             row["use_serial_batch_fields"] = json!(1);
@@ -1754,7 +1765,7 @@ pub(super) fn apply_item_trigger_with_feedback(
                 put(row, "conversion_factor", conversion);
             }
             if is_return {
-                return Ok(doc);
+                return Ok((doc, Some(index)));
             }
             let count = serial
                 .split('\n')
@@ -1766,7 +1777,7 @@ pub(super) fn apply_item_trigger_with_feedback(
             if qty != num(item.get("qty")) {
                 return apply_item_trigger_with_feedback(client, &doc, index, "qty", settings, warning);
             }
-            return Ok(doc);
+            return Ok((doc, Some(index)));
         }
         _ => {}
     }
@@ -1785,7 +1796,7 @@ pub(super) fn apply_item_trigger_with_feedback(
             update_rate_tax_template(client, &mut doc, index, settings)?;
         }
     }
-    Ok(doc)
+    Ok((doc, Some(index)))
 }
 
 #[cfg(test)]
