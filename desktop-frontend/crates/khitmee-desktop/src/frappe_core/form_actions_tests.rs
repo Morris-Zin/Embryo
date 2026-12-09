@@ -404,7 +404,9 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
                 row["price_list_rate"] = json!(120);
                 json!({"children": [row], "parent": {"price_list_currency": "USD", "plc_conversion_rate": 1}})
             }
-            path if path == price => json!([row]),
+            path if path == price => {
+                json!([{"doctype": row["doctype"], "name": row["name"], "rate": 108}])
+            }
             _ => panic!("Unexpected request: {}", request.route),
         };
         DeskReply::json(json!({"message": message}))
@@ -422,6 +424,7 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
             "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
             "qty": 3, "price_list_rate": 100, "rate": 100, "conversion_factor": 2,
             "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+            "valuation_rate": 30, "weight_per_unit": 2,
         }],
         "taxes": [],
     });
@@ -448,13 +451,92 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         json!({
             "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
             "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+            "valuation_rate": 30, "weight_per_unit": 2,
             "price_list_rate": 100,
         })
     );
     assert_eq!(args[1]["ctx"]["items"][0]["stock_qty"], 6);
     assert_eq!(args[2]["doc"]["grand_total"], 360);
-    assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(60.0));
-    assert_eq!(preview["grand_total"].as_f64(), Some(360.0));
+    assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(54.0));
+    assert_eq!(preview["items"][0]["total_weight"].as_f64(), Some(12.0));
+    assert_eq!(preview["items"][0]["gross_profit"].as_f64(), Some(468.0));
+    assert_eq!(preview["grand_total"].as_f64(), Some(324.0));
+}
+
+#[test]
+fn transaction_triggers_rate_crosses_tax_threshold_and_updates_gross_profit() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let message = match request.route.as_str() {
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_template" => {
+                assert_eq!(
+                    args,
+                    json!({"ctx": {
+                        "item_code": "ITEM", "company": "Khitmee", "base_net_rate": 240,
+                        "item_tax_template": "Lower"
+                    }})
+                );
+                json!("Higher")
+            }
+            "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map" => {
+                assert_eq!(args["tax_template"], "Higher");
+                assert_eq!(args["as_json"], true);
+                assert_eq!(args["doc"]["items"][0]["item_tax_template"], "Higher");
+                json!(r#"{"VAT":10}"#)
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({"doctype": "Sales Order", "company": "Khitmee", "conversion_rate": 2,
+        "items": [{"item_code": "ITEM", "qty": 2, "stock_qty": 4, "conversion_factor": 2,
+                   "rate": 120, "valuation_rate": 50, "item_tax_template": "Lower",
+                   "item_tax_rate": r#"{"VAT":5}"#}],
+        "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 5}]});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let out = apply_item_trigger(Some(&client), &doc, 0, "rate", &settings).unwrap();
+    let item = &out["items"][0];
+    assert_eq!(item["item_tax_template"], "Higher");
+    assert_eq!(item["item_tax_rate"], r#"{"VAT":10}"#);
+    assert_eq!(item["gross_profit"].as_f64(), Some(760.0));
+    assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(24.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(264.0));
+    assert_eq!(server.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn transaction_triggers_stock_qty_updates_only_the_conversion_factor() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| panic!("Unexpected request {}", request.route));
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+        "grand_total": 300, "total_net_weight": 12,
+        "items": [{"item_code": "ITEM", "qty": 3, "stock_qty": 9, "conversion_factor": 2,
+                   "rate": 100, "stock_uom_rate": 50, "weight_per_unit": 2, "total_weight": 12}]});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let mut expected = doc.clone();
+    expected["items"][0]["conversion_factor"] = json!(3.0);
+    assert_eq!(
+        apply_item_trigger(Some(&client), &doc, 0, "stock_qty", &settings).unwrap(),
+        expected
+    );
+    assert!(server.requests.lock().unwrap().is_empty());
 }
 
 #[test]

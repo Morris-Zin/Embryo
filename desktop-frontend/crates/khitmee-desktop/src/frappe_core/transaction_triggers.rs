@@ -1177,6 +1177,7 @@ pub(crate) fn apply_item_trigger(
                 stock_uom_rate(&mut doc, index);
                 if let Some(client) = client {
                     apply_server_pricing_rule(client, &mut doc, index, settings)?;
+                    stock_uom_rate(&mut doc, index);
                 }
             } else {
                 conversion_factor_fields(&mut doc, index, &precision);
@@ -1346,6 +1347,35 @@ pub(crate) fn apply_item_trigger(
         _ => {}
     }
     doc = calculate_transaction_totals(&doc, settings);
+    if matches!(txt(source.get("doctype")), "Sales Order" | "Quotation")
+        && (matches!(
+            field,
+            "rate"
+                | "price_list_rate"
+                | "margin_type"
+                | "margin_rate_or_amount"
+                | "discount_percentage"
+                | "discount_amount"
+        ) || (field == "qty" && !is_mapped_item(source, &item)))
+    {
+        let conversion_rate = num(doc.get("conversion_rate"));
+        let conversion_rate = if conversion_rate == 0.0 {
+            1.0
+        } else {
+            conversion_rate
+        };
+        let row = &mut doc["items"][index];
+        let valuation = num(row.get("valuation_rate"));
+        if valuation != 0.0 {
+            let profit =
+                (num(row.get("rate")) * conversion_rate - valuation) * num(row.get("stock_qty"));
+            put(
+                row,
+                "gross_profit",
+                rounded_field(profit, "amount", row, &precision),
+            );
+        }
+    }
     if let Some(client) = client {
         if field == "rate"
             || (matches!(
