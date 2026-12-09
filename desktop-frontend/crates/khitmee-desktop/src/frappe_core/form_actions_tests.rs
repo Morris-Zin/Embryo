@@ -1097,47 +1097,63 @@ fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
 
 #[test]
 fn transaction_shipping_rule_posts_draft_and_uses_returned_charges() {
-    use crate::frappe_core::transaction_totals::TransactionSettings;
-    use crate::frappe_core::transaction_triggers::apply_shipping_rule;
-    use khitmee_erp::sysdefaults::SysDefaults;
-
-    let settings = TransactionSettings {
-        defaults: &SysDefaults::default(),
-        boot: None,
-        metadata: None,
-    };
-    let mut doc = json!({
-        "doctype": "Sales Order", "name": "SO-1", "shipping_rule": "Priority",
-        "conversion_rate": 1, "items": [{"qty": 2, "rate": 50}],
-        "taxes": [], "__unsaved": 1
-    });
-    let draft = doc.clone();
-    let server = DeskServer::new(move |request| {
-        assert_eq!(request.route, "POST /api/method/run_doc_method");
-        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
-        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
-        assert_eq!(args.len(), 2);
-        assert_eq!(args["method"], "apply_shipping_rule");
-        assert_eq!(serde_json::from_str::<Value>(&args["docs"]).unwrap(), draft);
-        let mut returned = draft.clone();
+    run_ui(|events| {
+        const METHOD: &str = "POST /api/method/run_doc_method";
+        let initial = json!({
+            "doctype": "Sales Order", "name": "SO-1", "shipping_rule": "",
+            "conversion_rate": 1, "items": [{"qty": 2, "rate": 50}],
+            "taxes": [], "__unsaved": 1
+        });
+        let mut expected = initial.clone();
+        expected["shipping_rule"] = "Priority".into();
+        let mut returned = expected.clone();
         returned.as_object_mut().unwrap().remove("__unsaved");
         returned["taxes"] = json!([{
             "charge_type": "Actual", "account_head": "Freight", "tax_amount": 14
         }]);
-        DeskReply::json(json!({"docs": [returned]}))
+        let server = DeskServer::new(move |request| {
+            if request.route == METHOD {
+                DeskReply::json(json!({"docs": [returned]}))
+            } else {
+                DeskReply::json(json!({}))
+            }
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Order".into(), name: "SO-1".into(),
+        });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Sales Order".into()];
+            state.frappe_current_document = "SO-1".into();
+            state.frappe_current_document_payload = Some(initial);
+        }
+        let app = &fixture.app;
+        let edit = |value| {
+            assert!(desk_writes::edit_transaction_header(
+                app, &fixture.state.borrow(), &fixture.desk.borrow(), "shipping_rule", "Link", value,
+            ));
+            events.until("shipping rule update", || !app.get_frappe_form_busy());
+        };
+        let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        edit("Priority");
+        let updated = draft();
+        assert_eq!(updated["shipping_rule"], "Priority");
+        assert_eq!(updated["taxes"][0]["account_head"], "Freight");
+        assert_eq!(updated["grand_total"].as_f64(), Some(114.0));
+        assert_eq!(updated["__unsaved"], 1);
+
+        edit("");
+        assert_eq!(draft()["shipping_rule"], "");
+        assert_eq!(draft()["taxes"][0]["account_head"], "Freight");
+        let requests = server.requests.lock().unwrap();
+        let calls: Vec<_> = requests.iter().filter(|request| request.route == METHOD).collect();
+        assert_eq!(calls.len(), 1);
+        let url = reqwest::Url::parse(&format!("http://localhost/?{}", calls[0].body)).unwrap();
+        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args["method"], "apply_shipping_rule");
+        assert_eq!(serde_json::from_str::<Value>(&args["docs"]).unwrap(), expected);
     });
-    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
-
-    assert_eq!(apply_shipping_rule(&client, &mut doc, &settings), None);
-    assert_eq!(doc["taxes"][0]["account_head"], "Freight");
-    assert_eq!(doc["grand_total"].as_f64(), Some(114.0));
-    assert_eq!(doc["__unsaved"], 1);
-
-    doc["shipping_rule"] = json!("");
-    assert_eq!(apply_shipping_rule(&client, &mut doc, &settings), None);
-    assert_eq!(doc["taxes"][0]["account_head"], "Freight");
-    let requests = server.requests.lock().unwrap();
-    assert_eq!(requests.iter().filter(|request| request.route == "POST /api/method/run_doc_method").count(), 1);
 }
 
 #[test]
