@@ -3005,6 +3005,7 @@ fn apply_frappe_form(
     }));
     app.set_frappe_form_create_primary(
         (doctype == "Sales Invoice" && docstatus == 1)
+            || (doctype == "Material Request" && app.get_frappe_form_create_actions().row_count() > 0)
             || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
             || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| label == "Purchase Return")),
     );
