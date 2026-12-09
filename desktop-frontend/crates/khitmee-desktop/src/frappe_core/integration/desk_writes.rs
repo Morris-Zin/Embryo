@@ -1360,28 +1360,38 @@ pub(super) fn choose_form_link(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let sysdefaults = state.sysdefaults.clone();
     let metadata = state.frappe_metadata.get(&reference).cloned();
+    let meta = metadata.as_ref().and_then(|payload| extract_doctype_meta(payload, &reference));
+    let field_meta = meta.as_ref().map(frappe_fields).unwrap_or_default();
+    let validation = state.frappe_current_document_payload.as_ref()
+        .filter(|doc| party_primary_link(doc, &key).is_some())
+        .and_then(|doc| {
+            FormLink {
+                doc, row: &Value::Null, doctype: &reference, table: "", reference: &reference,
+                field: &key, target: &target, boot: state.frappe_boot.as_ref().unwrap_or(&Value::Null),
+                parent_fields: field_meta, fields: field_meta,
+                ignore_user_permissions: field_meta.iter().find(|field| field["fieldname"] == key)
+                    .and_then(|field| field.get("ignore_user_permissions")),
+            }.request_with_feedback(&chosen).ok().map(|(request, _)| request)
+        });
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
-    let fields: Vec<_> = state.frappe_metadata.get(&reference)
-        .and_then(|payload| extract_doctype_meta(payload, &reference))
-        .map(|meta| {
-            frappe_fields(&meta).iter().filter_map(|field| {
-                let (link, source) = field["fetch_from"].as_str()?.split_once('.')?;
-                let destination = field["fieldname"].as_str()?;
-                (link == key).then(|| (source.to_owned(), destination.to_owned(),
-                    value_is_truthy(field.get("fetch_if_empty"))))
-            }).collect()
-        })
-        .unwrap_or_default();
+    let fields: Vec<_> = field_meta.iter().filter_map(|field| {
+        let (link, source) = field["fetch_from"].as_str()?.split_once('.')?;
+        let destination = field["fieldname"].as_str()?;
+        (link == key).then(|| (source.to_owned(), destination.to_owned(),
+            value_is_truthy(field.get("fetch_if_empty"))))
+    }).collect();
     spawn_form_operation(app, desk, move || {
         let sources: Vec<_> = fields.iter().map(|(source, _, _)| source.as_str()).collect();
-        let values = khitmee_erp::views::retry_when_busy(|| {
-            client.validate_link_and_fetch(&target, &chosen, &reference, &sources)
+        let values = khitmee_erp::views::retry_when_busy(|| match &validation {
+            Some(request) => client.validate_form_link(request, &sources),
+            None => client.validate_link_and_fetch(&target, &chosen, &reference, &sources),
         }).map_err(|error| friendly_message(error.as_ref()))?;
         let name = values["name"].as_str().ok_or_else(|| format!("Could not find {target}: {chosen}"))?;
         let mut fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
@@ -1452,6 +1462,39 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    match party_primary_link(doc, key) {
+        Some(PartyPrimaryLink::Address) => {
+            let html = match doc[key].as_str().filter(|value| !value.is_empty()) {
+                Some(address) => client.post_method(
+                    "frappe.contacts.doctype.address.address.get_address_display",
+                    &serde_json::json!({"address_dict": address}),
+                ).map_err(|error| friendly_message(error.as_ref()))?
+                    .as_str().unwrap_or_default().to_owned(),
+                None => String::new(),
+            };
+            doc["primary_address"] = crate::frappe_report::format::strip_html_tags(&html).into();
+            return Ok(None);
+        }
+        Some(PartyPrimaryLink::Contact) => {
+            if doc[key].as_str().is_none_or(str::is_empty) {
+                doc["mobile_no"] = "".into();
+                doc["email_id"] = "".into();
+                if let Some(meta) = settings.metadata.and_then(|payload|
+                    extract_doctype_meta(payload, doc["doctype"].as_str().unwrap_or_default()))
+                {
+                    for field in frappe_fields(&meta) {
+                        if let Some((link, _)) = field["fetch_from"].as_str().and_then(|value| value.split_once('.')) {
+                            if let Some(destination) = field["fieldname"].as_str().filter(|_| link == key) {
+                                doc[destination] = "".into();
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        None => {}
+    }
     if journal_entry::handles_header(doc, key) {
         journal_entry::edit_header(client, doc, key, settings)?;
         return Ok(None);
@@ -1472,6 +1515,19 @@ fn apply_edited_header(
             (transaction_header && company_defaults).then_some(settings))?;
     }
     Ok(None)
+}
+
+enum PartyPrimaryLink {
+    Address,
+    Contact,
+}
+
+fn party_primary_link(doc: &Value, field: &str) -> Option<PartyPrimaryLink> {
+    match (doc["doctype"].as_str()?, field) {
+        ("Customer", "customer_primary_address") | ("Supplier", "supplier_primary_address") => Some(PartyPrimaryLink::Address),
+        ("Customer", "customer_primary_contact") | ("Supplier", "supplier_primary_contact") => Some(PartyPrimaryLink::Contact),
+        _ => None,
+    }
 }
 
 fn show_transaction_header_warning(app: &AppWindow, key: &str, message: &str) {
@@ -1500,6 +1556,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
             || journal_entry::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
