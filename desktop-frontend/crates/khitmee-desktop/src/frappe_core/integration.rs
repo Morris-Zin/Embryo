@@ -4365,9 +4365,15 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.open && !modal.read_only && modal.table_fieldname == "taxes" && key == "charge_type" {
+            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+                && matches!(key.as_str(), "charge_type" | "included_in_print_rate")
+            {
                 let index = modal.row_index;
-                desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                if key == "included_in_print_rate" {
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                } else {
+                    desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
+                }
                 let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);
                 if let Some(doc) = &state_ref.frappe_current_document_payload {
                     desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
