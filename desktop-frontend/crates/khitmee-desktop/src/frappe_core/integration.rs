@@ -1274,6 +1274,7 @@ pub struct FullDeskControllers {
     sidebar: sidebar::DeskSidebar,
     next_sidebar_shell: Option<Option<String>>,
     pub(crate) uncommitted_tax_account: Option<crate::frappe_write::state::GridLinkCell>,
+    pending_tax_accounts: std::collections::VecDeque<(crate::frappe_write::state::GridLinkCell, String)>,
 }
 
 impl FullDeskControllers {
@@ -1321,6 +1322,7 @@ impl FullDeskControllers {
             view_generation: RouteGeneration::default(),
             form_draft: FormDraft::default(),
             uncommitted_tax_account: None,
+            pending_tax_accounts: Default::default(),
             pending_attachments: attachments::PendingAttachments::default(),
             payment_schedules: Vec::new(),
             payment_allocate: Cell::new(None),
@@ -2044,6 +2046,8 @@ impl FormView {
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     desk.form_draft.open();
+    desk.uncommitted_tax_account = None;
+    desk.pending_tax_accounts.clear();
     state.frappe_section_overrides.clear();
     state.desk_loads.form.bump();
     state.desk_loads.form_feedback = None;
@@ -2090,6 +2094,18 @@ pub(super) fn spawn_form_write<T: Send + 'static>(
     }, complete)
 }
 
+fn flush_pending_tax_accounts(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    while !desk.form_draft.pending.get() {
+        let Some((cell, account)) = desk.pending_tax_accounts.pop_front() else { break };
+        if state.frappe_current_document_payload.as_ref()
+            .and_then(|doc| cell.row(doc))
+            .is_some_and(|row| row["account_head"] == account)
+        {
+            desk_writes::edit_tax_account(app, state, desk, cell.index);
+        }
+    }
+}
+
 fn spawn_form_job<T: Send + 'static>(
     app: &AppWindow,
     desk: &FullDeskControllers,
@@ -2111,6 +2127,9 @@ fn spawn_form_job<T: Send + 'static>(
             if current {
                 app.set_frappe_form_busy(false);
                 complete(&app, state, desk, result);
+                if view.is_current(desk, app.get_current_screen()) {
+                    flush_pending_tax_accounts(&app, state, desk);
+                }
             }
         });
     });
@@ -4280,11 +4299,17 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let mut state = state.borrow_mut();
             if let Some(cell) = desk_ref.uncommitted_tax_account.take() {
-                if state.frappe_current_document_payload.as_ref().is_some_and(|doc| cell.row(doc).is_some()) {
-                    desk_writes::edit_tax_account(&app, &mut state, &desk_ref, cell.index);
+                if let Some(account) = state.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| cell.row(doc))
+                    .and_then(|row| row["account_head"].as_str())
+                    .filter(|account| !account.is_empty())
+                {
+                    desk_ref.pending_tax_accounts.retain(|(pending, _)| pending != &cell);
+                    desk_ref.pending_tax_accounts.push_back((cell, account.to_owned()));
                 }
             }
             desk_ref.write.state.child_row_modal.close();
+            flush_pending_tax_accounts(&app, &mut state, &mut desk_ref);
             if state.frappe_form_dirty {
                 let name = state.frappe_current_document.clone();
                 refresh_frappe_form(&app, &mut state, &name);
