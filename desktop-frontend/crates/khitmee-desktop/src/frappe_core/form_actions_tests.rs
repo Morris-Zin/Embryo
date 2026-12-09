@@ -609,7 +609,8 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
             json!({
                 "method": "erpnext.selling.doctype.sales_order.sales_order.make_delivery_note",
                 "source_name": ORDER,
-                "args": r#"{"for_reserved_stock":1}"#,
+                "args": r#"{"delivery_dates":[],"for_reserved_stock":true}"#,
+                "selected_children": "{}",
             })
         );
     });
