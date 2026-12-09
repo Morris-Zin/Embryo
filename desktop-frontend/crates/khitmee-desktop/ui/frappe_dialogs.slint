@@ -982,8 +982,12 @@ export component FrappeMessageDialog inherits Rectangle {
     in property <string> title: "Message";
     in property <string> message: "";
     in property <string> close-label: "Close";
+    in property <string> action-label;
+    callback action();
+    callback closed();
 
     visible: open;
+    changed open => { if !root.open { root.closed(); } }
     background: Design.text.with-alpha(0.35);
 
     TouchArea { clicked => { root.open = false; } }
@@ -1036,6 +1040,10 @@ export component FrappeMessageDialog inherits Rectangle {
             }
 
             HorizontalLayout {
+                if root.action-label != "": DialogActionButton {
+                    text: root.action-label; width: 200px;
+                    clicked => { root.action(); root.open = false; }
+                }
                 Rectangle { horizontal-stretch: 1; }
                 DialogActionButton {
                     text: root.close-label;
