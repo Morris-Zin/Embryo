@@ -530,7 +530,7 @@ fn refresh_address(
         doc["tax_category"] = category;
         update_document_item_tax_map(client, doc, settings)?;
     }
-    set_party_taxes(client, doc, settings)
+    set_party_taxes(client, doc, settings).map(|_| ())
 }
 
 fn wire_field<'a>(doc: &'a Value, field: &str) -> &'a Value {
@@ -550,7 +550,7 @@ fn tax_party_and_date(doc: &Value) -> Result<(&str, &str, &str), String> {
     Ok((party_type, party, date))
 }
 
-fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<(), String> {
+fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<bool, String> {
     let company = txt(doc.get("company"));
     if company.is_empty() {
         return Err("Set Company before applying taxes.".into());
@@ -570,8 +570,19 @@ fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSe
     if !txt(Some(&template)).is_empty() && template != doc["taxes_and_charges"] {
         doc["taxes_and_charges"] = template;
         apply_tax_template(client, doc, settings, false)?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
+}
+
+pub(super) fn restore_item_template_taxes(doc: &mut Value, settings: &TransactionSettings<'_>) {
+    let maps: Vec<_> = doc["items"].as_array().into_iter().flatten()
+        .filter(|item| !txt(item.get("item_tax_template")).is_empty())
+        .filter_map(|item| item.get("item_tax_rate").cloned())
+        .collect();
+    for map in maps {
+        add_taxes_from_item_tax_template(doc, &map, settings);
+    }
 }
 
 pub(super) fn update_document_item_tax_map(
@@ -653,11 +664,17 @@ pub(super) fn apply_header_trigger(
     if let Some(display) = address_display(txt(doc.get("doctype")), field) {
         return refresh_address(client, doc, field, display, settings);
     }
-    if field == "tax_category" || (field == "company" && !txt(doc.get("company")).is_empty()) {
-        return update_document_item_tax_map(client, doc, settings);
+    if field == "tax_category" {
+        update_document_item_tax_map(client, doc, settings)?;
+        if !set_party_taxes(client, doc, settings)?
+            && !(value_is_truthy(doc.get("is_return")) && !txt(doc.get("return_against")).is_empty())
+        {
+            *doc = calculate_transaction_totals(doc, settings)?;
+        }
+        return Ok(());
     }
     if field == "company" {
-        return Ok(());
+        return apply_company_header(client, doc, settings);
     }
     if field != "taxes_and_charges" {
         let previous_rates = doc["items"]
@@ -675,6 +692,101 @@ pub(super) fn apply_header_trigger(
         return Ok(());
     }
     apply_tax_template(client, doc, settings, true)
+}
+
+// transaction.js: company
+fn apply_company_header(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let company = txt(doc.get("company")).to_owned();
+    if company.is_empty() {
+        return Ok(());
+    }
+    let doctype = txt(doc.get("doctype"));
+    let selling = matches!(doctype, "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice");
+    let defaults = settings.boot.and_then(|boot| company_doc(boot, &company));
+    let loaded_from_mapping = value_is_truthy(doc["__onload"].get("load_after_mapping"));
+    let mapped = doc["items"].get(0).is_some_and(|item| is_mapped_item(doc, item));
+    if !mapped && !loaded_from_mapping {
+        let (party_type, party) = match doctype {
+            "Quotation" if doc["quotation_to"] == "Customer" => ("Customer", txt(doc.get("party_name"))),
+            _ if selling => ("Customer", txt(doc.get("customer"))),
+            _ => ("Supplier", txt(doc.get("supplier"))),
+        };
+        let party_currency = if party.is_empty() {
+            Value::Null
+        } else {
+            post(client, "frappe.client.get_value", &json!({
+                "doctype": party_type, "filters": {"name": party}, "fieldname": "default_currency",
+            }))?
+        };
+        let company_currency = defaults.and_then(|company| company["default_currency"].as_str())
+            .filter(|currency| !currency.is_empty())
+            .map(str::to_owned).or_else(|| client.company_currency(&company));
+        if let Some(company_currency) = company_currency {
+            let currency = party_currency["default_currency"].as_str()
+                .filter(|currency| !currency.is_empty()).unwrap_or(&company_currency);
+            doc["currency"] = json!(currency);
+            if currency == company_currency {
+                doc["conversion_rate"] = 1.into();
+            } else {
+                let date = doc.get("transaction_date").filter(|date| !txt(Some(date)).is_empty())
+                    .or_else(|| doc.get("posting_date"));
+                doc["conversion_rate"] = post(client, "erpnext.setup.utils.get_exchange_rate", &json!({
+                    "transaction_date": date, "from_currency": currency, "to_currency": company_currency,
+                    "args": if selling { "for_selling" } else { "for_buying" },
+                }))?;
+            }
+            if doc["price_list_currency"] == currency {
+                doc["plc_conversion_rate"] = doc["conversion_rate"].clone();
+            } else if doc["price_list_currency"] == company_currency {
+                doc["plc_conversion_rate"] = 1.into();
+            }
+        }
+    }
+
+    update_document_item_tax_map(client, doc, settings)?;
+    if !(value_is_truthy(doc.get("is_return")) && !txt(doc.get("return_against")).is_empty()) {
+        let current_template = txt(doc.get("taxes_and_charges"));
+        if !current_template.is_empty() || !doc["taxes"].as_array().is_some_and(|rows| !rows.is_empty()) {
+            let master = if selling { "Sales Taxes and Charges Template" } else { "Purchase Taxes and Charges Template" };
+            let response = post(client, "erpnext.controllers.accounts_controller.get_default_taxes_and_charges", &json!({
+                "master_doctype": master, "tax_template": current_template, "company": company,
+            }))?;
+            if !txt(response.get("taxes_and_charges")).is_empty() {
+                doc["taxes_and_charges"] = response["taxes_and_charges"].clone();
+            }
+            if let Some(taxes) = response["taxes"].as_array() {
+                let child = if selling { "Sales Taxes and Charges" } else { "Purchase Taxes and Charges" };
+                doc["taxes"] = json!([]);
+                for tax in taxes {
+                    let index = crate::frappe_write::child_table::add_child_row(doc, "taxes", child, None);
+                    copy_response_fields(&mut doc["taxes"][index], tax);
+                }
+                restore_item_template_taxes(doc, settings);
+            }
+        }
+        *doc = calculate_transaction_totals(doc, settings)?;
+    }
+    let args = pricing_args(doc, doc["items"].as_array().into_iter().flatten());
+    if !loaded_from_mapping && args["items"].as_array().is_some_and(|items| !items.is_empty()) {
+        let children = post(client, "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule",
+            &json!({"args": args, "doc": doc}))?;
+        apply_pricing_children(doc, &children, settings);
+        *doc = calculate_transaction_totals(doc, settings)?;
+    }
+    if let Some(defaults) = defaults {
+        let terms = if selling { "default_selling_terms" } else { "default_buying_terms" };
+        if txt(doc.get("tc_name")).is_empty() && !txt(defaults.get(terms)).is_empty() {
+            doc["tc_name"] = defaults[terms].clone();
+        }
+        if !txt(defaults.get("default_letter_head")).is_empty() {
+            doc["letter_head"] = defaults["default_letter_head"].clone();
+        }
+    }
+    Ok(())
 }
 
 fn apply_tax_template(
@@ -727,8 +839,12 @@ fn apply_tax_template(
             }
         }
     }
-    if refresh_item_maps && txt(doc.get("shipping_rule")).is_empty() {
-        refresh_item_tax_rates(client, doc)?;
+    if txt(doc.get("shipping_rule")).is_empty() {
+        if refresh_item_maps {
+            refresh_item_tax_rates(client, doc)?;
+        } else {
+            restore_item_template_taxes(doc, settings);
+        }
     }
     *doc = calculate_transaction_totals(doc, settings)?;
     Ok(())
