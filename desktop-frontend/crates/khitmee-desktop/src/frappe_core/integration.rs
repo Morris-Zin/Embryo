@@ -2085,7 +2085,9 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse")) {
+    let stock_warehouse = doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items"
+        && matches!(key, "s_warehouse" | "t_warehouse");
+    if !modal.open || modal.read_only || !(stock_warehouse || desk_writes::item_uom_cell(doc, &modal.table_fieldname, key)) {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;

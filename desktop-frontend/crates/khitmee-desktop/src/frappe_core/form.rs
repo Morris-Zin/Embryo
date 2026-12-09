@@ -1913,6 +1913,9 @@ pub(crate) fn edit_frappe_form_field(
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    if doc["doctype"] == "Item" && key == "stock_uom" {
+        doc["uoms"] = serde_json::json!([]);
+    }
     doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
