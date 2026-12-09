@@ -987,12 +987,13 @@ pub(super) fn choose_form_link(
     let Some(client) = state.erp_client.clone() else { return };
     let reference = active_frappe_doctype(state).to_owned();
     let transaction_header = transaction_item_doctype(&reference)
-        && transaction_triggers::header_triggers(&key);
+        && transaction_triggers::header_triggers(&reference, &key);
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let sysdefaults = state.sysdefaults.clone();
     let metadata = state.frappe_metadata.get(&reference).cloned();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
@@ -1077,11 +1078,13 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
-    let transaction_header = transaction_item_doctype(active_frappe_doctype(state))
-        && transaction_triggers::header_triggers(key);
+    let doctype = active_frappe_doctype(state);
+    let transaction_header = transaction_item_doctype(doctype)
+        && transaction_triggers::header_triggers(doctype, key);
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
         return false;
