@@ -1817,7 +1817,7 @@ fn mapping_picker_imports_only_selected_child_rows() {
             route if route.starts_with("GET /api/method/frappe.desk.search.search_widget") => {
                 DeskReply::json(json!({"message": [{"name": "Q-1"}, {"name": "Q-2"}]}))
             }
-            CHILDREN => DeskReply::json(json!({"message": [
+            CHILDREN if request.body.contains("Quotation Item") => DeskReply::json(json!({"message": [
                 {"name": "ROW-1", "parent": "Q-1", "item_code": "Item 1", "qty": 7},
                 {"name": "ROW-2", "parent": "Q-1", "item_code": "Item 2", "qty": 4},
             ]})),
@@ -1851,7 +1851,9 @@ fn mapping_picker_imports_only_selected_child_rows() {
                 .is_some_and(|doc| doc["items"] == json!([{"item_code": "Item 2", "qty": 4}]))
         });
         let requests = server.requests.lock().unwrap();
-        let child = requests.iter().find(|request| request.route == CHILDREN).unwrap();
+        let child = requests.iter().find(|request| {
+            request.route == CHILDREN && request.body.contains("Quotation Item")
+        }).unwrap();
         let query = &requests.iter().find(|request| request.route.contains("filter_fields=%5B%22name%22%5D"))
             .expect("child mode searches parents by name").route;
         assert!(query.contains("doctype=Quotation"));
