@@ -981,7 +981,8 @@ export component FrappeKanbanView inherits Rectangle {
     callback view-selected(string);
     callback board-selected(string);
     callback card-opened(string);
-    callback card-moved(string, string, string);
+    callback card-moved(string, string, string, float);
+    callback card-positioned(int, int, float);
     callback refresh-clicked();
     callback add-clicked(string);
     callback filter-changed(string, string);
@@ -1061,8 +1062,10 @@ export component FrappeKanbanView inherits Rectangle {
             function drop() {
                 let target = self.drop-target;
                 root.drag-active = false;
-                if (target >= 0 && target < root.columns.length && root.columns[target].name != root.drag-card.column-name) {
-                    root.card-moved(root.drag-card.name, root.drag-card.column-name, root.columns[target].name);
+                if (target >= 0 && target < root.columns.length
+                    && root.drag-y >= self.absolute-position.y && root.drag-y < self.absolute-position.y + lanes.height) {
+                    root.card-moved(root.drag-card.name, root.drag-card.column-name,
+                        root.columns[target].name, root.drag-y / 1px);
                 }
             }
 
@@ -1135,7 +1138,11 @@ export component FrappeKanbanView inherits Rectangle {
                             padding: Theme.spacing-3;
                             spacing: Theme.spacing-2;
                             alignment: start;
-                            for card in column.cards: KanbanCardTile {
+                            for card[card-index] in column.cards: KanbanCardTile {
+                                property <length> midpoint: self.absolute-position.y + self.height / 2;
+                                changed midpoint => {
+                                    root.card-positioned(index, card-index, self.midpoint / 1px);
+                                }
                                 card: card;
                                 left-name: index > 0 ? root.columns[index - 1].name : "";
                                 right-name: index + 1 < root.columns.length ? root.columns[index + 1].name : "";
@@ -1148,7 +1155,7 @@ export component FrappeKanbanView inherits Rectangle {
                                 }
                                 drop() => { board.drop(); }
                                 cancel-drag() => { root.drag-active = false; }
-                                move-to(target) => { root.card-moved(card.name, column.name, target); }
+                                move-to(target) => { root.card-moved(card.name, column.name, target, -1); }
                             }
                             if column.cards.length < column.count-text.to-float(): HorizontalLayout {
                                 alignment: center;
@@ -1158,7 +1165,7 @@ export component FrappeKanbanView inherits Rectangle {
                                     size: "sm";
                                     variant: "secondary";
                                     // `__more__` is handled by the views controller.
-                                    clicked => { root.card-moved("__more__", column.name, column.name); }
+                                    clicked => { root.card-moved("__more__", column.name, column.name, -1); }
                                 }
                             }
                         }

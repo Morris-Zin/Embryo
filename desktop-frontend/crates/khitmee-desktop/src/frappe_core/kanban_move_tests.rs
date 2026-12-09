@@ -80,15 +80,6 @@ fn kanban_state(use_kanban_v2: bool) -> KanbanViewState {
     state
 }
 
-fn visible_lane(app: &AppWindow, name: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(app, name)
-        .find(|element| {
-            let size = element.size();
-            element.computed_opacity() > 0.0 && size.width > 100.0 && size.height > 100.0
-        })
-        .unwrap_or_else(|| panic!("missing visible Kanban lane {name:?}"))
-}
-
 #[test]
 fn dragging_a_card_to_the_closed_lane_writes_its_status() {
     drag_to_closed(true, SET_VALUE, json!({
