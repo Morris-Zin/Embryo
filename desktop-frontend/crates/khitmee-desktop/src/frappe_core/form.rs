@@ -2928,7 +2928,8 @@ fn apply_frappe_form(
             ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
                 (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
-            ("Purchase Invoice", false, 1) => (&[], &["Payment", "Payment Request"], &[]),
+            ("Purchase Receipt", false, 1) => (&[], &["Landed Cost Voucher"], &[]),
+            ("Purchase Invoice", false, 1) => (&[], &["Payment", "Payment Request", "Landed Cost Voucher"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
             ("Item" | "Warehouse", false, _) if
                 super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
@@ -2951,6 +2952,10 @@ fn apply_frappe_form(
         ).filter(|_| !is_unsaved_new).map(SharedString::from)
     };
     let visible_create = create_actions.iter().filter_map(|&label| {
+        if label == "Landed Cost Voucher" {
+            return super::integration::page_head::can_create_landed_cost_voucher(document, boot.as_ref())
+                .then(|| SharedString::from(label));
+        }
         if label == "Payment Request" {
             return super::integration::page_head::can_request_invoice_payment(document, boot.as_ref())
                 .then(|| SharedString::from(label));

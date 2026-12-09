@@ -446,6 +446,15 @@ const PAYMENT_REQUEST: &str = "erpnext.accounts.doctype.payment_request.payment_
 const AVAILABLE_PAYMENT_SCHEDULES: &str =
     "erpnext.accounts.doctype.payment_request.payment_request.get_available_payment_schedules";
 
+pub(in crate::frappe_core) fn can_create_landed_cost_voucher(doc: &Value, boot: Option<&Value>) -> bool {
+    doc["docstatus"] == 1 && match doc["doctype"].as_str() {
+        Some("Purchase Receipt") => true,
+        Some("Purchase Invoice") => frappe_truthy(doc.get("update_stock"))
+            && frappe_boot_user_can(boot, "can_create", "Landed Cost Voucher"),
+        _ => false,
+    }
+}
+
 pub(in crate::frappe_core) fn can_request_invoice_payment(doc: &Value, boot: Option<&Value>) -> bool {
     doc["docstatus"] == 1
         && !frappe_truthy(doc.get("is_return"))
@@ -668,6 +677,13 @@ pub(super) fn form_action(
                 _ => draft["customer"] = json!(docname),
             }
             desk_writes::open_new_form(app, state, desk, action.into(), Some(draft));
+        }
+        "Landed Cost Voucher" if !docname.is_empty()
+            && can_create_landed_cost_voucher(document, state.frappe_boot.as_ref()) =>
+        {
+            fetch_draft(app, state, desk, "Landed Cost Voucher",
+                "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv",
+                json!({"doctype": doctype, "docname": docname}));
         }
         "Payment Request" if matches!(doctype.as_str(), "Sales Invoice" | "Purchase Invoice") =>
             request_invoice_payment(app, state, desk),
@@ -979,6 +995,49 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn landed_cost_voucher_uses_the_submitted_purchase_document() {
+        const MAKE: &str = "POST /api/method/erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv";
+        run_ui(|events| {
+            for doctype in ["Purchase Receipt", "Purchase Invoice"] {
+                let server = DeskServer::new(|request| match request.route.as_str() {
+                    MAKE => DeskReply::json(json!({"message": {
+                        "doctype": "Landed Cost Voucher", "name": "new-voucher-1", "docstatus": 0, "__islocal": 1,
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: doctype.into(), name: "PUR-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec![doctype.into(), "Landed Cost Voucher".into()];
+                    state.frappe_current_document = "PUR-1".into();
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": doctype, "name": "PUR-1", "docstatus": 1, "update_stock": 1,
+                    }));
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                        {"doctype": "DocType", "name": doctype, "fields": []}
+                    ]}));
+                    state.frappe_boot = Some(if doctype == "Purchase Invoice" {
+                        json!({"user": {"can_create": ["Landed Cost Voucher"]}})
+                    } else { json!({"user": {}}) });
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert!(app.get_frappe_form_create_actions().iter().any(|label| label == "Landed Cost Voucher"));
+                app.invoke_frappe_action_selected("Landed Cost Voucher".into());
+                events.until("landed cost draft", || matches!(fixture.desk.borrow().router.current(),
+                    Route::NewForm { doctype } if doctype == "Landed Cost Voucher"));
+                let requests = server.requests.lock().unwrap();
+                let mapper = requests.iter().find(|request| request.route == MAKE).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&mapper.body).unwrap(),
+                    json!({"doctype": doctype, "docname": "PUR-1"}));
+            }
+        });
+    }
 
     #[test]
     fn mapped_actions_render_and_send_desk_mapper_arguments() {
