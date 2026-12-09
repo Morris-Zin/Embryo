@@ -29,6 +29,15 @@ impl SourcePicker {
         let schedule = ("schedule_date", "Required By", "");
         let (setters, mut filters, query): (Vec<_>, Vec<_>, &str) =
             match (target["doctype"].as_str().unwrap_or_default(), source) {
+                ("Quotation", "Opportunity") => (
+                    vec![("party_name", "Party", text("party_name")),
+                        ("opportunity_type", "Opportunity Type", text("order_type"))],
+                    vec![("status", "not in", json!(["Lost", "Closed"])), company], "",
+                ),
+                ("Material Request", "Sales Order") => (
+                    vec![customer, ("delivery_date", "Delivery Date", "")],
+                    vec![submitted, open, ("per_delivered", "<", json!(99.99)), company], "",
+                ),
                 ("Sales Order", "Quotation") => (
                     vec![party], vec![company, submitted, ("status", "not in", json!(["Lost", "Ordered"]))], "",
                 ),
@@ -122,7 +131,9 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
     if action == "open" {
         let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| doc["docstatus"] == 0) else { return };
         let target = doc["doctype"].as_str().unwrap_or_default();
-        if !page_head::item_sources(target).iter().any(|(name, _)| *name == key) {
+        if !page_head::item_sources(target).iter().any(|(name, _)| *name == key)
+            || !page_head::item_source_visible(key, state.frappe_boot.as_ref())
+        {
             return;
         }
         let picker = SourcePicker::new(key, doc);

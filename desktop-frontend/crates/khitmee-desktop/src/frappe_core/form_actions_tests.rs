@@ -1804,6 +1804,69 @@ fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
 }
 
 #[test]
+fn mapping_picker_imports_opportunities_and_sales_orders_into_the_target_draft() {
+    run_ui(|events| {
+        for (target, source, endpoint, fields, filters) in [
+            ("Quotation", "Opportunity", "erpnext.crm.doctype.opportunity.opportunity.make_quotation",
+                json!(["party_name", "opportunity_type"]), json!([
+                    ["Opportunity", "status", "not in", ["Lost", "Closed"]],
+                    ["Opportunity", "company", "=", "Test Co"],
+                    ["Opportunity", "party_name", "=", "Buyer"],
+                    ["Opportunity", "opportunity_type", "=", "Sales"],
+                ])),
+            ("Material Request", "Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_material_request",
+                json!(["customer", "delivery_date"]), json!([
+                    ["Sales Order", "docstatus", "=", 1],
+                    ["Sales Order", "status", "not in", ["Closed", "On Hold"]],
+                    ["Sales Order", "per_delivered", "<", 99.99],
+                    ["Sales Order", "company", "=", "Test Co"],
+                    ["Sales Order", "customer", "=", "Buyer"],
+                ])),
+        ] {
+            let server = DeskServer::new(move |request| {
+                if let Some(path) = request.route.strip_prefix("GET /api/method/frappe.desk.search.search_widget") {
+                    let url = reqwest::Url::parse(&format!("http://localhost/{path}")).unwrap();
+                    let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                    assert_eq!(args["doctype"], source);
+                    assert_eq!(serde_json::from_str::<Value>(&args["filter_fields"]).unwrap(), fields);
+                    assert_eq!(serde_json::from_str::<Value>(&args["filters"]).unwrap(), filters);
+                    return DeskReply::json(json!({"message": [{"name": "SRC-1"}]}));
+                }
+                if request.route == "POST /api/method/frappe.model.mapper.map_docs" {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args["method"], endpoint);
+                    assert_eq!(args["source_names"], r#"["SRC-1"]"#);
+                    let mut doc: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+                    assert_eq!(doc["doctype"], target);
+                    doc["items"] = json!([{"item_code": "Imported"}]);
+                    return DeskReply::json(json!({"message": doc}));
+                }
+                DeskReply::json(json!({"message": {}}))
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: target.into() });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = target.into();
+                state.frappe_boot = Some(json!({"user": {"can_read": [source]}}));
+                state.frappe_metadata.insert(target.into(), json!({"docs": [{"name": target, "fields": []}]}));
+                state.frappe_current_document.clear();
+                state.frappe_current_document_payload = Some(json!({"doctype": target,
+                    "name": "new-target-1", "docstatus": 0, "__islocal": 1, "company": "Test Co",
+                    "customer": "Buyer", "quotation_to": "Customer", "party_name": "Buyer", "order_type": "Sales"}));
+            }
+            let app = &fixture.app;
+            app.invoke_frappe_source_event("open".into(), source.into(), "".into());
+            events.until_with_timers("eligible source", || app.get_frappe_source_rows().row_count() == 1);
+            app.invoke_frappe_source_event("check".into(), "SRC-1".into(), "1".into());
+            app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
+            events.until_with_timers("imported item", || fixture.state.borrow().frappe_current_document_payload
+                .as_ref().is_some_and(|doc| doc["items"][0]["item_code"] == "Imported"));
+            assert!(fixture.state.borrow().frappe_form_dirty);
+        }
+    });
+}
+
+#[test]
 fn mapping_picker_searches_filters_pages_and_imports_selected_sources() {
     run_ui(|events| {
         const SEARCH: &str = "GET /api/method/frappe.desk.search.search_widget";
