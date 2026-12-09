@@ -2982,7 +2982,12 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
-    app.set_frappe_form_grouped_actions(strings(grouped_actions));
+    let opening = !is_unsaved_new && super::integration::item_opening::can_open(
+        document, boot.as_ref(), extras.onload.as_ref().unwrap_or(&document["__onload"]),
+    );
+    app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(opening.then_some(super::integration::item_opening::OPENING))
+        .map(SharedString::from).collect()));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")
     {

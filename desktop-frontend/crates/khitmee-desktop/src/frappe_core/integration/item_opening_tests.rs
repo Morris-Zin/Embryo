@@ -1,6 +1,7 @@
 use super::desktop_test_support::*;
 use super::*;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn item_opening_stock_uses_item_defaults_and_reloads() {
@@ -11,18 +12,20 @@ fn item_opening_stock_uses_item_defaults_and_reloads() {
             "item_defaults": [{"company": "A", "default_warehouse": "Store A"},
                               {"company": "B", "default_warehouse": "Store B"}]});
         let server_doc = doc.clone();
+        let created = AtomicBool::new(false);
         let server = DeskServer::new(move |request| {
             match request.route.as_str() {
                 GETDOC => {
                     assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"doctype":"Item", "name":"SKU"}));
                     let mut loaded = server_doc.clone();
-                    loaded["__onload"] = json!({"stock_exists": false, "current_valuation_method": "FIFO"});
+                    loaded["__onload"] = json!({"stock_exists": created.load(Ordering::SeqCst), "current_valuation_method": "FIFO"});
                     DeskReply::json(json!({"docs": [loaded]}))
                 }
                 OPENING => {
                     assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
                         "item_code": "SKU", "company": "B", "warehouse": "Store B", "qty": 3.0, "valuation_rate": 5.0
                     }));
+                    created.store(true, Ordering::SeqCst);
                     DeskReply::json(json!({"message": "MAT-RECO-1"}))
                 }
                 "GET /api/resource/Item/SKU" => DeskReply::json(json!({"data": server_doc})),
@@ -42,7 +45,8 @@ fn item_opening_stock_uses_item_defaults_and_reloads() {
         assert!(!app.get_item_opening_stock_open());
         let requests = server.requests.lock().unwrap();
         let methods = requests.iter().map(|req| req.route.as_str()).collect::<Vec<_>>();
-        assert!(methods.windows(3).any(|routes| routes == [GETDOC, OPENING, "GET /api/resource/Item/SKU"]));
+        assert!(methods.windows(3).any(|routes| routes == [GETDOC, OPENING, GETDOC]));
+        assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["__onload"]["stock_exists"], true);
     });
 }
 
