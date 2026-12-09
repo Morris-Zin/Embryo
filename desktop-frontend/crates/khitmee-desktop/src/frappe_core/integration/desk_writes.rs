@@ -1084,6 +1084,9 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if super::payment_outstanding::edit_amount(app, state, desk, key, fieldtype, text, false) {
+        return true;
+    }
     let doctype = active_frappe_doctype(state);
     let transaction_header = transaction_item_doctype(doctype)
         && transaction_triggers::header_triggers(doctype, key);
