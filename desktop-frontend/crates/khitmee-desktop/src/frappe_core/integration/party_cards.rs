@@ -183,7 +183,7 @@ mod tests {
                         "contact_list": [{"name":"Previous", "is_primary_contact":1}, {"name":"New", "is_primary_contact":0}]
                     }
                 }));
-                state.frappe_metadata.insert("Lead".into(), meta.clone());
+                state.frappe_metadata.insert("Lead".into(), json!({"docs": [meta.clone()]}));
             }
             fixture.app.invoke_party_card_action("Contact".into(), "New".into(), "Set as Primary".into());
             events.until("new primary contact", || {
