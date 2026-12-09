@@ -107,6 +107,7 @@ pub(crate) struct TransactionPrecision<'a> {
     company_currency: &'a str,
     smallest_currency_fraction: Option<f64>,
     metadata: Option<&'a Value>,
+    round_row_wise_tax: bool,
 }
 
 impl<'a> TransactionSettings<'a> {
@@ -169,6 +170,7 @@ impl<'a> TransactionSettings<'a> {
             company_currency,
             smallest_currency_fraction,
             metadata: self.metadata,
+            round_row_wise_tax: num(sys.get("round_row_wise_tax")) != 0.0,
         }
     }
 }
@@ -434,7 +436,7 @@ impl<'a> TotalsCalculator<'a> {
             grand_total_diff: 0.0,
             grand_total_for_distributing_discount: None,
             actual_tax_distribution: HashMap::new(),
-            round_row_wise_tax: false,
+            round_row_wise_tax: defaults.round_row_wise_tax,
         }
     }
 

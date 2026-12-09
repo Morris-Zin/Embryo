@@ -351,6 +351,21 @@ fn creating_a_delivery_note_from_a_sales_order_reserves_stock() {
 }
 
 #[test]
+fn tax_rounding_flag_uses_desk_settings_request_without_arguments() {
+    use super::form::fetch_round_row_wise_tax;
+    use khitmee_erp::ErpClient;
+
+    let server = DeskServer::new(|request| {
+        assert_eq!(request.route, "POST /api/method/erpnext.controllers.taxes_and_totals.get_rounding_tax_settings");
+        assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({}));
+        DeskReply::json(json!({"message": 1}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    assert_eq!(fetch_round_row_wise_tax(&client), Some(true));
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn empty_item_tax_template_response_keeps_the_link_empty() {
     let server = DeskServer::new(|request| {
         assert_eq!(
