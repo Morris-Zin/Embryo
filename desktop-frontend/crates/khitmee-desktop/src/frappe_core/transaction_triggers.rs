@@ -22,6 +22,41 @@ fn txt(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).unwrap_or_default()
 }
 
+// accounts.js: validate_taxes_and_charges
+pub(super) fn validate_tax_row(row: &mut Value) -> Result<(), &'static str> {
+    use super::list::{frappe_js_number, frappe_js_truthy};
+
+    let account = txt(row.get("account_head"));
+    if !account.is_empty() && !frappe_js_truthy(&row["description"]) {
+        row["description"] = account.rsplit_once(" - ").map_or("", |(name, _)| name).to_owned().into();
+    }
+    let reference = frappe_js_truthy(&row["row_id"]);
+    let idx = frappe_js_number(&row["idx"]);
+    match txt(row.get("charge_type")) {
+        "" if reference || frappe_js_truthy(&row["rate"]) || frappe_js_truthy(&row["tax_amount"]) => {
+            row["row_id"] = "".into();
+            row["rate"] = json!(0.0);
+            row["tax_amount"] = json!(0.0);
+            Err("Please select Charge Type first")
+        }
+        "Actual" | "On Net Total" | "On Paid Amount" if reference => {
+            row["row_id"] = "".into();
+            Err("Can refer row only if the charge type is 'On Previous Row Amount' or 'Previous Row Total'")
+        }
+        "On Previous Row Amount" | "On Previous Row Total" if reference && idx == 1.0 => {
+            row["charge_type"] = "".into();
+            Err("Cannot select charge type as 'On Previous Row Amount' or 'On Previous Row Total' for first row")
+        }
+        "On Previous Row Amount" | "On Previous Row Total"
+            if reference && frappe_js_number(&row["row_id"]) >= idx =>
+        {
+            row["row_id"] = "".into();
+            Err("Cannot refer row number greater than or equal to current row number for this Charge type")
+        }
+        _ => Ok(()),
+    }
+}
+
 fn put(row: &mut Value, field: &str, value: f64) {
     row[field] = json!(if value == 0.0 { 0.0 } else { value });
 }
