@@ -168,6 +168,29 @@ fn selection(state: &PilotState, prompt: &QuickEntryState) -> Option<Selection> 
     Some(selection)
 }
 
+pub(super) fn link_options(state: &PilotState, prompt: &QuickEntryState, key: &str) -> Option<Value> {
+    if !prompt.open || prompt.doctype != TITLE { return None; }
+    let selected = selection(state, prompt)?;
+    let doc = &selected.doc;
+    let row = &selected.row;
+    let warehouse = selected.warehouse();
+    if key == "warehouse" {
+        Some(json!({"query": "erpnext.controllers.queries.warehouse_query", "filters": [
+            ["Bin","item_code","=",row["item_code"]], ["Warehouse","is_group","=",0], ["Warehouse","company","=",doc["company"]]
+        ]}))
+    } else if key.ends_with("_serial_no") {
+        Some(json!({"filters": {"item_code": row["item_code"], "warehouse": ["=", warehouse]}}))
+    } else if key.ends_with("_batch_no") {
+        Some(json!({"query": "erpnext.controllers.queries.get_batch_no", "filters": {
+            "item_code": row["item_code"], "warehouse": warehouse, "is_inward": !selected.outward(),
+            "posting_date": doc["posting_date"], "posting_time": doc["posting_time"],
+            "include_expired_batches": matches!(doc["purpose"].as_str(), Some("Material Receipt" | "Material Transfer" | "Material Issue"))
+        }}))
+    } else {
+        None
+    }
+}
+
 pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, key: &str) -> bool {
     if !matches!(key, "fetch_entries" | "scan_entry") { return false; }
     let prompt = &desk.write.state.quick_entry;
