@@ -1206,7 +1206,7 @@ mod tests {
                         json!({"material_request": "MR-1", "company": "Test Co"}));
                     DeskReply::json(json!({"message": ["WO-1"]}))
                 }
-                "POST /api/method/frappe.desk.form.load.getdoc" => DeskReply::json(json!({"docs": [updated]})),
+                "GET /api/resource/Material%20Request/MR-1" => DeskReply::json(json!({"data": updated})),
                 _ => DeskReply::json(json!({"message": {}})),
             });
             let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Material Request".into(), name: "MR-1".into() });
