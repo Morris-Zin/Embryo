@@ -551,6 +551,13 @@ pub(crate) fn frappe_mandatory_depends_on(
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if field["fieldname"] == "represents_company" {
+        match doc["doctype"].as_str() {
+            Some("Customer") => return frappe_boolish(doc.get("is_internal_customer")),
+            Some("Supplier") => return frappe_boolish(doc.get("is_internal_supplier")),
+            _ => {}
+        }
+    }
     // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
     // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
     if let Some(expression) = field
@@ -653,11 +660,6 @@ pub(crate) fn frappe_missing_mandatory_lines(
         if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
             || frappe_mandatory_left_to_server(doctype, field, document)
         {
-            continue;
-        }
-        let has_rule = frappe_boolish(field.get("reqd"))
-            || field.get("mandatory_depends_on").and_then(|value| value.as_str()).is_some_and(|value| !value.trim().is_empty());
-        if !has_rule {
             continue;
         }
         if frappe_field_required(field, document) && !frappe_field_has_mandatory_value(field, document) {
@@ -1913,6 +1915,16 @@ pub(crate) fn edit_frappe_form_field(
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    match (doc["doctype"].as_str(), key) {
+        (Some("Supplier"), "is_internal_supplier") if !frappe_boolish(doc.get(key)) => {
+            doc["represents_company"] = serde_json::json!("");
+            doc["companies"] = serde_json::json!([]);
+        }
+        (Some("Customer"), "loyalty_program") if frappe_truthy(doc.get(key)) => {
+            doc["loyalty_program_tier"] = serde_json::Value::Null;
+        }
+        _ => {}
+    }
     doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
@@ -2982,7 +2994,11 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
-    app.set_frappe_form_grouped_actions(strings(grouped_actions));
+    let party_link = (!is_unsaved_new).then(|| {
+        super::integration::party_configuration::link_action(doctype, boot.as_ref())
+    }).flatten();
+    app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(party_link).map(SharedString::from).collect()));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")
     {
