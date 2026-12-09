@@ -1787,10 +1787,10 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
         app.invoke_frappe_grid_open("uoms".into(), 0);
         assert!(app.get_child_modal_open());
         app.invoke_child_modal_field_edited("uom".into(), "Pack".into());
-        app.invoke_child_modal_link_committed("uom".into(), "Pack".into());
+        app.invoke_child_modal_field_committed("uom".into(), "Pack".into());
         events.until("modal UOM conversion factor", || factor() == 6);
         app.invoke_child_modal_field_edited("uom".into(), "Unknown".into());
-        app.invoke_child_modal_link_committed("uom".into(), "Unknown".into());
+        app.invoke_child_modal_field_committed("uom".into(), "Unknown".into());
         events.until("unknown conversion lookup finished", || !app.get_frappe_form_busy());
         assert_eq!(factor(), 6);
         app.invoke_child_modal_closed();
