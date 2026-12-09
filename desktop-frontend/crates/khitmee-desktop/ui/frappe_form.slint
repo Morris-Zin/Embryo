@@ -123,6 +123,8 @@ component FormTextArea inherits DeskInputAccessibility {
 }
 
 component FormFieldControl inherits Rectangle {
+    in property <string> focus-field;
+    callback focused();
     in property <FrappeField> field;
     in property <bool> show-required-empty;
     in property <bool> busy: false;
@@ -270,6 +272,15 @@ component FormFieldControl inherits Rectangle {
                 if field.link-doctype != "" { root.link-search(field.key, field.label, field.link-doctype, value); }
             }
         }
+        property <bool> requested-focus: root.focus-field != "" && root.focus-field == field.key;
+        function apply-focus() {
+            if self.requested-focus && !field.read-only {
+                field-input.focus();
+                root.focused();
+            }
+        }
+        init => { self.apply-focus(); }
+        changed requested-focus => { self.apply-focus(); }
         if root.has-link: Rectangle {
             x: parent.width - 26px; width: 26px; height: parent.height;
             Text {
@@ -429,6 +440,7 @@ export component FrappeFormView inherits Rectangle {
         }
     }
     in property <[string]> actions;
+    in property <string> focus-field;
     property <bool> email-open: false;
     in property <bool> embedded: false;
     in property <string> module-title;
@@ -929,6 +941,10 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                focus-field: root.focus-field;
+                focused => {
+                    body-scroll.content-y = clamp(root.content-top - field.y, min(0px, body-scroll.height - body-scroll.content-height), 0px);
+                }
                 show-required-empty: root.new-document || root.save-failed;
                 x: field.x * root.column-scale; y: field.y - root.content-top;
                 width: max(Theme.minimum-target, (field.width + root.column-gutter) * root.column-scale - root.column-gutter);
