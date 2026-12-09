@@ -1,4 +1,4 @@
-use super::boot::frappe_root_meta_ref;
+use super::boot::{frappe_fields, frappe_root_meta_ref};
 use super::transaction_defaults::company_doc;
 use super::transaction_totals::{
     apply_pricing_rule_on_item, calculate_transaction_totals, item_tax_map_entries, rounded_field,
@@ -531,6 +531,111 @@ fn refresh_item_tax_rates(client: &ErpClient, doc: &mut Value) -> Result<(), Str
     Ok(())
 }
 
+fn address_display(doctype: &str, field: &str) -> Option<&'static str> {
+    let selling = matches!(doctype, "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice");
+    match (selling, field) {
+        (true, "customer_address") | (false, "supplier_address") => Some("address_display"),
+        (true, "shipping_address_name") => Some("shipping_address"),
+        (true, "company_address") => Some("company_address_display"),
+        (true, "dispatch_address_name") => Some("dispatch_address"),
+        (false, "dispatch_address") => Some("dispatch_address_display"),
+        (false, "shipping_address") => Some("shipping_address_display"),
+        (false, "billing_address") => Some("billing_address_display"),
+        _ => None,
+    }
+}
+
+fn has_taxes(doc: &Value, settings: &TransactionSettings<'_>) -> bool {
+    settings.metadata
+        .and_then(|payload| frappe_root_meta_ref(payload, txt(doc.get("doctype"))))
+        .map_or(doc.get("taxes").is_some(), |meta| {
+            frappe_fields(meta).iter().any(|field| field["fieldname"] == "taxes")
+        })
+}
+
+fn refresh_address(
+    client: &ErpClient,
+    doc: &mut Value,
+    field: &str,
+    display: &str,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    let address = txt(doc.get(field));
+    if address.is_empty() {
+        doc[display] = json!("");
+    } else {
+        let response = post(client, "frappe.contacts.doctype.address.address.get_address_display",
+            &json!({"address_dict": address}))?;
+        if let Some(value) = response.as_str().filter(|value| !value.is_empty()) {
+            doc[display] = if field == "company_address" {
+                json!(crate::frappe_report::format::strip_html_tags(value))
+            } else {
+                json!(value)
+            };
+        }
+    }
+    let (billing, shipping) = match field {
+        "customer_address" | "shipping_address_name" => ("customer_address", "shipping_address_name"),
+        "supplier_address" => ("supplier_address", "supplier_address"),
+        _ => return Ok(()),
+    };
+    if !has_taxes(doc, settings) {
+        return Ok(());
+    }
+    tax_party_and_date(doc)?;
+    let category = post(client, "erpnext.accounts.party.get_address_tax_category", &json!({
+        "tax_category": wire_field(doc, "tax_category"),
+        "billing_address": wire_field(doc, billing),
+        "shipping_address": wire_field(doc, shipping),
+    }))?;
+    if category.is_string() && category != doc["tax_category"] {
+        doc["tax_category"] = category;
+        update_document_item_tax_map(client, doc, settings)?;
+    }
+    set_party_taxes(client, doc, settings)
+}
+
+fn wire_field<'a>(doc: &'a Value, field: &str) -> &'a Value {
+    static EMPTY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| json!(""));
+    doc.get(field).filter(|value| !value.is_null()).unwrap_or(&EMPTY)
+}
+
+fn tax_party_and_date(doc: &Value) -> Result<(&str, &str, &str), String> {
+    let (party_type, party) = [("Lead", "lead"), ("Customer", "customer"), ("Supplier", "supplier"),
+        (txt(doc.get("quotation_to")), "party_name")]
+        .into_iter().find_map(|(kind, field)| {
+            let party = txt(doc.get(field));
+            (!party.is_empty()).then_some((kind, party))
+        }).ok_or("Select the party before applying taxes.")?;
+    let date = ["posting_date", "transaction_date"].into_iter().map(|field| txt(doc.get(field)))
+        .find(|date| !date.is_empty()).ok_or("Set the transaction date before applying taxes.")?;
+    Ok((party_type, party, date))
+}
+
+fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<(), String> {
+    let company = txt(doc.get("company"));
+    if company.is_empty() {
+        return Err("Set Company before applying taxes.".into());
+    }
+    let (party_type, party, posting_date) = tax_party_and_date(doc)?;
+    let billing = if !txt(doc.get("customer")).is_empty() || !txt(doc.get("lead")).is_empty() {
+        "customer_address"
+    } else {
+        "supplier_address"
+    };
+    let template = post(client, "erpnext.accounts.party.set_taxes", &json!({
+        "party": party, "party_type": party_type, "posting_date": posting_date, "company": company,
+        "customer_group": wire_field(doc, "customer_group"), "supplier_group": wire_field(doc, "supplier_group"),
+        "tax_category": wire_field(doc, "tax_category"), "billing_address": wire_field(doc, billing),
+        "shipping_address": wire_field(doc, "shipping_address_name"),
+    }))?;
+    if !txt(Some(&template)).is_empty() && template != doc["taxes_and_charges"] {
+        doc["taxes_and_charges"] = template;
+        apply_tax_template(client, doc, settings, false)?;
+    }
+    Ok(())
+}
+
 pub(super) fn update_document_item_tax_map(
     client: &ErpClient,
     doc: &mut Value,
@@ -590,7 +695,7 @@ pub(super) fn update_document_item_tax_map(
     Ok(())
 }
 
-pub(super) fn header_triggers(field: &str) -> bool {
+pub(super) fn header_triggers(doctype: &str, field: &str) -> bool {
     matches!(
         field,
         "selling_price_list"
@@ -598,7 +703,7 @@ pub(super) fn header_triggers(field: &str) -> bool {
             | "taxes_and_charges"
             | "company"
             | "tax_category"
-    )
+    ) || address_display(doctype, field).is_some()
 }
 
 pub(super) fn apply_header_trigger(
@@ -607,6 +712,9 @@ pub(super) fn apply_header_trigger(
     field: &str,
     settings: &TransactionSettings<'_>,
 ) -> Result<(), String> {
+    if let Some(display) = address_display(txt(doc.get("doctype")), field) {
+        return refresh_address(client, doc, field, display, settings);
+    }
     if field == "tax_category" || (field == "company" && !txt(doc.get("company")).is_empty()) {
         return update_document_item_tax_map(client, doc, settings);
     }
@@ -628,7 +736,16 @@ pub(super) fn apply_header_trigger(
         }
         return Ok(());
     }
-    let Some(template) = doc[field].as_str().filter(|template| !template.is_empty()) else {
+    apply_tax_template(client, doc, settings, true)
+}
+
+fn apply_tax_template(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+    refresh_item_maps: bool,
+) -> Result<(), String> {
+    let Some(template) = doc["taxes_and_charges"].as_str().filter(|template| !template.is_empty()) else {
         return Ok(());
     };
     let (template_doctype, tax_doctype) = if matches!(
@@ -672,7 +789,7 @@ pub(super) fn apply_header_trigger(
             }
         }
     }
-    if txt(doc.get("shipping_rule")).is_empty() {
+    if refresh_item_maps && txt(doc.get("shipping_rule")).is_empty() {
         refresh_item_tax_rates(client, doc)?;
     }
     *doc = calculate_transaction_totals(doc, settings);
