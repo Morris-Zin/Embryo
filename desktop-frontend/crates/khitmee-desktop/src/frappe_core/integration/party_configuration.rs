@@ -32,7 +32,7 @@ impl PartyRole {
 pub(in crate::frappe_core) fn link_action(doctype: &str, boot: Option<&Value>) -> Option<&'static str> {
     let role = PartyRole::from_doctype(doctype)?;
     let enabled = &boot?["user"]["defaults"]["enable_common_party_accounting"];
-    if frappe_boolish(Some(enabled.as_array().and_then(|values| values.first()).unwrap_or(enabled)))
+    if khitmee_erp::write_path::value_is_truthy(Some(enabled.as_array().and_then(|values| values.first()).unwrap_or(enabled)))
         && frappe_boot_user_can(boot, "can_create", "Party Link")
     {
         Some(role.action())
