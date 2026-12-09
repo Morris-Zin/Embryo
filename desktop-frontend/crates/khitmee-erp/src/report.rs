@@ -659,6 +659,21 @@ pub fn parse_report_metadata_doc(doc: &Value) -> ReportMetadata {
     }
 }
 
+pub fn dashboard_filter_definitions(bundle: &Value, boot: &Value) -> Vec<ReportFilterDef> {
+    let script = bundle.as_str().or_else(|| bundle["script"].as_str()).unwrap_or_default();
+    let filters = parse_script_report_filters(script, |pointer| boot.pointer(pointer).cloned());
+    if !filters.is_empty() { return filters; }
+    let mut bundle = bundle.clone();
+    if let Some(fields) = bundle.get_mut("filters").and_then(Value::as_array_mut) {
+        for field in fields {
+            if let Some(config) = field["dashboard_config"].as_object().cloned() {
+                if let Some(field) = field.as_object_mut() { field.extend(config); }
+            }
+        }
+    }
+    parse_report_metadata_doc(&bundle).filters
+}
+
 /// Extracts declarative `filters: [ { ... }, ... ]` definitions from a Frappe Script Report JS file.
 /// `boot` looks up a JSON pointer in `frappe.boot`; it is only called for
 /// defaults that Desk evaluates from boot data (sysdefaults, fiscal year).
