@@ -222,6 +222,17 @@ pub(super) fn request_transit_event(app: &AppWindow, state: &mut PilotState, des
     }
 }
 
+pub(super) fn show_created_orders(app: &AppWindow, doctype: &str, orders: &[Value]) -> bool {
+    let names: Vec<SharedString> = orders.iter().filter_map(|name| name.as_str().map(Into::into)).collect();
+    if names.is_empty() { return false; }
+    app.set_created_order_doctype(doctype.into());
+    app.set_created_order_names(slint_model(names));
+    app.set_frappe_message_title(format!("Created {doctype}{}", if orders.len() > 1 { "s" } else { "" }).into());
+    app.set_frappe_message_text("".into());
+    app.set_frappe_message_open(true);
+    true
+}
+
 pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
     !frappe_truthy(doc.get("is_return"))
         && number(&doc["per_returned"]) != 100.0
@@ -637,11 +648,13 @@ pub(super) fn form_action(
             spawn_form_write(app, desk, move || {
                 let orders = client.post_method(REQUEST_WORK_ORDERS, &args)
                     .map_err(|error| friendly_message(error.as_ref()))?;
-                let created = orders.as_array().is_some_and(|orders| !orders.is_empty());
-                Ok((("Material Request".into(), docname.clone()), (docname, created)))
+                Ok((("Material Request".into(), docname.clone()), (docname, orders)))
             }, move |app, state, _, result| match result {
-                Ok((name, true)) => crate::frappe_core::form::refresh_frappe_form(app, state, &name),
-                Ok((_, false)) => {},
+                Ok((name, orders)) => {
+                    if orders.as_array().is_some_and(|orders| show_created_orders(app, "Work Order", orders)) {
+                        crate::frappe_core::form::refresh_frappe_form(app, state, &name);
+                    }
+                }
                 Err(error) => show_alert(error, "red"),
             });
             return;
@@ -1221,6 +1234,10 @@ mod tests {
             events.until("reloaded Material Request", || fixture.state.borrow().frappe_current_document_payload
                 .as_ref().is_some_and(|doc| doc["status"] == "Ordered"));
             assert!(!app.get_frappe_form_create_actions().iter().any(|label| label == "Work Order"));
+            assert_eq!(app.get_created_order_names().row_data(0).unwrap(), "WO-1");
+            assert!(app.get_frappe_message_open());
+            app.invoke_created_order_picked("WO-1".into());
+            assert_eq!(fixture.desk.borrow().router.current(), &Route::Form { doctype: "Work Order".into(), name: "WO-1".into() });
         });
     }
 

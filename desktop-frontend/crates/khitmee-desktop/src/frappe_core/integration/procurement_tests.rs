@@ -83,6 +83,9 @@ fn procurement_material_request_splits_selected_items_by_supplier_and_quantity()
         app.invoke_procurement_event("submit".into(), "".into(), "".into());
         events.until("created orders", || !app.get_procurement_dialog_open());
         assert_eq!(fixture.state.borrow().frappe_current_document, "MR-1");
+        assert_eq!(app.get_created_order_names().iter().collect::<Vec<_>>(), vec!["PO-1", "PO-2"]);
+        app.invoke_created_order_picked("PO-2".into());
+        assert_eq!(fixture.desk.borrow().router.current(), &Route::Form { doctype: "Purchase Order".into(), name: "PO-2".into() });
     });
 }
 

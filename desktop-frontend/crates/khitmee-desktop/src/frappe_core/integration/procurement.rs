@@ -235,14 +235,16 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
     let name = state.frappe_current_document.clone();
     let (endpoint, args) = if split { (REQUEST_SPLIT, json!({"source_name": name, "item_suppliers": rows})) }
         else { (SALES_ORDER, json!({"source_name": name, "selected_items": rows})) };
-    if spawn_form_operation(app, desk, move || client.post_method(endpoint, &args).map_err(|error| friendly_message(error.as_ref())),
+    if spawn_form_write(app, desk, move || {
+        let orders = client.post_method(endpoint, &args).map_err(|error| friendly_message(error.as_ref()))?;
+        Ok((("Purchase Order".into(), String::new()), orders))
+    },
         move |app, state, desk, result| {
             app.set_procurement_dialog_busy(false);
             let rows = match result {
                 Ok(response) => response.as_array().cloned().unwrap_or_default(),
                 Err(error) => return show_alert(error, "red"),
             };
-            if !rows.is_empty() { crate::frappe_core::route_cache::invalidate_after_write(app, state, "Purchase Order", ""); }
             close(app, desk);
             if let [order] = rows.as_slice() {
                 if split {
@@ -250,7 +252,9 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
                 } else {
                     page_head::show_mapped_response(app, state, desk, "Purchase Order".into(), Ok(order.clone()));
                 }
-            } else if !split && !rows.is_empty() {
+            } else if split {
+                page_head::show_created_orders(app, "Purchase Order", &rows);
+            } else if !rows.is_empty() {
                 open_filtered_list(app, state, desk, "Purchase Order", vec![json!(["Purchase Order", "sales_order", "=", name])]);
             }
         }) {

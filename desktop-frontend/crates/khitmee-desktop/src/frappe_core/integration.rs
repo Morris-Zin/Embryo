@@ -4258,6 +4258,20 @@ pub fn bind_full_desk_callbacks(
         move |action, key, value| procurement::event(&app.unwrap(), &mut state.borrow_mut(),
             &mut desk.borrow_mut(), action.as_str(), key.as_str(), value.as_str())
     });
+    app.on_created_order_picked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name| {
+            let app = app.unwrap();
+            let doctype = app.get_created_order_doctype();
+            if !doctype.is_empty() && app.get_created_order_names().iter().any(|order| order == name) {
+                app.set_frappe_message_open(false);
+                navigate_and_load(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(),
+                    Route::Form { doctype: doctype.to_string(), name: name.to_string() });
+            }
+        }
+    });
     app.on_link_popup_create_requested({
         let app = app.as_weak();
         let state = state.clone();
