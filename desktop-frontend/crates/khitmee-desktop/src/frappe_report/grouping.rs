@@ -2,6 +2,15 @@ use crate::frappe_core::boot::{frappe_boolish, frappe_fields, frappe_root_meta};
 use khitmee_erp::report::{BuilderAggregate, BuilderField, BuilderGroup, ReportColumn};
 use serde_json::{json, Value};
 
+pub(super) fn setting_values(group: &BuilderGroup) -> (String, Option<String>, &'static str) {
+    let (source, function) = match &group.aggregate {
+        BuilderAggregate::Count => (None, "count"),
+        BuilderAggregate::Sum(field) => (Some(field.sql_name()), "sum"),
+        BuilderAggregate::Average(field) => (Some(field.sql_name()), "avg"),
+    };
+    (group.field.sql_name(), source, function)
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct GroupOption {
     pub field: BuilderField,
@@ -96,7 +105,11 @@ impl GroupOptions {
             "avg" => BuilderAggregate::Average(find(&self.numbers, "aggregate_on")?),
             _ => return None,
         };
-        Some(BuilderGroup { field, aggregate })
+        let source = match &aggregate {
+            BuilderAggregate::Sum(source) | BuilderAggregate::Average(source) => &source.doctype,
+            BuilderAggregate::Count => root,
+        };
+        (source == root || source == field.doctype).then_some(BuilderGroup { field, aggregate })
     }
 
     pub fn apply_columns(&self, group: &BuilderGroup, columns: &mut [ReportColumn]) {

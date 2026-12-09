@@ -39,7 +39,7 @@ pub(super) fn record_recent_route(desk: &mut FullDeskControllers, route: Route) 
     let route = match route {
         Route::Home { workspace } if !workspace.is_empty() => json!(["Workspaces", workspace]),
         Route::List { doctype } => json!(["List", doctype]),
-        Route::ListReport { doctype } => json!(["List", doctype, "Report"]),
+        Route::ListReport { doctype, .. } => json!(["List", doctype, "Report"]),
         Route::Form { doctype, name } if !name.is_empty() => json!(["Form", doctype, name]),
         Route::Tree { doctype } => json!(["Tree", doctype]),
         Route::Report { name } => json!(["query-report", name]),

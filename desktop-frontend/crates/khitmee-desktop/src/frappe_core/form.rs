@@ -2702,6 +2702,35 @@ pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, ta
         });
     });
 }
+pub(super) fn reveal_form_field(app: &AppWindow, state: &mut PilotState, target: &str) {
+    let doctype = active_frappe_doctype(state).to_owned();
+    let Some(meta) = state.frappe_metadata.get(&doctype)
+        .and_then(|payload| frappe_root_meta(payload, &doctype)) else { return };
+    let mut tab = "Details";
+    let mut section = None;
+    for field in frappe_fields(&meta) {
+        match field["fieldtype"].as_str() {
+            Some("Tab Break") => {
+                tab = field["label"].as_str().unwrap_or("Details");
+                section = None;
+            }
+            Some("Section Break") => section = field["fieldname"].as_str(),
+            _ if field["fieldname"] == target => {
+                if let Some(index) = app.get_frappe_form_tabs().iter().position(|item| item.label == tab) {
+                    state.frappe_active_tab = index;
+                }
+                if let Some(section) = section {
+                    state.frappe_section_overrides.insert((doctype, section.to_owned()), false);
+                }
+                repaint_frappe_form(app, state);
+                app.set_frappe_focus_field(target.into());
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn repaint_frappe_form(app: &AppWindow, state: &mut PilotState) {
     render_frappe_form(app, state, false);
 }
@@ -2793,6 +2822,7 @@ fn apply_frappe_form(
     extras: &FormExtras,
     preserve_editors: bool,
 ) {
+    app.set_frappe_focus_field("".into());
     let is_unsaved_new = document_name.is_empty();
     let projected_totals = empty_transaction_totals(meta, document);
     let document = projected_totals.as_ref().unwrap_or(document);
