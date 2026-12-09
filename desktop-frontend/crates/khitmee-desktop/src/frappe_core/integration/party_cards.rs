@@ -133,6 +133,7 @@ mod tests {
                     state.frappe_current_document = "Party".into();
                     state.frappe_current_document_payload = Some(initial);
                     state.frappe_metadata.insert(doctype.into(), json!({"docs":[{"name":doctype,"doctype":"DocType","fields":[
+                        {"fieldname": if target == "Address" { "address_html" } else { "contact_html" }, "fieldtype": "HTML"},
                         {"fieldname": primary,"fieldtype":"Link","options":target},
                         {"fieldname":"display","fieldtype":"Data","fetch_from":format!("{primary}.full_name")},
                     ]}]}));
@@ -156,6 +157,50 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    fn party_refresh_card_primary_flags_replace_the_previous_contact() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                "POST /api/method/frappe.client.set_value" => DeskReply::json(json!({"message":{}})),
+                "POST /api/method/frappe.desk.form.load.getdoc" => DeskReply::json(json!({
+                    "docs": [{"doctype": "Lead", "name": "Lead 1", "docstatus": 0, "__onload": {
+                        "contact_list": [{"name":"Previous", "is_primary_contact":0}, {"name":"New", "is_primary_contact":1}]
+                    }}], "docinfo": {}
+                })),
+                _ => DeskReply::json(json!({})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Lead".into(), name: "Lead 1".into(),
+            });
+            let meta = json!({"name": "Lead", "fields": [{"fieldname": "contact_html", "fieldtype":"HTML"}]});
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Lead".into();
+                state.frappe_current_document = "Lead 1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Lead", "name": "Lead 1", "docstatus": 0, "__onload": {
+                        "contact_list": [{"name":"Previous", "is_primary_contact":1}, {"name":"New", "is_primary_contact":0}]
+                    }
+                }));
+                state.frappe_metadata.insert("Lead".into(), meta.clone());
+            }
+            fixture.app.invoke_party_card_action("Contact".into(), "New".into(), "Set as Primary".into());
+            events.until("new primary contact", || {
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                primary_name(doc, doc["__onload"]["contact_list"].as_array().unwrap(), &meta, "Contact") == Some("New")
+            });
+            let writes: Vec<Value> = server.requests.lock().unwrap().iter()
+                .filter(|request| request.route.ends_with(SET_VALUE))
+                .map(|request| serde_json::from_str(&request.body).unwrap())
+                .collect();
+            assert_eq!(writes, [
+                json!({"doctype":"Contact", "name":"Previous", "fieldname":"is_primary_contact", "value":"0"}),
+                json!({"doctype":"Contact", "name":"New", "fieldname":"is_primary_contact", "value":"1"}),
+            ]);
+        });
+    }
 }
 
 pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<RefCell<FullDeskControllers>>) {
@@ -166,18 +211,20 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
         let app = weak.unwrap();
         let state = state.borrow();
         let doctype = active_frappe_doctype(&state).to_owned();
-        if !matches!(doctype.as_str(), "Customer" | "Supplier") || app.get_frappe_form_busy() {
+        if app.get_frappe_form_busy() {
             return;
         }
-        let list = match target.as_str() {
-            "Address" => "addr_list",
-            "Contact" => "contact_list",
+        let (wrapper, list) = match target.as_str() {
+            "Address" => ("address_html", "addr_list"),
+            "Contact" => ("contact_html", "contact_list"),
             _ => return,
         };
         let (Some(client), Some(doc), Some(meta)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone(),
             state.frappe_metadata.get(&doctype).and_then(|payload| frappe_root_meta(payload, &doctype))) else { return };
         let docname = state.frappe_current_document.clone();
-        if docname.is_empty() || doc["name"] != docname {
+        if docname.is_empty() || doc["name"] != docname
+            || !frappe_fields(&meta).iter().any(|field| field["fieldname"] == wrapper)
+        {
             return;
         }
         let rows = doc["__onload"][list].as_array()

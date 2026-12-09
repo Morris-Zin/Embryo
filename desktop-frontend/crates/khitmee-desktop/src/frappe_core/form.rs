@@ -2504,16 +2504,13 @@ fn build_form_panels(
             let rows = doc["__onload"][list].as_array()
                 .or_else(|| extras.onload.as_ref().and_then(|onload| onload[list].as_array()))
                 .map(Vec::as_slice).unwrap_or_default();
-            let cards = matches!(doctype, "Customer" | "Supplier");
-            let primary = cards.then(|| super::integration::party_cards::primary_name(doc, rows, meta, target)).flatten();
+            let primary = super::integration::party_cards::primary_name(doc, rows, meta, target);
             let mut names = rows.iter().filter_map(|row| row["name"].as_str()).collect::<Vec<_>>();
             names.sort_by_key(|&name| Some(name) != primary);
             let mut actions = names.into_iter().map(|name| {
                 let mut action = action(name, target, "", name);
-                if cards {
-                    let primary_label = if Some(name) == primary { "Unset as Primary" } else { "Set as Primary" };
-                    action.menu = slint_model(vec!["Edit".into(), primary_label.into(), format!("Unlink {target}").into()]);
-                }
+                let primary_label = if Some(name) == primary { "Unset as Primary" } else { "Set as Primary" };
+                action.menu = slint_model(vec!["Edit".into(), primary_label.into(), format!("Unlink {target}").into()]);
                 action
             }).collect::<Vec<_>>();
             actions.push(action(&format!("New {target}"), target, "links", ""));
