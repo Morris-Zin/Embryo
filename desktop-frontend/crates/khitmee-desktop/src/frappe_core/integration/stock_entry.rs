@@ -221,6 +221,7 @@ mod tests {
             let app = &fixture.app;
             app.invoke_frappe_grid_open("items".into(), 0);
             app.invoke_child_modal_field_edited("qty".into(), "5".into());
+            app.invoke_child_modal_field_committed("qty".into(), "5".into());
             events.until("stock valuation", || !app.get_frappe_form_busy());
             let state = fixture.state.borrow();
             let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
