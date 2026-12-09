@@ -525,6 +525,10 @@ pub(super) fn form_action(
 ) {
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if doctype == "Stock Entry" && action == stock_bom::LABEL {
+        stock_bom::open(app, state, desk);
+        return;
+    }
     if let Some(mapped) = MAPPED_ACTIONS.iter().find(|mapped| mapped.source == doctype && mapped.label == action) {
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;

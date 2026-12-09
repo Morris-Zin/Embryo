@@ -9,6 +9,7 @@ mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
 mod stock_entry;
+pub(super) mod stock_bom;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
@@ -4296,7 +4297,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
-            if app.get_payment_outstanding_action().is_empty() {
+            if desk.write.state.quick_entry.doctype == stock_bom::TITLE {
+                stock_bom::submit(&app, &state.borrow(), &mut desk);
+            } else if app.get_payment_outstanding_action().is_empty() {
                 desk_writes::start_quick_entry(&app, &mut desk);
             } else {
                 payment_outstanding::submit(&app, &mut state.borrow_mut(), &mut desk);

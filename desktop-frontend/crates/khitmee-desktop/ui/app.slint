@@ -1513,9 +1513,10 @@ export component AppWindow inherits Window {
         open: root.quick-entry-open;
         doctype: root.quick-entry-doctype;
         property <bool> exchange-account: root.payment-outstanding-action == "Please Specify Account";
-        title: self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
-        primary-label: self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
-        selection-dialog: root.payment-outstanding-action != "";
+        property <bool> stock-bom: root.quick-entry-doctype == "Get Items from BOM";
+        title: self.stock-bom ? root.quick-entry-doctype : self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
+        primary-label: self.stock-bom ? root.quick-entry-doctype : self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
+        selection-dialog: self.stock-bom || root.payment-outstanding-action != "";
         fields: root.quick-entry-fields;
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
