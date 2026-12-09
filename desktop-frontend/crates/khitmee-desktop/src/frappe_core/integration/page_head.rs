@@ -601,6 +601,7 @@ pub(super) fn form_action(
                     let fields = draft["suppliers"][row].as_object_mut().unwrap();
                     fields.entry("send_email").or_insert(json!(1));
                     fields.entry("email_sent").or_insert(json!(0));
+                    fields.entry("quote_status").or_insert(json!("Pending"));
                     fields.insert("supplier".into(), json!(docname));
                 }
                 ("Customer", "Pricing Rule") => {
@@ -1142,6 +1143,7 @@ mod tests {
                         assert_eq!(draft[field][0]["doctype"], value[0]["doctype"]);
                         assert_eq!(draft[field][0]["send_email"], 1);
                         assert_eq!(draft[field][0]["email_sent"], 0);
+                        assert_eq!(draft[field][0]["quote_status"], "Pending");
                     } else {
                         assert_eq!(&draft[field], value);
                     }
