@@ -74,6 +74,85 @@ fn accepted_quantity_updates_received_quantities_before_repricing() {
 }
 
 #[test]
+fn item_modal_stays_on_paid_row_when_a_preceding_promotion_is_replaced() {
+    run_ui(|events| {
+        const REMOVE: &str =
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item";
+        const PRICE_LIST: &str = "POST /api/method/erpnext.stock.get_item_details.apply_price_list";
+        const PRICING: &str =
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule";
+        let server = DeskServer::new(|request| {
+            let message = match request.route.as_str() {
+                REMOVE => json!({"remove_free_item": "GIFT"}),
+                PRICE_LIST => json!({"children": []}),
+                PRICING => json!([{"doctype": "Sales Order Item", "name": "paid",
+                    "pricing_rules": "PROMO", "free_item_data": [{
+                        "item_code": "GIFT", "qty": 2, "rate": 0, "is_free_item": 1, "pricing_rules": "PROMO",
+                    }]}]),
+                _ => json!({}),
+            };
+            DeskReply::json(json!({"message": message}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Order".into(), name: "SO-1".into(),
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Sales Order".into()];
+            state.frappe_current_document = "SO-1".into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": "Sales Order", "name": "SO-1", "conversion_rate": 1, "selling_price_list": "Selling",
+                "items": [
+                    {"doctype": "Sales Order Item", "name": "gift", "item_code": "GIFT",
+                        "idx": 1, "qty": 1, "rate": 0, "is_free_item": 1, "pricing_rules": "PROMO"},
+                    {"doctype": "Sales Order Item", "name": "paid", "item_code": "PAID",
+                        "idx": 2, "qty": 5, "rate": 100, "conversion_factor": 1, "pricing_rules": "PROMO"}
+                ],
+            }));
+            state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
+                {"doctype": "DocType", "name": "Sales Order", "fields": [
+                    {"fieldname": "items", "fieldtype": "Table", "options": "Sales Order Item"}
+                ]},
+                {"doctype": "DocType", "name": "Sales Order Item", "fields": [
+                    {"fieldname": "qty", "fieldtype": "Float"},
+                    {"fieldname": "rate", "fieldtype": "Currency"}
+                ]}
+            ]}));
+        }
+        app.set_frappe_show_primary_action(true);
+        app.invoke_frappe_grid_open("items".into(), 1);
+        assert!(app.get_child_modal_open());
+        app.invoke_child_modal_field_edited("qty".into(), "10".into());
+        events.until("promotion repricing", || !app.get_frappe_form_busy());
+        assert_eq!(fixture.desk.borrow().write.state.child_row_modal.row_index, 0);
+        app.invoke_child_modal_field_edited("rate".into(), "110".into());
+        events.until("paid row rate edit", || !app.get_frappe_form_busy());
+        let state = fixture.state.borrow();
+        let items = &state.frappe_current_document_payload.as_ref().unwrap()["items"];
+        assert_eq!(items[0]["name"], "paid");
+        assert_eq!(items[0]["qty"].as_f64(), Some(10.0));
+        assert_eq!(items[0]["rate"].as_f64(), Some(110.0));
+        assert_eq!(items[1]["item_code"], "GIFT");
+        assert_eq!(items[1]["qty"].as_f64(), Some(2.0));
+        assert_eq!(items[1]["rate"].as_f64(), Some(0.0));
+        let requests = server.requests.lock().unwrap();
+        let pricing: Vec<_> = requests.iter()
+            .filter(|request| [REMOVE, PRICE_LIST, PRICING].contains(&request.route.as_str()))
+            .collect();
+        assert_eq!(pricing.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
+            [REMOVE, PRICE_LIST, PRICING]);
+        let remove: Value = serde_json::from_str(&pricing[0].body).unwrap();
+        assert_eq!(remove["item_details"]["name"], "paid");
+        for (request, key) in [(&pricing[1], "ctx"), (&pricing[2], "args")] {
+            let request: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(request[key]["items"][0]["name"], "paid");
+            assert_eq!(request[key]["items"][0]["qty"], 10);
+        }
+    });
+}
+
+#[test]
 fn address_edit_reconciles_header_and_item_taxes() {
     use super::transaction_totals::TransactionSettings;
     use super::transaction_triggers::apply_header_trigger;
