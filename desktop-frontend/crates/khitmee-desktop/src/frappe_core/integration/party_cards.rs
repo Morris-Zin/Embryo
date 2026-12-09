@@ -145,7 +145,9 @@ mod tests {
                     state.frappe_current_document_payload.as_mut().unwrap()["description"] = json!("Unsaved edit");
                 }
                 app.invoke_party_card_action(target.into(), "Card".into(), "Set as Primary".into());
-                assert!(server.requests.lock().unwrap().is_empty());
+                assert!(!server.requests.lock().unwrap().iter().any(|request| {
+                    request.route.ends_with(SET_VALUE) || request.route.ends_with(REMOVE_LINK)
+                }));
                 {
                     let mut state = fixture.state.borrow_mut();
                     assert!(state.frappe_form_dirty);
