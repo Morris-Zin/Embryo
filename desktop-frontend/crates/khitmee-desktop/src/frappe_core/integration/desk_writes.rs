@@ -673,7 +673,12 @@ pub(super) fn start_link_search(
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
-    let options = update_items.and_then(|dialog| dialog.search_options(key));
+    let options = update_items.and_then(|dialog| dialog.search_options(key)).or_else(|| {
+        (quick.open && key == super::payment_outstanding::EXCHANGE_ACCOUNT).then(|| {
+            let company = state.frappe_current_document_payload.as_ref().map(|doc| &doc["company"]);
+            serde_json::json!({"filters":{"company":company}})
+        })
+    });
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if quick.open || update_items.is_some() {
         None
@@ -907,6 +912,9 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if super::payment_outstanding::edit_amount(app, state, desk, key, fieldtype, text) {
+        return true;
+    }
     let transaction_header = transaction_item_doctype(active_frappe_doctype(state))
         && transaction_triggers::header_triggers(key);
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {

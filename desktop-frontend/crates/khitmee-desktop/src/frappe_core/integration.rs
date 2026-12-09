@@ -1152,6 +1152,7 @@ pub struct FullDeskControllers {
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
     payment_schedules: Vec<serde_json::Value>,
+    payment_allocate: Cell<Option<i64>>,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
@@ -1214,6 +1215,7 @@ impl FullDeskControllers {
             form_draft: FormDraft::default(),
             pending_attachments: attachments::PendingAttachments::default(),
             payment_schedules: Vec::new(),
+            payment_allocate: Cell::new(None),
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
@@ -1943,6 +1945,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_frappe_form_save_failed(false);
     attachments::reset_panel(app);
     desk.payment_schedules.clear();
+    desk.payment_allocate.set(None);
     app.set_payment_schedule_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);

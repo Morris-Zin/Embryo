@@ -7,6 +7,8 @@ const DIMENSIONS: &str = "erpnext.accounts.doctype.accounting_dimension.accounti
 const OUTSTANDING: &str = "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents";
 const INVOICES: &str = "Get Outstanding Invoices";
 const ORDERS: &str = "Get Outstanding Orders";
+const ACCOUNT_PROMPT: &str = "Please Specify Account";
+pub(super) const EXCHANGE_ACCOUNT: &str = "exchange_gain_loss_account";
 
 pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, key: &str) -> bool {
     let label = match key {
@@ -92,6 +94,9 @@ fn field(key: &str, label: &str, kind: &str, options: &str) -> DialogFieldSpec {
 
 pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     let action = app.get_payment_outstanding_action();
+    if action == ACCOUNT_PROMPT {
+        return submit_exchange_account(app, state, desk);
+    }
     let dialog = &mut desk.write.state.quick_entry;
     if !dialog.open || app.get_frappe_form_busy() {
         return;
@@ -114,6 +119,7 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
         sync_write_dialogs_to_ui(app, desk);
         return;
     }
+    desk.payment_allocate.set(filters.get("allocate_payment_amount").and_then(Value::as_i64));
     dialog.close();
     app.set_payment_outstanding_action("".into());
     desk.write.dismiss_link_popup();
@@ -157,6 +163,31 @@ fn apply(app: &AppWindow, state: &mut PilotState, doc: Value) {
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     repaint_frappe_form(app, state);
+}
+
+fn submit_exchange_account(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    let dialog = &mut desk.write.state.quick_entry;
+    let Some(account) = dialog.draft_doc[EXCHANGE_ACCOUNT].as_str().filter(|account| !account.is_empty()) else {
+        dialog.error_message = "Exchange Gain Loss Account is required.".into();
+        sync_write_dialogs_to_ui(app, desk);
+        return;
+    };
+    let Some(mut doc) = state.frappe_current_document_payload.clone() else { return };
+    let child = state.frappe_metadata.get("Payment Entry")
+        .and_then(|meta| extract_doctype_meta(meta, "Payment Entry Deduction"));
+    let company = state.frappe_boot.as_ref()
+        .and_then(|boot| super::super::transaction_defaults::company_doc(boot, doc["company"].as_str()?))
+        .unwrap_or(&Value::Null);
+    let gain = exchange_gain(&doc, &payment_round(state, child.as_ref()));
+    set_exchange_deduction(&mut doc, gain, Some(account), company, child.as_ref());
+    let receive = doc["payment_type"] == "Receive";
+    let pay = doc["payment_type"] == "Pay";
+    update_totals(&mut doc, &payment_round(state, None), receive, pay);
+    dialog.close();
+    app.set_payment_outstanding_action("".into());
+    desk.write.dismiss_link_popup();
+    sync_write_dialogs_to_ui(app, desk);
+    apply(app, state, doc);
 }
 
 fn fetch(
@@ -267,6 +298,151 @@ fn fetch(
     }
     update_totals(doc, &round, receive, pay);
     Ok(())
+}
+
+pub(super) fn edit_amount(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, key: &str, fieldtype: &str, value: &str,
+) -> bool {
+    if active_frappe_doctype(state) != "Payment Entry"
+        || !matches!(key, "paid_amount" | "received_amount" | "source_exchange_rate" | "target_exchange_rate")
+    {
+        return false;
+    }
+    let (Some(client), Some(mut doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone()) else {
+        return false;
+    };
+    if app.get_frappe_form_busy() || !super::super::form::set_edited_field(&mut doc, key, fieldtype, value) {
+        return true;
+    }
+    let key = key.to_owned();
+    let company = state.frappe_boot.as_ref()
+        .and_then(|boot| super::super::transaction_defaults::company_doc(boot, doc["company"].as_str()?))
+        .cloned().unwrap_or(Value::Null);
+    let allocate = desk.payment_allocate.get().map_or(json!(false), |flag| json!(flag));
+    let child = state.frappe_metadata.get("Payment Entry")
+        .and_then(|meta| extract_doctype_meta(meta, "Payment Entry Deduction"));
+    let base_round = payment_round(state, None);
+    let deduction_round = payment_round(state, child.as_ref());
+    spawn_form_operation(app, desk, move || {
+        let needs_account = refresh_payment_amount(&client, &mut doc, &key, &allocate, &company, &base_round,
+            &deduction_round, child.as_ref())?;
+        Ok::<_, String>((doc, needs_account))
+    }, |app, state, desk, result| match result {
+        Ok((doc, needs_account)) => {
+            apply(app, state, doc);
+            if needs_account {
+                let mut account = field(EXCHANGE_ACCOUNT, "Exchange Gain Loss Account", "Link", "Account");
+                account.required = true;
+                desk.write.state.quick_entry = QuickEntryState {
+                    open: true, doctype: "Payment Entry".into(), draft_doc: json!({}),
+                    fields: vec![account], ..Default::default()
+                };
+                app.set_payment_outstanding_action(ACCOUNT_PROMPT.into());
+                sync_write_dialogs_to_ui(app, desk);
+            }
+        }
+        Err(error) => {
+            repaint_frappe_form(app, state);
+            show_frappe_form_error(app, "Update field", &error);
+        }
+    });
+    true
+}
+
+fn payment_round(state: &PilotState, deduction: Option<&Value>) -> BaseAmountRound {
+    let override_precision = deduction.into_iter().flat_map(frappe_fields)
+        .find(|field| field["fieldname"] == "amount")
+        .map(|field| number(&field["precision"]) as usize)
+        .filter(|precision| *precision > 0);
+    BaseAmountRound {
+        precision: override_precision.unwrap_or(state.sysdefaults.currency_precision).min(15),
+        method: state.frappe_boot.as_ref().and_then(|boot| boot["sysdefaults"]["rounding_method"].as_str())
+            .unwrap_or_default().into(),
+    }
+}
+
+fn refresh_payment_amount(
+    client: &ErpClient, doc: &mut Value, key: &str, allocate: &Value, company: &Value,
+    base_round: &BaseAmountRound, deduction_round: &BaseAmountRound, child: Option<&Value>,
+) -> Result<bool, String> {
+    let paid_before = number(&doc["paid_amount"]);
+    let received_before = number(&doc["received_amount"]);
+    let from_paid = matches!(key, "paid_amount" | "source_exchange_rate");
+    let rate_edit = matches!(key, "source_exchange_rate" | "target_exchange_rate");
+    let (amount, rate, base, currency, other_amount, other_rate, other_base, other_currency) = if from_paid {
+        ("paid_amount", "source_exchange_rate", "base_paid_amount", "paid_from_account_currency",
+         "received_amount", "target_exchange_rate", "base_received_amount", "paid_to_account_currency")
+    } else {
+        ("received_amount", "target_exchange_rate", "base_received_amount", "paid_to_account_currency",
+         "paid_amount", "source_exchange_rate", "base_paid_amount", "paid_from_account_currency")
+    };
+    let same_currency = doc[currency] == doc[other_currency];
+    let primary_amount = number(&doc[amount]);
+    let primary_rate = number(&doc[rate]);
+    if rate_edit && (primary_amount == 0.0 || primary_rate == 0.0) {
+        return Ok(false);
+    }
+    let base_amount = primary_amount * primary_rate;
+    doc[base] = json!(base_amount);
+    if same_currency && (rate_edit || from_paid) {
+        doc[other_amount] = doc[amount].clone();
+        if primary_rate != 0.0 {
+            doc[other_rate] = doc[rate].clone();
+        }
+        doc[other_base] = doc[base].clone();
+    } else if rate_edit || number(&doc[other_amount]) == 0.0 {
+        let other_rate = if rate_edit && number(&doc[other_rate]) != 0.0 {
+            number(&doc[other_rate])
+        } else {
+            exchange_rate(doc, other_currency, other_rate, company["default_currency"].as_str())
+        };
+        doc[other_base] = doc[base].clone();
+        if other_rate != 0.0 {
+            doc[other_amount] = json!(base_amount / other_rate);
+        }
+    }
+    let receive = doc["payment_type"] == "Receive";
+    let pay = doc["payment_type"] == "Pay";
+    let allocate_changed = (receive && (key == "paid_amount" || number(&doc["paid_amount"]) != paid_before))
+        || (pay && (key == "received_amount" || number(&doc["received_amount"]) != received_before));
+    if allocate_changed {
+        if let Some(references) = allocate_references(client, doc, receive, allocate, true)? {
+            doc["references"] = references;
+        }
+    }
+    let gain = exchange_gain(doc, deduction_round);
+    let account = company[EXCHANGE_ACCOUNT].as_str().filter(|account| !account.is_empty());
+    let needs_account = !set_exchange_deduction(doc, gain, account, company, child);
+    update_totals(doc, base_round, receive, pay);
+    Ok(needs_account)
+}
+
+fn exchange_gain(doc: &Value, round: &BaseAmountRound) -> f64 {
+    round.apply(number(&doc["base_paid_amount"]) - number(&doc["base_received_amount"]))
+}
+
+fn set_exchange_deduction(
+    doc: &mut Value, gain: f64, account: Option<&str>, company: &Value, child: Option<&Value>,
+) -> bool {
+    let row = doc["deductions"].as_array().and_then(|rows|
+        rows.iter().position(|row| frappe_boolish(row.get("is_exchange_gain_loss"))));
+    match (gain, row, account) {
+        (0.0, Some(index), _) => {
+            crate::frappe_write::child_table::delete_child_row(doc, "deductions", index);
+        }
+        (0.0, None, _) => {}
+        (_, Some(index), _) => doc["deductions"][index]["amount"] = json!(gain),
+        (_, None, Some(account)) => {
+            let index = add_child_row(doc, "deductions", "Payment Entry Deduction", child);
+            let row = &mut doc["deductions"][index];
+            row["account"] = json!(account);
+            row["cost_center"] = company["cost_center"].clone();
+            row["is_exchange_gain_loss"] = json!(1);
+            row["amount"] = json!(gain);
+        }
+        (_, None, None) => return false,
+    }
+    true
 }
 
 fn allocate_references(
@@ -383,6 +559,49 @@ fn update_totals(doc: &mut Value, round: &BaseAmountRound, receive: bool, pay: b
 mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use super::*;
+
+    #[test]
+    fn party_refresh_payment_amount_and_rate_edits_reconcile_exchange_deductions() {
+        let server = DeskServer::new(|request| {
+            assert_eq!(request.route, "POST /api/method/run_doc_method");
+            let args: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(args["method"], "allocate_amount_to_references");
+            let doc: Value = serde_json::from_str(args["docs"].as_str().unwrap()).unwrap();
+            assert_eq!(doc["base_paid_amount"], json!(120.0));
+            assert_eq!(doc["base_received_amount"], json!(110));
+            assert_eq!(serde_json::from_str::<Value>(args["args"].as_str().unwrap()).unwrap(),
+                json!({"paid_amount": 120.0, "paid_amount_change": true, "allocate_payment_amount": false}));
+            DeskReply::json(json!({"docs":[{"references":[{"allocated_amount":0}]}]}))
+        });
+        let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+        let mut doc = json!({
+            "doctype": "Payment Entry", "name": "PE-1", "payment_type": "Receive", "party": "Customer",
+            "paid_amount": 120, "received_amount": 55, "source_exchange_rate": 1, "target_exchange_rate": 2,
+            "base_paid_amount": 100, "base_received_amount": 110, "paid_from_account_currency": "MMK",
+            "paid_to_account_currency": "USD", "references": [{"allocated_amount": 100}],
+        });
+        let company = json!({"default_currency":"MMK", "exchange_gain_loss_account":"Exchange", "cost_center":"Main"});
+        let round = BaseAmountRound { precision: 2, method: String::new() };
+        refresh_payment_amount(&client, &mut doc, "paid_amount", &json!(false), &company, &round, &round, None).unwrap();
+        assert_eq!(doc["deductions"][0]["account"], "Exchange");
+        assert_eq!(doc["deductions"][0]["cost_center"], "Main");
+        assert_eq!(doc["deductions"][0]["amount"], json!(10.0));
+        assert_eq!(doc["references"][0]["allocated_amount"], 0);
+        doc["received_amount"] = json!(65);
+        refresh_payment_amount(&client, &mut doc, "received_amount", &json!(false), &company, &round, &round, None).unwrap();
+        assert_eq!(doc["deductions"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["deductions"][0]["amount"], json!(-10.0));
+        doc["source_exchange_rate"] = json!(1.5);
+        refresh_payment_amount(&client, &mut doc, "source_exchange_rate", &json!(false), &company, &round, &round, None).unwrap();
+        assert_eq!(doc["received_amount"], json!(90.0));
+        assert_eq!(doc["deductions"], json!([]));
+        doc["payment_type"] = json!("Pay");
+        doc["target_exchange_rate"] = json!(3);
+        refresh_payment_amount(&client, &mut doc, "target_exchange_rate", &json!(false), &company, &round, &round, None).unwrap();
+        assert_eq!(doc["paid_amount"], json!(180.0));
+        assert_eq!(doc["deductions"], json!([]));
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn payment_outstanding_filters_allocate_references_and_update_totals() {
