@@ -226,12 +226,45 @@ pub(crate) fn triggers(doc: &Value, field: &str) -> bool {
     }
 }
 
+pub(super) fn contact_trigger(doc: &Value, field: &str) -> bool {
+    let doctype = doc["doctype"].as_str().unwrap_or_default();
+    field == "contact_person"
+        && (SELLING.contains(&doctype) || BUYING.contains(&doctype) || doctype == "Payment Entry")
+}
+
+fn refresh_contact(client: &ErpClient, doc: &mut Value) -> Result<(), String> {
+    const DETAILS: &[&str] = &[
+        "contact_display", "contact_email", "contact_mobile", "contact_phone",
+        "contact_designation", "contact_department",
+    ];
+    if doc["doctype"] == "Payment Entry" {
+        doc["contact_email"] = json!("");
+    }
+    if let Some(contact) = string(&doc["contact_person"]) {
+        let details = rpc(client, "frappe.contacts.doctype.contact.contact.get_contact_details",
+            json!({"contact": contact}))?;
+        for &field in DETAILS {
+            if let Some(value) = details.get(field) {
+                doc[field] = value.clone();
+            }
+        }
+    } else {
+        for &field in DETAILS {
+            doc[field] = json!("");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_trigger(
     client: &ErpClient,
     boot: &Value,
     doc: &mut Value,
     field: &str,
 ) -> Result<(), String> {
+    if contact_trigger(doc, field) {
+        return refresh_contact(client, doc);
+    }
     let doctype = doc["doctype"].as_str().unwrap_or_default().to_owned();
     if doctype == "Payment Entry" {
         return payment_defaults(client, boot, doc);
