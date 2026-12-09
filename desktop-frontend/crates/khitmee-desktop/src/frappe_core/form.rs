@@ -2369,7 +2369,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2397,6 +2397,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
+                if doctype == "Item" && matching && dirty {
+                    extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
+                }
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
@@ -2592,6 +2595,9 @@ fn load_form_extras(
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        if doctype == "Item" && extras.onload.is_none() {
+            extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
+        }
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
@@ -2982,9 +2988,9 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
-    let opening = !is_unsaved_new && super::integration::item_opening::can_open(
-        document, boot.as_ref(), extras.onload.as_ref().unwrap_or(&document["__onload"]),
-    );
+    let onload = document.get("__onload").or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
+    let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
+        && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .map(SharedString::from).collect()));

@@ -6,10 +6,30 @@ use serde_json::{json, Value};
 pub(in crate::frappe_core) const OPENING: &str = "Set Opening Stock";
 
 pub(in crate::frappe_core) fn can_open(doc: &Value, boot: Option<&Value>, onload: &Value) -> bool {
+    opening_permission(doc, boot) && !value_is_truthy(onload.get("stock_exists"))
+}
+
+fn opening_permission(doc: &Value, boot: Option<&Value>) -> bool {
     doc["doctype"] == "Item" && value_is_truthy(doc.get("is_stock_item"))
-        && !value_is_truthy(onload.get("stock_exists"))
         && frappe_boot_user_can(boot, "can_create", "Stock Entry")
         && frappe_boot_user_can(boot, "can_write", "Stock Entry")
+}
+
+pub(in crate::frappe_core) fn preload_onload(
+    client: &ErpClient, doc: &Value, boot: Option<&Value>,
+) -> Option<Value> {
+    if !opening_permission(doc, boot) || doc["__onload"].is_object() {
+        return None;
+    }
+    let name = doc["name"].as_str()?;
+    let reply = client.get_method("frappe.desk.form.load.getdoc", &[("doctype", "Item"), ("name", name)]).ok()?;
+    let onload = &reply["docs"][0]["__onload"];
+    onload.is_object().then(|| onload.clone())
+}
+
+fn cached_onload<'a>(state: &'a PilotState, doc: &'a Value) -> Option<&'a Value> {
+    doc.get("__onload").filter(|onload| onload.is_object())
+        .or_else(|| state.desk_loads.form_extras.as_ref().and_then(|extras| extras.onload.as_ref()))
 }
 
 fn load_onload(
@@ -33,7 +53,7 @@ pub(super) fn open(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     if state.frappe_current_document.is_empty() || !can_open(doc, state.frappe_boot.as_ref(), &doc["__onload"]) {
         return;
     }
-    if let Some(onload) = doc.get("__onload").filter(|onload| onload.is_object()) {
+    if let Some(onload) = cached_onload(state, doc) {
         open_loaded(app, state, desk, onload.clone());
     } else {
         load_onload(app, state, desk, open_loaded);
@@ -107,7 +127,7 @@ pub(super) fn valuation_edited(
         doc["doctype"] == "Item" && !state.frappe_current_document.is_empty()
             && key == "valuation_method" && value == "Moving Average" && doc[key] != value
     }) else { return false; };
-    if let Some(onload) = doc.get("__onload").filter(|onload| onload.is_object()) {
+    if let Some(onload) = cached_onload(state, doc) {
         if valuation_warning(app, onload) {
             return true;
         }
