@@ -1,5 +1,6 @@
 use super::*;
 use super::link_queries::FormLink;
+use super::stock_entry;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::list::frappe_js_truthy;
 use super::super::{transaction_defaults, transaction_triggers};
@@ -257,12 +258,24 @@ pub(super) fn bind_grid(
                     }
                 }
             }
-            if !item_rows.is_empty() && transaction_item_doctype(active_frappe_doctype(&state)) {
+            let stock_items = stock_entry::handles(&draft, key.as_str(), "item_code");
+            if !item_rows.is_empty() && (stock_items || transaction_item_doctype(active_frappe_doctype(&state))) {
                 let Some(client) = state.erp_client.clone() else { return false };
                 let original = original.clone();
                 let table_key = key.to_string();
+                let defaults = state.sysdefaults.clone();
+                let boot = state.frappe_boot.clone();
+                let metadata = state.frappe_metadata.get(active_frappe_doctype(&state)).cloned();
                 return spawn_form_operation(&app, &desk.borrow(), move || -> Result<Value, String> {
+                    let settings = TransactionSettings {
+                        defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+                    };
                     for row in item_rows {
+                        if stock_items {
+                            let precision = settings.precision(&draft);
+                            stock_entry::edit_row(&client, &mut draft, row - 1, "item_code", &precision)?;
+                            continue;
+                        }
                         let preview = khitmee_erp::views::retry_when_busy(|| client.process_transaction_item(&draft, &table_key, row))
                             .map_err(|error| friendly_message(error.as_ref()))?;
                         if let Some(mut preview) = preview {
@@ -379,7 +392,9 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    if is_tax_account_edit(table_key, field) {
+    if stock_entry::handles(doc, table_key, field) {
+        edit_stock_entry_row(app, state, desk, row, field);
+    } else if is_tax_account_edit(table_key, field) {
         edit_tax_account(app, state, desk, row);
     } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
@@ -688,6 +703,33 @@ pub(super) fn refresh_transaction_item_edit(
     );
 }
 
+fn edit_stock_entry_row(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone())
+    else { return };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get("Stock Entry").cloned();
+    let field = field.to_owned();
+    let original = doc.clone();
+    spawn_form_operation(app, desk, move || {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        let precision = settings.precision(&doc);
+        stock_entry::edit_row(&client, &mut doc, index, &field, &precision).map(|()| doc)
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Err(error) => show_alert(error, "red"),
+        }
+    });
+}
+
 fn show_transaction_item_result(
     app: &AppWindow,
     state: &mut PilotState,
@@ -943,7 +985,9 @@ pub(super) fn choose_child_link(
 ) {
     let modal = &desk.write.state.child_row_modal;
     let tax_account = is_tax_account_edit(&modal.table_fieldname, field);
-    if tax_account && app.get_frappe_form_busy() {
+    let stock_item = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| stock_entry::handles(doc, &modal.table_fieldname, field));
+    if (tax_account || stock_item) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {
@@ -957,7 +1001,9 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
-    if tax_account {
+    if stock_item {
+        edit_stock_entry_row(app, state, desk, modal.row_index, field);
+    } else if tax_account {
         let index = modal.row_index;
         edit_tax_account(app, state, desk, index);
         refresh_tax_modal(app, state, desk, index);

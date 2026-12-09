@@ -8,6 +8,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+mod stock_entry;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
 pub(super) mod update_items;

@@ -1,0 +1,274 @@
+use super::{friendly_message, ErpClient};
+use crate::frappe_core::list::{frappe_js_equal, frappe_js_number as number, frappe_js_truthy as truthy};
+use crate::frappe_core::transaction_totals::{rounded_field, TransactionPrecision};
+use khitmee_erp::write_path::local_doc_name;
+use serde_json::{json, Value};
+
+const STOCK_ENTRY: &str = "Stock Entry";
+const CHILD: &str = "Stock Entry Detail";
+const UOM: &str = "erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details";
+const RATE: &str = "erpnext.stock.utils.get_incoming_rate";
+
+pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
+    doc["doctype"] == STOCK_ENTRY && table == "items"
+        && matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate")
+}
+
+pub(super) fn edit_row(
+    client: &ErpClient,
+    doc: &mut Value,
+    index: usize,
+    field: &str,
+    precision: &TransactionPrecision<'_>,
+) -> Result<(), String> {
+    let warehouse = |row: &Value| {
+        ["s_warehouse", "t_warehouse"].into_iter()
+            .find_map(|field| row[field].as_str().filter(|value| !value.is_empty()))
+            .unwrap_or_default().to_owned()
+    };
+    if field == "item_code" {
+        doc["items"][index]["image"] = "".into();
+        if !truthy(&doc["items"][index]["item_code"]) {
+            return Ok(());
+        }
+    }
+    if doc["items"][index]["name"].is_null() && field != "basic_rate" {
+        let rows = doc["items"].as_array().unwrap();
+        let name = (index + 1..).map(|sequence| local_doc_name(CHILD, sequence))
+            .find(|candidate| rows.iter().all(|row| row["name"] != candidate.as_str()))
+            .unwrap();
+        doc["items"][index]["name"] = name.into();
+    }
+
+    let row = &doc["items"][index];
+    let from_source = truthy(&row["s_warehouse"]);
+    let mut rate_calls = 0;
+    let mut recalculate_amount = false;
+    let mut changed_uom = field == "uom";
+    match field {
+        "item_code" => {
+            let mut args = json!({
+                "warehouse":warehouse(row), "company":doc["company"], "voucher_type":STOCK_ENTRY,
+                "voucher_no":row["name"], "allow_zero_valuation":1,
+            });
+            for field in ["item_code", "transfer_qty", "serial_no", "batch_no", "bom_no",
+                "expense_account", "cost_center", "qty"] {
+                if let Some(value) = row.get(field) {
+                    args[field] = value.clone();
+                }
+            }
+            let mut result = client.call_document_method(doc, "get_item_details", &args)
+                .map_err(|error| friendly_message(error.as_ref()))?;
+            if let Some(fields) = result.as_object_mut() {
+                fields.retain(|_, value| truthy(value));
+                changed_uom = fields.get("uom").is_some_and(|uom| !frappe_js_equal(uom, &row["uom"]));
+                for field in ["qty", "conversion_factor", "basic_rate"] {
+                    if fields.get(field).is_some_and(|value| !frappe_js_equal(value, &row[field])) {
+                        recalculate_amount = true;
+                        if field == "conversion_factor" || field == "qty" && from_source {
+                            rate_calls += 1;
+                        }
+                    }
+                }
+                doc["items"][index].as_object_mut().unwrap().append(fields);
+            }
+        }
+        "qty" => {
+            rate_calls = u8::from(from_source);
+            recalculate_amount = true;
+        }
+        "conversion_factor" => rate_calls = 1,
+        "transfer_qty" => {
+            let qty = number(&row["qty"]);
+            let transfer = number(&row["transfer_qty"]);
+            let factor = if qty != 0.0 && transfer != 0.0 { transfer / qty } else { 1.0 };
+            if number(&row["conversion_factor"]) != factor {
+                doc["items"][index]["conversion_factor"] = json!(factor);
+                rate_calls = 1;
+            }
+        }
+        "basic_rate" => recalculate_amount = true,
+        _ => {}
+    }
+    let row = &doc["items"][index];
+    if changed_uom && truthy(&row["uom"]) && truthy(&row["item_code"]) {
+        let mut result = client.post_method(UOM, &json!({
+            "item_code":row["item_code"], "uom":row["uom"], "qty":row["qty"],
+        })).map_err(|error| friendly_message(error.as_ref()))?;
+        if let Some(fields) = result.as_object_mut() {
+            if fields.get("conversion_factor").is_some_and(|value| !frappe_js_equal(value, &row["conversion_factor"])) {
+                rate_calls += 1;
+            }
+            doc["items"][index].as_object_mut().unwrap().append(fields);
+        }
+    }
+    if field == "qty" || rate_calls > 0 {
+        let row = &mut doc["items"][index];
+        row["transfer_qty"] = json!(number(&row["qty"]) * number(&row["conversion_factor"]));
+    }
+    for _ in 0..rate_calls {
+        let row = &doc["items"][index];
+        if truthy(&row["set_basic_rate_manually"]) {
+            recalculate_amount = true;
+        } else if truthy(&row["item_code"]) || truthy(&row["serial_no"]) {
+            let qty = number(&row["transfer_qty"]);
+            let qty = if doc["purpose"] == "Material Receipt" && truthy(&row["batch_no"]) {
+                -qty.abs()
+            } else if from_source {
+                -qty
+            } else {
+                qty
+            };
+            let mut args = json!({
+                "posting_date":doc["posting_date"], "posting_time":doc["posting_time"],
+                "warehouse":warehouse(row), "company":doc["company"], "qty":qty,
+                "voucher_type":STOCK_ENTRY, "voucher_no":row["name"], "allow_zero_valuation":1,
+            });
+            for field in ["item_code", "serial_no", "batch_no"] {
+                if let Some(value) = row.get(field) {
+                    args[field] = value.clone();
+                }
+            }
+            let rate = client.post_method(RATE, &json!({"args":args}))
+                .map_err(|error| friendly_message(error.as_ref()))?;
+            doc["items"][index]["basic_rate"] = json!(number(&rate));
+            recalculate_amount = true;
+        }
+    }
+    if recalculate_amount {
+        let row = &mut doc["items"][index];
+        row["basic_amount"] = json!(rounded_field(
+            number(&row["transfer_qty"]) * number(&row["basic_rate"]), "basic_amount", row, precision,
+        ));
+        let total = doc["additional_costs"].as_array().into_iter().flatten()
+            .map(|row| number(&row["base_amount"])).sum();
+        doc["total_additional_costs"] = json!(rounded_field(total, "total_additional_costs", doc, precision));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use crate::frappe_core::Route;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    const ITEM: &str = "POST /api/method/run_doc_method";
+    const UOM: &str = "POST /api/method/erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details";
+    const RATE: &str = "POST /api/method/erpnext.stock.utils.get_incoming_rate";
+
+    #[test]
+    fn stock_entry_item_selection_uses_draft_warehouse_and_updates_valuation() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = match request.route.as_str() {
+                    ITEM => json!({
+                        "uom":"Nos", "stock_uom":"Nos", "item_name":"Widget",
+                        "qty":3, "conversion_factor":1, "transfer_qty":3, "actual_qty":24,
+                        "basic_rate":8.25, "expense_account":"Stock Variance", "image":"",
+                        "barcode":"1234", "has_serial_no":0, "has_batch_no":0
+                    }),
+                    UOM => json!({"conversion_factor":1, "transfer_qty":3}),
+                    _ => json!({}),
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            app.invoke_frappe_grid_edit("items".into(), 0, "item_code".into(), "SKU".into());
+            events.until("stock item details", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            let row = &doc["items"][0];
+            assert_eq!(row["uom"], "Nos");
+            assert_eq!(row["actual_qty"], 24);
+            assert_eq!(row["basic_rate"], 8.25);
+            assert_eq!(row["basic_amount"], 24.75);
+            assert_eq!(row["barcode"], "1234");
+            assert_eq!(row["qty"], 3);
+            assert_eq!(row["image"], "");
+            assert_eq!(row["expense_account"], "Stock Variance");
+            assert_eq!(doc["total_additional_costs"].as_f64(), Some(2.0));
+
+            let requests = server.requests.lock().unwrap();
+            let relevant: Vec<_> = requests.iter()
+                .filter(|req| matches!(req.route.as_str(), ITEM | UOM | RATE)).collect();
+            assert_eq!(relevant.iter().map(|req| req.route.as_str()).collect::<Vec<_>>(), [ITEM, UOM]);
+            let url = reqwest::Url::parse(&format!("http://localhost/?{}", relevant[0].body)).unwrap();
+            let fields: HashMap<_, _> = url.query_pairs().into_owned().collect();
+            assert_eq!(fields["method"], "get_item_details");
+            let sent: Value = serde_json::from_str(&fields["docs"]).unwrap();
+            assert_eq!(sent["name"], "STE-1");
+            assert_eq!(sent["items"][0]["item_code"], "SKU");
+            assert_eq!(sent["items"][0]["image"], "");
+            assert_eq!(serde_json::from_str::<Value>(&fields["args"]).unwrap(), json!({
+                "item_code":"SKU", "warehouse":"Stores", "transfer_qty":3, "serial_no":"",
+                "batch_no":"", "bom_no":"", "expense_account":"", "cost_center":"Main",
+                "company":"Co", "qty":3, "voucher_type":"Stock Entry", "voucher_no":"line",
+                "allow_zero_valuation":1,
+            }));
+            assert_eq!(serde_json::from_str::<Value>(&relevant[1].body).unwrap(),
+                json!({"item_code":"SKU", "uom":"Nos", "qty":3}));
+        });
+    }
+
+    #[test]
+    fn stock_entry_source_qty_revalues_stock_and_open_modal() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":4.5})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            app.invoke_frappe_grid_open("items".into(), 0);
+            app.invoke_child_modal_field_edited("qty".into(), "5".into());
+            events.until("stock valuation", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+            assert_eq!(row["transfer_qty"].as_f64(), Some(5.0));
+            assert_eq!(row["basic_rate"], 4.5);
+            assert_eq!(row["basic_amount"], 22.5);
+            assert!(fixture.desk.borrow().write.state.child_row_modal.fields.iter()
+                .any(|field| field.key == "basic_amount" && field.value == "22.5"));
+            let requests = server.requests.lock().unwrap();
+            let calls: Vec<_> = requests.iter().filter(|req| req.route == RATE).collect();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(serde_json::from_str::<Value>(&calls[0].body).unwrap(), json!({"args":{
+                "item_code":"OLD", "posting_date":"2026-12-09", "posting_time":"10:00:00",
+                "warehouse":"Stores", "serial_no":"", "batch_no":"", "company":"Co",
+                "qty":-5.0, "voucher_type":"Stock Entry", "voucher_no":"line", "allow_zero_valuation":1,
+            }}));
+        });
+    }
+
+    fn fixture(server: &DeskServer) -> DeskFixture {
+        let fixture = DeskFixture::signed_in(&server.url,
+            Route::Form { doctype:"Stock Entry".into(), name:"STE-1".into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Stock Entry".into()];
+            state.frappe_current_document = "STE-1".into();
+            state.frappe_metadata.insert("Stock Entry".into(), json!({"docs":[
+                {"name":"Stock Entry","fields":[
+                    {"fieldname":"items","fieldtype":"Table","options":"Stock Entry Detail"},
+                    {"fieldname":"total_additional_costs","fieldtype":"Currency"}
+                ]},
+                {"name":"Stock Entry Detail","fields":[
+                    {"fieldname":"item_code","fieldtype":"Link","options":"Item","in_list_view":1},
+                    {"fieldname":"qty","fieldtype":"Float","in_list_view":1},
+                    {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1}
+                ]}
+            ]}));
+            state.frappe_current_document_payload = Some(json!({
+                "doctype":"Stock Entry", "name":"STE-1", "docstatus":0, "company":"Co",
+                "purpose":"Material Issue", "posting_date":"2026-12-09", "posting_time":"10:00:00",
+                "items":[{"name":"line", "doctype":"Stock Entry Detail", "idx":1, "item_code":"OLD",
+                    "qty":3, "transfer_qty":3, "conversion_factor":1, "s_warehouse":"Stores",
+                    "uom":"Box", "cost_center":"Main", "image":"/old.png", "serial_no":"",
+                    "batch_no":"", "bom_no":"", "expense_account":""}],
+                "additional_costs":[{"base_amount":2}],
+            }));
+        }
+        fixture.app.set_frappe_show_primary_action(true);
+        fixture
+    }
+}
