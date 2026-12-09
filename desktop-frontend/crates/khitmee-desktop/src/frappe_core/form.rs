@@ -551,6 +551,9 @@ pub(crate) fn frappe_mandatory_depends_on(
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if doc["doctype"] == "Item" && field["fieldname"] == "asset_naming_series" {
+        return frappe_boolish(doc.get("is_fixed_asset")) && frappe_boolish(doc.get("auto_create_assets"));
+    }
     // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
     // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
     if let Some(expression) = field
@@ -653,11 +656,6 @@ pub(crate) fn frappe_missing_mandatory_lines(
         if field.get("fieldtype").and_then(|value| value.as_str()) == Some("Fold")
             || frappe_mandatory_left_to_server(doctype, field, document)
         {
-            continue;
-        }
-        let has_rule = frappe_boolish(field.get("reqd"))
-            || field.get("mandatory_depends_on").and_then(|value| value.as_str()).is_some_and(|value| !value.trim().is_empty());
-        if !has_rule {
             continue;
         }
         if frappe_field_required(field, document) && !frappe_field_has_mandatory_value(field, document) {
@@ -1913,6 +1911,15 @@ pub(crate) fn edit_frappe_form_field(
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    if doc["doctype"] == "Item" {
+        match key {
+            "item_code" if doc["item_name"].as_str().unwrap_or_default().is_empty() => {
+                doc["item_name"] = doc["item_code"].clone();
+            }
+            "is_stock_item" if !frappe_boolish(doc.get("is_stock_item")) => clear_item_tracking(doc),
+            _ => {}
+        }
+    }
     doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
@@ -1920,6 +1927,12 @@ pub(crate) fn edit_frappe_form_field(
         app.set_frappe_primary_action_text("Save".into());
     }
     true
+}
+
+pub(super) fn clear_item_tracking(doc: &mut serde_json::Value) {
+    for field in ["has_serial_no", "has_batch_no", "create_new_batch"] {
+        doc[field] = serde_json::json!(0);
+    }
 }
 
 pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &str) {
@@ -2194,6 +2207,7 @@ pub(super) struct FormExtras {
     customer_companies: Option<serde_json::Value>,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
+    pub(super) item_asset_naming_series: Option<String>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2460,6 +2474,11 @@ fn load_deferred_form_data(
         let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
     }, |app, state, _, (extras, sprites, currencies)| {
+        let mut extras = extras;
+        if let Some(current) = &state.desk_loads.form_extras {
+            extras.item_asset_naming_series = current.item_asset_naming_series.clone()
+                .or(extras.item_asset_naming_series);
+        }
         state.desk_loads.form_enriched = true;
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
@@ -2592,6 +2611,13 @@ fn load_form_extras(
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        if doctype == "Item" && !document["__onload"].is_object() {
+            extras.onload = client.get_method("frappe.desk.form.load.getdoc", &[("doctype", "Item"), ("name", name)])
+                .ok().and_then(|reply| reply["docs"][0].get("__onload").cloned());
+        }
+        if doctype == "Item" && frappe_boolish(document.get("is_fixed_asset")) {
+            extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
+        }
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
@@ -2863,8 +2889,43 @@ fn apply_frappe_form(
         .map(|(_, currency)| currency.as_str())
         .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
     let fallback_currency = company_currency.unwrap_or(&state.sysdefaults.default_currency).to_owned();
-    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
-    let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let mut form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
+    let mut form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let item_onload = document.get("__onload").or(extras.onload.as_ref());
+    if doctype == "Item" {
+        let defaults = boot.as_ref().map(|boot| &boot["user"]["defaults"]);
+        if !frappe_boolish(defaults.and_then(|defaults| defaults.get("enable_serial_and_batch_no_for_item"))) {
+            form_js_hidden_fields.extend(["serial_no_series", "batch_number_series", "create_new_batch",
+                "has_expiry_date", "retain_sample"].map(str::to_owned));
+            form_js_read_only_fields.extend(["has_serial_no", "has_batch_no"].map(str::to_owned));
+        }
+        if frappe_boolish(document.get("is_fixed_asset")) {
+            form_js_read_only_fields.extend(["has_serial_no", "serial_no_series"].map(str::to_owned));
+        }
+        if !frappe_boolish(document.get("auto_create_assets")) {
+            form_js_hidden_fields.insert("asset_naming_series".to_owned());
+        }
+        if is_unsaved_new {
+            form_js_hidden_fields.insert("disabled".to_owned());
+        } else if let Some(onload) = item_onload {
+            if frappe_boolish(onload.get("stock_exists")) {
+                form_js_read_only_fields.extend(["is_stock_item", "is_customer_provided_item",
+                    "has_serial_no", "has_batch_no", "has_variants"].map(str::to_owned));
+            }
+            if frappe_boolish(onload.get("asset_exists")) {
+                form_js_read_only_fields.insert("is_fixed_asset".to_owned());
+            }
+        }
+        if defaults.and_then(|defaults| defaults["item_naming_by"].as_str()) != Some("Naming Series")
+            || frappe_truthy(document.get("variant_of"))
+            || (!is_unsaved_new && meta["naming_rule"] == "By \"Naming Series\" field")
+        {
+            form_js_hidden_fields.insert("naming_series".to_owned());
+        }
+        if !frappe_boot_user_can(boot.as_ref(), "can_create", "Item Price") {
+            form_js_hidden_fields.insert("standard_rate".to_owned());
+        }
+    }
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
     let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
     let has_form_permission = |permission: &str| boot.as_ref().is_some_and(|boot| {
@@ -3701,7 +3762,15 @@ fn apply_frappe_form(
                     description_y += part_height;
                     previous_margin = margin_after;
                 }
-                let select_options: Vec<SharedString> = field["options"].as_str()
+                let options = if doctype == "Item" && fieldname == "asset_naming_series" {
+                    item_onload.and_then(|onload| onload["asset_naming_series"].as_str())
+                        .filter(|series| !series.is_empty())
+                        .or(extras.item_asset_naming_series.as_deref())
+                        .or_else(|| field["options"].as_str())
+                } else {
+                    field["options"].as_str()
+                };
+                let select_options: Vec<SharedString> = options
                     .filter(|_| fieldtype == "Select")
                     .map(|options| options.split('\n').map(|option| option.trim().into()).collect())
                     .unwrap_or_default();

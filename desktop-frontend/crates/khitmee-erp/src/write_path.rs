@@ -285,6 +285,16 @@ pub fn build_duplicated_doc(doc: &Value, no_copy_fields: &[String]) -> Value {
     for field in no_copy_fields {
         cloned.remove(field);
     }
+    if doctype == "Item" {
+        cloned.remove("__onload");
+        if let Some(code) = cloned.get("item_code").and_then(Value::as_str).map(str::to_owned) {
+            for field in ["item_name", "description"] {
+                if cloned.get(field).and_then(Value::as_str) == Some(code.as_str()) {
+                    cloned.insert(field.to_owned(), Value::Null);
+                }
+            }
+        }
+    }
     cloned.insert("doctype".to_owned(), Value::String(doctype.clone()));
     cloned.insert("name".to_owned(), Value::String(local_doc_name(&doctype, 1)));
     cloned.insert("docstatus".to_owned(), json!(0));
