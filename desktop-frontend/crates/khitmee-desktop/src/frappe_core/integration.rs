@@ -5004,6 +5004,10 @@ mod form_actions_tests;
 mod list_open_tests;
 
 #[cfg(test)]
+#[path = "transaction_item_tax_tests.rs"]
+mod transaction_item_tax_tests;
+
+#[cfg(test)]
 #[path = "list_group_tests.rs"]
 mod list_group_tests;
 #[cfg(test)]
