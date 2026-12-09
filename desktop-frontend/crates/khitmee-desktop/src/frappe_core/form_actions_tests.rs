@@ -516,7 +516,6 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
         json!({
             "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
             "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
-            "valuation_rate": 30, "weight_per_unit": 2,
             "price_list_rate": 100,
         })
     );
