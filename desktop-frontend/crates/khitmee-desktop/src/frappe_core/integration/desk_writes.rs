@@ -403,8 +403,8 @@ fn show_tax_message(app: &AppWindow, message: &str) {
 }
 
 pub(super) fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, index: usize) {
-    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
-    let row = &mut doc["taxes"][index];
+    let Some(row) = state.frappe_current_document_payload.as_mut()
+        .and_then(|doc| doc.get_mut("taxes")?.get_mut(index)) else { return };
     if !matches!(row["doctype"].as_str(), Some("Sales Taxes and Charges" | "Purchase Taxes and Charges"))
         || value_is_truthy(row.get("docstatus"))
     {
