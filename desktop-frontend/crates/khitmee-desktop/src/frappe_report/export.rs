@@ -141,7 +141,7 @@ impl super::ReportController {
         if index.is_empty() { return None; }
         let identity = index.iter().copied().eq(0..index.len());
         if identity { index.clear(); }
-        let mut filters = self.filters_json();
+        let mut filters = self.state().result_filters.clone();
         filters.as_object_mut()?.retain(|_, value| value.as_i64() != Some(0));
         let applied_filters: serde_json::Map<_, _> = self.state().filters.iter().filter_map(|filter| {
             let value = filters.get(&filter.def.fieldname)?;

@@ -5439,10 +5439,13 @@ mod tests {
                 {"fieldname": "include_drafts", "label": "Include Drafts", "fieldtype": "Check", "default": 0},
             ],
         })));
-        report.apply_report_result(khitmee_erp::report::parse_query_report_response("Sales by Region", &json!({
+        let mut completed_run = report.for_run();
+        completed_run.apply_report_result(khitmee_erp::report::parse_query_report_response("Sales by Region", &json!({
             "columns": ["Region", "Amount:Currency"], "result": [["East", 5], {}, ["West", 2], ["Total", 7]],
             "add_total_row": 1,
         })));
+        report.set_filter_value("company", "Unapplied Co");
+        report.finish_run(completed_run);
         report.toggle_sort(1);
         let dir = tempfile::tempdir().unwrap();
         let path = report.query_excel_export().unwrap().execute(&client, dir.path()).unwrap();
