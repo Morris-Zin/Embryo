@@ -1620,6 +1620,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
         return Ok(());
     }
     let client = desk.workspace.begin_select_workspace()?;
+    let user = desk.workspace.login.logged_user.clone().unwrap_or_else(|| client.username().to_owned());
     let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
     desk.workspace_request = Some(workspace_name.clone());
@@ -1651,7 +1652,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
                         ));
                     };
                     WorkspaceController::hydrate_workspace_page(
-                        &client, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
+                        &client, &user, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
                     );
                     super::route_cache::save_home(&client, &page);
                     page

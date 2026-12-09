@@ -19,8 +19,9 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
             let Some(chart) = page.charts.iter().find(|chart| chart.chart_name == name.as_str()) else { return; };
             let (name, filters) = (name.to_string(), chart.effective_filters.clone());
             let bind_route = desk.router.current().clone();
+            let user = desk.workspace.login.logged_user.clone().unwrap_or_else(|| client.username().to_owned());
             let boot = state.frappe_boot.clone().unwrap_or(Value::Null);
-            spawn_desk_load(&app, &generation, move || ChartFilterDialog::load(&client, name, &boot, &filters),
+            spawn_desk_load(&app, &generation, move || ChartFilterDialog::load(&client, name, user, &boot, &filters),
                 move |app, _, desk, result| {
                     if desk.router.current() != &bind_route { return; }
                     match result {

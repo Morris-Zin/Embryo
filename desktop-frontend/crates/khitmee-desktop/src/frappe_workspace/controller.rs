@@ -339,6 +339,7 @@ impl WorkspaceController {
 
     pub(crate) fn hydrate_workspace_page(
         client: &ErpClient,
+        user: &str,
         page: &mut WorkspacePage,
         publish: Option<&(dyn Fn(WorkspaceWidget) + Sync)>,
     ) {
@@ -377,7 +378,7 @@ impl WorkspaceController {
                 }
             }
             let settings = if page.charts.is_empty() { Value::Null } else {
-                chart_settings(client).ok().flatten().unwrap_or_default()
+                chart_settings(client, user).ok().flatten().unwrap_or_default()
             };
             for (index, chart) in page.charts.iter_mut().enumerate() {
                 let previous = publish.map(|_| chart.clone());
@@ -526,7 +527,7 @@ impl WorkspaceController {
         let result = client
             .workspace_desktop_page(workspace_name)
             .map(|mut page| {
-                Self::hydrate_workspace_page(&client, &mut page, None);
+                Self::hydrate_workspace_page(&client, self.login.logged_user.as_deref().unwrap_or(client.username()), &mut page, None);
                 page
             })
             .map_err(|err| err.to_string());

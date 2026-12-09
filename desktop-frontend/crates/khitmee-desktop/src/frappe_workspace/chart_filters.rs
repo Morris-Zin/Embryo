@@ -10,9 +10,9 @@ use serde_json::{json, Value};
 const SETTINGS: &str = "frappe.desk.doctype.dashboard_settings.dashboard_settings";
 const SOURCE: &str = "frappe.desk.doctype.dashboard_chart_source.dashboard_chart_source.get_config";
 
-pub(super) fn chart_settings(client: &ErpClient) -> ErpResult<Option<Value>> {
+pub(super) fn chart_settings(client: &ErpClient, user: &str) -> ErpResult<Option<Value>> {
     let rows = client.get_method("frappe.desk.reportview.get_list", &[
-        ("doctype", "Dashboard Settings"), ("filters", &json!({"name": client.username()}).to_string()),
+        ("doctype", "Dashboard Settings"), ("filters", &json!({"name": user}).to_string()),
         ("fields", r#"["*"]"#), ("limit", "20"),
     ])?;
     Ok(rows.as_array().and_then(|rows| rows.first()).map(|settings| {
@@ -22,6 +22,7 @@ pub(super) fn chart_settings(client: &ErpClient) -> ErpResult<Option<Value>> {
 
 pub(crate) struct ChartFilterDialog {
     name: String,
+    user: String,
     doc: Value,
     config: Value,
     has_settings: bool,
@@ -30,9 +31,9 @@ pub(crate) struct ChartFilterDialog {
 }
 
 impl ChartFilterDialog {
-    pub(crate) fn load(client: &ErpClient, name: String, boot: &Value, effective_filters: &Value) -> ErpResult<Self> {
+    pub(crate) fn load(client: &ErpClient, name: String, user: String, boot: &Value, effective_filters: &Value) -> ErpResult<Self> {
         let doc = client.load_doc_with_info("Dashboard Chart", &name)?.doc;
-        let settings = chart_settings(client)?;
+        let settings = chart_settings(client, &user)?;
         let config = settings.as_ref().and_then(|settings| settings.get(&name)).cloned().unwrap_or_else(|| json!({}));
         let bundle = match doc["chart_type"].as_str() {
             Some("Report") => client.get_report_script(doc["report_name"].as_str().unwrap_or_default())?,
@@ -52,7 +53,7 @@ impl ChartFilterDialog {
                     read_only: false, description: String::new(),
                 }
             }).collect();
-        Ok(Self { name, doc, config, has_settings: settings.is_some(), values, fields })
+        Ok(Self { name, user, doc, config, has_settings: settings.is_some(), values, fields })
     }
 
     pub(crate) fn name(&self) -> &str { &self.name }
@@ -77,7 +78,7 @@ impl ChartFilterDialog {
 
     pub(crate) fn save(mut self, client: &ErpClient, mut chart: WorkspaceChart) -> ErpResult<(WorkspaceChart, Option<String>)> {
         if !self.has_settings {
-            client.post_method(&format!("{SETTINGS}.create_dashboard_settings"), &json!({"user": client.username()}))?;
+            client.post_method(&format!("{SETTINGS}.create_dashboard_settings"), &json!({"user": self.user}))?;
         }
         self.values.retain(|key, value| self.fields.iter().any(|field| field.key == *key)
             && !value.is_null() && value.as_str().is_none_or(|value| !value.trim().is_empty()));

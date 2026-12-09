@@ -103,7 +103,7 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         let url = reqwest::Url::parse(&format!("http://fixture{}", settings.route.strip_prefix("GET ").unwrap())).unwrap();
         let query: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(query, [
-            ("doctype", "Dashboard Settings"), ("filters", r#"{"name":"Fixture"}"#),
+            ("doctype", "Dashboard Settings"), ("filters", r#"{"name":"desk-regression@example.invalid"}"#),
             ("fields", r#"["*"]"#), ("limit", "20"),
         ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect());
         let save = requests.iter().position(|request| request.route == SAVE).unwrap();
