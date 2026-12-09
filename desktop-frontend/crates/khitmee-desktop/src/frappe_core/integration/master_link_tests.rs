@@ -50,14 +50,18 @@ fn item_reorder_and_customer_detail_apply_the_web_triggers() {
         assert_eq!(doc()["customer_items"][0]["customer_group"], "Retail");
         app.set_frappe_show_primary_action(true);
         app.invoke_frappe_grid_open("customer_items".into(), 0);
+        app.invoke_child_modal_field_edited("customer_group".into(), "Whole".into());
         app.invoke_child_modal_field_edited("customer_group".into(), "Wholesale".into());
+        assert_eq!(doc()["customer_items"][0]["customer_group"], "Retail");
+        assert!(!app.get_frappe_form_busy());
+        app.invoke_child_modal_field_committed("customer_group".into(), "Wholesale".into());
         events.until("Customer detail group restored", || !app.get_frappe_form_busy());
         assert_eq!(doc()["customer_items"][0]["customer_group"], "Retail");
         assert!(desk_writes::edit_transaction_header(app, &fixture.state.borrow(), &fixture.desk.borrow(),
             "restrict_to_companies", "Check", "0"));
         events.until("cleared allowed companies", || !app.get_frappe_form_busy());
         assert_eq!(doc()["allowed_companies"], json!([]));
-        assert!(server.requests.lock().unwrap().iter().any(|req| req.route.starts_with("GET /api/method/frappe.desk.form.load.getdoc?")));
+        assert_eq!(server.requests.lock().unwrap().iter().filter(|req| req.route.starts_with("GET /api/method/frappe.desk.form.load.getdoc?")).count(), 2);
     });
 }
 

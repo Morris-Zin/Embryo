@@ -1534,7 +1534,8 @@ export component AppWindow inherits Window {
         total-rows: root.child-modal-total-rows;
         fields: root.child-modal-fields;
         read-only: root.child-modal-read-only || (root.frappe-form-busy
-            && (root.frappe-document-doctype == "Stock Entry" || root.frappe-document-doctype == "Journal Entry"));
+            && (root.frappe-document-doctype == "Stock Entry" || root.frappe-document-doctype == "Journal Entry"
+                || root.frappe-document-doctype == "Item"));
         field-edited(k, v) => { root.child-modal-field-edited(k, v); }
         field-accepted(k, v) => { root.child-modal-field-accepted(k, v); }
         field-committed(k, v) => { root.child-modal-field-committed(k, v); }

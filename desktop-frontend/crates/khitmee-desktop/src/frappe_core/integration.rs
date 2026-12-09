@@ -2091,7 +2091,11 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
+    let table = &modal.table_fieldname;
+    let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || master_fields::handles_child(doc, table, key)
+        || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
+    if !modal.open || modal.read_only || !reactive {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
@@ -4382,13 +4386,6 @@ pub fn bind_full_desk_callbacks(
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
             if updated {
                 state_ref.frappe_form_dirty = true;
-                let modal = &desk_ref.write.state.child_row_modal;
-                if master_fields::child_edited(&app, &state_ref, &desk_ref, &modal.table_fieldname,
-                    modal.row_index, key.as_str())
-                {
-                    sync_write_dialogs_to_ui(&app, &desk_ref);
-                    return;
-                }
             }
             let modal = &desk_ref.write.state.child_row_modal;
             if desk_writes::is_tax_account_edit(&modal.table_fieldname, key.as_str()) {

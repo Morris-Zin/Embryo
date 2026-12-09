@@ -24,10 +24,16 @@ pub(super) fn initialize_child(doc: &mut Value, table: &str, index: usize) {
     }
 }
 
+pub(super) fn handles_child(doc: &Value, table: &str, field: &str) -> bool {
+    doc["doctype"] == "Item" && matches!((table, field),
+        ("reorder_levels", "warehouse_group") | ("customer_items", "customer_name" | "customer_group")
+        | ("attributes", "attribute") | ("taxes", "tax_type"))
+}
+
 pub(super) fn child_edited(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, table: &str, index: usize, field: &str,
 ) -> bool {
-    let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| doc["doctype"] == "Item") else { return false; };
+    let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| handles_child(doc, table, field)) else { return false; };
     let Some(row) = doc[table].get(index) else { return false; };
     if table == "reorder_levels" && field == "warehouse_group" {
         if row[field].as_str().is_none_or(str::is_empty) {
