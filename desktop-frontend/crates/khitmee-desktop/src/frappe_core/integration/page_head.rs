@@ -191,7 +191,13 @@ pub(super) fn request_transit_event(app: &AppWindow, state: &mut PilotState, des
     action: &str, value: &str) {
     if !app.get_request_transit_open() { return; }
     match action {
-        "close" => app.set_request_transit_open(false),
+        "close" => {
+            app.set_request_transit_open(false);
+            if desk.write.state.link_popup.open {
+                desk.write.dismiss_link_popup();
+                sync_write_dialogs_to_ui(app, desk);
+            }
+        }
         "edit" => app.set_request_transit_warehouse(value.into()),
         "choose" => {
             app.set_request_transit_warehouse(value.into());
