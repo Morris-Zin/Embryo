@@ -814,7 +814,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
         let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
         let mut doc = json!({"doctype": doctype, "company": "Co", "transaction_date": "2026-12-09",
             "customer_group": "Retail", "supplier_group": "Local Vendors", "tax_category": "Old", "taxes": [],
-            "shipping_address_name": if buying { "" } else { "Ship To" }});
+            "conversion_rate": 1, "shipping_address_name": if buying { "" } else { "Ship To" }});
         if buying {
             doc["supplier"] = json!("Party");
         } else {
@@ -824,7 +824,6 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
         doc[address] = json!("New Address");
         if with_items {
             doc["items"] = json!([item()]);
-            doc["conversion_rate"] = json!(1);
         }
         let settings = TransactionSettings { defaults: &Default::default(), boot: None, metadata: None };
         apply_header_trigger(&client, &mut doc, address, &settings).unwrap();
