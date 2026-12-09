@@ -550,6 +550,17 @@ pub(super) fn form_action(
         }
         return;
     }
+    if doctype == "Journal Entry" {
+        let method = match action {
+            "get_balance" => Some("get_balance"),
+            "get_balance_for_periodic_accounting" => Some("get_balance_for_periodic_accounting"),
+            _ => None,
+        };
+        if let Some(method) = method {
+            desk_writes::journal_balance(app, state, desk, method);
+            return;
+        }
+    }
     if doctype == "Payment Entry" && super::payment_outstanding::open(app, state, desk, action) {
         return;
     }
