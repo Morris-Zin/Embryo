@@ -1,10 +1,17 @@
 import { CheckBox, ComboBox } from "std-widgets.slint";
 import { ActionHitTarget, Button } from "design-system.slint";
-import { Design } from "theme.slint";
+import { Design, Theme } from "theme.slint";
+import { DeskCheck } from "generated/desk_controls.slint";
 import { FrappeTokens } from "frappe.slint";
 
 // Reusable write-path dialogs and overlays for the generic Frappe desktop shell.
 // All colors flow from Design (theme.slint) and FrappeTokens (frappe.slint).
+
+export struct FrappeGroupFieldChoice {
+    key: string,
+    label: string,
+    checked: bool,
+}
 
 export struct FrappeLinkOption {
     value: string,
@@ -387,6 +394,111 @@ export component FrappeLinkAutocompletePopup inherits Rectangle {
             if root.allow-clear: DialogActionButton {
                 text: "Clear " + root.field-label;
                 clicked => { root.option-selected(""); }
+            }
+        }
+    }
+}
+
+export component FrappeGroupFieldEditor inherits FocusScope {
+    in property <[FrappeGroupFieldChoice]> choices;
+    in property <bool> saving;
+    in property <string> error-message;
+    callback search(string);
+    callback toggle(string, bool);
+    callback save();
+    callback close();
+
+    forward-focus: search-field;
+    init => { self.focus(); }
+    key-pressed(event) => {
+        if event.text == Key.Escape && !root.saving {
+            root.close();
+            accept
+        } else { reject }
+    }
+    Rectangle { background: Design.text.with-alpha(0.35); }
+    TouchArea {}
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 48px, 620px);
+        height: min(parent.height - 48px, 450px);
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: FrappeTokens.border;
+        background: FrappeTokens.surface;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text {
+                text: "Select Filters";
+                font-family: Design.font-family;
+                font-size: 16px;
+                font-weight: 600;
+                color: FrappeTokens.text-strong;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            search-field := DialogTextField {
+                placeholder-text: "Search";
+                read-only: root.saving;
+                edited(text) => { root.search(text); }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(32px, ceil(root.choices.length / 2) * 32px);
+                for choice[index] in root.choices: Rectangle {
+                    x: mod(index, 2) * parent.width / 2;
+                    y: floor(index / 2) * 32px;
+                    width: parent.width / 2;
+                    height: 32px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: check.has-focus ? FrappeTokens.focus : transparent;
+                    check := DeskCheck {
+                        width: parent.width;
+                        height: parent.height;
+                        dark: Theme.dark;
+                        enabled: !root.saving;
+                        text: choice.label;
+                        checked: choice.checked;
+                        toggled(checked) => { root.toggle(choice.key, checked); }
+                    }
+                }
+                if root.choices.length == 0: Text {
+                    text: "No values to show";
+                    color: FrappeTokens.text;
+                    font-family: Design.font-family;
+                    font-size: 13px;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+            }
+            if root.error-message != "": Text {
+                text: root.error-message;
+                font-family: Design.font-family;
+                font-size: 13px;
+                color: Design.danger;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: "Cancel";
+                    variant: "secondary";
+                    enabled: !root.saving;
+                    clicked => { root.close(); }
+                }
+                Button {
+                    text: "Save";
+                    loading: root.saving;
+                    clicked => { root.save(); }
+                }
             }
         }
     }
