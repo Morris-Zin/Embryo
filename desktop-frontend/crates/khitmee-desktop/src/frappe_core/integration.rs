@@ -4123,7 +4123,16 @@ pub fn bind_full_desk_callbacks(
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
+            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+                && key == "included_in_print_rate"
+            {
+                let index = modal.row_index;
+                desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);
+                if let Some(doc) = &state_ref.frappe_current_document_payload {
+                    desk_ref.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+                }
+            } else if modal.table_fieldname == "items" && desk_writes::transaction_trigger_field(key.as_str()) {
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     modal.row_index, key.to_string());
             }

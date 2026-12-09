@@ -2,7 +2,7 @@ use super::*;
 use super::link_queries::FormLink;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::{transaction_defaults, transaction_triggers};
-use super::super::transaction_totals::TransactionSettings;
+use super::super::transaction_totals::{calculate_transaction_totals, TransactionSettings};
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
@@ -378,7 +378,9 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    if field == "item_code" && !value.is_empty() {
+    if table_key == "taxes" && field == "included_in_print_rate" {
+        refresh_transaction_inclusive_tax(app, state, row);
+    } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
     } else if table_key == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
@@ -481,6 +483,44 @@ fn export_grid_csv(doc: &Value, key: &str, table: &Value, child: &Value) -> Resu
         message: None,
     };
     export_report_to_dir(&result, &default_export_dir(), ExportFormat::Csv).map_err(|error| error.to_string())
+}
+
+pub(super) fn refresh_transaction_inclusive_tax(
+    app: &AppWindow, state: &mut PilotState, index: usize,
+) {
+    let doctype = active_frappe_doctype(state);
+    if !transaction_item_doctype(doctype) {
+        return;
+    }
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults,
+        boot: state.frappe_boot.as_ref(),
+        metadata: state.frappe_metadata.get(doctype),
+    };
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+    let Some(rows) = doc["taxes"].as_array_mut() else { return };
+    let Some(row) = rows.get_mut(index) else { return };
+    let validation = transaction_triggers::validate_tax_row(row).map_err(str::to_owned)
+        .and_then(|()| transaction_triggers::validate_inclusive_tax(rows, index));
+    let validation = match validation {
+        Err(error) => {
+            rows[index]["included_in_print_rate"] = 0.into();
+            Err(error)
+        }
+        Ok(()) => (0..rows.len()).try_for_each(|i| {
+            transaction_triggers::validate_tax_row(&mut rows[i]).map_err(str::to_owned)?;
+            transaction_triggers::validate_inclusive_tax(rows, i)
+        }),
+    };
+    if validation.is_ok() {
+        *doc = calculate_transaction_totals(doc, &settings);
+    }
+    repaint_frappe_form(app, state);
+    if let Err(message) = validation {
+        app.set_frappe_message_title("Error".into());
+        app.set_frappe_message_text(message.into());
+        app.set_frappe_message_open(true);
+    }
 }
 
 fn transaction_item_doctype(doctype: &str) -> bool {
