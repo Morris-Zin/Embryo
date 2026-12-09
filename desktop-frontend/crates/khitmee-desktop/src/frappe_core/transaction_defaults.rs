@@ -438,6 +438,14 @@ pub(crate) fn apply_trigger(
         doc["price_list_currency"] = Value::Null;
         doc["plc_conversion_rate"] = Value::Null;
     }
+    if field == "company" {
+        if let Some(settings) = item_tax_settings {
+            super::transaction_triggers::restore_item_template_taxes(doc, settings);
+            if doc["items"].as_array().is_some_and(|items| !items.is_empty()) {
+                *doc = super::transaction_totals::calculate_transaction_totals(doc, settings)?;
+            }
+        }
+    }
     Ok(())
 }
 
