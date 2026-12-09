@@ -52,3 +52,59 @@ fn item_prices_panel_reads_prices_and_seeds_a_new_price() {
         assert_eq!(server.requests.lock().unwrap().iter().filter(|call| call.route == PRICES).count(), 1);
     });
 }
+
+#[test]
+fn item_price_links_fetch_the_script_fields() {
+    const VALIDATE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            if request.route != VALIDATE {
+                return DeskReply::json(json!({}));
+            }
+            let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
+            let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(args["reference_doctype"], "Item Price");
+            let fields = serde_json::from_str::<Value>(&args["fields_to_fetch"]).unwrap();
+            let message = match args["doctype"].as_ref() {
+                "Item" => {
+                    assert_eq!(args["docname"], "SKU-1");
+                    assert_eq!(fields, json!(["stock_uom", "item_name", "description"]));
+                    json!({"name": "SKU-1", "stock_uom": "Box", "item_name": "Tea", "description": "Black tea"})
+                }
+                "Price List" => {
+                    assert_eq!(args["docname"], "Retail");
+                    assert_eq!(fields, json!(["currency", "buying", "selling"]));
+                    json!({"name": "Retail", "currency": "MMK", "buying": 0, "selling": 1})
+                }
+                doctype => panic!("Unexpected Item Price Link {doctype}"),
+            };
+            DeskReply::json(json!({"message": message}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Item Price".into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Item Price".into();
+            state.frappe_current_document.clear();
+            state.frappe_current_document_payload = Some(json!({"doctype": "Item Price", "name": "new-item-price-1", "__islocal": 1}));
+            state.frappe_metadata.insert("Item Price".into(), json!({"docs": [
+                {"doctype": "DocType", "name": "Item Price", "fields": [
+                    {"fieldname": "uom", "fieldtype": "Link", "fetch_from": "item_code.stock_uom"},
+                    {"fieldname": "currency", "fieldtype": "Link", "fetch_from": "price_list.currency"}
+                ]}
+            ]}));
+        }
+        let app = &fixture.app;
+        for (field, target, value) in [("item_code", "Item", "SKU-1"), ("price_list", "Price List", "Retail")] {
+            desk_writes::choose_form_link(app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                field.into(), target.into(), value.into());
+            events.until("Item Price link fetch", || !app.get_frappe_form_busy());
+        }
+        let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        assert_eq!(doc["item_name"], "Tea");
+        assert_eq!(doc["item_description"], "Black tea");
+        assert_eq!(doc["uom"], "Box");
+        assert_eq!(doc["currency"], "MMK");
+        assert_eq!(doc["buying"], 0);
+        assert_eq!(doc["selling"], 1);
+    });
+}
