@@ -4216,6 +4216,8 @@ pub fn bind_full_desk_callbacks(
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
+                } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "warehouse" {
+                    stock_selector::action(&app, &state.borrow(), &mut desk_ref, &key);
                 } else if !desk_ref.write.state.quick_entry.open {
                     desk_writes::choose_form_link(&app, &state.borrow(), &desk_ref, key, target, chosen);
                 }
@@ -4266,14 +4268,18 @@ pub fn bind_full_desk_callbacks(
             if desk_ref.write.state.quick_entry.busy {
                 return;
             }
-            if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE
-                && stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str())
-            {
-                return;
-            }
             desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
+            if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
+                stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
+    });
+    app.on_stock_selector_field_committed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key| stock_selector::action(&app.unwrap(), &state.borrow(), &mut desk.borrow_mut(), key.as_str())
     });
     app.on_quick_entry_link_search_requested({
         let app = app.as_weak();

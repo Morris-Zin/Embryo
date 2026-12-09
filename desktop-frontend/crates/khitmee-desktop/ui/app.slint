@@ -617,6 +617,7 @@ export component AppWindow inherits Window {
     callback update-items-submit(bool);
     callback update-items-close();
     callback quick-entry-field-edited(string, string);
+    callback stock-selector-field-committed(string);
     callback quick-entry-link-search-requested(string, string);
     callback quick-entry-save-clicked();
     callback quick-entry-edit-full-form-clicked();
@@ -1521,6 +1522,7 @@ export component AppWindow inherits Window {
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
         field-edited(k, v) => { root.quick-entry-field-edited(k, v); }
+        field-committed(k) => { if self.stock-selector { root.stock-selector-field-committed(k); } }
         link-search-requested(k, dt) => { root.quick-entry-link-search-requested(k, dt); }
         save-clicked => { root.quick-entry-save-clicked(); }
         edit-full-form-clicked => { root.quick-entry-edit-full-form-clicked(); }

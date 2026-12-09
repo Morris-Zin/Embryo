@@ -550,6 +550,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> error-message: "";
     in property <bool> busy: false;
     callback field-edited(string, string);
+    callback field-committed(string);
     callback link-search-requested(string, string);
     callback save-clicked();
     callback edit-full-form-clicked();
@@ -646,7 +647,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     for field in root.fields: VerticalLayout {
                         spacing: 4px;
 
-                        if field.fieldtype != "Check" && field.fieldtype != "Button": Text {
+                        if field.fieldtype != "Check": Text {
                             text: field.label + (field.required ? " *" : "");
                             color: FrappeTokens.text;
                             font-family: Design.font-family;
@@ -714,18 +715,15 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             selected(value) => { root.field-edited(field.key, value); }
                         }
 
-                        if field.fieldtype == "Button": DialogActionButton {
-                            text: field.label;
-                            enabled: !root.busy;
-                            clicked => { root.field-edited(field.key, ""); }
-                        }
-                        if field.fieldtype != "Button" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
                             read-only: field.read-only;
                             show-search-affordance: field.fieldtype == "Link";
                             edited(val) => { root.field-edited(field.key, val); }
+                            accepted(_) => { root.field-committed(field.key); }
+                            focus-lost(_) => { root.field-committed(field.key); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
                     }

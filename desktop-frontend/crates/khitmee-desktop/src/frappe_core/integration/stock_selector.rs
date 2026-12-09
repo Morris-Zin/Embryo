@@ -92,7 +92,8 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
         Ok(Some((selection, based_on, entries))) if state.frappe_current_document_payload.as_ref() == Some(&selection.doc) => {
             desk.write.state.child_row_modal.close();
             desk.write.dismiss_link_popup();
-            let draft = json!({"warehouse": selection.warehouse(), "qty": selection.quantity(), "based_on": based_on});
+            let mut draft = json!({"warehouse": selection.warehouse(), "qty": selection.quantity(), "based_on": based_on});
+            draft["last_fetch"] = fetch_values(&draft);
             let mut prompt = QuickEntryState {
                 open: true, doctype: TITLE.into(), link_source: Some(index.to_string()),
                 draft_doc: draft, ..Default::default()
@@ -101,12 +102,10 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
             if selection.outward() {
                 prompt.fields.push(field("qty", "Qty to Fetch", "Float", "", &prompt.draft_doc["qty"]));
                 prompt.fields.push(field("based_on", "Fetch Based On", "Select", "FIFO\nLIFO\nExpiry", &prompt.draft_doc["based_on"]));
-                prompt.fields.push(field("fetch_entries", "Fetch Entries", "Button", "", &Value::Null));
             }
             let (scan, label) = if truthy(&selection.row["has_serial_no"]) { ("scan_serial_no", "Scan Serial No") }
                 else { ("scan_batch_no", "Scan Batch No") };
             prompt.fields.push(field(scan, label, "Data", "", &Value::Null));
-            prompt.fields.push(field("scan_entry", "Add Scanned Entry", "Button", "", &Value::Null));
             prompt.draft_doc["tracked"] = selection.row;
             set_entries(&mut prompt, entries);
             desk.write.state.quick_entry = prompt;
@@ -191,11 +190,23 @@ pub(super) fn link_options(state: &PilotState, prompt: &QuickEntryState, key: &s
     }
 }
 
-pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, key: &str) -> bool {
-    if !matches!(key, "fetch_entries" | "scan_entry") { return false; }
-    let prompt = &desk.write.state.quick_entry;
-    let (Some(selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return true };
-    let fetch = key == "fetch_entries";
+fn fetch_values(doc: &Value) -> Value {
+    json!([doc["warehouse"], doc["qty"], doc["based_on"]])
+}
+
+pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, key: &str) {
+    let fetch = matches!(key, "warehouse" | "qty" | "based_on");
+    if !(fetch || matches!(key, "scan_serial_no" | "scan_batch_no")) { return; }
+    let prompt = &mut desk.write.state.quick_entry;
+    if !prompt.open || prompt.busy { return; }
+    let (Some(selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return };
+    if fetch {
+        let values = fetch_values(&prompt.draft_doc);
+        if !selection.outward() || values == prompt.draft_doc["last_fetch"] { return; }
+        prompt.draft_doc["last_fetch"] = values;
+    } else if !truthy(&prompt.draft_doc[key]) {
+        return;
+    }
     let mut entries = entries(prompt);
     let data = prompt.draft_doc.clone();
     if spawn_form_operation(app, desk, move || -> Result<Vec<Value>, String> {
@@ -240,7 +251,7 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
         desk.write.state.quick_entry.busy = true;
         sync_write_dialogs_to_ui(app, desk);
     }
-    true
+
 }
 
 pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
