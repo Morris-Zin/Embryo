@@ -578,6 +578,8 @@ export component AppWindow inherits Window {
     callback quick-entry-edit-full-form-clicked();
     callback quick-entry-cancelled();
     callback child-modal-field-edited(string, string);
+    callback child-modal-field-accepted(string, string);
+    callback child-modal-field-committed(string, string);
     callback child-modal-link-search-requested(string, string);
     callback child-modal-add-row-clicked();
     callback child-modal-delete-row-clicked();
@@ -1426,6 +1428,8 @@ export component AppWindow inherits Window {
         fields: root.child-modal-fields;
         read-only: root.child-modal-read-only;
         field-edited(k, v) => { root.child-modal-field-edited(k, v); }
+        field-accepted(k, v) => { root.child-modal-field-accepted(k, v); }
+        field-committed(k, v) => { root.child-modal-field-committed(k, v); }
         link-search-requested(k, dt) => { root.child-modal-link-search-requested(k, dt); }
         add-row-clicked => { root.child-modal-add-row-clicked(); }
         delete-row-clicked => { root.child-modal-delete-row-clicked(); }
