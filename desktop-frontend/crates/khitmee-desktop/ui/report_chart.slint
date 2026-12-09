@@ -105,7 +105,7 @@ export component QueryReportChart inherits Rectangle {
             height: line ? 6px : parent.height * abs(sample.ratio - root.plot.zero);
             border-radius: line ? 3px : 0px;
             background: root.ink(sample.series);
-            if !parent.line: TouchArea {
+            if root.plot.kind == "Bar": TouchArea {
                 changed has-hover => {
                     if (self.has-hover) { root.hovered = sample.detail; }
                     else if (root.hovered == sample.detail) { root.hovered = ""; }
