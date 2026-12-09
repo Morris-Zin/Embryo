@@ -1972,7 +1972,7 @@ fn item_setup_duplicate_and_asset_changes_follow_desk() {
             let mut state = fixture.state.borrow_mut();
             state.frappe_doctypes = vec!["Item".into()];
             state.frappe_metadata.insert("Item".into(), json!({"docs": [{
-                "name":"Item", "doctype":"DocType", "fields":fields,
+                "name":"Item", "doctype":"DocType", "autoname":"field:item_code", "fields":fields,
             }]}));
             state.frappe_boot = Some(json!({"user": {"name":"Administrator",
                 "defaults":{"enable_serial_and_batch_no_for_item":"1"}}}));
@@ -1987,6 +1987,8 @@ fn item_setup_duplicate_and_asset_changes_follow_desk() {
             }));
         }
         app.invoke_frappe_action_selected("Duplicate".into());
+        events.until("duplicate has editable Item Code", || app.get_frappe_form_fields().iter()
+            .any(|field| field.key == "item_code" && !field.read_only));
         let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
         assert!(draft()["item_name"].is_null());
         assert!(draft()["description"].is_null());

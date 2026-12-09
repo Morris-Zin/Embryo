@@ -1795,7 +1795,8 @@ pub(crate) fn frappe_build_tab_layouts(
             .and_then(|value| value.as_str())
             .and_then(|value| value.strip_prefix("field:"))
             .unwrap_or_default();
-        let is_saved_autoname_target = !autoname_target.is_empty()
+        let is_saved_autoname_target = !frappe_truthy(document.get("__islocal"))
+            && !autoname_target.is_empty()
             && field.get("fieldname").and_then(|value| value.as_str()) == Some(autoname_target)
             && document
                 .get(autoname_target)
