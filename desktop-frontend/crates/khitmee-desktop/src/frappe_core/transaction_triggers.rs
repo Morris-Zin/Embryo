@@ -1387,6 +1387,32 @@ pub(super) fn refresh_shipping_for_weight(
     client.filter(|_| weight_changed).and_then(|client| apply_shipping_rule(client, doc, settings))
 }
 
+fn calculate_received_qty(
+    doc: &mut Value,
+    index: usize,
+    precision: &TransactionPrecision<'_>,
+) -> Result<(), String> {
+    let is_return = value_is_truthy(doc.get("is_return"));
+    let row = &mut doc["items"][index];
+    let qty = rounded_field(num(row.get("qty")), "qty", row, precision);
+    let rejected = rounded_field(num(row.get("rejected_qty")), "rejected_qty", row, precision);
+    put(row, "qty", qty);
+    put(row, "rejected_qty", rejected);
+    if !is_return && (qty < 0.0 || rejected < 0.0) {
+        let label = if qty < 0.0 { "Accepted Quantity" } else { "Rejected Quantity" };
+        return Err(format!(
+            "Row #{}: {label} can not be negative for item {}",
+            row["idx"],
+            txt(row.get("item_code"))
+        ));
+    }
+    let received = rounded_field(qty + rejected, "received_qty", row, precision);
+    let conversion = rounded_field(num(row.get("conversion_factor")), "conversion_factor", row, precision);
+    put(row, "received_qty", received);
+    put(row, "received_stock_qty", received * conversion);
+    Ok(())
+}
+
 fn stock_uom_rate(doc: &mut Value, index: usize) {
     if let Some(item) = item_mut(doc, index) {
         set_stock_uom_rate(item);
@@ -1495,7 +1521,7 @@ pub(crate) fn apply_item_trigger(
     field: &str,
     settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
-    apply_item_trigger_with_row(client, source, index, field, settings).map(|(doc, _)| doc)
+    apply_item_trigger_with_feedback(client, source, index, field, settings, &mut None).map(|(doc, _)| doc)
 }
 
 pub(super) fn apply_item_trigger_with_row(
@@ -1504,6 +1530,17 @@ pub(super) fn apply_item_trigger_with_row(
     index: usize,
     field: &str,
     settings: &TransactionSettings<'_>,
+) -> Result<(Value, Option<usize>), String> {
+    apply_item_trigger_with_feedback(client, source, index, field, settings, &mut None)
+}
+
+pub(super) fn apply_item_trigger_with_feedback(
+    client: Option<&ErpClient>,
+    source: &Value,
+    index: usize,
+    field: &str,
+    settings: &TransactionSettings<'_>,
+    warning: &mut Option<String>,
 ) -> Result<(Value, Option<usize>), String> {
     let mut doc = source.clone();
     let precision = settings.precision(source);
@@ -1514,24 +1551,9 @@ pub(super) fn apply_item_trigger_with_row(
         .ok_or_else(|| "Missing transaction item".to_owned())?;
     match field {
         "rejected_qty" => {
-            if !matches!(txt(doc.get("doctype")), "Purchase Invoice" | "Purchase Receipt") {
-                return Ok((doc, Some(index)));
+            if matches!(txt(doc.get("doctype")), "Purchase Invoice" | "Purchase Receipt") {
+                calculate_received_qty(&mut doc, index, &precision)?;
             }
-            let is_return = value_is_truthy(doc.get("is_return"));
-            let row = &mut doc["items"][index];
-            let qty = rounded_field(num(row.get("qty")), "qty", row, &precision);
-            let rejected = rounded_field(num(row.get("rejected_qty")), "rejected_qty", row, &precision);
-            if !is_return && (qty < 0.0 || rejected < 0.0) {
-                let label = if qty < 0.0 { "Accepted Quantity" } else { "Rejected Quantity" };
-                return Err(format!("Row #{}: {label} can not be negative for item {}",
-                    row["idx"], txt(row.get("item_code"))));
-            }
-            let received = rounded_field(qty + rejected, "received_qty", row, &precision);
-            let conversion = rounded_field(num(row.get("conversion_factor")), "conversion_factor", row, &precision);
-            put(row, "qty", qty);
-            put(row, "rejected_qty", rejected);
-            put(row, "received_qty", received);
-            put(row, "received_stock_qty", received * conversion);
             return Ok((doc, Some(index)));
         }
         "item_tax_template" => {
@@ -1541,6 +1563,12 @@ pub(super) fn apply_item_trigger_with_row(
             return Ok((doc, Some(index)));
         }
         "qty" => {
+            let doctype = txt(doc.get("doctype"));
+            if doctype == "Purchase Receipt"
+                || (doctype == "Purchase Invoice" && value_is_truthy(doc.get("update_stock")))
+            {
+                *warning = calculate_received_qty(&mut doc, index, &precision).err();
+            }
             if !is_mapped_item(&doc, &item) {
                 let index = if let Some(client) = client {
                     let Some(index) = remove_server_pricing_rule(client, &mut doc, index)? else {
@@ -1747,7 +1775,7 @@ pub(super) fn apply_item_trigger_with_row(
             put(row, "qty", qty);
             put(row, "stock_qty", count);
             if qty != num(item.get("qty")) {
-                return apply_item_trigger_with_row(client, &doc, index, "qty", settings);
+                return apply_item_trigger_with_feedback(client, &doc, index, "qty", settings, warning);
             }
             return Ok((doc, Some(index)));
         }
