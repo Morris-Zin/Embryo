@@ -3,11 +3,13 @@
 
 mod attachments;
 mod desk_print;
+mod journal_voucher;
 mod desk_services;
 pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+mod stock_entry;
 mod journal_entry;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
@@ -2086,7 +2088,7 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
+    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
