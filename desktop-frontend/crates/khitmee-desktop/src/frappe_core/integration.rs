@@ -4208,7 +4208,7 @@ pub fn bind_full_desk_callbacks(
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
                 if app.get_item_stock_dialog_open() && key == item_stock::TARGET {
-                    item_stock::edit(&app, &key, chosen.into());
+                    item_stock::select_target(&app, chosen.into());
                 } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,

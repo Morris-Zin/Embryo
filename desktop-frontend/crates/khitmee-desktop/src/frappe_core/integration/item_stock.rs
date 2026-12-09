@@ -130,6 +130,7 @@ pub(super) fn invoke(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
         fields.push(field("rate", "Rate", "Currency", &number(row, "valuation_rate").to_string(), false));
     }
     app.set_item_stock_dialog_max(actual.to_string().into());
+    app.set_item_stock_selected_target(target.unwrap_or_default().into());
     app.set_item_stock_dialog_fields(slint_model(fields));
     app.set_item_stock_dialog_title(if moving { "Move Item" } else { "Add Item" }.into());
     app.set_item_stock_dialog_error("".into());
@@ -147,21 +148,27 @@ pub(super) fn edit(app: &AppWindow, key: &str, value: SharedString) {
     }
 }
 
+pub(super) fn select_target(app: &AppWindow, value: SharedString) {
+    app.set_item_stock_selected_target(value.clone());
+    edit(app, TARGET, value);
+}
+
 pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<RefCell<FullDeskControllers>>) {
     let weak = app.as_weak();
     app.on_item_stock_dialog_edit(move |key, value| {
-        if key != TARGET {
-            edit(&weak.unwrap(), &key, value);
-        }
+        edit(&weak.unwrap(), &key, value);
     });
     let weak = app.as_weak();
     let search_state = state.clone();
     let search_desk = desk.clone();
     app.on_item_stock_dialog_search(move |key| {
+        let app = weak.unwrap();
         let state = search_state.borrow();
         let Some(client) = state.erp_client.clone() else { return; };
-        desk_writes::start_link_search(&weak.unwrap(), &mut search_desk.borrow_mut(), client,
-            &key, "Target Warehouse", "Warehouse", "", &state, None);
+        let query = app.get_item_stock_dialog_fields().iter().find(|field| field.key == key)
+            .map(|field| field.value).unwrap_or_default();
+        desk_writes::start_link_search(&app, &mut search_desk.borrow_mut(), client,
+            &key, "Target Warehouse", "Warehouse", &query, &state, None);
     });
     let weak = app.as_weak();
     let state = state.clone();
@@ -177,22 +184,26 @@ fn save(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers)
     let value = |key| fields.iter().find(|field| field.key == key).map(|field| field.value).unwrap_or_default();
     let (source, target) = (value("source"), value(TARGET));
     let qty = value_as_f64(&json!(value("qty").as_str())).filter(|value| value.is_finite()).unwrap_or_default();
-    let rate = value_as_f64(&json!(value("rate").as_str())).filter(|value| value.is_finite()).unwrap_or_default();
+    let rate_text = value("rate");
+    let rate = if rate_text.trim().is_empty() { Some(0.0) }
+        else { value_as_f64(&json!(rate_text.as_str())).filter(|value| value.is_finite()) };
     let max = app.get_item_stock_dialog_max().parse::<f64>().unwrap_or_default();
     let error = if qty <= 0.0 {
         "Quantity must be greater than zero".to_owned()
     } else if !source.is_empty() && qty > max {
         format!("Quantity must be less than or equal to {max}")
-    } else if target.is_empty() {
+    } else if target.is_empty() || target != app.get_item_stock_selected_target() {
         "Select a Target Warehouse".to_owned()
     } else if source == target {
         "Source and target warehouse must be different".to_owned()
-    } else {
+    } else if let Some(rate) = rate {
         super::page_head::fetch_draft(app, state, desk, "Stock Entry", ENTRY, json!({
             "item_code": value("item_code").as_str(), "source_warehouse": source.as_str(), "target_warehouse": target.as_str(),
             "qty": qty, "rate": rate,
         }));
         return;
+    } else {
+        "Enter a valid rate".to_owned()
     };
     app.set_item_stock_dialog_error(error.into());
 }

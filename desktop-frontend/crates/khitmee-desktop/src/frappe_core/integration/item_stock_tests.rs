@@ -44,6 +44,15 @@ fn item_stock_levels_page_and_add_stock_entry_draft_like_desk() {
         app.invoke_frappe_dashboard_create("Stock Entry".into(), "item_stock_more".into());
         events.until("more stock levels", || !app.get_frappe_form_busy());
         assert_eq!(fixture.state.borrow().desk_loads.form_extras.as_ref().unwrap().item_stock_rows.len(), 21);
+        app.invoke_frappe_dashboard_create("Stock Entry".into(), "item_stock_move:Warehouse 20".into());
+        assert!(app.get_item_stock_dialog_open());
+        item_stock::select_target(app, "Warehouse 1".into());
+        app.invoke_item_stock_dialog_edit("target".into(), "Unverified Warehouse".into());
+        app.invoke_item_stock_dialog_edit("qty".into(), "2".into());
+        app.invoke_item_stock_dialog_save();
+        assert_eq!(app.get_item_stock_dialog_error(), "Select a Target Warehouse");
+        assert!(!server.requests.lock().unwrap().iter().any(|req| req.route == ENTRY));
+        app.set_item_stock_dialog_open(false);
         app.invoke_frappe_dashboard_create("Stock Entry".into(), "item_stock_add:Warehouse 20".into());
         assert!(app.get_item_stock_dialog_open());
         app.invoke_item_stock_dialog_save();
