@@ -1397,7 +1397,12 @@ impl<'a> TotalsCalculator<'a> {
                 );
                 continue;
             }
-            let Some(base) = actual_taxes.get(&(row_id(tax) as i64)).copied() else {
+            let reference = num(tax.get("row_id")) as i64;
+            let Some(base) = actual_taxes
+                .get(&reference)
+                .copied()
+                .filter(|_| reference != 0)
+            else {
                 continue;
             };
             let base_amount = if txt(tax.get("charge_type")) == "On Previous Row Amount" {
@@ -1691,11 +1696,107 @@ pub(crate) fn calculate_transaction_totals(
 mod tests {
     use super::*;
 
+    fn calculate_example(doc: &Value, settings: &TransactionSettings<'_>) -> Value {
+        let precision = settings.precision(doc);
+        TotalsCalculator::new(doc, &precision).calculate()
+    }
+
     fn defaults() -> SysDefaults {
         SysDefaults {
             smallest_currency_fraction_value: Some(0.01),
             ..SysDefaults::default()
         }
+    }
+
+    #[test]
+    fn inclusive_net_discount_keeps_desk_small_gap_adjustment() {
+        let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "apply_discount_on": "Net Total", "discount_amount": 0.10,
+            "items": [{"qty": 1, "rate": 110}],
+            "taxes": [{"idx": 1, "charge_type": "On Net Total", "rate": 10,
+                       "included_in_print_rate": 1, "account_head": "VAT"}]});
+        let out = calculate_example(&doc, &settings(&defaults()));
+        assert_eq!(out["net_total"].as_f64(), Some(99.90));
+        assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(9.99));
+        assert_eq!(out["grand_total"].as_f64(), Some(109.90));
+    }
+
+    #[test]
+    fn discount_on_grand_total_excludes_fixed_fee_but_not_net_total_vat() {
+        let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "apply_discount_on": "Grand Total", "discount_amount": 21,
+            "items": [{"qty": 1, "rate": 100}],
+            "taxes": [{"idx": 1, "charge_type": "Actual", "tax_amount": 100},
+                      {"idx": 2, "charge_type": "On Net Total", "rate": 10}]});
+        let out = calculate_example(&doc, &settings(&defaults()));
+        assert_eq!(out["net_total"].as_f64(), Some(80.91));
+        assert_eq!(
+            out["taxes"][0]["tax_amount_after_discount_amount"].as_f64(),
+            Some(100.0)
+        );
+        assert_eq!(
+            out["taxes"][1]["tax_amount_after_discount_amount"].as_f64(),
+            Some(8.09)
+        );
+        assert_eq!(out["grand_total"].as_f64(), Some(189.0));
+    }
+
+    #[test]
+    fn deducted_fixed_tax_uses_signed_discount_basis_and_unsigned_item_amount() {
+        let mut doc = json!({"doctype": "Purchase Invoice", "conversion_rate": 1,
+            "apply_discount_on": "Grand Total", "discount_amount": 21,
+            "items": [{"qty": 1, "rate": 200}],
+            "taxes": [{"idx": 1, "charge_type": "Actual", "tax_amount": 100,
+                       "category": "Total", "add_deduct_tax": "Deduct"},
+                      {"idx": 2, "charge_type": "On Previous Row Amount", "row_id": 1,
+                       "rate": 20, "category": "Total", "add_deduct_tax": "Add"}]});
+        for (charge_type, after_discount) in [
+            ("On Previous Row Amount", 20.0),
+            ("On Previous Row Total", 16.5),
+        ] {
+            doc["taxes"][1]["charge_type"] = json!(charge_type);
+            let out = calculate_example(&doc, &settings(&defaults()));
+            assert_eq!(out["net_total"].as_f64(), Some(182.5));
+            assert_eq!(out["taxes"][1]["tax_amount"].as_f64(), Some(20.0));
+            assert_eq!(
+                out["taxes"][1]["tax_amount_after_discount_amount"].as_f64(),
+                Some(after_discount)
+            );
+            assert_eq!(out["grand_total"].as_f64(), Some(99.0));
+        }
+    }
+
+    #[test]
+    fn item_rate_override_changes_linked_tax_amount_at_document_rate_discount_basis() {
+        let doc = json!({"doctype": "Purchase Invoice", "conversion_rate": 1,
+            "apply_discount_on": "Grand Total", "discount_amount": 23,
+            "items": [{"qty": 1, "rate": 200, "item_tax_rate": "{\"Fixed\":5,\"Chain\":30}"}],
+            "taxes": [{"idx": 1, "charge_type": "Actual", "tax_amount": 100, "account_head": "Fixed",
+                       "category": "Total", "add_deduct_tax": "Add"},
+                      {"idx": 2, "charge_type": "On Previous Row Amount", "row_id": 1, "account_head": "Chain",
+                       "rate": 20, "category": "Total", "add_deduct_tax": "Add"}]});
+        let out = calculate_example(&doc, &settings(&defaults()));
+        assert_eq!(out["net_total"].as_f64(), Some(178.10));
+        assert_eq!(
+            out["taxes"][1]["tax_amount_after_discount_amount"].as_f64(),
+            Some(30.0)
+        );
+        assert_eq!(out["grand_total"].as_f64(), Some(307.0));
+    }
+
+    #[test]
+    fn purchase_inclusive_deduction_uses_desk_fraction_and_actual_bases() {
+        let doc = json!({"doctype": "Purchase Invoice", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 92}],
+            "taxes": [{"idx": 1, "charge_type": "On Net Total", "rate": 10,
+                       "category": "Total", "add_deduct_tax": "Deduct", "included_in_print_rate": 1},
+                      {"idx": 2, "charge_type": "On Previous Row Amount", "row_id": 1, "rate": 20,
+                       "category": "Total", "add_deduct_tax": "Add", "included_in_print_rate": 1}]});
+        let out = calculate_example(&doc, &settings(&defaults()));
+        assert_eq!(out["net_total"].as_f64(), Some(104.55));
+        assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(10.45));
+        assert_eq!(out["taxes"][1]["tax_amount"].as_f64(), Some(2.09));
+        assert_eq!(out["grand_total"].as_f64(), Some(96.19));
     }
 
     #[test]
