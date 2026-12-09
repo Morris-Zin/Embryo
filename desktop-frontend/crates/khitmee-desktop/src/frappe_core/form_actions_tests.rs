@@ -61,9 +61,9 @@ fn party_primary_links_search_select_and_clear_like_desk() {
                         json!({"name": "Primary Address"})
                     }
                 } else if request.route == DISPLAY {
-                        assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
-                            json!({"address_dict": "Primary Address"}));
-                        json!("1 &amp; 2 Market Road<br>\n<strong>Yangon</strong>")
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
+                        json!({"address_dict": "Primary Address"}));
+                    json!("1 &amp; 2 Market Road<br>\n<strong>Yangon</strong>")
                 } else {
                     json!({})
                 };
@@ -80,10 +80,10 @@ fn party_primary_links_search_select_and_clear_like_desk() {
                 state.frappe_current_document = "Party-1".into();
                 state.frappe_current_document_payload = Some(json!({"doctype": doctype, "name": "Party-1", "docstatus": 0}));
                 let mut fields = vec![
-                        {"fieldname": address, "fieldtype": "Link", "options": "Address"},
-                        {"fieldname": contact, "fieldtype": "Link", "options": "Contact"},
-                        {"fieldname": "mobile_no", "fieldtype": "Read Only", "fetch_from": format!("{contact}.mobile_no")},
-                        {"fieldname": "email_id", "fieldtype": "Read Only", "fetch_from": format!("{contact}.email_id")},
+                    json!({"fieldname": address, "fieldtype": "Link", "options": "Address"}),
+                    json!({"fieldname": contact, "fieldtype": "Link", "options": "Contact"}),
+                    json!({"fieldname": "mobile_no", "fieldtype": "Read Only", "fetch_from": format!("{contact}.mobile_no")}),
+                    json!({"fieldname": "email_id", "fieldtype": "Read Only", "fetch_from": format!("{contact}.email_id")}),
                 ];
                 if party == "customer" {
                     fields.push(json!({"fieldname": "first_name", "fieldtype": "Read Only", "fetch_from": format!("{contact}.first_name")}));
