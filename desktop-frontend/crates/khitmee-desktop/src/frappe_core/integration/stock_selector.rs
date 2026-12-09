@@ -353,15 +353,23 @@ mod tests {
                 let mut state = fixture.state.borrow_mut();
                 state.frappe_doctypes = vec!["Stock Entry".into()];
                 state.frappe_current_document = "STE-1".into();
+                state.frappe_metadata.insert("Stock Entry".into(), json!({"docs":[
+                    {"name":"Stock Entry","fields":[{"fieldname":"items","fieldtype":"Table","options":"Stock Entry Detail"}]},
+                    {"name":"Stock Entry Detail","fields":[{"fieldname":"add_serial_batch_bundle","fieldtype":"Button",
+                        "label":"Add Serial / Batch No","depends_on":"eval:doc.use_serial_batch_fields === 0"}]}
+                ]}));
                 state.frappe_current_document_payload = Some(json!({
                     "doctype":"Stock Entry","name":"STE-1","docstatus":0,"company":"Co","purpose":"Material Issue",
                     "posting_date":"2026-12-09","posting_time":"09:30:00","items":[
                         {"name":"LINE","doctype":"Stock Entry Detail","parent":"STE-1","item_code":"PART",
-                         "s_warehouse":"Stores","qty":2,"transfer_qty":4,"conversion_factor":2}
+                         "s_warehouse":"Stores","qty":2,"transfer_qty":4,"conversion_factor":2,"use_serial_batch_fields":0}
                     ]
                 }));
-                open(&fixture.app, &state, &fixture.desk.borrow(), 0);
             }
+            fixture.app.set_frappe_show_primary_action(true);
+            fixture.app.invoke_frappe_grid_open("items".into(), 0);
+            assert!(fixture.app.get_child_modal_fields().iter().any(|field| field.key == "add_serial_batch_bundle"));
+            fixture.app.invoke_child_modal_field_accepted("add_serial_batch_bundle".into(), "".into());
             events.until("stock entry batch selector", || fixture.app.get_quick_entry_open());
             fixture.app.invoke_quick_entry_save_clicked();
             events.until("updated bundle", || fixture.state.borrow().frappe_current_document_payload.as_ref()
