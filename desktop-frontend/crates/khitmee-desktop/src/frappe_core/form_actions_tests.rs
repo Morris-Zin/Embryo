@@ -431,6 +431,77 @@ fn tax_rounding_flag_uses_desk_settings_request_without_arguments() {
 }
 
 #[test]
+fn transaction_inclusive_tax_edits_validate_references_and_refresh_totals_without_rpc() {
+    run_ui(|_| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({})));
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        let mut state = fixture.state.borrow_mut();
+        state.frappe_doctypes[0] = "Purchase Order".into();
+        state.frappe_current_document = "PO-1".into();
+        state.desk_loads.form_extras = Some(Default::default());
+        state.frappe_boot.as_mut().unwrap()["user"]["can_write"] = json!(["Purchase Order"]);
+        state.frappe_metadata.insert("Purchase Order".into(), json!({"docs": [
+            {"doctype": "DocType", "name": "Purchase Order", "fields": [
+                {"fieldname": "taxes", "fieldtype": "Table", "options": "Purchase Taxes and Charges"}
+            ]},
+            {"doctype": "DocType", "name": "Purchase Taxes and Charges", "fields": [
+                {"fieldname": "included_in_print_rate", "fieldtype": "Check"}
+            ]}
+        ]}));
+        state.frappe_current_document_payload = Some(json!({
+            "doctype": "Purchase Order", "name": "PO-1", "conversion_rate": 1,
+            "items": [{"qty": 1, "rate": 110}],
+            "taxes": [
+                {"doctype": "Purchase Taxes and Charges", "idx": 1, "charge_type": "On Net Total",
+                    "category": "Total", "add_deduct_tax": "Add", "rate": 10},
+                {"doctype": "Purchase Taxes and Charges", "idx": 2, "charge_type": "Actual",
+                    "category": "Total", "add_deduct_tax": "Add", "tax_amount": 5},
+                {"doctype": "Purchase Taxes and Charges", "idx": 3, "charge_type": "On Previous Row Amount",
+                    "category": "Total", "add_deduct_tax": "Add", "row_id": 1, "rate": 0},
+                {"doctype": "Purchase Taxes and Charges", "idx": 4, "charge_type": "On Previous Row Total",
+                    "category": "Total", "add_deduct_tax": "Add", "row_id": 2, "rate": 0},
+                {"doctype": "Purchase Taxes and Charges", "idx": 5, "charge_type": "On Net Total",
+                    "category": "Valuation", "add_deduct_tax": "Add", "rate": 0}
+            ]
+        }));
+        super::super::form::render_frappe_form(app, &mut state, false);
+        drop(state);
+        let before = server.requests.lock().unwrap().len();
+
+        let edit = |index| app.invoke_child_modal_field_edited("included_in_print_rate".into(), index);
+        let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        for (row, warning) in [
+            (1, "Actual type tax cannot be included in Item rate in row 2"),
+            (2, "rows 1 must also be included"),
+            (3, "rows 1 - 2 must also be included"),
+            (4, "Valuation type charges can not marked as Inclusive"),
+        ] {
+            app.invoke_frappe_grid_open("taxes".into(), row);
+            edit("1".into());
+            assert_eq!(draft()["taxes"][row as usize]["included_in_print_rate"], 0);
+            assert!(app.get_frappe_message_open());
+            assert!(app.get_frappe_message_text().contains(warning));
+            app.set_frappe_message_open(false);
+            let desk = fixture.desk.borrow();
+            assert!(!desk.write.state.child_row_modal.fields[0].checked);
+        }
+
+        app.invoke_frappe_grid_open("taxes".into(), 0);
+        edit("1".into());
+        assert_eq!(draft()["net_total"].as_f64(), Some(100.0));
+        assert_eq!(draft()["grand_total"].as_f64(), Some(115.0));
+        app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "1".into());
+        assert_eq!(draft()["taxes"][2]["included_in_print_rate"], 1);
+        app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "0".into());
+        edit("0".into());
+        assert_eq!(draft()["net_total"].as_f64(), Some(110.0));
+        assert_eq!(draft()["grand_total"].as_f64(), Some(126.0));
+        assert_eq!(server.requests.lock().unwrap().len(), before);
+    });
+}
+
+#[test]
 fn empty_item_tax_template_response_keeps_the_link_empty() {
     let server = DeskServer::new(|request| {
         assert_eq!(
@@ -484,7 +555,12 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
                 row["price_list_rate"] = json!(120);
                 json!({"children": [row], "parent": {"price_list_currency": "USD", "plc_conversion_rate": 1}})
             }
-            path if path == price => json!([row]),
+            path if path == price => {
+                json!([{
+                    "doctype": row["doctype"], "name": row["name"],
+                    "price_list_rate": 120, "discount_percentage": 10,
+                }])
+            }
             _ => panic!("Unexpected request: {}", request.route),
         };
         DeskReply::json(json!({"message": message}))
@@ -502,6 +578,7 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
             "doctype": "Sales Order Item", "name": "row-1", "item_code": "ITEM",
             "qty": 3, "price_list_rate": 100, "rate": 100, "conversion_factor": 2,
             "pricing_rules": "RULE-1", "parenttype": "Sales Order", "parent": "SO-1",
+            "valuation_rate": 30, "weight_per_unit": 2,
         }],
         "taxes": [],
     });
@@ -533,8 +610,36 @@ fn qty_uses_desk_remove_price_list_and_pricing_rule_contract() {
     );
     assert_eq!(args[1]["ctx"]["items"][0]["stock_qty"], 6);
     assert_eq!(args[2]["doc"]["grand_total"], 360);
-    assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(60.0));
-    assert_eq!(preview["grand_total"].as_f64(), Some(360.0));
+    assert_eq!(preview["items"][0]["stock_uom_rate"].as_f64(), Some(54.0));
+    assert_eq!(preview["items"][0]["total_weight"].as_f64(), Some(12.0));
+    assert_eq!(preview["items"][0]["gross_profit"].as_f64(), Some(468.0));
+    assert_eq!(preview["grand_total"].as_f64(), Some(324.0));
+}
+
+#[test]
+fn transaction_triggers_stock_qty_updates_only_the_conversion_factor() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::apply_item_trigger;
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| panic!("Unexpected request {}", request.route));
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+        "grand_total": 300, "total_net_weight": 12,
+        "items": [{"item_code": "ITEM", "qty": 3, "stock_qty": 9, "conversion_factor": 2,
+                   "rate": 100, "stock_uom_rate": 50, "weight_per_unit": 2, "total_weight": 12}]});
+    let settings = TransactionSettings {
+        defaults: &SysDefaults::default(),
+        boot: None,
+        metadata: None,
+    };
+    let mut expected = doc.clone();
+    expected["items"][0]["conversion_factor"] = json!(3.0);
+    assert_eq!(
+        apply_item_trigger(Some(&client), &doc, 0, "stock_qty", &settings).unwrap(),
+        expected
+    );
+    assert!(server.requests.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -1094,74 +1199,79 @@ fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
     });
 }
 
-
 #[test]
-fn transaction_inclusive_tax_edits_validate_references_and_refresh_totals_without_rpc() {
-    run_ui(|_| {
-        let server = DeskServer::new(|_| DeskReply::json(json!({})));
-        let fixture = DeskFixture::saved_form(&server.url);
-        let app = &fixture.app;
-        let mut state = fixture.state.borrow_mut();
-        state.frappe_doctypes[0] = "Purchase Order".into();
-        state.frappe_current_document = "PO-1".into();
-        state.desk_loads.form_extras = Some(Default::default());
-        state.frappe_boot.as_mut().unwrap()["user"]["can_write"] = json!(["Purchase Order"]);
-        state.frappe_metadata.insert("Purchase Order".into(), json!({"docs": [
-            {"doctype": "DocType", "name": "Purchase Order", "fields": [
-                {"fieldname": "taxes", "fieldtype": "Table", "options": "Purchase Taxes and Charges"}
-            ]},
-            {"doctype": "DocType", "name": "Purchase Taxes and Charges", "fields": [
-                {"fieldname": "included_in_print_rate", "fieldtype": "Check"}
-            ]}
-        ]}));
-        state.frappe_current_document_payload = Some(json!({
-            "doctype": "Purchase Order", "name": "PO-1", "conversion_rate": 1,
-            "items": [{"qty": 1, "rate": 110}],
-            "taxes": [
-                {"doctype": "Purchase Taxes and Charges", "idx": 1, "charge_type": "On Net Total",
-                    "category": "Total", "add_deduct_tax": "Add", "rate": 10},
-                {"doctype": "Purchase Taxes and Charges", "idx": 2, "charge_type": "Actual",
-                    "category": "Total", "add_deduct_tax": "Add", "tax_amount": 5},
-                {"doctype": "Purchase Taxes and Charges", "idx": 3, "charge_type": "On Previous Row Amount",
-                    "category": "Total", "add_deduct_tax": "Add", "row_id": 1, "rate": 0},
-                {"doctype": "Purchase Taxes and Charges", "idx": 4, "charge_type": "On Previous Row Total",
-                    "category": "Total", "add_deduct_tax": "Add", "row_id": 2, "rate": 0},
-                {"doctype": "Purchase Taxes and Charges", "idx": 5, "charge_type": "On Net Total",
-                    "category": "Valuation", "add_deduct_tax": "Add", "rate": 0}
-            ]
-        }));
-        super::super::form::render_frappe_form(app, &mut state, false);
-        drop(state);
-        let before = server.requests.lock().unwrap().len();
+fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::{apply_item_trigger, select_item};
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
 
-        let edit = |index| app.invoke_child_modal_field_edited("included_in_print_rate".into(), index);
-        let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
-        for (row, warning) in [
-            (1, "Actual type tax cannot be included in Item rate in row 2"),
-            (2, "rows 1 must also be included"),
-            (3, "rows 1 - 2 must also be included"),
-            (4, "Valuation type charges can not marked as Inclusive"),
-        ] {
-            app.invoke_frappe_grid_open("taxes".into(), row);
-            edit("1".into());
-            assert_eq!(draft()["taxes"][row as usize]["included_in_print_rate"], 0);
-            assert!(app.get_frappe_message_open());
-            assert!(app.get_frappe_message_text().contains(warning));
-            app.set_frappe_message_open(false);
-            let desk = fixture.desk.borrow();
-            assert!(!desk.write.state.child_row_modal.fields[0].checked);
-        }
-
-        app.invoke_frappe_grid_open("taxes".into(), 0);
-        edit("1".into());
-        assert_eq!(draft()["net_total"].as_f64(), Some(100.0));
-        assert_eq!(draft()["grand_total"].as_f64(), Some(115.0));
-        app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "1".into());
-        assert_eq!(draft()["taxes"][2]["included_in_print_rate"], 1);
-        app.invoke_frappe_grid_edit("taxes".into(), 2, "included_in_print_rate".into(), "0".into());
-        edit("0".into());
-        assert_eq!(draft()["net_total"].as_f64(), Some(110.0));
-        assert_eq!(draft()["grand_total"].as_f64(), Some(126.0));
-        assert_eq!(server.requests.lock().unwrap().len(), before);
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let promo = |qty| json!({
+            "item_code": "GIFT", "qty": qty, "rate": 0, "conversion_factor": 1,
+            "pricing_rules": "PROMO", "is_free_item": 1,
+        });
+        let message = match request.route.as_str() {
+            "POST /api/method/erpnext.stock.get_item_details.get_item_details" => {
+                assert_eq!(args["ctx"]["item_code"], "ITEM");
+                assert_eq!(args["ctx"]["qty"], 5);
+                json!({"price_list_rate": 100, "conversion_factor": 1, "pricing_rules": "PROMO",
+                       "free_item_data": [promo(1)]})
+            }
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item" => {
+                assert_eq!(args["pricing_rules"], "PROMO");
+                assert_eq!(args["item_details"]["name"], "paid");
+                assert_eq!(args["item_code"], "ITEM");
+                json!({"remove_free_item": "GIFT"})
+            }
+            "POST /api/method/erpnext.stock.get_item_details.apply_price_list" => {
+                assert_eq!(args["ctx"]["items"][0]["name"], "paid");
+                assert_eq!(args["doc"]["items"].as_array().unwrap().len(), 2);
+                json!({"children": [{"doctype": "Sales Order Item", "name": "paid", "price_list_rate": 100}]})
+            }
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule" => {
+                let qty = args["args"]["items"][0]["stock_qty"].as_i64().unwrap();
+                assert_eq!(args["doc"]["grand_total"].as_i64(), Some(qty * 100));
+                let mut row = json!({"doctype": "Sales Order Item", "name": "paid", "pricing_rules": ""});
+                if qty >= 5 {
+                    row["pricing_rules"] = json!("PROMO");
+                    row["free_item_data"] = json!([promo(2)]);
+                }
+                json!([row])
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
     });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
+    let doc = json!({"doctype": "Sales Order", "conversion_rate": 1, "selling_price_list": "Selling",
+        "items": [{"doctype": "Sales Order Item", "name": "paid", "item_code": "ITEM",
+                   "qty": 5, "income_account": "Sales", "valuation_rate": 20}
+        ]});
+    let mut doc = select_item(&client, doc, "items", 0, true, &settings).unwrap().unwrap();
+    assert_eq!(doc["items"][1]["item_code"], "GIFT");
+    assert_eq!(doc["items"][1]["qty"].as_f64(), Some(1.0));
+    assert_eq!(doc["items"][1]["income_account"], "Sales");
+    assert_eq!(doc["grand_total"].as_f64(), Some(500.0));
+
+    doc["items"].as_array_mut().unwrap().insert(0, json!({
+        "item_code": "GIFT", "qty": 1, "is_free_item": 1, "pricing_rules": "OTHER",
+        "name": "other-gift", "rate": 0,
+    }));
+    doc["items"].as_array_mut().unwrap().swap(1, 2);
+    doc["items"][2]["qty"] = json!(10);
+    doc = apply_item_trigger(Some(&client), &doc, 2, "qty", &settings).unwrap();
+    assert_eq!(doc["items"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["items"][1]["gross_profit"].as_f64(), Some(800.0));
+    assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
+    assert_eq!(doc["items"][2]["pricing_rules"], "PROMO");
+    assert_eq!(doc["items"][2]["qty"].as_f64(), Some(2.0));
+
+    doc["items"][1]["qty"] = json!(4);
+    doc = apply_item_trigger(Some(&client), &doc, 1, "qty", &settings).unwrap();
+    assert_eq!(doc["items"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
+    assert_eq!(doc["grand_total"].as_f64(), Some(400.0));
+    assert_eq!(server.requests.lock().unwrap().len(), 7);
 }
