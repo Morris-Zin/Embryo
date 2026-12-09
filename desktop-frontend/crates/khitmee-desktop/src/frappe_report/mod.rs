@@ -571,10 +571,20 @@ impl ReportController {
         }
     }
 
-    pub(crate) fn builder_group_url(&self) -> Option<String> {
+    pub(crate) fn builder_search_options(&self, was_grouped: bool) -> Option<Vec<(String, String)>> {
         let ReportMode::ReportBuilder(request) = &self.state.mode else { return None };
-        let group = request.group_by.as_ref()?;
-        serde_json::to_string(&grouping::setting_values(group)).ok()
+        if request.group_by.is_none() && !was_grouped { return None; }
+        let mut options = request.filters.as_array().into_iter().flatten().filter_map(|row| {
+            let [doctype, field, operator, value, ..] = row.as_array()?.as_slice() else { return None };
+            let (doctype, field) = (doctype.as_str()?, field.as_str()?);
+            let key = if doctype == request.doctype { field.to_owned() } else { format!("{doctype}.{field}") };
+            let value = if operator == "=" { value_to_text(value) } else { json!([operator, value]).to_string() };
+            Some((key, value))
+        }).collect::<Vec<_>>();
+        if let Some(group) = &request.group_by {
+            options.push(("_group_by".into(), json!(grouping::setting_values(group)).to_string()));
+        }
+        Some(options)
     }
 
     pub(crate) fn save_builder_group(&mut self, client: &ErpClient) {

@@ -909,12 +909,10 @@ fn run_report_page_async(
 
 fn sync_builder_group_route(app: &AppWindow, desk: &mut FullDeskControllers) {
     if desk.report.state().result.is_none() { return; }
-    let Route::ListReport { doctype, mut options } = desk.router.current().clone() else { return };
-    options.retain(|(key, _)| key != "_group_by");
-    if let Some(group) = desk.report.builder_group_url() {
-        options.push(("_group_by".into(), group));
-    }
-    let route = Route::ListReport { doctype, options };
+    let Route::ListReport { doctype, options } = desk.router.current() else { return };
+    let was_grouped = options.iter().any(|(key, _)| key == "_group_by");
+    let Some(options) = desk.report.builder_search_options(was_grouped) else { return };
+    let route = Route::ListReport { doctype: doctype.clone(), options };
     if desk.router.current() != &route {
         app.set_shell_desk_path(route.format().into());
         desk.router.replace_current(route);
@@ -946,8 +944,10 @@ fn report_route_filters(
         };
         if let Ok(Value::Array(values)) = serde_json::from_str::<Value>(raw) {
             if values.first().is_some_and(Value::is_array) {
-                rows.extend(values.iter().map(|pair| json!([doctype, field, pair[0], pair[1]])));
-            } else if let [operator, value] = values.as_slice() {
+                rows.extend(values.iter().filter_map(|pair| {
+                    Some(json!([doctype, field, pair.get(0)?.as_str()?, pair.get(1)?]))
+                }));
+            } else if let [Value::String(operator), value] = values.as_slice() {
                 rows.push(json!([doctype, field, operator, value]));
             }
         } else if matches!(field, "_assign" | "_liked_by") {

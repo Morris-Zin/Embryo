@@ -136,7 +136,7 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
         events.until("cleared report group", || !fixture.app.get_report_is_loading());
         assert_eq!(settings.lock().unwrap()["Report"]["group_by"], Value::Null);
         assert_eq!(settings.lock().unwrap()["Report"]["column_widths"]["status"], 175);
-        assert!(!fixture.app.get_shell_desk_path().contains("_group_by="));
+        assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Open");
 
         let requests = server.requests.lock().unwrap();
         let bodies = |route| requests.iter().filter(|request| request.route == route)
