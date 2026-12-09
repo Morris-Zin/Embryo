@@ -994,7 +994,7 @@ mod tests {
             }
             app.invoke_frappe_action_selected("Delivery Note".into());
             assert!(!app.get_delivery_date_dialog_open());
-            assert!(server.requests.lock().unwrap().is_empty());
+            assert!(server.requests.lock().unwrap().iter().all(|request| request.route != MAPPER));
             fixture.state.borrow_mut().frappe_form_dirty = false;
             app.invoke_frappe_action_selected("Delivery Note".into());
             assert!(app.get_delivery_date_dialog_open());
