@@ -528,7 +528,7 @@ fn refresh_address(
     }))?;
     if category.is_string() && category != doc["tax_category"] {
         doc["tax_category"] = category;
-        refresh_item_tax_category(client, doc, settings)?;
+        update_document_item_tax_map(client, doc, settings)?;
     }
     set_party_taxes(client, doc, settings)
 }
@@ -574,33 +574,60 @@ fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSe
     Ok(())
 }
 
-fn refresh_item_tax_category(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<(), String> {
-    if value_is_truthy(doc.get("is_return")) && !txt(doc.get("return_against")).is_empty() {
+pub(super) fn update_document_item_tax_map(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
+    use super::list::frappe_js_truthy;
+
+    if frappe_js_truthy(&doc["is_return"]) && frappe_js_truthy(&doc["return_against"]) {
         return Ok(());
     }
-    let mut codes = Vec::new();
-    let mut rates = Map::new();
-    let mut templates = Map::new();
-    for item in doc["items"].as_array().into_iter().flatten().filter(|item| !txt(item.get("item_code")).is_empty()) {
-        codes.push(json!([item["item_code"], item["name"]]));
-        let name = txt(item.get("name"));
-        copy_present(&mut rates, name, item.get("base_net_rate"));
-        copy_present(&mut templates, name, item.get("item_tax_template"));
+    let mut item_codes = Vec::new();
+    let mut item_rates = Map::new();
+    let mut item_tax_templates = Map::new();
+    for item in doc["items"].as_array().into_iter().flatten() {
+        if !frappe_js_truthy(&item["item_code"]) {
+            continue;
+        }
+        let name = item["name"].as_str().unwrap_or_else(|| {
+            if item.get("name").is_some() {
+                "null"
+            } else {
+                "undefined"
+            }
+        });
+        item_codes.push(json!([item["item_code"], item["name"]]));
+        copy_present(&mut item_rates, name, item.get("base_net_rate"));
+        copy_present(&mut item_tax_templates, name, item.get("item_tax_template"));
     }
-    if codes.is_empty() {
+    if item_codes.is_empty() {
         return Ok(());
     }
-    let response = post(client, "erpnext.stock.get_item_details.get_item_tax_info", &json!({
-        "doc": doc, "tax_category": txt(doc.get("tax_category")), "item_codes": codes,
-        "item_rates": rates, "item_tax_templates": templates,
-    }))?;
-    for index in 0..doc["items"].as_array().map_or(0, Vec::len) {
+    doc["__unsaved"] = json!(1);
+    let response = post(
+        client,
+        "erpnext.stock.get_item_details.get_item_tax_info",
+        &json!({
+            "doc": doc,
+            "tax_category": txt(doc.get("tax_category")),
+            "item_codes": item_codes,
+            "item_rates": item_rates,
+            "item_tax_templates": item_tax_templates,
+        }),
+    )?;
+    let count = doc["items"].as_array().map_or(0, Vec::len);
+    for index in 0..count {
         let item = &mut doc["items"][index];
-        let result = &response[txt(item.get("name"))];
-        if !txt(result.get("item_tax_template")).is_empty() {
-            item["item_tax_template"] = result["item_tax_template"].clone();
-            item["item_tax_rate"] = result["item_tax_rate"].clone();
-            add_taxes_from_item_tax_template(doc, &result["item_tax_rate"], settings);
+        let Some(name) = item["name"].as_str().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let tax = &response[name];
+        if frappe_js_truthy(&tax["item_tax_template"]) {
+            item["item_tax_template"] = tax["item_tax_template"].clone();
+            item["item_tax_rate"] = tax["item_tax_rate"].clone();
+            add_taxes_from_item_tax_template(doc, &tax["item_tax_rate"], settings);
         }
     }
     Ok(())
@@ -609,7 +636,11 @@ fn refresh_item_tax_category(client: &ErpClient, doc: &mut Value, settings: &Tra
 pub(super) fn header_triggers(doctype: &str, field: &str) -> bool {
     matches!(
         field,
-        "selling_price_list" | "buying_price_list" | "taxes_and_charges"
+        "selling_price_list"
+            | "buying_price_list"
+            | "taxes_and_charges"
+            | "company"
+            | "tax_category"
     ) || address_display(doctype, field).is_some()
 }
 
@@ -621,6 +652,12 @@ pub(super) fn apply_header_trigger(
 ) -> Result<(), String> {
     if let Some(display) = address_display(txt(doc.get("doctype")), field) {
         return refresh_address(client, doc, field, display, settings);
+    }
+    if field == "tax_category" || (field == "company" && !txt(doc.get("company")).is_empty()) {
+        return update_document_item_tax_map(client, doc, settings);
+    }
+    if field == "company" {
+        return Ok(());
     }
     if field != "taxes_and_charges" {
         let previous_rates = doc["items"]
