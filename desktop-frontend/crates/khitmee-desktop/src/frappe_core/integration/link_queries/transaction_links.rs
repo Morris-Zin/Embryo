@@ -174,7 +174,8 @@ mod tests {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_doctypes[0] = kind.into();
                     state.frappe_current_document = "TX-1".into();
-                    state.frappe_current_document_payload = Some(json!({"doctype":kind,"name":"TX-1"}));
+                    state.frappe_current_document_payload = Some(json!({"doctype":kind,"name":"TX-1","docstatus":0}));
+                    state.frappe_boot = Some(json!({"user":{"name":"Administrator","can_read":[kind]}}));
                     state.frappe_metadata.insert(kind.into(), json!({"docs": [{"name":kind,"fields": [
                         {"fieldname":"details_tab","fieldtype":"Tab Break","label":"Details"},
                         {"fieldname":"party_section","fieldtype":"Section Break","label":"Party","collapsible":1},
@@ -214,10 +215,10 @@ mod tests {
                 assert_eq!(app.global::<Theme>().get_desk_alerts().row_count(), 1);
                 app.invoke_link_popup_option_selected("Match".into());
                 events.until("validated party Link selection", || !app.get_frappe_form_busy());
+                events.until("prerequisite focus cleared on repaint", || app.get_frappe_focus_field().is_empty());
                 let state = fixture.state.borrow();
                 assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()[field], "Match");
                 assert!(state.frappe_form_dirty);
-                assert_eq!(app.get_frappe_focus_field(), "");
             }
         });
     }

@@ -2743,7 +2743,6 @@ pub(crate) fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preser
     let document_name = state.frappe_current_document.clone();
     let boot = state.frappe_boot.clone();
     let Some(extras) = state.desk_loads.form_extras.take() else { return };
-    app.set_frappe_focus_field("".into());
     apply_frappe_form(app, state, &doctype, &document_name, &metadata_payload, &meta, &document, boot, &extras, preserve_editors);
     state.desk_loads.form_extras = Some(extras);
     state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
@@ -2823,6 +2822,7 @@ fn apply_frappe_form(
     extras: &FormExtras,
     preserve_editors: bool,
 ) {
+    app.set_frappe_focus_field("".into());
     let is_unsaved_new = document_name.is_empty();
     let projected_totals = empty_transaction_totals(meta, document);
     let document = projected_totals.as_ref().unwrap_or(document);
