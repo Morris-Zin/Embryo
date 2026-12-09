@@ -4,7 +4,7 @@ use super::stock_warehouses;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::list::frappe_js_truthy;
 use super::super::{transaction_defaults, transaction_triggers};
-use super::super::transaction_totals::TransactionSettings;
+use super::super::transaction_totals::{calculate_transaction_totals, TransactionSettings};
 use crate::frappe_report::export::ExportOutcome;
 use crate::frappe_write::child_table::{
     add_child_row, child_row_count, delete_child_row, reorder_child_row, update_child_row_field,
@@ -153,7 +153,7 @@ pub(super) fn bind_grid(
             for index in selected {
                 changed |= delete_child_row(doc, key.as_str(), index);
             }
-            if changed {
+            if changed && !refresh_tax_rows(&app, &mut state, key.as_str(), None) {
                 refresh_grid(&app, &mut state);
             }
         }
@@ -394,6 +394,8 @@ fn edit_grid_field(
         process_grid_item(app, state, desk, table_key.to_owned(), row);
     } else if table_key == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
+    } else if tax_row_trigger_field(field) {
+        refresh_tax_rows(app, state, table_key, Some(row));
     }
     if table_key == "taxes" && field == "charge_type" {
         apply_tax_charge_type(app, state, row);
@@ -639,6 +641,60 @@ fn transaction_item_doctype(doctype: &str) -> bool {
         "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
             | "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice"
     )
+}
+
+pub(super) fn tax_row_trigger_field(field: &str) -> bool {
+    matches!(field, "rate" | "tax_amount" | "row_id")
+}
+
+pub(super) fn refresh_tax_rows(
+    app: &AppWindow, state: &mut PilotState, table: &str, edited_row: Option<usize>,
+) -> bool {
+    let doctype = active_frappe_doctype(state);
+    if table != "taxes" || !transaction_item_doctype(doctype) {
+        return false;
+    }
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults,
+        boot: state.frappe_boot.as_ref(),
+        metadata: state.frappe_metadata.get(doctype),
+    };
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return false };
+    let validation = doc["taxes"].as_array_mut().and_then(|rows| {
+        edited_row.and_then(|index| rows.get_mut(index)).and_then(validate_tax_charge_type)
+            .or_else(|| rows.iter_mut().find_map(validate_tax_charge_type))
+    });
+    let error = match validation {
+        Some(message) => Some(message.to_owned()),
+        None => match calculate_transaction_totals(doc, &settings) {
+            Ok(totals) => { *doc = totals; None }
+            Err(error) => Some(error),
+        },
+    };
+    doc["__unsaved"] = serde_json::json!(1);
+    state.frappe_form_dirty = true;
+    repaint_frappe_form(app, state);
+    if let Some(message) = error {
+        show_tax_message(app, &message);
+    }
+    true
+}
+
+pub(super) fn refresh_tax_modal_totals(
+    app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, index: Option<usize>,
+) -> bool {
+    if !refresh_tax_rows(app, state, &desk.write.state.child_row_modal.table_fieldname, index) {
+        return false;
+    }
+    let modal = &desk.write.state.child_row_modal;
+    if modal.open {
+        let row = modal.row_index;
+        let meta = grid_fields(state, "taxes").map(|(_, child)| child);
+        if let Some(doc) = &state.frappe_current_document_payload {
+            desk.write.navigate_child_row_in_modal(doc, row, meta.as_ref());
+        }
+    }
+    true
 }
 
 pub(super) fn transaction_trigger_field(field: &str) -> bool {

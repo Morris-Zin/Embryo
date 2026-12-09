@@ -4347,8 +4347,9 @@ pub fn bind_full_desk_callbacks(
                 }
                 return;
             }
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
+            let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
+            if updated {
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
@@ -4375,6 +4376,25 @@ pub fn bind_full_desk_callbacks(
                 desk_writes::refresh_transaction_item_edit(&app, &state_ref, &desk_ref,
                     modal.row_index, key.to_string());
             }
+            if updated && desk_writes::tax_row_trigger_field(key.as_str()) {
+                let index = desk_ref.write.state.child_row_modal.row_index;
+                desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, Some(index));
+                let stored = state_ref.frappe_current_document_payload.as_ref()
+                    .and_then(|doc| doc["taxes"].get(index)).and_then(|row| row.get(key.as_str())).cloned();
+                let typed = val.trim().parse::<f64>().unwrap_or(0.0);
+                let unchanged = match &stored {
+                    Some(serde_json::Value::Number(number)) => number.as_f64() == Some(typed),
+                    Some(serde_json::Value::String(text)) => text == val.as_str(),
+                    _ => val.trim().is_empty(),
+                };
+                if unchanged {
+                    if let Some(field) = desk_ref.write.state.child_row_modal.fields.iter_mut()
+                        .find(|field| field.key == key.as_str())
+                    {
+                        field.value = val.to_string();
+                    }
+                }
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
@@ -4385,7 +4405,14 @@ pub fn bind_full_desk_callbacks(
         move |key, value| {
             let mut desk = desk.borrow_mut();
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
-                .map(|(previous, field)| *previous != crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str()));
+                .map(|(previous, field)| {
+                    let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
+                    match (previous.as_f64(), next.as_f64()) {
+                        (Some(previous), Some(next)) => previous != next,
+                        _ if previous.is_null() => !value.is_empty(),
+                        _ => *previous != next,
+                    }
+                });
             if let Some(changed) = changed {
                 if changed {
                     desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
@@ -4404,7 +4431,14 @@ pub fn bind_full_desk_callbacks(
         move |key, value| {
             let mut desk = desk.borrow_mut();
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
-                .map(|(previous, field)| *previous != crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str()));
+                .map(|(previous, field)| {
+                    let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
+                    match (previous.as_f64(), next.as_f64()) {
+                        (Some(previous), Some(next)) => previous != next,
+                        _ if previous.is_null() => !value.is_empty(),
+                        _ => *previous != next,
+                    }
+                });
             if let Some(changed) = changed {
                 if changed {
                     desk_writes::choose_child_link(&app.unwrap(), &mut state.borrow_mut(), &mut desk, key.as_str(), value.as_str());
@@ -4495,8 +4529,9 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref());
+            let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
+                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -5190,6 +5225,9 @@ mod form_actions_tests;
 #[cfg(test)]
 #[path = "tax_rows_tests.rs"]
 mod tax_rows_tests;
+#[cfg(test)]
+#[path = "transaction_tax_edit_tests.rs"]
+mod transaction_tax_edit_tests;
 #[cfg(test)]
 #[path = "list_open_tests.rs"]
 mod list_open_tests;
