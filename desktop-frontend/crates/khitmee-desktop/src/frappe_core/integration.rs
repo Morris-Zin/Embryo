@@ -2075,6 +2075,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
+    app.set_request_transit_open(false);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
@@ -4202,7 +4203,9 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.update_items.is_some() {
+                if app.get_request_transit_open() && key == "in_transit_warehouse" {
+                    page_head::request_transit_event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose", &chosen);
+                } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,
                         &state.borrow(),
@@ -4232,6 +4235,13 @@ pub fn bind_full_desk_callbacks(
             desk_ref.write.dismiss_link_popup();
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
+    });
+    app.on_request_transit_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, value| page_head::request_transit_event(&app.unwrap(), &mut state.borrow_mut(),
+            &mut desk.borrow_mut(), action.as_str(), value.as_str())
     });
     app.on_link_popup_create_requested({
         let app = app.as_weak();

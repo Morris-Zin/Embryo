@@ -1127,10 +1127,15 @@ pub(super) fn start_link_search(
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
-    let options = update_items.and_then(|dialog| dialog.search_options(key));
+    let options = update_items.and_then(|dialog| dialog.search_options(key)).or_else(|| {
+        let doc = state.frappe_current_document_payload.as_ref()?;
+        (app.get_request_transit_open() && key == "in_transit_warehouse").then(|| serde_json::json!({
+            "filters": {"company": doc["company"], "is_group": 0, "warehouse_type": "Transit"},
+        }))
+    });
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
-    let request = if quick.open || update_items.is_some() {
+    let request = if quick.open || update_items.is_some() || options.is_some() {
         None
     } else {
         let child = &desk.write.state.child_row_modal;
@@ -1222,7 +1227,7 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
-            app.set_link_popup_allow_create(desk.update_items.is_none() && !desk.write.state.quick_entry.open
+            app.set_link_popup_allow_create(desk.update_items.is_none() && !app.get_request_transit_open() && !desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
                 && desk.write.state.link_popup.grid_cell.is_none()
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
