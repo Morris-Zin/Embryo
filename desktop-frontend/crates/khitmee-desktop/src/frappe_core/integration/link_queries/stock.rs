@@ -71,10 +71,6 @@ pub(super) const RULES: &[Rule] = &[
     rule(ENTRY, "", "subcontracting_order", |c| filtered(json!({
         "docstatus":1,"company":c.doc["company"],"status":["not in",["Completed","Closed"]],
     }))),
-    rule(ENTRY, "", "supplier_address", |c| custom(
-        "frappe.contacts.doctype.address.address.address_query",
-        json!({"link_doctype":"Supplier","link_name":c.doc["supplier"]}),
-    )),
     rule(ENTRY, "", "stock_entry_type", |c| {
         let operator = if nonempty(&c.doc["subcontracting_inward_order"]).is_some() { "in" } else { "not in" };
         filtered(json!({"purpose":[operator,["Receive from Customer","Return Raw Material to Customer",

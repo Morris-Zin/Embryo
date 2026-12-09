@@ -332,7 +332,7 @@ export component AppWindow inherits Window {
     in property <[UpdateItemsRow]> update-items-rows;
     in property <[FrappeDialogField]> update-items-fields;
     in property <int> update-items-row: -1;
-    in property <bool> update-items-confirm;
+    in-out property <bool> update-items-confirm;
     in property <string> quick-entry-doctype: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
     in property <string> quick-entry-error: "";
@@ -1421,8 +1421,9 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         open: root.quick-entry-open;
         doctype: root.quick-entry-doctype;
-        title: root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
-        primary-label: root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
+        property <bool> exchange-account: root.payment-outstanding-action == "Please Specify Account";
+        title: self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
+        primary-label: self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
         selection-dialog: root.payment-outstanding-action != "";
         fields: root.quick-entry-fields;
         error-message: root.quick-entry-error;
@@ -1474,7 +1475,7 @@ export component AppWindow inherits Window {
         confirm-label: "Yes";
         cancel-label: "No";
         confirmed(kind) => { root.update-items-submit(true); }
-        cancelled => { root.update-items-close(); }
+        cancelled => { root.update-items-confirm = false; }
     }
 
     if root.link-popup-open: FrappeLinkAutocompletePopup {
