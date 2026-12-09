@@ -1313,10 +1313,42 @@ fn apply_edited_header(
     Ok(None)
 }
 
+fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, input: &str) {
+    if input.is_empty() { return; }
+    let Some(client) = state.erp_client.clone() else { return };
+    let Some(mut doc) = state.frappe_current_document_payload.clone().filter(|doc| doc["docstatus"] == 0) else { return };
+    let original = doc.clone();
+    let child = grid_fields(state, "items").map(|(_, child)| child);
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get("Stock Entry").cloned();
+    let input = input.to_owned();
+    spawn_form_operation(app, desk, move || {
+        let settings = TransactionSettings { defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref() };
+        let precision = settings.precision(&doc);
+        stock_entry::scan(&client, &mut doc, &input, child.as_ref(), &precision).map(|message| (doc, message))
+    }, move |app, state, _, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
+        match result {
+            Ok((doc, message)) => {
+                state.frappe_current_document_payload = Some(doc);
+                state.frappe_form_dirty = true;
+                repaint_frappe_form(app, state);
+                show_alert(message, "green");
+            }
+            Err(error) => show_alert(error, "red"),
+        }
+    });
+}
+
 pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if key == "scan_barcode" && active_frappe_doctype(state) == "Stock Entry" {
+        scan_stock_entry(app, state, desk, text);
+        return true;
+    }
     if super::payment_outstanding::edit_amount(app, state, desk, key, fieldtype, text, false) {
         return true;
     }

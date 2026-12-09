@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 const STOCK_ENTRY: &str = "Stock Entry";
 const CHILD: &str = "Stock Entry Detail";
 const UOM: &str = "erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details";
+const SCAN: &str = "erpnext.stock.utils.scan_barcode";
 const SAMPLE: &str = "erpnext.stock.doctype.stock_entry.stock_entry.validate_sample_quantity";
 const RATE: &str = "erpnext.stock.utils.get_incoming_rate";
 
@@ -180,6 +181,70 @@ pub(super) fn edit_row(
     Ok(())
 }
 
+pub(super) fn scan(
+    client: &ErpClient, doc: &mut Value, input: &str, child: Option<&Value>, precision: &TransactionPrecision<'_>,
+) -> Result<String, String> {
+    doc["scan_barcode"] = json!("");
+    let mut context = json!({});
+    for field in ["company", "set_warehouse"] {
+        if let Some(value) = doc.get(field) { context[field] = value.clone(); }
+    }
+    let data = client.post_method(SCAN, &json!({"search_value": input, "ctx": context}))
+        .map_err(|error| friendly_message(error.as_ref()))?;
+    let warehouse_field = if doc["purpose"] == "Material Receipt" { "t_warehouse" } else { "s_warehouse" };
+    if let Some(warehouse) = data["warehouse"].as_str().filter(|value| !value.is_empty()) {
+        doc["last_scanned_warehouse"] = json!(warehouse);
+        let label = if warehouse_field == "t_warehouse" { "Target Warehouse" } else { "Source Warehouse" };
+        return Ok(format!("{warehouse} will be set as the {label} in subsequently scanned items"));
+    }
+    let item = data["item_code"].as_str().filter(|value| !value.is_empty())
+        .ok_or_else(|| "Cannot find Item or Warehouse with this Barcode".to_owned())?;
+    let warehouse = doc["last_scanned_warehouse"].as_str().filter(|value| !value.is_empty());
+    let default_warehouse = warehouse.or_else(|| data["default_warehouse"].as_str().filter(|value| !value.is_empty()));
+    let items = doc["items"].as_array();
+    let matching = items.and_then(|rows| rows.iter().position(|row| {
+        row["item_code"] == item && !truthy(&row["has_item_scanned"])
+            && (!truthy(&data["uom"]) || frappe_js_equal(&data["uom"], &row["uom"]))
+            && (!truthy(&data["batch_no"]) || !truthy(&row["batch_no"]) || frappe_js_equal(&row["batch_no"], &data["batch_no"]))
+            && default_warehouse.is_none_or(|warehouse| !truthy(&row[warehouse_field]) || row[warehouse_field] == warehouse)
+    }));
+    let empty = items.and_then(|rows| rows.iter().position(|row| !truthy(&row["item_code"])));
+    let index = matching.or(empty).unwrap_or_else(|| {
+        let index = crate::frappe_write::child_table::add_child_row(doc, "items", CHILD, child);
+        super::stock_warehouses::inherit_row_defaults(doc, index);
+        index
+    });
+    let warehouse = doc["last_scanned_warehouse"].clone();
+    let row = &mut doc["items"][index];
+    let serial = data["serial_no"].as_str().filter(|value| !value.is_empty());
+    let serials = row["serial_no"].as_str().unwrap_or_default();
+    if let Some(serial) = serial {
+        if serials.contains(serial) { return Err(format!("Serial No {serial} already scanned")); }
+    }
+    if truthy(&data["barcode"]) { row["barcode"] = data["barcode"].clone(); }
+    if truthy(&warehouse) { row[warehouse_field] = warehouse; }
+    let new_item = !truthy(&row["item_code"]);
+    row["item_code"] = json!(item);
+    row["use_serial_batch_fields"] = json!(1);
+    row["qty"] = json!(number(&row["qty"]) + 1.0);
+    if new_item { edit_row(client, doc, index, "item_code", precision)?; }
+    edit_row(client, doc, index, "qty", precision)?;
+    if let Some(serial) = serial {
+        let row = &mut doc["items"][index];
+        let existing = row["serial_no"].as_str().unwrap_or_default();
+        row["serial_no"] = json!(if existing.is_empty() { serial.to_owned() } else { format!("{existing}\n{serial}") });
+        edit_row(client, doc, index, "serial_no", precision)?;
+    }
+    for (field, key) in [("batch_no", "batch_no"), ("uom", "uom")] {
+        if truthy(&data[key]) && !frappe_js_equal(&doc["items"][index][field], &data[key]) {
+            doc["items"][index][field] = data[key].clone();
+            edit_row(client, doc, index, field, precision)?;
+        }
+    }
+    let number = index + 1;
+    Ok(if new_item { format!("Row #{number}: Item added") } else { format!("Row #{number}: Qty increased by 1") })
+}
+
 fn activate_legacy_fields(row: &mut Value) {
     row["use_serial_batch_fields"] = json!(1);
     row["serial_and_batch_bundle"] = json!("");
@@ -320,6 +385,45 @@ mod tests {
             let mut expected_batch = expected;
             expected_batch["args"]["batch_no"] = json!("B1");
             assert_eq!(args[1], expected_batch);
+        });
+    }
+
+
+    #[test]
+    fn stock_entry_barcode_uses_desk_scan_context_and_increments_a_matching_row() {
+        const SCAN: &str = "POST /api/method/erpnext.stock.utils.scan_barcode";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route == SCAN {
+                    json!({"item_code": "OLD", "barcode": "BAR-1", "uom": "Box"})
+                } else {
+                    json!(5)
+                };
+                DeskReply::json(json!({"message": message}))
+            });
+            let fixture = fixture(&server);
+            assert!(super::super::desk_writes::edit_transaction_header(
+                &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), "scan_barcode", "Data", "BAR-1",
+            ));
+            events.until("barcode stock edit", || !fixture.app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["items"].as_array().unwrap().len(), 1);
+            let row = &doc["items"][0];
+            assert_eq!(row["barcode"], "BAR-1");
+            assert_eq!(row["qty"].as_f64(), Some(4.0));
+            assert_eq!(row["basic_amount"].as_f64(), Some(20.0));
+            assert_eq!(row["use_serial_batch_fields"], 1);
+            assert_eq!(doc["scan_barcode"], "");
+            let requests = server.requests.lock().unwrap();
+            let scan = requests.iter().find(|req| req.route == SCAN).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&scan.body).unwrap(), json!({
+                "search_value": "BAR-1", "ctx": {"company": "Co"}
+            }));
+            let rate = requests.iter().find(|req| req.route == RATE).unwrap();
+            let rate: Value = serde_json::from_str(&rate.body).unwrap();
+            assert_eq!(rate["args"]["qty"].as_f64(), Some(-4.0));
+            assert_eq!(rate["args"]["warehouse"], "Stores");
         });
     }
 
