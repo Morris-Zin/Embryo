@@ -10,6 +10,8 @@ mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
 mod stock_entry;
+#[cfg(test)]
+mod master_link_tests;
 mod journal_entry;
 mod stock_warehouses;
 pub(super) mod payment_outstanding;
