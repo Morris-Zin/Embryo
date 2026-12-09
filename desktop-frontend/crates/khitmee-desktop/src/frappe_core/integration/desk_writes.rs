@@ -869,6 +869,31 @@ pub(super) fn refresh_journal_totals(state: &mut PilotState, key: &str) {
     journal_entry::update_totals(doc, &precision);
 }
 
+pub(super) fn journal_balance(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, method: &'static str) {
+    let (Some(client), Some(mut draft)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone()
+        .filter(|doc| doc["doctype"] == "Journal Entry" && doc["docstatus"] == 0)) else { return };
+    let original = draft.clone();
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults, boot: state.frappe_boot.as_ref(), metadata: state.frappe_metadata.get("Journal Entry"),
+    };
+    if method == "get_balance" {
+        let precision = settings.precision(&draft);
+        journal_entry::update_totals(&mut draft, &precision);
+    }
+    spawn_form_operation(app, desk, move || client.update_draft_from_document_method(&draft, method)
+        .map_err(|error| friendly_message(error.as_ref())), move |app, state, _, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
+        match result {
+            Ok(doc) => {
+                state.frappe_current_document_payload = Some(doc);
+                state.frappe_form_dirty = true;
+                repaint_frappe_form(app, state);
+            }
+            Err(error) => show_frappe_form_error(app, "Get Balance", &error),
+        }
+    });
+}
+
 fn edit_journal_account(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, field: &str,
 ) {
@@ -1262,6 +1287,7 @@ pub(super) fn choose_form_link(
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
             || stock_warehouses::handles(doc, &key)
+            || journal_entry::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
@@ -1350,6 +1376,10 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    if journal_entry::handles_header(doc, key) {
+        journal_entry::edit_header(client, doc, key, settings)?;
+        return Ok(None);
+    }
     if transaction_header && key == "shipping_rule" {
         return Ok(transaction_triggers::apply_shipping_rule(client, doc, settings));
     }
@@ -1379,6 +1409,7 @@ pub(crate) fn edit_transaction_header(
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
             || stock_warehouses::handles(doc, key)
+            || journal_entry::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
