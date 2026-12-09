@@ -108,9 +108,12 @@ fn dragging_a_legacy_kanban_card_writes_both_column_orders() {
 fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
     run_ui(move |events| {
         let server = DeskServer::new(move |request| {
-            assert_eq!(request.route, method);
-            assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), args);
-            DeskReply::json(json!({"message": {"name": OPEN_CARD, "status": "Closed"}}))
+            if request.route == method {
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), args);
+                DeskReply::json(json!({"message": {"name": OPEN_CARD, "status": "Closed"}}))
+            } else {
+                DeskReply::json(json!({"message": {}}))
+            }
         });
         let fixture = DeskFixture::signed_in(
             &server.url,
@@ -146,11 +149,14 @@ fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
             lane_origin.x + lane_size.width / 2.0,
             lane_origin.y + 56.0f32.min(lane_size.height / 2.0),
         );
+        let before = server.requests.lock().unwrap().len();
         source.mock_drag(target, PointerEventButton::Left);
 
         assert!(app.get_kanban_loading());
         events.until("Kanban drop", || !app.get_kanban_loading());
-        assert_eq!(server.requests.lock().unwrap().len(), 1);
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), before + 1);
+        assert_eq!(requests[before].route, method);
         let source = app.get_kanban_columns().row_data(0).unwrap();
         let destination = app.get_kanban_columns().row_data(1).unwrap();
         assert_eq!(source.cards.row_count(), 0);
