@@ -492,6 +492,19 @@ class MatrixTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_close_error_waits_for_the_kanban_fixture_to_load(self):
+        native = NativeDriver(None, None, {"kanban_open_card": "fixture-card"})
+        close = {"accessibleLabel": "Close Error", "handle": "dismiss"}
+        calls = Mock()
+        calls.tree.side_effect = [[close], []]
+        with patch.object(native, "find", calls.find), patch.object(native, "tree", calls.tree), patch.object(
+            native, "click", calls.click
+        ):
+            native.click_control("Close Error")
+        self.assertEqual([entry[0] for entry in calls.mock_calls], ["find", "tree", "click", "tree"])
+        calls.find.assert_called_once_with("fixture\\-card", "Button", timeout=25)
+        calls.click.assert_called_once_with(close)
+
     def test_delivery_note_link_reuses_the_existing_mandatory_row(self):
         native = NativeDriver(None, None, CONTEXT)
         title = "Delivery Note Item"
@@ -690,11 +703,15 @@ class DriverTests(unittest.TestCase):
         hidden = {"handle": "card0", "accessibleRole": "Button", "accessibleLabel": native.context["kanban_open_card"],
                   "absolutePosition": {"x": 380, "y": 700}, "size": {"width": 296, "height": 80}}
         shown = dict(hidden, handle="card1", absolutePosition={"x": 380, "y": 180})
+        moved = dict(shown, absolutePosition={"x": 720, "y": 180})
         scrolled = []
+        cards = []
 
         def call(name, **arguments):
             if name == "scroll_element":
                 scrolled.append(arguments["elementHandle"])
+            elif name == "drag_element":
+                cards.append(moved)
 
         def find(pattern, role):
             if role == "GroupBox":
@@ -704,13 +721,13 @@ class DriverTests(unittest.TestCase):
 
         native.mcp.call.side_effect = call
         with patch.object(native, "find", side_effect=find), patch.object(
-            native, "tree", return_value=[board, source_lane, lane]
+            native, "tree", side_effect=lambda: [board, source_lane, lane, *cards]
         ):
             native.move_kanban_card(native.context["kanban_open_card"], "Closed")
         self.assertEqual(scrolled, ["open-lane"])
         native.mcp.call.assert_any_call("scroll_element", elementHandle="open-lane", deltaY=-236.0)
         native.mcp.call.assert_any_call(
-            "drag_element", elementHandle="card1", target={"x": 860.0, "y": 576.0}
+            "drag_element", elementHandle="card1", target={"x": 724.0, "y": 284.0}
         )
 
     def test_native_rate_limited_login_blocks_setup(self):
