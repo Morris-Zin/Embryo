@@ -1687,6 +1687,7 @@ fn force_session_expired(
 ) {
     crate::runtime::services::notifications::stop(app);
     app.set_frappe_form_busy(false);
+    app.set_frappe_focus_field("".into());
     attachments::reset_panel(app);
     {
         let mut desk_ref = desk.borrow_mut();
