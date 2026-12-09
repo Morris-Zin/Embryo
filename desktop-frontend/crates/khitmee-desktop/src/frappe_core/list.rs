@@ -2126,15 +2126,21 @@ pub(crate) fn group_filter_value(filters: &[serde_json::Value], field: &str) -> 
         if row.get(1).and_then(|value| value.as_str()) != Some(key) {
             return None;
         }
-        if row.get(2).and_then(|value| value.as_str()) == Some("is") {
+        let operator = row.get(2)?.as_str()?;
+        let operand = row.get(3)?;
+        let pattern = matches!(key, "_assign" | "_user_tags");
+        if operator == "is" && key != "_assign" && operand.as_str() == Some("not set") {
             return Some(String::new());
         }
-        let mut value = row.get(3).map(|value| match value {
+        if operator != if pattern { "like" } else { "=" } {
+            return None;
+        }
+        let mut value = match operand {
             serde_json::Value::String(text) => text.clone(),
             serde_json::Value::Null => String::new(),
             other => other.to_string().trim_matches('"').to_owned(),
-        })?;
-        if row.get(2).and_then(|operator| operator.as_str()) == Some("like") {
+        };
+        if pattern {
             value = value.strip_prefix('%').unwrap_or(&value).to_owned();
             value = value.strip_suffix('%').unwrap_or(&value).to_owned();
         }

@@ -68,6 +68,47 @@ fn group_counts_are_lazy_and_use_desk_count_args_without_their_own_filter() {
 }
 
 #[test]
+fn group_options_only_toggle_off_matching_positive_filters() {
+    run_ui(|events| {
+        const COUNT: &str = "POST /api/method/frappe.desk.listview.get_group_by_count";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            COUNT => DeskReply::json(json!({"message": [
+                {"name": USER, "count": 3}, {"name": null, "count": 1}
+            ]})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        for (group, filter, operator, value, expected) in [
+            ("owner", "owner", "!=", USER, json!([DOCTYPE, "owner", "=", USER])),
+            ("owner", "owner", "is", "set", json!([DOCTYPE, "owner", "=", USER])),
+            ("assigned_to", "_assign", "not like", USER, json!([DOCTYPE, "_assign", "like", format!("%{USER}%")])),
+        ] {
+            let fixture = DeskFixture::signed_in(&server.url, Route::List { doctype: DOCTYPE.into() });
+            set_group_fields(&fixture.app, vec![group_field(group, group, "")]);
+            fixture.state.borrow_mut().frappe_list_saved_filters = Some(vec![
+                json!([DOCTYPE, filter, operator, value]),
+                json!([DOCTYPE, "status", "=", "Open"]),
+            ]);
+            fixture.app.invoke_frappe_group_opened(group.into());
+            events.until("group options", || fixture.app.get_frappe_group_options().row_count() == 2);
+            assert!(fixture.app.get_frappe_group_options().iter().all(|option| !option.selected));
+            fixture.app.invoke_frappe_group_option_selected(group.into(), USER.into());
+            assert_eq!(fixture.state.borrow().frappe_list_route_filters.as_ref().unwrap(), &vec![
+                json!([DOCTYPE, "status", "=", "Open"]),
+                expected,
+            ]);
+        }
+        let requests = server.requests.lock().unwrap();
+        let args = requests.iter().filter(|request| request.route == COUNT)
+            .map(|request| serde_json::from_str::<serde_json::Value>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(args, ["owner", "owner", "assigned_to"].map(|field| json!({
+            "doctype": DOCTYPE, "field": field,
+            "current_filters": json!([[DOCTYPE, "status", "=", "Open"]]).to_string(),
+        })));
+    });
+}
+
+#[test]
 fn choosing_a_group_option_replaces_the_assignment_filter_and_reselecting_clears_it() {
     run_ui(|_events| {
         let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
