@@ -54,7 +54,7 @@ fn selling_party(c: &Context<'_>, method: &'static str) -> Query {
     }
 }
 
-fn dynamic_link(c: &Context<'_>, method: &'static str, target: &str, field: &str) -> Query {
+fn dynamic_link(c: &Context<'_>, method: &'static str, target: &str, field: &'static str) -> Query {
     Query::Search(Some(method), json!({"link_doctype":target,"link_name":c.doc[field]}),
         missing_party(c, field, target))
 }
@@ -66,7 +66,7 @@ fn opportunity_party(c: &Context<'_>, method: &'static str) -> Query {
     }
 }
 
-fn missing_party(c: &Context<'_>, field: &str, target: &str) -> Option<String> {
+fn missing_party(c: &Context<'_>, field: &'static str, target: &str) -> Option<LinkWarning> {
     (!js_truthy(&c.doc[field])).then(|| {
         let label = if field == "party_name" && !target.is_empty() {
             target
@@ -75,7 +75,7 @@ fn missing_party(c: &Context<'_>, field: &str, target: &str) -> Option<String> {
                 .and_then(|df| nonempty(&df["label"]))
                 .unwrap_or(if target.is_empty() { "Party" } else { target })
         };
-        format!("Please set {label} first.")
+        LinkWarning { field, message: format!("Please set {label} first.") }
     })
 }
 
@@ -102,7 +102,7 @@ fn company_address(c: &Context<'_>) -> Query {
     company_addresses(c, missing_party(c, "company", "Company"))
 }
 
-fn company_addresses(c: &Context<'_>, warning: Option<String>) -> Query {
+fn company_addresses(c: &Context<'_>, warning: Option<LinkWarning>) -> Query {
     let drop_ship = c.doc["items"].as_array().into_iter().flatten()
         .any(|row| js_truthy(&row["delivered_by_supplier"]));
     let filters = if drop_ship { json!({}) }
@@ -174,37 +174,62 @@ mod tests {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_doctypes[0] = kind.into();
                     state.frappe_current_document = "TX-1".into();
-                    state.frappe_current_document_payload = Some(json!({"doctype":kind,"name":"TX-1"}));
-                    state.frappe_metadata.insert(kind.into(), json!({"fields": [
-                        {"fieldname":field,"fieldtype":"Link","options":target,"ignore_user_permissions":0},
+                    state.frappe_current_document_payload = Some(json!({"doctype":kind,"name":"TX-1","docstatus":0}));
+                    state.frappe_boot = Some(json!({"user":{"name":"Administrator","can_read":[kind]}}));
+                    state.frappe_metadata.insert(kind.into(), json!({"docs": [{"name":kind,"fields": [
+                        {"fieldname":"details_tab","fieldtype":"Tab Break","label":"Details"},
+                        {"fieldname":"party_section","fieldtype":"Section Break","label":"Party","collapsible":1},
                         {"fieldname":party_field,"fieldtype":"Link","options":party,"label":party},
-                    ]}));
+                        {"fieldname":"address_contact_tab","fieldtype":"Tab Break","label":"Address & Contact"},
+                        {"fieldname":field,"fieldtype":"Link","options":target,"ignore_user_permissions":0},
+                    ]}]}));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    state.frappe_active_tab = 1;
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 let search = || {
-                    app.invoke_frappe_link_search(field.into(), field.into(), target.into(), "Match".into());
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    app.invoke_frappe_link_search(field.into(), field.into(), target.into(), "".into());
                     slint::platform::update_timers_and_animations();
-                    events.until("party link search result", || fixture.desk.borrow().write.state.link_popup.options.len() == 1);
                 };
                 search();
+                events.until(&format!("{kind} {field} prerequisite revealed"), || {
+                    app.get_frappe_focus_field() == party_field.as_str()
+                });
+                events.until(&format!("{kind} {field} missing-party search"), || {
+                    server.requests.lock().unwrap().iter().any(|request| {
+                        request.route.starts_with("GET /api/method/frappe.desk.search.search_link?")
+                    })
+                });
+                assert!(app.get_frappe_form_fields().iter().any(|field| field.key == party_field.as_str()));
+                assert!(app.get_frappe_form_tabs().row_data(0).unwrap().active);
                 let alerts = app.global::<Theme>().get_desk_alerts();
                 let alert = alerts.row_data(0).expect("missing party warning");
                 assert_eq!(alert.text.as_str(), format!("Please set {party} first."));
                 assert_eq!(alert.kind, "warning");
-                fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()[&party_field] = json!("Party-1");
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload.as_mut().unwrap()[&party_field] = json!("Party-1");
+                    state.frappe_active_tab = 1;
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
                 search();
+                events.until(&format!("{kind} {field} search result for Party-1"), || {
+                    fixture.desk.borrow().write.state.link_popup.options.len() == 1
+                });
                 let requests = server.requests.lock().unwrap();
-                let searches = requests.iter().filter(|request| request.route == "POST /api/method/frappe.desk.search.search_link")
-                    .collect::<Vec<_>>();
+                let searches = requests.iter().filter_map(|request| {
+                    request.route.strip_prefix("GET /api/method/frappe.desk.search.search_link?")
+                }).collect::<Vec<_>>();
                 let reference = kind.replace(' ', "+");
-                let expected = |filters: &str| format!("doctype={target}&filters={filters}&ignore_user_permissions=0&link_fieldname={field}&page_length=10&query={query}&reference_doctype={reference}&txt=Match");
+                let expected = |filters: &str| format!("doctype={target}&filters={filters}&ignore_user_permissions=0&link_fieldname={field}&page_length=10&query={query}&reference_doctype={reference}&txt=");
                 assert_eq!(searches.len(), 2);
-                assert_eq!(searches[0].body, expected(missing_filters));
-                assert_eq!(searches[1].body, expected(&format!("%7B%22link_doctype%22%3A%22{party}%22%2C%22link_name%22%3A%22Party-1%22%7D")));
+                assert_eq!(searches[0], expected(missing_filters));
+                assert_eq!(searches[1], expected(&format!("%7B%22link_doctype%22%3A%22{party}%22%2C%22link_name%22%3A%22Party-1%22%7D")));
                 drop(requests);
                 assert_eq!(app.global::<Theme>().get_desk_alerts().row_count(), 1);
                 app.invoke_link_popup_option_selected("Match".into());
                 events.until("validated party Link selection", || !app.get_frappe_form_busy());
+                events.until("prerequisite focus cleared on repaint", || app.get_frappe_focus_field().is_empty());
                 let state = fixture.state.borrow();
                 assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()[field], "Match");
                 assert!(state.frappe_form_dirty);
