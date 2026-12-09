@@ -1165,6 +1165,25 @@ mod tests {
     }
 
     #[test]
+    fn foreign_rate_edit_requires_conversion_and_domestic_defaults_to_one() {
+        let defaults = SysDefaults { default_currency: "JPY".into(), ..SysDefaults::default() };
+        let settings = settings(&defaults);
+        let mut doc = json!({"doctype": "Sales Order", "currency": "USD",
+            "items": [{"qty": 1, "rate": 100}]});
+        for rate in [Value::Null, json!(0)] {
+            doc["conversion_rate"] = rate;
+            assert_eq!(
+                apply_item_trigger(None, &doc, 0, "rate", &settings).unwrap_err(),
+                "Exchange Rate is mandatory. Maybe Currency Exchange record is not created for USD to JPY"
+            );
+        }
+        doc["currency"] = json!("JPY");
+        let result = apply_item_trigger(None, &doc, 0, "rate", &settings).unwrap();
+        assert_eq!(result["conversion_rate"].as_f64(), Some(1.0));
+        assert_eq!(result["base_grand_total"].as_f64(), Some(100.0));
+    }
+
+    #[test]
     fn pricing_args_match_desk_shape() {
         let doc = json!({"doctype":"Sales Order", "name":"new-sales-order-1", "company":"Khitmee", "currency":"MMK", "conversion_rate":1, "selling_price_list":"Standard Selling", "plc_conversion_rate":1, "customer":"Cust", "transaction_date":"2026-05-12"});
         let item = json!({"doctype":"Sales Order Item", "name":"row-1", "item_code":"ITEM", "item_group":"Products", "qty":2, "uom":"Nos", "stock_uom":"Nos", "conversion_factor":1, "price_list_rate":100, "rate":100, "warehouse":"Stores"});
