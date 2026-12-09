@@ -936,6 +936,8 @@ fn legacy_item_selection_clears_only_the_last_mapped_header_discount() {
         let args: Value = serde_json::from_str(&request.body).unwrap();
         assert_eq!(args["ctx"]["item_code"], "NEW");
         assert_eq!(args["doc"]["coupon_code"], "COUPON");
+        assert!(args["ctx"].get("coupon_code").is_none());
+        assert!(args["ctx"].get("blanket_order").is_none());
         assert_eq!(args["doc"]["items"][0]["blanket_order"], "BLANKET");
         assert_eq!(args["doc"]["items"][0]["mapped_additional_discount_amount"], 0);
         DeskReply::json(json!({"message": {"price_list_rate": 100, "conversion_factor": 1}}))
@@ -945,16 +947,19 @@ fn legacy_item_selection_clears_only_the_last_mapped_header_discount() {
     let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1, "coupon_code": "COUPON",
         "apply_discount_on": "Net Total", "discount_amount": 10,
         "items": [{"name": "row-1", "item_code": "NEW", "qty": 1, "blanket_order": "BLANKET",
-                   "mapped_additional_discount_amount": 10}]});
+                   "mapped_additional_discount_amount": 10,
+                   "margin_type": "Amount", "margin_rate_or_amount": 15}]});
     let out = select_item(&client, doc.clone(), "items", 0, true, &settings).unwrap().unwrap();
     assert_eq!(out["discount_amount"].as_f64(), Some(0.0));
-    assert_eq!(out["grand_total"].as_f64(), Some(100.0));
+    assert_eq!(out["items"][0]["margin_type"], "Amount");
+    assert_eq!(out["items"][0]["margin_rate_or_amount"].as_f64(), Some(15.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(115.0));
 
     doc["items"].as_array_mut().unwrap().push(json!({"item_code": "MAPPED", "qty": 1,
         "rate": 50, "conversion_factor": 1, "mapped_additional_discount_amount": 5}));
     let out = select_item(&client, doc, "items", 0, true, &settings).unwrap().unwrap();
     assert_eq!(out["discount_amount"].as_f64(), Some(5.0));
-    assert_eq!(out["grand_total"].as_f64(), Some(145.0));
+    assert_eq!(out["grand_total"].as_f64(), Some(160.0));
     assert_eq!(server.requests.lock().unwrap().len(), 2);
 }
 
