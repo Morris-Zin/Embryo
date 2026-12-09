@@ -84,3 +84,73 @@ fn party_master_group_actions_sync_the_current_document() {
         }
     });
 }
+
+#[test]
+fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_error() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            if request.route != SAVE {
+                return DeskReply::json(json!({}));
+            }
+            let args = form_args(&request.body);
+            assert_eq!(args["action"], "Save");
+            let mut doc: Value = serde_json::from_str(&args["doc"]).unwrap();
+            assert_eq!(doc["name"], "Buyer");
+            assert_eq!(doc["__unsaved"], 1);
+            assert_eq!(doc["credit_limits"][0]["company"], "Company A");
+            let amount = if doc["credit_limits"].as_array().unwrap().len() == 2 {
+                assert_eq!(doc["credit_limits"][0]["credit_limit"].as_f64(), Some(500.0));
+                let added = &doc["credit_limits"][1];
+                assert_eq!(added["company"], "Company B");
+                assert_eq!(added["parentfield"], "credit_limits");
+                assert_eq!(added["doctype"], "Customer Credit Limit");
+                added["credit_limit"].as_f64().unwrap()
+            } else {
+                doc["credit_limits"][0]["credit_limit"].as_f64().unwrap()
+            };
+            if amount == 800.0 {
+                doc.as_object_mut().unwrap().remove("__unsaved");
+                DeskReply::json(json!({"docs": [doc]}))
+            } else {
+                assert_eq!(amount, 900.0);
+                DeskReply::json(json!({"message": "Invalid credit limit"})).status("417 Expectation Failed")
+            }
+        });
+        let fixture = master_fixture(&server.url, &json!({"name": "Buyer", "doctype": "Customer",
+            "docstatus": 0, "credit_limits": [{"company": "Company A", "credit_limit": 500}]}));
+        fixture.state.borrow_mut().desk_loads.form_extras = Some(super::super::form::FormExtras {
+            customer_companies: Some(json!(["Company A", "Company B"])), ..Default::default()
+        });
+        let app = &fixture.app;
+        let open = || app.invoke_frappe_dashboard_create("Customer".into(), "credit_limits".into());
+        let amount = || app.get_customer_credit_fields().row_data(1).unwrap().value;
+        let limits = || fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["credit_limits"].clone();
+        open();
+        assert!(app.get_customer_credit_open());
+        assert_eq!(amount(), "500");
+        app.invoke_customer_credit_edited("credit_limit".into(), "900".into());
+        app.invoke_customer_credit_save();
+        events.until("failed credit limit save", || !app.get_frappe_form_busy());
+        assert_eq!(limits(), json!([{"company": "Company A", "credit_limit": 500}]));
+        assert!(!fixture.state.borrow().frappe_form_dirty);
+
+        open();
+        app.invoke_customer_credit_edited("company".into(), "Company B".into());
+        assert_eq!(amount(), "0");
+        app.invoke_customer_credit_edited("credit_limit".into(), "900".into());
+        app.invoke_customer_credit_save();
+        events.until("failed new credit limit save", || !app.get_frappe_form_busy());
+        assert_eq!(limits().as_array().unwrap().len(), 1);
+        assert!(!fixture.state.borrow().frappe_form_dirty);
+
+        open();
+        app.invoke_customer_credit_edited("company".into(), "Company B".into());
+        app.invoke_customer_credit_edited("credit_limit".into(), "800".into());
+        app.invoke_customer_credit_save();
+        events.until("saved credit limit", || !app.get_frappe_form_busy());
+        assert_eq!(limits()[1]["credit_limit"].as_f64(), Some(800.0));
+        assert!(!fixture.state.borrow().frappe_form_dirty);
+        assert_eq!(app.get_frappe_banner_text(), "Credit limit updated");
+        assert_eq!(server.requests.lock().unwrap().iter().filter(|req| req.route == SAVE).count(), 3);
+    });
+}
