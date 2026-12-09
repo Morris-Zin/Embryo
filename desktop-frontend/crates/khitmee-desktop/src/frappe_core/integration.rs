@@ -4118,14 +4118,12 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let changed = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc| {
-                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str())
-            });
-            if changed {
+            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
+                desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str());
                 state_ref.frappe_form_dirty = true;
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if changed && modal.table_fieldname == "taxes" && key == "charge_type" {
+            if modal.open && !modal.read_only && modal.table_fieldname == "taxes" && key == "charge_type" {
                 let index = modal.row_index;
                 desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
                 let meta = desk_writes::grid_fields(&state_ref, "taxes").map(|(_, child)| child);

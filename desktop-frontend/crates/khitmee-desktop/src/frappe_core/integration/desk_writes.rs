@@ -389,6 +389,45 @@ fn edit_grid_field(
     true
 }
 
+pub(super) fn choose_grid_link(
+    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers,
+    cell: &GridLinkCell, field: &str, value: &str,
+) {
+    if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some()
+        && edit_grid_field(app, state, desk, &cell.table, cell.index, field, value)
+    {
+        crate::frappe_core::form::render_frappe_form(app, state, true);
+    }
+}
+
+/// Bulk entry and mapping replace the lone untouched local row.
+pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &Value) {
+    let Some([row]) = doc[key].as_array().map(Vec::as_slice) else {
+        return;
+    };
+    if !value_is_truthy(row.get("__islocal")) {
+        return;
+    }
+    let mut checked = frappe_fields(child)
+        .iter()
+        .filter(|field| {
+            value_is_truthy(field.get("reqd"))
+                || (value_is_truthy(field.get("in_list_view"))
+                    && !value_is_truthy(field.get("read_only")))
+        })
+        .filter_map(|field| Some((field["fieldname"].as_str()?, field)))
+        .peekable();
+    // A starter row can contain required defaults such as a conversion factor.
+    if checked.peek().is_some()
+        && checked.all(|(name, field)| {
+            !crate::frappe_core::list::frappe_js_truthy(&row[name])
+                || default_value_for_field(field).as_ref() == row.get(name)
+        })
+    {
+        delete_child_row(doc, key, 0);
+    }
+}
+
 pub(super) fn apply_tax_charge_type(app: &AppWindow, state: &mut PilotState, index: usize) {
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
     let row = &mut doc["taxes"][index];
@@ -437,45 +476,6 @@ fn validate_tax_charge_type(row: &mut Value) -> Option<&'static str> {
             }
         }
         _ => None,
-    }
-}
-
-pub(super) fn choose_grid_link(
-    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers,
-    cell: &GridLinkCell, field: &str, value: &str,
-) {
-    if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some()
-        && edit_grid_field(app, state, desk, &cell.table, cell.index, field, value)
-    {
-        crate::frappe_core::form::render_frappe_form(app, state, true);
-    }
-}
-
-/// Bulk entry and mapping replace the lone untouched local row.
-pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &Value) {
-    let Some([row]) = doc[key].as_array().map(Vec::as_slice) else {
-        return;
-    };
-    if !value_is_truthy(row.get("__islocal")) {
-        return;
-    }
-    let mut checked = frappe_fields(child)
-        .iter()
-        .filter(|field| {
-            value_is_truthy(field.get("reqd"))
-                || (value_is_truthy(field.get("in_list_view"))
-                    && !value_is_truthy(field.get("read_only")))
-        })
-        .filter_map(|field| Some((field["fieldname"].as_str()?, field)))
-        .peekable();
-    // A starter row can contain required defaults such as a conversion factor.
-    if checked.peek().is_some()
-        && checked.all(|(name, field)| {
-            !crate::frappe_core::list::frappe_js_truthy(&row[name])
-                || default_value_for_field(field).as_ref() == row.get(name)
-        })
-    {
-        delete_child_row(doc, key, 0);
     }
 }
 
