@@ -5423,11 +5423,20 @@ mod tests {
         use super::desktop_test_support::{DeskReply, DeskServer};
         use serde_json::{json, Value};
         let server = DeskServer::new(|request| match request.route.as_str() {
+            "GET /app" => DeskReply::download(r#"<script>frappe.csrf_token = "fixture-csrf";</script>"#),
             "POST /" => DeskReply::download("PK\x03\x04workbook"),
             _ => DeskReply::json(json!({"message": "ok"})),
         });
         let client = khitmee_erp::ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
+        client.app_html().unwrap();
         let mut report = ReportController::new("USD");
+        report.set_metadata(khitmee_erp::report::parse_report_metadata_doc(&json!({
+            "name": "Sales by Region", "filters": [
+                {"fieldname": "company", "label": "Company", "default": "Fixture Co"},
+                {"fieldname": "with_returns", "label": "With Returns", "fieldtype": "Check", "default": 1},
+                {"fieldname": "include_drafts", "label": "Include Drafts", "fieldtype": "Check", "default": 0},
+            ],
+        })));
         report.apply_report_result(khitmee_erp::report::parse_query_report_response("Sales by Region", &json!({
             "columns": ["Region", "Amount:Currency"], "result": [["East", 5], {}, ["West", 2], ["Total", 7]],
             "add_total_row": 1,
@@ -5438,16 +5447,20 @@ mod tests {
         assert_eq!(path.extension().unwrap(), "xlsx");
         assert_eq!(std::fs::read(path).unwrap(), b"PK\x03\x04workbook");
         let requests = server.requests.lock().unwrap();
-        assert_eq!(requests[1].route, "POST /api/method/frappe.core.doctype.access_log.access_log.make_access_log");
-        assert_eq!(serde_json::from_str::<Value>(&requests[1].body).unwrap(), json!({
-            "doctype": "", "report_name": "Sales by Region", "filters": {}, "file_type": "Excel", "method": "Export"
+        assert_eq!(requests[2].route, "POST /api/method/frappe.core.doctype.access_log.access_log.make_access_log");
+        assert_eq!(serde_json::from_str::<Value>(&requests[2].body).unwrap(), json!({
+            "doctype": "", "report_name": "Sales by Region",
+            "filters": {"company": "Fixture Co", "with_returns": 1}, "file_type": "Excel", "method": "Export"
         }));
-        assert_eq!(requests[2].route, "POST /");
-        let url = reqwest::Url::parse(&format!("http://fixture/?{}", requests[2].body)).unwrap();
+        assert_eq!(requests[3].route, "POST /");
+        let url = reqwest::Url::parse(&format!("http://fixture/?{}", requests[3].body)).unwrap();
         let form: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(form, [
             ("cmd", "frappe.desk.query_report.export_query"), ("report_name", "Sales by Region"),
-            ("custom_columns", "[]"), ("file_format_type", "Excel"), ("filters", "{}"), ("applied_filters", "{}"),
+            ("custom_columns", "[]"), ("file_format_type", "Excel"),
+            ("filters", r#"{"company":"Fixture Co","with_returns":1}"#),
+            ("applied_filters", r#"{"Company":"Fixture Co","With Returns":"Yes"}"#),
+            ("csrf_token", "fixture-csrf"),
             ("visible_idx", "[2,0]"), ("ignore_visible_idx", "false"), ("csv_delimiter", ","),
             ("csv_quoting", "2"), ("csv_decimal_sep", "."), ("include_indentation", "0"),
             ("include_filters", "0"), ("export_in_background", "0"), ("include_hidden_columns", "0"),
