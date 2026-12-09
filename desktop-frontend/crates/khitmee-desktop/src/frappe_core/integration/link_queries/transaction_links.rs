@@ -54,7 +54,7 @@ fn selling_party(c: &Context<'_>, method: &'static str) -> Query {
     }
 }
 
-fn dynamic_link(c: &Context<'_>, method: &'static str, target: &str, field: &str) -> Query {
+fn dynamic_link(c: &Context<'_>, method: &'static str, target: &str, field: &'static str) -> Query {
     Query::Search(Some(method), json!({"link_doctype":target,"link_name":c.doc[field]}),
         missing_party(c, field, target))
 }
@@ -66,7 +66,7 @@ fn opportunity_party(c: &Context<'_>, method: &'static str) -> Query {
     }
 }
 
-fn missing_party(c: &Context<'_>, field: &str, target: &str) -> Option<String> {
+fn missing_party(c: &Context<'_>, field: &'static str, target: &str) -> Option<LinkWarning> {
     (!js_truthy(&c.doc[field])).then(|| {
         let label = if field == "party_name" && !target.is_empty() {
             target
@@ -75,7 +75,7 @@ fn missing_party(c: &Context<'_>, field: &str, target: &str) -> Option<String> {
                 .and_then(|df| nonempty(&df["label"]))
                 .unwrap_or(if target.is_empty() { "Party" } else { target })
         };
-        format!("Please set {label} first.")
+        LinkWarning { field, message: format!("Please set {label} first.") }
     })
 }
 
@@ -102,7 +102,7 @@ fn company_address(c: &Context<'_>) -> Query {
     company_addresses(c, missing_party(c, "company", "Company"))
 }
 
-fn company_addresses(c: &Context<'_>, warning: Option<String>) -> Query {
+fn company_addresses(c: &Context<'_>, warning: Option<LinkWarning>) -> Query {
     let drop_ship = c.doc["items"].as_array().into_iter().flatten()
         .any(|row| js_truthy(&row["delivered_by_supplier"]));
     let filters = if drop_ship { json!({}) }
@@ -187,6 +187,8 @@ mod tests {
                     events.until("party link search result", || fixture.desk.borrow().write.state.link_popup.options.len() == 1);
                 };
                 search();
+                events.until("prerequisite field revealed", || app.get_frappe_focus_field() == party_field.as_str());
+                assert!(app.get_frappe_form_fields().iter().any(|field| field.key == party_field.as_str()));
                 let alerts = app.global::<Theme>().get_desk_alerts();
                 let alert = alerts.row_data(0).expect("missing party warning");
                 assert_eq!(alert.text.as_str(), format!("Please set {party} first."));
