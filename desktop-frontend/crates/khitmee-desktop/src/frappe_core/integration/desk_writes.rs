@@ -1,4 +1,5 @@
 use super::*;
+use super::journal_entry;
 use super::link_queries::FormLink;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::list::frappe_js_truthy;
@@ -153,6 +154,7 @@ pub(super) fn bind_grid(
                 changed |= delete_child_row(doc, key.as_str(), index);
             }
             if changed {
+                refresh_journal_totals(&mut state, key.as_str());
                 refresh_grid(&app, &mut state);
             }
         }
@@ -187,7 +189,11 @@ pub(super) fn bind_grid(
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
             }
-            add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            if key == "accounts" && doc["doctype"] == "Journal Entry" {
+                journal_entry::initialize_account(doc, index);
+                refresh_journal_totals(&mut state, key.as_str());
+            }
             state.frappe_form_dirty = true;
             let name = state.frappe_current_document.clone();
             refresh_frappe_form(&app, &mut state, &name);
@@ -379,7 +385,9 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    if is_tax_account_edit(table_key, field) {
+    if journal_entry::handles(doc, table_key, field) {
+        edit_journal_account(app, state, desk, row, field);
+    } else if is_tax_account_edit(table_key, field) {
         edit_tax_account(app, state, desk, row);
     } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
@@ -689,6 +697,44 @@ pub(super) fn refresh_transaction_item_edit(
     );
 }
 
+pub(super) fn refresh_journal_totals(state: &mut PilotState, key: &str) {
+    let Some(doc) = state.frappe_current_document_payload.as_mut()
+        .filter(|doc| key == "accounts" && doc["doctype"] == "Journal Entry")
+    else { return };
+    let settings = TransactionSettings {
+        defaults: &state.sysdefaults, boot: state.frappe_boot.as_ref(),
+        metadata: state.frappe_metadata.get("Journal Entry"),
+    };
+    let precision = settings.precision(doc);
+    journal_entry::update_totals(doc, &precision);
+}
+
+fn edit_journal_account(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone())
+    else { return };
+    let defaults = state.sysdefaults.clone();
+    let boot = state.frappe_boot.clone();
+    let metadata = state.frappe_metadata.get("Journal Entry").cloned();
+    let field = field.to_owned();
+    let original = doc.clone();
+    spawn_form_operation(app, desk, move || {
+        let settings = TransactionSettings {
+            defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
+        };
+        journal_entry::edit_account(&client, &mut doc, index, &field, &settings).map(|()| doc)
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc),
+            Err(error) => show_frappe_form_error(app, "Update account", &error),
+        }
+    });
+}
+
 fn show_transaction_item_result(
     app: &AppWindow,
     state: &mut PilotState,
@@ -944,7 +990,9 @@ pub(super) fn choose_child_link(
 ) {
     let modal = &desk.write.state.child_row_modal;
     let tax_account = is_tax_account_edit(&modal.table_fieldname, field);
-    if tax_account && app.get_frappe_form_busy() {
+    let journal_account = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| journal_entry::handles(doc, &modal.table_fieldname, field));
+    if (tax_account || journal_account) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {
@@ -958,7 +1006,9 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
-    if tax_account {
+    if journal_account {
+        edit_journal_account(app, state, desk, modal.row_index, field);
+    } else if tax_account {
         let index = modal.row_index;
         edit_tax_account(app, state, desk, index);
         refresh_tax_modal(app, state, desk, index);

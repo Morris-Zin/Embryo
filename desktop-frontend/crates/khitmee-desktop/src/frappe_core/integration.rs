@@ -8,6 +8,7 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+mod journal_entry;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
 pub(super) mod update_items;
@@ -4460,7 +4461,10 @@ pub fn bind_full_desk_callbacks(
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref());
+                let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+                if desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()) {
+                    desk_writes::refresh_journal_totals(&mut state_ref, &key);
+                }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
