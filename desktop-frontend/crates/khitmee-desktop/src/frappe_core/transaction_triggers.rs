@@ -203,6 +203,7 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
         else {
             continue;
         };
+        let previous_rate = num(row.get("rate"));
         if let Some(price) = child.get("price_list_rate") {
             row["price_list_rate"] = price.clone();
             if num(Some(price)) == 0.0 {
@@ -237,7 +238,9 @@ fn apply_pricing_children(doc: &mut Value, children: &Value, settings: &Transact
             if num(row.get("price_list_rate")) != 0.0 {
                 apply_pricing_rule_on_item(row, &precision);
             }
-            manual_rate(row, conversion_rate, &precision);
+            if num(row.get("blanket_order_rate")) == 0.0 || num(row.get("rate")) != previous_rate {
+                manual_rate(row, conversion_rate, &precision);
+            }
             set_stock_uom_rate(row);
         }
     }
@@ -532,7 +535,10 @@ fn refresh_item_tax_rates(client: &ErpClient, doc: &mut Value) -> Result<(), Str
 }
 
 fn address_display(doctype: &str, field: &str) -> Option<&'static str> {
-    let selling = matches!(doctype, "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice");
+    let selling = matches!(
+        doctype,
+        "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
+    );
     match (selling, field) {
         (true, "customer_address") | (false, "supplier_address") => Some("address_display"),
         (true, "shipping_address_name") => Some("shipping_address"),
@@ -546,10 +552,13 @@ fn address_display(doctype: &str, field: &str) -> Option<&'static str> {
 }
 
 fn has_taxes(doc: &Value, settings: &TransactionSettings<'_>) -> bool {
-    settings.metadata
+    settings
+        .metadata
         .and_then(|payload| frappe_root_meta_ref(payload, txt(doc.get("doctype"))))
         .map_or(doc.get("taxes").is_some(), |meta| {
-            frappe_fields(meta).iter().any(|field| field["fieldname"] == "taxes")
+            frappe_fields(meta)
+                .iter()
+                .any(|field| field["fieldname"] == "taxes")
         })
 }
 
@@ -564,8 +573,11 @@ fn refresh_address(
     if address.is_empty() {
         doc[display] = json!("");
     } else {
-        let response = post(client, "frappe.contacts.doctype.address.address.get_address_display",
-            &json!({"address_dict": address}))?;
+        let response = post(
+            client,
+            "frappe.contacts.doctype.address.address.get_address_display",
+            &json!({"address_dict": address}),
+        )?;
         if let Some(value) = response.as_str().filter(|value| !value.is_empty()) {
             doc[display] = if field == "company_address" {
                 json!(crate::frappe_report::format::strip_html_tags(value))
@@ -575,7 +587,9 @@ fn refresh_address(
         }
     }
     let (billing, shipping) = match field {
-        "customer_address" | "shipping_address_name" => ("customer_address", "shipping_address_name"),
+        "customer_address" | "shipping_address_name" => {
+            ("customer_address", "shipping_address_name")
+        }
         "supplier_address" => ("supplier_address", "supplier_address"),
         _ => return Ok(()),
     };
@@ -583,11 +597,15 @@ fn refresh_address(
         return Ok(());
     }
     tax_party_and_date(doc)?;
-    let category = post(client, "erpnext.accounts.party.get_address_tax_category", &json!({
-        "tax_category": wire_field(doc, "tax_category"),
-        "billing_address": wire_field(doc, billing),
-        "shipping_address": wire_field(doc, shipping),
-    }))?;
+    let category = post(
+        client,
+        "erpnext.accounts.party.get_address_tax_category",
+        &json!({
+            "tax_category": wire_field(doc, "tax_category"),
+            "billing_address": wire_field(doc, billing),
+            "shipping_address": wire_field(doc, shipping),
+        }),
+    )?;
     if category.is_string() && category != doc["tax_category"] {
         doc["tax_category"] = category;
         update_document_item_tax_map(client, doc, settings)?;
@@ -597,22 +615,37 @@ fn refresh_address(
 
 fn wire_field<'a>(doc: &'a Value, field: &str) -> &'a Value {
     static EMPTY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| json!(""));
-    doc.get(field).filter(|value| !value.is_null()).unwrap_or(&EMPTY)
+    doc.get(field)
+        .filter(|value| !value.is_null())
+        .unwrap_or(&EMPTY)
 }
 
 fn tax_party_and_date(doc: &Value) -> Result<(&str, &str, &str), String> {
-    let (party_type, party) = [("Lead", "lead"), ("Customer", "customer"), ("Supplier", "supplier"),
-        (txt(doc.get("quotation_to")), "party_name")]
-        .into_iter().find_map(|(kind, field)| {
-            let party = txt(doc.get(field));
-            (!party.is_empty()).then_some((kind, party))
-        }).ok_or("Select the party before applying taxes.")?;
-    let date = ["posting_date", "transaction_date"].into_iter().map(|field| txt(doc.get(field)))
-        .find(|date| !date.is_empty()).ok_or("Set the transaction date before applying taxes.")?;
+    let (party_type, party) = [
+        ("Lead", "lead"),
+        ("Customer", "customer"),
+        ("Supplier", "supplier"),
+        (txt(doc.get("quotation_to")), "party_name"),
+    ]
+    .into_iter()
+    .find_map(|(kind, field)| {
+        let party = txt(doc.get(field));
+        (!party.is_empty()).then_some((kind, party))
+    })
+    .ok_or("Select the party before applying taxes.")?;
+    let date = ["posting_date", "transaction_date"]
+        .into_iter()
+        .map(|field| txt(doc.get(field)))
+        .find(|date| !date.is_empty())
+        .ok_or("Set the transaction date before applying taxes.")?;
     Ok((party_type, party, date))
 }
 
-fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<(), String> {
+fn set_party_taxes(
+    client: &ErpClient,
+    doc: &mut Value,
+    settings: &TransactionSettings<'_>,
+) -> Result<(), String> {
     let company = txt(doc.get("company"));
     if company.is_empty() {
         return Err("Set Company before applying taxes.".into());
@@ -623,12 +656,16 @@ fn set_party_taxes(client: &ErpClient, doc: &mut Value, settings: &TransactionSe
     } else {
         "supplier_address"
     };
-    let template = post(client, "erpnext.accounts.party.set_taxes", &json!({
-        "party": party, "party_type": party_type, "posting_date": posting_date, "company": company,
-        "customer_group": wire_field(doc, "customer_group"), "supplier_group": wire_field(doc, "supplier_group"),
-        "tax_category": wire_field(doc, "tax_category"), "billing_address": wire_field(doc, billing),
-        "shipping_address": wire_field(doc, "shipping_address_name"),
-    }))?;
+    let template = post(
+        client,
+        "erpnext.accounts.party.set_taxes",
+        &json!({
+            "party": party, "party_type": party_type, "posting_date": posting_date, "company": company,
+            "customer_group": wire_field(doc, "customer_group"), "supplier_group": wire_field(doc, "supplier_group"),
+            "tax_category": wire_field(doc, "tax_category"), "billing_address": wire_field(doc, billing),
+            "shipping_address": wire_field(doc, "shipping_address_name"),
+        }),
+    )?;
     if !txt(Some(&template)).is_empty() && template != doc["taxes_and_charges"] {
         doc["taxes_and_charges"] = template;
         apply_tax_template(client, doc, settings, false)?;
@@ -745,7 +782,10 @@ fn apply_tax_template(
     settings: &TransactionSettings<'_>,
     refresh_item_maps: bool,
 ) -> Result<(), String> {
-    let Some(template) = doc["taxes_and_charges"].as_str().filter(|template| !template.is_empty()) else {
+    let Some(template) = doc["taxes_and_charges"]
+        .as_str()
+        .filter(|template| !template.is_empty())
+    else {
         return Ok(());
     };
     let (template_doctype, tax_doctype) = if matches!(
@@ -1147,6 +1187,7 @@ pub(crate) fn apply_item_trigger(
     settings: &TransactionSettings<'_>,
 ) -> Result<Value, String> {
     let mut doc = source.clone();
+    let mut index = index;
     let precision = settings.precision(source);
     let conversion_rate = num(doc.get("conversion_rate"));
     let item = doc["items"]
@@ -1162,14 +1203,13 @@ pub(crate) fn apply_item_trigger(
         }
         "qty" => {
             if !is_mapped_item(&doc, &item) {
-                let index = if let Some(client) = client {
-                    let Some(index) = remove_server_pricing_rule(client, &mut doc, index)? else {
+                if let Some(client) = client {
+                    let Some(current_index) = remove_server_pricing_rule(client, &mut doc, index)?
+                    else {
                         return Ok(calculate_transaction_totals(&doc, settings));
                     };
-                    index
-                } else {
-                    index
-                };
+                    index = current_index;
+                }
                 conversion_factor_fields(&mut doc, index, &precision);
                 if let Some(client) = client {
                     apply_price_list(client, &mut doc, Some(index), settings)?;
@@ -1446,6 +1486,29 @@ mod tests {
         assert_eq!(row["margin_type"], "");
         assert_eq!(row["discount_amount"].as_f64(), Some(20.0));
         assert_eq!(row["rate_with_margin"].as_f64(), Some(100.0));
+    }
+
+    #[test]
+    fn blanket_order_discount_survives_repricing_at_the_same_rate() {
+        let mut doc = json!({"doctype": "Sales Order", "conversion_rate": 1,
+            "items": [{"doctype": "Sales Order Item", "parenttype": "Sales Order", "name": "row",
+                       "rate": 72, "price_list_rate": 100, "blanket_order_rate": 40,
+                       "conversion_factor": 2, "discount_percentage": 10}]});
+        let response =
+            json!([{"doctype": "Sales Order Item", "name": "row", "price_list_rate": 100}]);
+        apply_pricing_children(&mut doc, &response, &settings(&SysDefaults::default()));
+        let item = &doc["items"][0];
+        assert_eq!(item["rate"].as_f64(), Some(72.0));
+        assert_eq!(item["discount_percentage"].as_f64(), Some(10.0));
+        assert_eq!(item["discount_amount"].as_f64(), Some(8.0));
+        assert_eq!(item["rate_with_margin"].as_f64(), Some(80.0));
+
+        doc["items"][0]["rate"] = json!(75);
+        apply_pricing_children(&mut doc, &response, &settings(&SysDefaults::default()));
+        let item = &doc["items"][0];
+        assert_eq!(item["rate"].as_f64(), Some(72.0));
+        assert_eq!(item["discount_percentage"].as_f64(), Some(0.0));
+        assert_eq!(item["discount_amount"].as_f64(), Some(0.0));
     }
 
     #[test]

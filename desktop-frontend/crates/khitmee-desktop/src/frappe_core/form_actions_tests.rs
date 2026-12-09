@@ -987,7 +987,7 @@ fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
     let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
     let doc = json!({"doctype": "Sales Order", "conversion_rate": 1, "selling_price_list": "Selling",
         "items": [{"doctype": "Sales Order Item", "name": "paid", "item_code": "ITEM",
-                   "qty": 5, "income_account": "Sales"}
+                   "qty": 5, "income_account": "Sales", "valuation_rate": 20}
         ]});
     let mut doc = select_item(&client, doc, "items", 0, true, &settings).unwrap().unwrap();
     assert_eq!(doc["items"][1]["item_code"], "GIFT");
@@ -999,9 +999,11 @@ fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
         "item_code": "GIFT", "qty": 1, "is_free_item": 1, "pricing_rules": "OTHER",
         "name": "other-gift", "rate": 0,
     }));
-    doc["items"][1]["qty"] = json!(10);
-    doc = apply_item_trigger(Some(&client), &doc, 1, "qty", &settings).unwrap();
+    doc["items"].as_array_mut().unwrap().swap(1, 2);
+    doc["items"][2]["qty"] = json!(10);
+    doc = apply_item_trigger(Some(&client), &doc, 2, "qty", &settings).unwrap();
     assert_eq!(doc["items"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["items"][1]["gross_profit"].as_f64(), Some(800.0));
     assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
     assert_eq!(doc["items"][2]["pricing_rules"], "PROMO");
     assert_eq!(doc["items"][2]["qty"].as_f64(), Some(2.0));
