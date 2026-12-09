@@ -985,6 +985,29 @@ fn set_stock_uom_rate(item: &mut Value) {
     }
 }
 
+fn set_gross_profit(
+    doctype: &str,
+    row: &mut Value,
+    conversion_rate: f64,
+    precision: &TransactionPrecision<'_>,
+) {
+    let valuation_rate = num(row.get("valuation_rate"));
+    if matches!(doctype, "Sales Order" | "Quotation") && valuation_rate != 0.0 {
+        let conversion_rate = if conversion_rate == 0.0 {
+            1.0
+        } else {
+            conversion_rate
+        };
+        let profit =
+            (num(row.get("rate")) * conversion_rate - valuation_rate) * num(row.get("stock_qty"));
+        put(
+            row,
+            "gross_profit",
+            rounded_field(profit, "amount", row, precision),
+        );
+    }
+}
+
 fn manual_rate(item: &mut Value, conversion_rate: f64, defaults: &TransactionPrecision<'_>) {
     let price = num(item.get("price_list_rate"));
     if price == 0.0 || num(item.get("blanket_order_rate")) != 0.0 {
@@ -1082,7 +1105,6 @@ pub(crate) fn apply_item_trigger(
                 stock_uom_rate(&mut doc, index);
                 if let Some(client) = client {
                     apply_server_pricing_rule(client, &mut doc, index, settings)?;
-                    stock_uom_rate(&mut doc, index);
                 }
             } else {
                 conversion_factor_fields(&mut doc, index, &precision);
@@ -1152,17 +1174,26 @@ pub(crate) fn apply_item_trigger(
                     txt(source.get("doctype")),
                     "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
                 );
+                let discount_edit = field.starts_with("discount_");
+                let previous_rate = num(row.get("rate"));
                 if selling
-                    && field.starts_with("discount_")
+                    && discount_edit
                     && num(row.get("price_list_rate")) == 0.0
                 {
                     put(row, field, 0.0);
                 } else {
-                    let rate = num(row.get("rate"));
                     apply_pricing_rule_on_item(row, &precision);
-                    if rate != num(row.get("rate")) {
+                    if previous_rate != num(row.get("rate")) {
                         manual_rate(row, conversion_rate, &precision);
                     }
+                }
+                if discount_edit || previous_rate != num(row.get("rate")) {
+                    set_gross_profit(
+                        txt(source.get("doctype")),
+                        row,
+                        conversion_rate,
+                        &precision,
+                    );
                 }
             }
             stock_uom_rate(&mut doc, index);
@@ -1170,6 +1201,7 @@ pub(crate) fn apply_item_trigger(
         "rate" => {
             if let Some(row) = item_mut(&mut doc, index) {
                 manual_rate(row, conversion_rate, &precision);
+                set_gross_profit(txt(source.get("doctype")), row, conversion_rate, &precision);
             }
             stock_uom_rate(&mut doc, index);
         }
@@ -1252,35 +1284,6 @@ pub(crate) fn apply_item_trigger(
         _ => {}
     }
     doc = calculate_transaction_totals(&doc, settings);
-    if matches!(txt(source.get("doctype")), "Sales Order" | "Quotation")
-        && (matches!(
-            field,
-            "rate"
-                | "price_list_rate"
-                | "margin_type"
-                | "margin_rate_or_amount"
-                | "discount_percentage"
-                | "discount_amount"
-        ) || (field == "qty" && !is_mapped_item(source, &item)))
-    {
-        let conversion_rate = num(doc.get("conversion_rate"));
-        let conversion_rate = if conversion_rate == 0.0 {
-            1.0
-        } else {
-            conversion_rate
-        };
-        let row = &mut doc["items"][index];
-        let valuation = num(row.get("valuation_rate"));
-        if valuation != 0.0 {
-            let profit =
-                (num(row.get("rate")) * conversion_rate - valuation) * num(row.get("stock_qty"));
-            put(
-                row,
-                "gross_profit",
-                rounded_field(profit, "amount", row, &precision),
-            );
-        }
-    }
     if let Some(client) = client {
         if field == "rate"
             || (matches!(
