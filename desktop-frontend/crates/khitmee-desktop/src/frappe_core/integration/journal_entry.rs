@@ -259,6 +259,7 @@ mod tests {
 
             app.invoke_frappe_grid_open("accounts".into(), 1);
             app.invoke_child_modal_field_edited("credit_in_account_currency".into(), "25".into());
+            app.invoke_child_modal_field_committed("credit_in_account_currency".into(), "25".into());
             events.until("journal bank exchange rate", || !app.get_frappe_form_busy());
             let converted = read();
             assert_eq!(converted["accounts"][1]["exchange_rate"].as_f64(), Some(4.0));
