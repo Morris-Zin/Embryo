@@ -827,6 +827,7 @@ component KanbanCardTile inherits Rectangle {
     callback open(string);
     callback drag-to(length, length);
     callback drop();
+    callback cancel-drag();
     callback move-to(string);
 
     property <bool> dragging;
@@ -877,9 +878,13 @@ component KanbanCardTile inherits Rectangle {
             if (event.kind == PointerEventKind.down) {
                 root.was-drag = false;
                 focus.focus();
-            } else if (root.dragging && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel)) {
+            } else if (root.dragging && event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.drag-to(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 root.dragging = false;
                 root.drop();
+            } else if (root.dragging && event.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+                root.cancel-drag();
             }
         }
         clicked => {
@@ -1054,11 +1059,11 @@ export component FrappeKanbanView inherits Rectangle {
             property <int> drop-target: !root.drag-active ? -1 : floor((root.drag-x - self.absolute-position.x - lanes.content-x - Theme.spacing-4) / root.column-pitch);
 
             function drop() {
-                // `drop-target` is only defined while the drag is active.
-                if (self.drop-target >= 0 && self.drop-target < root.columns.length && root.columns[self.drop-target].name != root.drag-card.column-name) {
-                    root.card-moved(root.drag-card.name, root.drag-card.column-name, root.columns[self.drop-target].name);
-                }
+                let target = self.drop-target;
                 root.drag-active = false;
+                if (target >= 0 && target < root.columns.length && root.columns[target].name != root.drag-card.column-name) {
+                    root.card-moved(root.drag-card.name, root.drag-card.column-name, root.columns[target].name);
+                }
             }
 
             if !root.loading && root.boards.length == 0 && root.status-message == "": CenteredState {
@@ -1142,6 +1147,7 @@ export component FrappeKanbanView inherits Rectangle {
                                     root.drag-active = true;
                                 }
                                 drop() => { board.drop(); }
+                                cancel-drag() => { root.drag-active = false; }
                                 move-to(target) => { root.card-moved(card.name, column.name, target); }
                             }
                             if column.cards.length < column.count-text.to-float(): HorizontalLayout {
