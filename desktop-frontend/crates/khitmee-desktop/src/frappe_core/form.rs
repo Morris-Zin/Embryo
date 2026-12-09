@@ -2928,7 +2928,7 @@ fn apply_frappe_form(
             ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
                 (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
-            ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
+            ("Purchase Invoice", false, 1) => (&[], &["Payment", "Payment Request"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
             ("Item" | "Warehouse", false, _) if
                 super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
