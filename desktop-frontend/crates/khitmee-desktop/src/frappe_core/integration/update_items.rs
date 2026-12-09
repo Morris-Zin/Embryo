@@ -344,6 +344,9 @@ fn start_lookup(app: &AppWindow, desk: &mut FullDeskControllers, client: ErpClie
                 }
             };
             let current = &mut dialog.rows[index];
+            if !is_uom && current.get("uom") != row.get("uom") {
+                updates.remove("conversion_factor");
+            }
             updates.retain(|key, _| !pending.edited_fields.contains(key) && current.get(key) == row.get(key));
             if updates.is_empty() {
                 return;
@@ -688,6 +691,58 @@ mod tests {
                 matches!(request.route.strip_prefix("POST /api/method/"), Some(ITEM_DETAILS | CONVERSION))
             });
             assert_eq!(lookups.count(), 3);
+        });
+    }
+
+    #[test]
+    fn update_items_conversion_waits_for_the_latest_uom_on_a_new_row() {
+        use std::sync::{mpsc, Mutex};
+
+        run_ui(|events| {
+            let (started, first_request) = mpsc::channel();
+            let (release, delayed_reply) = mpsc::channel();
+            let delayed_reply = Mutex::new(delayed_reply);
+            let server = DeskServer::new(move |request| {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                if request.route == format!("POST /api/method/{CONVERSION}") {
+                    assert_eq!(args, json!({"item_code": "CODE", "uom": "Boxes"}));
+                    delayed_reply.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+                    return DeskReply::json(json!({"message": {"conversion_factor": 12}}));
+                }
+                assert_eq!(request.route, format!("POST /api/method/{ITEM_DETAILS}"));
+                let ctx: Value = serde_json::from_str(args["ctx"].as_str().unwrap()).unwrap();
+                assert_eq!(ctx["item_code"], "CODE");
+                if ctx["uom"].is_null() {
+                    started.send(()).unwrap();
+                    delayed_reply.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+                    return DeskReply::json(json!({"message": {
+                        "item_name": "Product", "uom": "Nos", "conversion_factor": 1
+                    }}));
+                }
+                assert_eq!(ctx["uom"], "Boxes");
+                DeskReply::json(json!({"message": {"price_list_rate": 50}}))
+            });
+            let fixture = open_dialog(&server, json!({
+                "doctype": "Sales Order", "name": "ORDER-1", "docstatus": 1, "items": []
+            }), json!([]));
+            let app = &fixture.app;
+            app.invoke_update_items_add();
+            app.invoke_update_items_edit("item_code".into(), "CODE".into());
+            std::thread::sleep(LOOKUP_DELAY + Duration::from_millis(10));
+            slint::platform::update_timers_and_animations();
+            first_request.recv_timeout(Duration::from_secs(2)).unwrap();
+            app.invoke_update_items_edit("uom".into(), "Boxes".into());
+            release.send(()).unwrap();
+            std::thread::sleep(LOOKUP_DELAY + Duration::from_millis(10));
+            slint::platform::update_timers_and_animations();
+            events.until("item defaults returned before UOM conversion", || field_value(app, "item_name") == "Product");
+            let pending_conversion = field_value(app, "conversion_factor");
+            release.send(()).unwrap();
+            assert_eq!(pending_conversion, "");
+            events.until("latest conversion", || field_value(app, "conversion_factor") == "12");
+            app.invoke_update_items_select(0);
+            assert_eq!(field_value(app, "uom"), "Boxes");
+            assert_eq!(server.requests.lock().unwrap().len(), 3);
         });
     }
 
