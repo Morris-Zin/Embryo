@@ -5012,13 +5012,15 @@ pub fn bind_full_desk_callbacks(
             if desk_ref.views.kanban.loading {
                 return;
             }
-            let midpoints = kanban_midpoints.borrow();
-            let slot = desk_ref.views.kanban.columns.iter().enumerate()
-                .find(|(_, lane)| lane.name == to_col.as_str())
-                .map_or(0, |(index, lane)| lane.cards.iter().enumerate()
-                    .filter(|(_, card)| card.name != name.as_str())
-                    .take_while(|(card, _)| midpoints.get(&(index, *card)).is_some_and(|midpoint| y >= *midpoint))
-                    .count());
+            let slot = {
+                let midpoints = kanban_midpoints.borrow();
+                desk_ref.views.kanban.columns.iter().enumerate()
+                    .find(|(_, lane)| lane.name == to_col.as_str())
+                    .map_or(0, |(index, lane)| lane.cards.iter().enumerate()
+                        .filter(|(_, card)| card.name != name.as_str())
+                        .take_while(|(card, _)| midpoints.get(&(index, *card)).is_some_and(|midpoint| y >= *midpoint))
+                        .count())
+            };
             queue_view_work(&app, &mut state_ref, &mut desk_ref, move |views, client| {
                 let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str(), slot);
             });
