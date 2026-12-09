@@ -1314,15 +1314,16 @@ enum BrowserData {
 }
 
 fn list_group_by_fields(user_settings: Option<&serde_json::Value>) -> Vec<String> {
-    let mut group_by_fields: Vec<String> = vec!["owner".into(), "assigned_to".into()];
-    if let Some(configured) = user_settings.and_then(|settings| settings["group_by_fields"].as_array()) {
-        for field in configured.iter().filter_map(|row| row.as_str()) {
-            if !group_by_fields.iter().any(|existing| existing == field) {
-                group_by_fields.push(field.to_owned());
-            }
+    let Some(configured) = user_settings.and_then(|settings| settings.get("group_by_fields")) else {
+        return vec!["owner".into(), "assigned_to".into()];
+    };
+    let mut fields = Vec::new();
+    for field in configured.as_array().into_iter().flatten().filter_map(serde_json::Value::as_str) {
+        if !fields.iter().any(|existing| existing == field) {
+            fields.push(field.to_owned());
         }
     }
-    group_by_fields
+    fields
 }
 
 #[derive(Clone, PartialEq)]
@@ -1404,7 +1405,7 @@ impl ListPreferences {
         state.frappe_sort_ascending = self.sort_ascending;
         state.frappe_page_size = self.page_size;
         state.frappe_limit = self.limit;
-        state.frappe_list_group_by_fields.clone_from(&self.group_by_fields);
+        state.frappe_list_group_by_fields.insert(doctype.to_owned(), self.group_by_fields.clone());
     }
 }
 
@@ -1597,7 +1598,8 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
             sort_ascending: state.frappe_sort_ascending,
             page_size: state.frappe_page_size,
             limit: state.frappe_limit,
-            group_by_fields: state.frappe_list_group_by_fields.clone(),
+            group_by_fields: state.frappe_list_group_by_fields.get(&doctype).cloned()
+                .unwrap_or_else(|| list_group_by_fields(None)),
         }),
     };
     let cached = (screen == 5).then(|| state.desk_loads.list_pages.iter().rev().find(|entry| {
@@ -2111,6 +2113,69 @@ fn group_by_field_definitions(
     groups
 }
 
+pub(crate) fn open_group_field_editor(app: &AppWindow, state: &PilotState) {
+    let doctype = active_frappe_doctype(state);
+    let Some(fields) = state.frappe_list_group_by_fields.get(doctype) else { return };
+    let Some(meta) = state.frappe_metadata.get(doctype).and_then(|bundle| frappe_root_meta(bundle, doctype)) else { return };
+    let keys = frappe_fields(&meta).iter().filter_map(|field| field["fieldname"].as_str())
+        .chain(["assigned_to", "owner", "tags"]).map(str::to_owned).collect::<Vec<_>>();
+    let choices = group_by_field_definitions(&meta, &keys).into_iter().map(|field| {
+        crate::FrappeGroupFieldChoice {
+            checked: fields.iter().any(|key| key == field.key.as_str()),
+            key: field.key,
+            label: field.label,
+        }
+    }).collect::<Vec<_>>();
+    let model = slint_model(choices);
+    app.set_frappe_group_editor_choices(model.clone());
+    app.set_frappe_group_editor_matches(model);
+    app.set_frappe_group_editor_error("".into());
+    app.set_frappe_group_editor_open(true);
+}
+
+pub(crate) fn save_group_fields(app: &AppWindow, state: &PilotState) {
+    if !app.get_frappe_group_editor_open() || app.get_frappe_group_editor_saving() { return; }
+    let doctype = active_frappe_doctype(state).to_owned();
+    let fields = app.get_frappe_group_editor_choices().iter().filter(|field| field.checked)
+        .map(|field| field.key.to_string()).collect::<Vec<_>>();
+    if state.frappe_list_group_by_fields.get(&doctype) == Some(&fields) {
+        app.set_frappe_group_editor_open(false);
+        app.invoke_focus_desk_shortcuts();
+        return;
+    }
+    let Some(client) = state.erp_client.clone().filter(|client| client.username() != "Guest") else {
+        app.set_frappe_group_editor_error("Sign in to save quick filters.".into());
+        return;
+    };
+    app.set_frappe_group_editor_saving(true);
+    app.set_frappe_group_editor_error("".into());
+    let request_doctype = doctype.clone();
+    super::integration::spawn_desk_load(app, &state.desk_loads.group_editor, move || {
+        let settings = serde_json::Map::from_iter([("group_by_fields".into(), serde_json::json!(fields))]);
+        let result = retry_when_busy(|| client.save_user_settings(&request_doctype, &settings))
+            .map_err(|error| error.to_string());
+        (fields, result)
+    }, move |app, state, _, (fields, result)| {
+        app.set_frappe_group_editor_saving(false);
+        if let Err(error) = result {
+            app.set_frappe_group_editor_error(format!("Could not save quick filters: {error}").into());
+            return;
+        }
+        if let Some(meta) = state.frappe_metadata.get(&doctype).and_then(|bundle| frappe_root_meta(bundle, &doctype)) {
+            app.set_frappe_group_fields(slint_model(group_by_field_definitions(&meta, &fields)));
+        }
+        state.frappe_list_group_by_fields.insert(doctype, fields);
+        state.desk_loads.list_pages.clear();
+        state.desk_loads.list.bump();
+        state.desk_loads.group_by.bump();
+        if app.get_frappe_list_loading() {
+            refresh_frappe_list(app, state);
+        }
+        app.set_frappe_group_editor_open(false);
+        app.invoke_focus_desk_shortcuts();
+    });
+}
+
 fn group_filter_key(field: &str) -> &str {
     match field {
         "assigned_to" => "_assign",
@@ -2387,8 +2452,8 @@ fn apply_frappe_list(
         state.frappe_filter_signature = filter_signature;
         app.set_frappe_filter_fields(slint_model(filter_fields));
     }
-    let group_fields = group_by_field_definitions(&meta, &state.frappe_list_group_by_fields);
-    app.set_frappe_group_fields(slint::ModelRc::new(slint::VecModel::from(group_fields)));
+    let group_fields = state.frappe_list_group_by_fields.get(doctype).map(Vec::as_slice).unwrap_or_default();
+    app.set_frappe_group_fields(slint_model(group_by_field_definitions(&meta, group_fields)));
     app.set_frappe_table_top(100.0);
     // oracle architecture: DocField.width declarative metadata pins a column as
     // fixed flex-basis (`cint(col.df.width)` -> `flex: 0 0 <width>px`, clamped
@@ -2646,7 +2711,8 @@ mod list_format_tests {
             "List": {"group_by_fields": ["not_the_desk_key"]}
         });
         assert_eq!(list_group_by_fields(Some(&settings)), vec![
-            "owner".to_owned(), "assigned_to".to_owned(), "status".to_owned(),
+            "status".to_owned(), "owner".to_owned(),
         ]);
+        assert!(list_group_by_fields(Some(&serde_json::json!({"group_by_fields": []}))).is_empty());
     }
 }
