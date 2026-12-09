@@ -586,7 +586,7 @@ fn transaction_triggers_rate_crosses_tax_threshold_and_updates_gross_profit() {
     let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
     let doc = json!({"doctype": "Sales Order", "company": "Khitmee", "conversion_rate": 2,
         "items": [{"item_code": "ITEM", "qty": 2, "stock_qty": 4, "conversion_factor": 2,
-                   "rate": 120, "valuation_rate": 50, "item_tax_template": "Lower",
+                   "rate": 120.004, "valuation_rate": 50, "item_tax_template": "Lower",
                    "item_tax_rate": r#"{"VAT":5}"#}],
         "taxes": [{"idx": 1, "charge_type": "On Net Total", "account_head": "VAT", "rate": 5}]});
     let settings = TransactionSettings {
@@ -598,6 +598,8 @@ fn transaction_triggers_rate_crosses_tax_threshold_and_updates_gross_profit() {
     let item = &out["items"][0];
     assert_eq!(item["item_tax_template"], "Higher");
     assert_eq!(item["item_tax_rate"], r#"{"VAT":10}"#);
+    assert_eq!(item["rate"].as_f64(), Some(120.0));
+    assert_eq!(item["stock_uom_rate"].as_f64(), Some(60.0));
     assert_eq!(item["gross_profit"].as_f64(), Some(760.0));
     assert_eq!(out["taxes"][0]["tax_amount"].as_f64(), Some(24.0));
     assert_eq!(out["grand_total"].as_f64(), Some(264.0));

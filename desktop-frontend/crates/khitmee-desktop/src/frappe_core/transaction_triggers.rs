@@ -1200,6 +1200,8 @@ pub(crate) fn apply_item_trigger(
         }
         "rate" => {
             if let Some(row) = item_mut(&mut doc, index) {
+                let rate = rounded_field(num(row.get("rate")), "rate", row, &precision);
+                put(row, "rate", rate);
                 manual_rate(row, conversion_rate, &precision);
                 set_gross_profit(txt(source.get("doctype")), row, conversion_rate, &precision);
             }
