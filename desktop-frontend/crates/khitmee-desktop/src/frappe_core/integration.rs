@@ -3,6 +3,7 @@
 
 mod attachments;
 mod desk_print;
+mod journal_voucher;
 mod desk_services;
 pub(super) mod page_head;
 mod sidebar;
