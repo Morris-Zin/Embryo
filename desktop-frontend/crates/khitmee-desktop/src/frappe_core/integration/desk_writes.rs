@@ -330,7 +330,7 @@ pub(super) fn bind_grid(
         let desk = desk.clone();
         move |key, row, field, value| {
             let Ok(row) = usize::try_from(row) else { return };
-            edit_grid_field(&app.unwrap(), &mut state.borrow_mut(), &desk.borrow(),
+            edit_grid_field(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
                 key.as_str(), row, field.as_str(), value.as_str());
         }
     });
@@ -368,7 +368,7 @@ pub(super) fn bind_grid(
 }
 
 fn edit_grid_field(
-    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers,
+    app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
     table_key: &str, row: usize, field: &str, value: &str,
 ) -> bool {
     let Some((table, child)) = grid_fields(state, table_key) else { return false };
@@ -489,7 +489,7 @@ fn refresh_tax_modal(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
 }
 
 pub(super) fn choose_grid_link(
-    app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers,
+    app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
     cell: &GridLinkCell, field: &str, value: &str,
 ) {
     if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some()
@@ -740,19 +740,32 @@ pub(super) fn refresh_tax_modal_totals(
 
 pub(super) fn transaction_trigger_field(field: &str) -> bool {
     matches!(field,
-        "qty" | "stock_qty" | "uom" | "conversion_factor" | "price_list_rate" | "rate"
+        "qty" | "rejected_qty" | "stock_qty" | "uom" | "conversion_factor" | "price_list_rate" | "rate"
             | "discount_percentage" | "discount_amount" | "margin_type" | "margin_rate_or_amount"
             | "warehouse" | "batch_no" | "serial_no" | "item_tax_template")
 }
 
 pub(super) fn refresh_transaction_item_edit(
     app: &AppWindow,
-    state: &PilotState,
-    desk: &FullDeskControllers,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
     index: usize,
     field: String,
 ) {
     if !transaction_item_doctype(active_frappe_doctype(state)) {
+        return;
+    }
+    if field == "rejected_qty" {
+        let Some(draft) = state.frappe_current_document_payload.as_ref() else { return };
+        let settings = TransactionSettings {
+            defaults: &state.sysdefaults,
+            boot: state.frappe_boot.as_ref(),
+            metadata: state.frappe_metadata.get(active_frappe_doctype(state)),
+        };
+        match crate::frappe_core::transaction_triggers::apply_item_trigger(None, draft, index, &field, &settings) {
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, Some("rejected_qty")),
+            Err(error) => show_alert(error, "red"),
+        }
         return;
     }
     let (Some(client), Some(original)) = (
@@ -787,7 +800,7 @@ pub(super) fn refresh_transaction_item_edit(
                             preview[key] = value.clone();
                         }
                     }
-                    show_transaction_item_result(app, state, desk, preview);
+                    show_transaction_item_result(app, state, desk, preview, None);
                 }
                 Err(error) => show_alert(error, "red"),
             }
@@ -833,6 +846,7 @@ fn show_transaction_item_result(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
     doc: Value,
+    edited_field: Option<&str>,
 ) {
     let name = state.frappe_current_document.clone();
     state.frappe_current_document_payload = Some(doc.clone());
@@ -842,7 +856,16 @@ fn show_transaction_item_result(
         let index = modal.row_index;
         let meta = grid_fields(state, &modal.table_fieldname).map(|(_, meta)| meta);
         if let Some(doc) = &state.frappe_current_document_payload {
+            let editing = edited_field.and_then(|key| modal.fields.iter().find(|field| field.key == key))
+                .map(|field| field.value.clone());
             desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+            if let Some(value) = editing {
+                if let Some(field) = desk.write.state.child_row_modal.fields.iter_mut()
+                    .find(|field| Some(field.key.as_str()) == edited_field)
+                {
+                    field.value = value;
+                }
+            }
             sync_write_dialogs_to_ui(app, desk);
         }
     }
@@ -878,7 +901,7 @@ pub(super) fn process_grid_item(
             return;
         }
         match result {
-            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc),
+            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc, None),
             Ok(None) => {}
             Err(error) => show_alert(error, "red"),
         }

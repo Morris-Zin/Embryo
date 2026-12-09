@@ -230,6 +230,7 @@ fn field_precision(field: &str, row: &Value, defaults: &TransactionPrecision<'_>
         "qty"
         | "stock_qty"
         | "rejected_qty"
+        | "received_qty"
         | "total_qty"
         | "total_weight"
         | "weight_per_unit"
