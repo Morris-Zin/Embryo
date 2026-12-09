@@ -782,6 +782,10 @@ fn open_report_async(
     mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
     let builder = matches!(entry, ReportEntry::Builder);
+    app.set_chart_dialog_open(false);
+    app.set_report_dashboard_dialog("".into());
+    app.set_report_can_set_chart(frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", "Dashboard Chart"));
+    app.set_report_can_create_card(frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", "Number Card"));
     if !builder {
         let defaults = crate::frappe_views::dashboard::DynamicContext::from_boot(
             state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
@@ -1262,6 +1266,7 @@ pub struct FullDeskControllers {
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
+    workspace_chart_dialog: Option<crate::frappe_workspace::chart_filters::ChartFilterDialog>,
     pub router: Router,
     list_route_filters: Option<Vec<serde_json::Value>>,
     /// Route requested at startup (KHITMEE_INITIAL_SCREEN) while auto-login is in flight;
@@ -1328,6 +1333,7 @@ impl FullDeskControllers {
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
+            workspace_chart_dialog: None,
             router: Router::default(),
             list_route_filters: None,
             pending_initial_route: None,
@@ -1623,6 +1629,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
         return Ok(());
     }
     let client = desk.workspace.begin_select_workspace()?;
+    let user = desk.workspace.login.logged_user.clone().unwrap_or_else(|| client.username().to_owned());
     let generation = desk.workspace_generation.bump();
     let workspace_name = workspace_name.to_owned();
     desk.workspace_request = Some(workspace_name.clone());
@@ -1654,7 +1661,7 @@ fn start_workspace_page(app: &AppWindow, desk: &mut FullDeskControllers, workspa
                         ));
                     };
                     WorkspaceController::hydrate_workspace_page(
-                        &client, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
+                        &client, &user, &mut page, progressive.then_some(&publish as &(dyn Fn(WorkspaceWidget) + Sync)),
                     );
                     super::route_cache::save_home(&client, &page);
                     page
@@ -2397,6 +2404,7 @@ fn workspace_number_card_item(card: WorkspaceNumberCardViewModel, action_enabled
 
 fn workspace_chart_card(chart: WorkspaceChartCardViewModel) -> WorkspaceChartCard {
     WorkspaceChartCard {
+        has_filter_dialog: chart.has_filter_dialog,
         chart_name: chart.chart_name.into(),
         label: chart.label.into(),
         source_label: chart.source_label.into(),
@@ -2512,7 +2520,9 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_report_builder_page_size(page.map_or(20, |(size, ..)| size as i32));
     app.set_report_builder_ascending(page.is_some_and(|(_, ascending, _)| ascending));
     app.set_report_grouped_filters(desk.report.state().grouped_filters);
-    app.set_report_chart(desk.report.chart_plot());
+    let chart = desk.report.chart_plot();
+    app.set_report_has_dashboard_chart(app.get_report_can_set_chart() && !chart.kind.is_empty());
+    app.set_report_chart(chart);
     app.set_report_builder_has_more(page.is_some_and(|(_, _, more)| more));
     apply_report_filters(app, view.filters);
     app.set_report_summary_cards(slint_model(
@@ -3169,6 +3179,8 @@ pub fn bind_full_desk_callbacks(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    workspace_chart_filters::bind(app, state, desk);
+    report_charts::bind(app, state, desk);
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
@@ -5127,9 +5139,11 @@ pub fn bind_full_desk_callbacks(
     desk_print::bind(app, state, desk);
 }
 
+mod workspace_chart_filters;
 #[cfg(test)]
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
+mod report_charts;
 #[cfg(test)]
 #[path = "report_group_tests.rs"]
 mod report_group_tests;
