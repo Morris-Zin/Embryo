@@ -764,7 +764,8 @@ class NativeDriver:
             self.click_current(lambda: self.named_action(value, {"ListItem"}))
         elif operation == "inline":
             field_label = {
-                "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity", "rate": "Rate",
+                "conversion_factor": "Conversion Factor", "barcode": "Barcode", "qty": "Quantity",
+                "rate": "Tax Rate" if table == "taxes" else "Rate",
             }[field]
             name = f"{field_label} row {row}"
             self.click_current(
