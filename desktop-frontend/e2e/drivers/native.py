@@ -915,10 +915,11 @@ class NativeDriver:
         lane = self.find(re.escape(column), "GroupBox")
         origin, size = lane["absolutePosition"], lane["size"]
         source_x = source["absolutePosition"]["x"] + source["size"]["width"] / 2
+        source_bottom = source["absolutePosition"]["y"] + source["size"]["height"]
         lane_x = origin["x"] + size["width"] / 2
         self.mcp.call("drag_element", elementHandle=source["handle"], target={
             "x": origin["x"] + (24 if source_x < lane_x else size["width"] - 24),
-            "y": max(origin["y"] + 44, min(card_center, origin["y"] + size["height"] - 8)),
+            "y": min(source_bottom + 24, origin["y"] + size["height"] - 24),
         })
 
         def moved():

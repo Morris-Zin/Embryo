@@ -714,7 +714,7 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(scrolled, ["open-lane"])
         native.mcp.call.assert_any_call("scroll_element", elementHandle="open-lane", deltaY=-236.0)
         native.mcp.call.assert_any_call(
-            "drag_element", elementHandle="card1", target={"x": 724.0, "y": 220.0}
+            "drag_element", elementHandle="card1", target={"x": 724.0, "y": 284.0}
         )
 
     def test_native_rate_limited_login_blocks_setup(self):
