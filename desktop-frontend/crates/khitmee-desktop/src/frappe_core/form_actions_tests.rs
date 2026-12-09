@@ -957,83 +957,6 @@ fn transaction_triggers_editing_return_serials_preserves_quantities_without_repr
 }
 
 #[test]
-fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
-    use crate::frappe_core::transaction_totals::TransactionSettings;
-    use crate::frappe_core::transaction_triggers::{apply_item_trigger, select_item};
-    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
-
-    let server = DeskServer::new(|request| {
-        let args: Value = serde_json::from_str(&request.body).unwrap();
-        let promo = |qty| json!({
-            "item_code": "GIFT", "qty": qty, "rate": 0, "conversion_factor": 1,
-            "pricing_rules": "PROMO", "is_free_item": 1,
-        });
-        let message = match request.route.as_str() {
-            "POST /api/method/erpnext.stock.get_item_details.get_item_details" => {
-                assert_eq!(args["ctx"]["item_code"], "ITEM");
-                assert_eq!(args["ctx"]["qty"], 5);
-                json!({"price_list_rate": 100, "conversion_factor": 1, "pricing_rules": "PROMO",
-                       "free_item_data": [promo(1)]})
-            }
-            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item" => {
-                assert_eq!(args["pricing_rules"], "PROMO");
-                assert_eq!(args["item_details"]["name"], "paid");
-                assert_eq!(args["item_code"], "ITEM");
-                json!({"remove_free_item": "GIFT"})
-            }
-            "POST /api/method/erpnext.stock.get_item_details.apply_price_list" => {
-                assert_eq!(args["ctx"]["items"][0]["name"], "paid");
-                assert_eq!(args["doc"]["items"].as_array().unwrap().len(), 2);
-                json!({"children": [{"doctype": "Sales Order Item", "name": "paid", "price_list_rate": 100}]})
-            }
-            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule" => {
-                let qty = args["args"]["items"][0]["stock_qty"].as_i64().unwrap();
-                assert_eq!(args["doc"]["grand_total"].as_i64(), Some(qty * 100));
-                let mut row = json!({"doctype": "Sales Order Item", "name": "paid", "pricing_rules": ""});
-                if qty >= 5 {
-                    row["pricing_rules"] = json!("PROMO");
-                    row["free_item_data"] = json!([promo(2)]);
-                }
-                json!([row])
-            }
-            _ => panic!("Unexpected request {}", request.route),
-        };
-        DeskReply::json(json!({"message": message}))
-    });
-    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
-    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
-    let doc = json!({"doctype": "Sales Order", "conversion_rate": 1, "selling_price_list": "Selling",
-        "items": [{"doctype": "Sales Order Item", "name": "paid", "item_code": "ITEM",
-                   "qty": 5, "income_account": "Sales", "valuation_rate": 20}
-        ]});
-    let mut doc = select_item(&client, doc, "items", 0, true, &settings).unwrap().unwrap();
-    assert_eq!(doc["items"][1]["item_code"], "GIFT");
-    assert_eq!(doc["items"][1]["qty"].as_f64(), Some(1.0));
-    assert_eq!(doc["items"][1]["income_account"], "Sales");
-    assert_eq!(doc["grand_total"].as_f64(), Some(500.0));
-
-    doc["items"].as_array_mut().unwrap().insert(0, json!({
-        "item_code": "GIFT", "qty": 1, "is_free_item": 1, "pricing_rules": "OTHER",
-        "name": "other-gift", "rate": 0,
-    }));
-    doc["items"].as_array_mut().unwrap().swap(1, 2);
-    doc["items"][2]["qty"] = json!(10);
-    doc = apply_item_trigger(Some(&client), &doc, 2, "qty", &settings).unwrap();
-    assert_eq!(doc["items"].as_array().unwrap().len(), 3);
-    assert_eq!(doc["items"][1]["gross_profit"].as_f64(), Some(800.0));
-    assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
-    assert_eq!(doc["items"][2]["pricing_rules"], "PROMO");
-    assert_eq!(doc["items"][2]["qty"].as_f64(), Some(2.0));
-
-    doc["items"][1]["qty"] = json!(4);
-    doc = apply_item_trigger(Some(&client), &doc, 1, "qty", &settings).unwrap();
-    assert_eq!(doc["items"].as_array().unwrap().len(), 2);
-    assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
-    assert_eq!(doc["grand_total"].as_f64(), Some(400.0));
-    assert_eq!(server.requests.lock().unwrap().len(), 7);
-}
-
-#[test]
 fn transaction_triggers_legacy_item_selection_adds_template_tax_rows() {
     use crate::frappe_core::transaction_totals::TransactionSettings;
     use crate::frappe_core::transaction_triggers::select_item;
@@ -1188,4 +1111,81 @@ fn save_blocks_missing_mandatory_fields_before_any_savedocs_call() {
         events.until("successful save", || app.get_frappe_banner_text() == "Saved");
         assert!(server.requests.lock().unwrap().iter().any(|request| request.route == SAVE));
     });
+}
+
+#[test]
+fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
+    use crate::frappe_core::transaction_totals::TransactionSettings;
+    use crate::frappe_core::transaction_triggers::{apply_item_trigger, select_item};
+    use khitmee_erp::{sysdefaults::SysDefaults, ErpClient};
+
+    let server = DeskServer::new(|request| {
+        let args: Value = serde_json::from_str(&request.body).unwrap();
+        let promo = |qty| json!({
+            "item_code": "GIFT", "qty": qty, "rate": 0, "conversion_factor": 1,
+            "pricing_rules": "PROMO", "is_free_item": 1,
+        });
+        let message = match request.route.as_str() {
+            "POST /api/method/erpnext.stock.get_item_details.get_item_details" => {
+                assert_eq!(args["ctx"]["item_code"], "ITEM");
+                assert_eq!(args["ctx"]["qty"], 5);
+                json!({"price_list_rate": 100, "conversion_factor": 1, "pricing_rules": "PROMO",
+                       "free_item_data": [promo(1)]})
+            }
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.remove_pricing_rule_for_item" => {
+                assert_eq!(args["pricing_rules"], "PROMO");
+                assert_eq!(args["item_details"]["name"], "paid");
+                assert_eq!(args["item_code"], "ITEM");
+                json!({"remove_free_item": "GIFT"})
+            }
+            "POST /api/method/erpnext.stock.get_item_details.apply_price_list" => {
+                assert_eq!(args["ctx"]["items"][0]["name"], "paid");
+                assert_eq!(args["doc"]["items"].as_array().unwrap().len(), 2);
+                json!({"children": [{"doctype": "Sales Order Item", "name": "paid", "price_list_rate": 100}]})
+            }
+            "POST /api/method/erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule" => {
+                let qty = args["args"]["items"][0]["stock_qty"].as_i64().unwrap();
+                assert_eq!(args["doc"]["grand_total"].as_i64(), Some(qty * 100));
+                let mut row = json!({"doctype": "Sales Order Item", "name": "paid", "pricing_rules": ""});
+                if qty >= 5 {
+                    row["pricing_rules"] = json!("PROMO");
+                    row["free_item_data"] = json!([promo(2)]);
+                }
+                json!([row])
+            }
+            _ => panic!("Unexpected request {}", request.route),
+        };
+        DeskReply::json(json!({"message": message}))
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture").unwrap();
+    let settings = TransactionSettings { defaults: &SysDefaults::default(), boot: None, metadata: None };
+    let doc = json!({"doctype": "Sales Order", "conversion_rate": 1, "selling_price_list": "Selling",
+        "items": [{"doctype": "Sales Order Item", "name": "paid", "item_code": "ITEM",
+                   "qty": 5, "income_account": "Sales", "valuation_rate": 20}
+        ]});
+    let mut doc = select_item(&client, doc, "items", 0, true, &settings).unwrap().unwrap();
+    assert_eq!(doc["items"][1]["item_code"], "GIFT");
+    assert_eq!(doc["items"][1]["qty"].as_f64(), Some(1.0));
+    assert_eq!(doc["items"][1]["income_account"], "Sales");
+    assert_eq!(doc["grand_total"].as_f64(), Some(500.0));
+
+    doc["items"].as_array_mut().unwrap().insert(0, json!({
+        "item_code": "GIFT", "qty": 1, "is_free_item": 1, "pricing_rules": "OTHER",
+        "name": "other-gift", "rate": 0,
+    }));
+    doc["items"].as_array_mut().unwrap().swap(1, 2);
+    doc["items"][2]["qty"] = json!(10);
+    doc = apply_item_trigger(Some(&client), &doc, 2, "qty", &settings).unwrap();
+    assert_eq!(doc["items"].as_array().unwrap().len(), 3);
+    assert_eq!(doc["items"][1]["gross_profit"].as_f64(), Some(800.0));
+    assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
+    assert_eq!(doc["items"][2]["pricing_rules"], "PROMO");
+    assert_eq!(doc["items"][2]["qty"].as_f64(), Some(2.0));
+
+    doc["items"][1]["qty"] = json!(4);
+    doc = apply_item_trigger(Some(&client), &doc, 1, "qty", &settings).unwrap();
+    assert_eq!(doc["items"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["items"][0]["pricing_rules"], "OTHER");
+    assert_eq!(doc["grand_total"].as_f64(), Some(400.0));
+    assert_eq!(server.requests.lock().unwrap().len(), 7);
 }

@@ -1187,12 +1187,12 @@ pub(crate) fn apply_item_trigger(
             }
             return Ok(doc);
         }
-        "qty" => {
+        "qty" => 'quantity: {
             if !is_mapped_item(&doc, &item) {
                 if let Some(client) = client {
                     let Some(current_index) = remove_server_pricing_rule(client, &mut doc, index)?
                     else {
-                        return Ok(calculate_transaction_totals(&doc, settings));
+                        break 'quantity;
                     };
                     index = current_index;
                 }
