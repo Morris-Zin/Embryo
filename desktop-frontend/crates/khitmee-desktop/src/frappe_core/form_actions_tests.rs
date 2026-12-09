@@ -1806,3 +1806,66 @@ fn mapping_picker_searches_filters_pages_and_imports_selected_sources() {
         assert!(fixture.state.borrow().frappe_form_dirty);
     });
 }
+
+
+#[test]
+fn mapping_picker_imports_only_selected_child_rows() {
+    run_ui(|events| {
+        const CHILDREN: &str = "POST /api/method/frappe.client.get_list";
+        const MAP: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            route if route.starts_with("GET /api/method/frappe.desk.search.search_widget") => {
+                DeskReply::json(json!({"message": [{"name": "Q-1"}, {"name": "Q-2"}]}))
+            }
+            CHILDREN => DeskReply::json(json!({"message": [
+                {"name": "ROW-1", "parent": "Q-1", "item_code": "Item 1", "qty": 7},
+                {"name": "ROW-2", "parent": "Q-1", "item_code": "Item 2", "qty": 4},
+            ]})),
+            MAP => DeskReply::json(json!({"message": {"doctype": "Sales Order",
+                "name": "new-sales-order-1", "docstatus": 0, "__islocal": 1,
+                "items": [{"item_code": "Item 2", "qty": 4}]}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Sales Order".into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Sales Order".into();
+            state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
+                {"name": "Sales Order", "doctype": "DocType", "fields": []}
+            ]}));
+            state.frappe_current_document.clear();
+            state.frappe_current_document_payload = Some(json!({"doctype": "Sales Order",
+                "name": "new-sales-order-1", "docstatus": 0, "company": "Test Company", "customer": "Buyer"}));
+        }
+        let app = &fixture.app;
+        app.invoke_frappe_source_event("open".into(), "Quotation".into(), "".into());
+        events.until_with_timers("parent choices", || app.get_frappe_source_rows().row_count() == 2);
+        assert_eq!(app.get_frappe_source_child_type(), "Quotation Item");
+        app.invoke_frappe_source_event("children".into(), "".into(), "1".into());
+        events.until_with_timers("item choices", || app.get_frappe_source_rows().row_data(1)
+            .is_some_and(|row| row.key == "ROW-2" && row.label.contains("Item 2")));
+        app.invoke_frappe_source_event("check".into(), "ROW-2".into(), "1".into());
+        app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
+        events.until_with_timers("specific mapped row", || {
+            fixture.state.borrow().frappe_current_document_payload.as_ref()
+                .is_some_and(|doc| doc["items"] == json!([{"item_code": "Item 2", "qty": 4}]))
+        });
+        let requests = server.requests.lock().unwrap();
+        let child = requests.iter().find(|request| request.route == CHILDREN).unwrap();
+        let query = &requests.iter().find(|request| request.route.contains("filter_fields=%5B%22name%22%5D"))
+            .expect("child mode searches parents by name").route;
+        assert!(query.contains("doctype=Quotation"));
+        assert_eq!(serde_json::from_str::<Value>(&child.body).unwrap(), json!({
+            "doctype": "Quotation Item", "parent": "Quotation",
+            "filters": r#"[["parentfield","=","items"],["parent","in",["Q-1","Q-2"]]]"#,
+            "fields": r#"["name","parent","item_code","item_name","qty","rate","amount"]"#,
+            "order_by": "parent", "limit_page_length": 25,
+        }));
+        let mapper = requests.iter().find(|request| request.route == MAP).unwrap();
+        let payload: Value = serde_json::from_str(&mapper.body).unwrap();
+        assert_eq!(payload["source_names"], r#"["Q-1"]"#);
+        assert_eq!(serde_json::from_str::<Value>(payload["args"].as_str().unwrap()).unwrap(), json!({
+            "party_name": "Buyer", "allow_child_item_selection": 1, "filtered_children": ["ROW-2"],
+        }));
+    });
+}

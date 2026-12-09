@@ -732,7 +732,7 @@ pub(super) fn item_source(
 ) {
     let name = name.trim();
     if !name.is_empty() {
-        map_item_sources(app, state, desk, source, &[name.to_owned()], quantity);
+        map_item_sources(app, state, desk, source, &[name.to_owned()], quantity, None);
     }
 }
 
@@ -743,6 +743,7 @@ pub(super) fn map_item_sources(
     source: &str,
     names: &[String],
     quantity: &str,
+    mapping_args: Option<&Value>,
 ) {
     let Route::NewForm { doctype } = desk.router.current() else {
         return;
@@ -820,10 +821,8 @@ pub(super) fn map_item_sources(
     let mut args = json!({
         "method": method, "source_names": json!(names).to_string(), "target_doc": draft.to_string(),
     });
-    match (target.as_str(), source) {
-        ("Delivery Note", "Sales Order") => args["args"] = DELIVERY_NOTE_RESERVATION_ARGS.into(),
-        ("Delivery Note", "Pick List") => args["args"] = json!({"customer": draft["customer"]}).to_string().into(),
-        _ => {}
+    if let Some(mapping_args) = mapping_args {
+        args["args"] = mapping_args.to_string().into();
     }
     fetch_draft(
         app,
