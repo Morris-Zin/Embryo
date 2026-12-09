@@ -1215,6 +1215,7 @@ pub(super) fn choose_form_link(
     let metadata = state.frappe_metadata.get(&reference).cloned();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
@@ -1304,6 +1305,28 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    match party_primary_link(doc, key) {
+        Some(PartyPrimaryLink::Address) => {
+            let html = match doc[key].as_str().filter(|value| !value.is_empty()) {
+                Some(address) => client.post_method(
+                    "frappe.contacts.doctype.address.address.get_address_display",
+                    &serde_json::json!({"address_dict": address}),
+                ).map_err(|error| friendly_message(error.as_ref()))?["message"]
+                    .as_str().unwrap_or_default().to_owned(),
+                None => String::new(),
+            };
+            doc["primary_address"] = crate::frappe_report::format::strip_html_tags(&html).into();
+            return Ok(None);
+        }
+        Some(PartyPrimaryLink::Contact) => {
+            if !value_is_truthy(doc.get(key)) {
+                doc["mobile_no"] = "".into();
+                doc["email_id"] = "".into();
+            }
+            return Ok(None);
+        }
+        None => {}
+    }
     if transaction_header && key == "shipping_rule" {
         return Ok(transaction_triggers::apply_shipping_rule(client, doc, settings));
     }
@@ -1314,6 +1337,19 @@ fn apply_edited_header(
             (transaction_header && company_defaults).then_some(settings))?;
     }
     Ok(None)
+}
+
+enum PartyPrimaryLink {
+    Address,
+    Contact,
+}
+
+fn party_primary_link(doc: &Value, field: &str) -> Option<PartyPrimaryLink> {
+    match (doc["doctype"].as_str()?, field) {
+        ("Customer", "customer_primary_address") | ("Supplier", "supplier_primary_address") => Some(PartyPrimaryLink::Address),
+        ("Customer", "customer_primary_contact") | ("Supplier", "supplier_primary_contact") => Some(PartyPrimaryLink::Contact),
+        _ => None,
+    }
 }
 
 pub(crate) fn edit_transaction_header(
@@ -1332,6 +1368,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
