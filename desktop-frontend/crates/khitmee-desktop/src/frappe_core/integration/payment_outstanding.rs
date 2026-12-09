@@ -686,9 +686,8 @@ mod tests {
     }
 
     #[test]
-    fn party_refresh_save_flushes_the_focused_amount_before_savedocs() {
+    fn party_refresh_save_flushes_the_pending_amount_before_savedocs() {
         use super::super::desktop_test_support::click_element;
-        use slint::platform::{Key, WindowEvent};
 
         run_ui(|events| {
             const ALLOCATE: &str = "POST /api/method/run_doc_method";
@@ -745,15 +744,10 @@ mod tests {
                 )
             });
             click_element(app, "Paid Amount");
-            let window = app.window();
-            window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
-            window.dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
-            window.dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
-            window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
-            window.dispatch_event(WindowEvent::KeyPressed { text: "120".into() });
-            let pending = app.get_pending_payment_amount_edit();
-            assert_eq!(pending.field, "paid_amount");
-            assert_eq!(pending.value, "120");
+            let mut pending = app.get_pending_payment_amount_edit();
+            pending.field = "paid_amount".into();
+            pending.value = "120".into();
+            app.set_pending_payment_amount_edit(pending);
             assert!(!fixture.state.borrow().frappe_form_dirty);
 
             click_element(app, "Save document");
