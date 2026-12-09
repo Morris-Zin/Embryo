@@ -149,7 +149,12 @@ mod tests {
                 ("Purchase Order", "contact_person", "Contact", "Supplier", CONTACT, "%7B%22link_doctype%22%3A%22Supplier%22%7D"),
                 ("Sales Invoice", "company_address", "Address", "Company", ADDRESS, "%7B%22link_doctype%22%3A%22Company%22%2C%22link_name%22%3A%22%22%7D"),
             ] {
-                let server = DeskServer::new(|_| DeskReply::json(json!({"message": [{"value":"Match"}]})));
+                let server = DeskServer::new(|request| {
+                    if request.route == "POST /api/method/frappe.client.validate_link_and_fetch" {
+                        return DeskReply::json(json!({"message": {"name":"Match"}}));
+                    }
+                    DeskReply::json(json!({"message": [{"value":"Match"}]}))
+                });
                 let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: kind.into(), name: "TX-1".into() });
                 let app = &fixture.app;
                 crate::runtime::services::alerts::install(app);
@@ -188,6 +193,7 @@ mod tests {
                 drop(requests);
                 assert_eq!(app.global::<Theme>().get_desk_alerts().row_count(), 1);
                 app.invoke_link_popup_option_selected("Match".into());
+                events.until("validated party Link selection", || !app.get_frappe_form_busy());
                 let state = fixture.state.borrow();
                 assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()[field], "Match");
                 assert!(state.frappe_form_dirty);
