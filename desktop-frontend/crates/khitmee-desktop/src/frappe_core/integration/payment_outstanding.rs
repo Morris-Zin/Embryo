@@ -686,8 +686,10 @@ mod tests {
     }
 
     #[test]
-    fn party_refresh_save_flushes_the_pending_amount_before_savedocs() {
+    fn party_refresh_save_flushes_the_focused_amount_before_savedocs() {
         use super::super::desktop_test_support::click_element;
+        use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
 
         run_ui(|events| {
             const ALLOCATE: &str = "POST /api/method/run_doc_method";
@@ -743,11 +745,26 @@ mod tests {
                     &weak.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
                 )
             });
-            click_element(app, "Paid Amount");
-            let mut pending = app.get_pending_payment_amount_edit();
-            pending.field = "paid_amount".into();
-            pending.value = "120".into();
-            app.set_pending_payment_amount_edit(pending);
+            let input = ElementHandle::find_by_accessible_label(app, "Paid Amount")
+                .find(|element| element.accessible_role() == Some(AccessibleRole::TextInput))
+                .expect("paid-amount editor");
+            let origin = input.absolute_position();
+            let size = input.size();
+            let position = slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+            let button = PointerEventButton::Left;
+            let window = app.window();
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(input.testable_property_value("test-keyboard-focused").as_deref(), Some("true"));
+            window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            window.dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+            window.dispatch_event(WindowEvent::KeyPressed { text: "120".into() });
+            let pending = app.get_pending_payment_amount_edit();
+            assert_eq!(pending.field, "paid_amount");
+            assert_eq!(pending.value, "120");
             assert!(!fixture.state.borrow().frappe_form_dirty);
 
             click_element(app, "Save document");
