@@ -754,6 +754,8 @@ fn open_report_async(
     mut filters: serde_json::Map<String, serde_json::Value>,
 ) {
     let builder = matches!(entry, ReportEntry::Builder);
+    app.set_chart_dialog_open(false);
+    app.set_report_can_set_chart(frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", "Dashboard Chart"));
     if !builder {
         let defaults = crate::frappe_views::dashboard::DynamicContext::from_boot(
             state.frappe_boot.as_ref().unwrap_or(&serde_json::Value::Null), String::new(),
@@ -3060,6 +3062,7 @@ pub fn bind_full_desk_callbacks(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    report_charts::bind(app, desk);
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
@@ -5005,6 +5008,7 @@ pub fn bind_full_desk_callbacks(
 #[cfg(test)]
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
+mod report_charts;
 #[cfg(test)]
 #[path = "report_group_tests.rs"]
 mod report_group_tests;

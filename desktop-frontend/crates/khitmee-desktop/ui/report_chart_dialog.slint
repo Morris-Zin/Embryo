@@ -1,0 +1,70 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, Select } from "design-system.slint";
+import { Theme } from "theme.slint";
+import { QueryReportChart, ReportChartPlot } from "report_chart.slint";
+
+export struct ReportChartAxis {
+    index: int,
+    color: string,
+}
+
+export component ReportChartDialog inherits Rectangle {
+    in property <[string]> labels;
+    in property <[string]> numbers;
+    in property <[string]> kinds;
+    in property <[ReportChartAxis]> axes;
+    in property <ReportChartPlot> preview;
+    in property <string> error;
+    in property <int> label-index;
+    in property <int> kind-index;
+    callback edit-axis(int, int, string);
+    callback change-rows(int);
+    callback apply(int, int, bool);
+    callback close();
+    background: #0006;
+
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        width: min(660px, parent.width - 48px); height: min(640px, parent.height - 48px);
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        border-radius: 12px; background: Theme.surface;
+        TouchArea {}
+        VerticalLayout {
+            padding: 20px; spacing: 12px;
+            Text { text: "Create Chart"; color: Theme.text; font-size: 20px; }
+            HorizontalLayout {
+                spacing: 8px;
+                label := Select { model: root.labels; selected-index: root.label-index; accessible-name: "X Field"; placeholder-text: "X Field"; }
+                kind := Select { model: root.kinds; selected-index: root.kind-index; accessible-name: "Type of Chart"; }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Y Axis"; color: Theme.text; }
+                    for axis[row] in root.axes: HorizontalLayout {
+                        spacing: 8px;
+                        field := Select {
+                            model: root.numbers; selected-index: axis.index; accessible-name: "Y Field"; placeholder-text: "Y Field";
+                            selected => { root.edit-axis(row, self.selected-index, tint.text); }
+                        }
+                        tint := LineEdit {
+                            text: axis.color; accessible-label: "Color"; placeholder-text: "Color (#rrggbb)";
+                            edited => { root.edit-axis(row, field.selected-index, self.text); }
+                        }
+                        Button { text: "Remove"; variant: "secondary"; clicked => { root.change-rows(row); } }
+                    }
+                    Button { text: "Add Row"; variant: "secondary"; clicked => { root.change-rows(-1); } }
+                    if root.preview.kind != "": QueryReportChart { plot: root.preview; }
+                }
+            }
+            if root.error != "": Text { text: root.error; color: Theme.text; }
+            HorizontalLayout {
+                alignment: end; spacing: 8px;
+                Button { text: "Cancel"; variant: "secondary"; clicked => { root.close(); } }
+                Button { text: "Preview Chart"; width: 120px; variant: "secondary"; clicked => { root.apply(label.selected-index, kind.selected-index, true); } }
+                Button { text: "Create"; clicked => { root.apply(label.selected-index, kind.selected-index, false); } }
+            }
+        }
+    }
+}

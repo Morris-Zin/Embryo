@@ -1,3 +1,4 @@
+import { ReportChartDialog, ReportChartAxis } from "report_chart_dialog.slint";
 import { AboutSlint, CheckBox, ComboBox, LineEdit, ListView } from "std-widgets.slint";
 import "fonts/Inter-400.ttf";
 import "fonts/Inter-420.ttf";
@@ -311,6 +312,20 @@ export component AppWindow inherits Window {
     in property <[ReportSummaryCard]> report-summary-cards: [];
     in property <[ReportGridColumn]> report-columns: [];
     in property <ReportChartPlot> report-chart;
+    in property <bool> report-can-set-chart;
+    in property <bool> chart-dialog-open;
+    in property <[string]> chart-dialog-labels;
+    in property <[string]> chart-dialog-numbers;
+    in property <[string]> chart-dialog-kinds;
+    in property <[ReportChartAxis]> chart-dialog-axes;
+    in property <ReportChartPlot> chart-dialog-preview;
+    in property <string> chart-dialog-error;
+    in property <int> chart-dialog-label-index;
+    in property <int> chart-dialog-kind-index;
+    callback edit-report-chart();
+    callback change-report-chart-rows(int);
+    callback edit-report-chart-axis(int, int, string);
+    callback apply-report-chart(int, int, bool);
     in property <[ReportGridRow]> report-rows: [];
     in property <[ReportGridCell]> report-cells: [];
     in property <[ReportTotalCell]> report-total-cells: [];
@@ -1157,6 +1172,8 @@ export component AppWindow inherits Window {
         filter-choices: root.report-filter-choices;
         summary-cards: root.report-summary-cards;
         chart: root.report-chart;
+        can-set-chart: root.report-can-set-chart;
+        edit-chart => { root.edit-report-chart(); }
         columns: root.report-columns;
         rows: root.report-rows;
         cells: root.report-cells;
@@ -1423,6 +1440,21 @@ export component AppWindow inherits Window {
     }
 
     // Shard 3 Modal Overlays
+    if root.chart-dialog-open && root.current-screen == 10: ReportChartDialog {
+        labels: root.chart-dialog-labels;
+        numbers: root.chart-dialog-numbers;
+        kinds: root.chart-dialog-kinds;
+        axes: root.chart-dialog-axes;
+        preview: root.chart-dialog-preview;
+        error: root.chart-dialog-error;
+        label-index: root.chart-dialog-label-index;
+        kind-index: root.chart-dialog-kind-index;
+        edit-axis(row, index, color) => { root.edit-report-chart-axis(row, index, color); }
+        change-rows(row) => { root.change-report-chart-rows(row); }
+        apply(x, kind, preview) => { root.apply-report-chart(x, kind, preview); }
+        close => { root.chart-dialog-open = false; }
+    }
+
     if root.quick-entry-open: FrappeQuickEntryDialog {
         width: parent.width; height: parent.height;
         open: root.quick-entry-open;

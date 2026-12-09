@@ -121,6 +121,10 @@ pub struct ReportChartDataset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReportChart {
     pub chart_type: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub colors: Vec<String>,
     pub labels: Vec<String>,
     pub datasets: Vec<ReportChartDataset>,
 }
@@ -1261,6 +1265,8 @@ pub fn parse_query_report_response(report_name: &str, payload: &Value) -> Report
     } else if matches!(report_name, "First Response Time for Issues" | "First Response Time for Opportunity") {
         Some(ReportChart {
             chart_type: "line".into(),
+            title: String::new(),
+            colors: Vec::new(),
             labels: raw_rows.iter().map(|row| value_to_plain_string(&row["creation_date"])).collect(),
             datasets: vec![ReportChartDataset {
                 name: "First Response Time".into(),
@@ -1485,6 +1491,9 @@ fn parse_report_chart(raw: Option<&Value>) -> Option<ReportChart> {
         .to_owned();
     Some(ReportChart {
         chart_type,
+        title: obj["title"].as_str().unwrap_or_default().to_owned(),
+        colors: obj["colors"].as_array().into_iter().flatten()
+            .map(|color| color.as_str().unwrap_or_default().to_owned()).collect(),
         labels,
         datasets,
     })

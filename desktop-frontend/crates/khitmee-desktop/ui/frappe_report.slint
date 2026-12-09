@@ -240,6 +240,8 @@ export component FrappeReportPanel inherits Rectangle {
     in property <[string]> filter-choices;
     in property <[ReportSummaryCard]> summary-cards: [];
     in property <ReportChartPlot> chart;
+    in property <bool> can-set-chart;
+    callback edit-chart();
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
     in property <int> row-count: 0;
@@ -458,6 +460,15 @@ export component FrappeReportPanel inherits Rectangle {
                             ReportActionButton { text: "Export XLSX"; enabled: root.row-count > 0; clicked => { root.export-xlsx-clicked(); } }
                             ReportActionButton { text: "Print"; enabled: root.row-count > 0; clicked => { root.print-clicked(); } }
                         }
+                    }
+                }
+                if !root.builder && root.can-set-chart && root.row-count > 0 && !root.is-loading: ReportActionButton {
+                    text: "Actions";
+                    clicked => { chart-menu.show(); }
+                    chart-menu := PopupWindow {
+                        x: parent.width - self.width; y: parent.height;
+                        width: 160px; height: 28px;
+                        ReportActionButton { text: "Set Chart"; clicked => { chart-menu.close(); root.edit-chart(); } }
                     }
                 }
                 if root.builder: ReportActionButton {
@@ -1352,6 +1363,8 @@ export component FrappeReportView inherits Rectangle {
     in property <[string]> filter-choices;
     in property <[ReportSummaryCard]> summary-cards: [];
     in property <ReportChartPlot> chart;
+    in property <bool> can-set-chart;
+    callback edit-chart();
     in property <[ReportGridColumn]> columns: [];
     in property <[ReportGridRow]> rows: [];
     in property <int> row-count: 0;
@@ -1424,6 +1437,8 @@ export component FrappeReportView inherits Rectangle {
             filter-choices: root.filter-choices;
             summary-cards: root.summary-cards;
             chart: root.chart;
+            can-set-chart: root.can-set-chart;
+            edit-chart => { root.edit-chart(); }
             columns: root.columns;
             rows: root.rows;
             row-count: root.row-count;
