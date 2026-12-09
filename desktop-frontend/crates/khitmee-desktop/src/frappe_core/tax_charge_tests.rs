@@ -97,6 +97,9 @@ fn tax_charge_type_validates_references_and_resets_web_fields_without_rpc() {
                 "case {case}"
             );
             assert_eq!(app.get_frappe_message_text(), warning, "case {case}");
+            if !warning.is_empty() {
+                assert_eq!(app.get_frappe_message_title(), "Error", "case {case}");
+            }
             if case % 2 == 1 && warning.is_empty() {
                 let desk = fixture.desk.borrow();
                 let fields = &desk.write.state.child_row_modal.fields;

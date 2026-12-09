@@ -437,7 +437,7 @@ pub(super) fn apply_tax_charge_type(app: &AppWindow, state: &mut PilotState, ind
     let warning = validate_tax_charge_type(row);
     repaint_frappe_form(app, state);
     if let Some(message) = warning {
-        app.set_frappe_message_title("Message".into());
+        app.set_frappe_message_title("Error".into());
         app.set_frappe_message_text(message.into());
         app.set_frappe_message_open(true);
     }
