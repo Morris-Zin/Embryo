@@ -188,10 +188,11 @@ mod tests {
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 let search = || {
-                    app.invoke_frappe_link_search(field.into(), field.into(), target.into(), "Match".into());
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    app.invoke_frappe_link_search(field.into(), field.into(), target.into(), "".into());
                     slint::platform::update_timers_and_animations();
-                    events.until("party link search result", || fixture.desk.borrow().write.state.link_popup.options.len() == 1);
+                    events.until(&format!("{kind} {field} search result"), || {
+                        fixture.desk.borrow().write.state.link_popup.options.len() == 1
+                    });
                 };
                 search();
                 events.until("prerequisite field revealed", || app.get_frappe_focus_field() == party_field.as_str());
@@ -207,7 +208,7 @@ mod tests {
                 let searches = requests.iter().filter(|request| request.route == "POST /api/method/frappe.desk.search.search_link")
                     .collect::<Vec<_>>();
                 let reference = kind.replace(' ', "+");
-                let expected = |filters: &str| format!("doctype={target}&filters={filters}&ignore_user_permissions=0&link_fieldname={field}&page_length=10&query={query}&reference_doctype={reference}&txt=Match");
+                let expected = |filters: &str| format!("doctype={target}&filters={filters}&ignore_user_permissions=0&link_fieldname={field}&page_length=10&query={query}&reference_doctype={reference}&txt=");
                 assert_eq!(searches.len(), 2);
                 assert_eq!(searches[0].body, expected(missing_filters));
                 assert_eq!(searches[1].body, expected(&format!("%7B%22link_doctype%22%3A%22{party}%22%2C%22link_name%22%3A%22Party-1%22%7D")));
