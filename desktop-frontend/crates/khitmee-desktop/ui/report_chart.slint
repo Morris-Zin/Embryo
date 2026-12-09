@@ -124,6 +124,12 @@ export component QueryReportChart inherits Rectangle {
             height: line ? 6px : parent.height * abs(sample.ratio - root.plot.zero);
             border-radius: line ? 3px : 0px;
             background: root.ink(sample.series);
+            if root.plot.kind == "Bar": TouchArea {
+                changed has-hover => {
+                    if (self.has-hover) { root.hovered = sample.detail; }
+                    else if (root.hovered == sample.detail) { root.hovered = ""; }
+                }
+            }
         }
         for label[index] in root.plot.labels: Text {
             visible: mod(index, parent.label-step) == 0;
@@ -133,6 +139,7 @@ export component QueryReportChart inherits Rectangle {
             color: Theme.text; font-size: 11px;
         }
         for sample in root.plot.samples: TouchArea {
+            enabled: root.plot.kind == "Line";
             x: parent.slot * sample.slot + parent.slot * sample.series / max(1, root.plot.series.length);
             width: parent.slot / max(1, root.plot.series.length); height: parent.height;
             changed has-hover => {
@@ -143,6 +150,7 @@ export component QueryReportChart inherits Rectangle {
         if root.hovered != "": Text {
             x: 0; y: -22px; width: parent.width;
             text: root.hovered; horizontal-alignment: center; overflow: elide;
+            accessible-role: text; accessible-label: root.hovered;
             color: Theme.text; font-size: 12px;
         }
         HorizontalLayout {
