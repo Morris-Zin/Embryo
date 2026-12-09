@@ -1364,7 +1364,12 @@ impl<'a> TotalsCalculator<'a> {
                 );
                 continue;
             }
-            let Some(base) = actual_taxes.get(&(row_id(tax) as i64)).copied() else {
+            let reference = num(tax.get("row_id")) as i64;
+            let Some(base) = actual_taxes
+                .get(&reference)
+                .copied()
+                .filter(|_| reference != 0)
+            else {
                 continue;
             };
             let base_amount = if txt(tax.get("charge_type")) == "On Previous Row Amount" {
