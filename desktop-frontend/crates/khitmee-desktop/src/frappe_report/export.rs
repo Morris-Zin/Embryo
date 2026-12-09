@@ -114,6 +114,52 @@ pub fn export_report_to_path(
     })
 }
 
+pub(crate) struct QueryExcelExport {
+    args: serde_json::Value,
+    filename: String,
+}
+
+impl QueryExcelExport {
+    pub(crate) fn execute(self, client: &khitmee_erp::ErpClient, directory: &Path) -> Result<PathBuf, String> {
+        let _ = client.post_method("frappe.core.doctype.access_log.access_log.make_access_log", &serde_json::json!({
+            "doctype": "", "report_name": self.args["report_name"], "filters": self.args["filters"],
+            "file_type": "Excel", "method": "Export",
+        }));
+        let bytes = client.download_query_report_excel(&self.args).map_err(|error| error.to_string())?;
+        let path = directory.join(self.filename).with_extension("xlsx");
+        std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+        std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+        Ok(path)
+    }
+}
+
+impl super::ReportController {
+    pub(crate) fn query_excel_export(&self) -> Option<QueryExcelExport> {
+        let result = self.state().result.as_ref()?;
+        if !matches!(self.state().mode, super::ReportMode::QueryOrScript) { return None; }
+        let mut index: Vec<_> = result.rows.iter().filter(|row| !row.is_total_row).map(|row| row.source_index).collect();
+        if index.is_empty() { return None; }
+        let identity = index.iter().copied().eq(0..index.len());
+        if identity { index.clear(); }
+        let mut filters = self.state().result_filters.clone();
+        filters.as_object_mut()?.retain(|_, value| value.as_i64() != Some(0));
+        let applied_filters: serde_json::Map<_, _> = self.state().filters.iter().filter_map(|filter| {
+            let value = filters.get(&filter.def.fieldname)?;
+            Some((filter.def.label.clone(), if filter.def.fieldtype == "Check" { "Yes".into() } else { value.clone() }))
+        }).collect();
+        Some(QueryExcelExport {
+            args: serde_json::json!({
+                "cmd": "frappe.desk.query_report.export_query", "report_name": result.report_name,
+                "custom_columns": [], "file_format_type": "Excel", "filters": filters, "applied_filters": applied_filters,
+                "visible_idx": index, "ignore_visible_idx": identity, "csv_delimiter": ",", "csv_quoting": 2,
+                "csv_decimal_sep": ".", "include_indentation": 0, "include_filters": 0,
+                "export_in_background": 0, "include_hidden_columns": 0,
+            }),
+            filename: build_export_filename(&result.report_name, ExportFormat::ExcelTsv),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +200,7 @@ mod tests {
                 },
             ],
             rows: vec![ReportRow {
+                source_index: 0,
                 values: vec![json!("ITEM-001"), json!(42.5)],
                 indent: 0,
                 is_total_row: false,

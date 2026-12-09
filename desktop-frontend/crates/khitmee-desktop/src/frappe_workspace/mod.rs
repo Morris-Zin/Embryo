@@ -1,3 +1,4 @@
+pub(crate) mod chart_filters;
 pub mod controller;
 pub mod state;
 
