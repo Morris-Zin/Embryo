@@ -735,6 +735,12 @@ class NativeDriver:
     def grid_action(self, table, label, operation, row=1, field=None, value=None):
         if operation == "add":
             self.click_form_control(label + " Add Row", "Button")
+        elif operation == "link" and (table, field, value) == ("taxes", "account_head", self.context.get("tax_account")):
+            if route_parts(self.route()) != ["sales-order", self.context.get("order")]:
+                raise ActionError("Account selection requires the disposable Sales Order")
+            self.click_form_control(f"Edit Account Head row {row}", "Button")
+            self.input("Search Account", value)
+            self.click_current(lambda: self.named_action(value, {"ListItem"}))
         elif operation == "link":
             route = route_parts(self.route())
             if route not in (["delivery-note", "new"], ["delivery-note", "New Delivery Note"]) or (
