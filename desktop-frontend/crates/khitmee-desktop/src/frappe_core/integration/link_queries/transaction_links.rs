@@ -175,10 +175,16 @@ mod tests {
                     state.frappe_doctypes[0] = kind.into();
                     state.frappe_current_document = "TX-1".into();
                     state.frappe_current_document_payload = Some(json!({"doctype":kind,"name":"TX-1"}));
-                    state.frappe_metadata.insert(kind.into(), json!({"fields": [
-                        {"fieldname":field,"fieldtype":"Link","options":target,"ignore_user_permissions":0},
+                    state.frappe_metadata.insert(kind.into(), json!({"name":kind,"fields": [
+                        {"fieldname":"details_tab","fieldtype":"Tab Break","label":"Details"},
+                        {"fieldname":"party_section","fieldtype":"Section Break","label":"Party","collapsible":1},
                         {"fieldname":party_field,"fieldtype":"Link","options":party,"label":party},
+                        {"fieldname":"address_contact_tab","fieldtype":"Tab Break","label":"Address & Contact"},
+                        {"fieldname":field,"fieldtype":"Link","options":target,"ignore_user_permissions":0},
                     ]}));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    state.frappe_active_tab = 1;
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 let search = || {
                     app.invoke_frappe_link_search(field.into(), field.into(), target.into(), "Match".into());
@@ -189,6 +195,7 @@ mod tests {
                 search();
                 events.until("prerequisite field revealed", || app.get_frappe_focus_field() == party_field.as_str());
                 assert!(app.get_frappe_form_fields().iter().any(|field| field.key == party_field.as_str()));
+                assert!(app.get_frappe_form_tabs().row_data(0).unwrap().active);
                 let alerts = app.global::<Theme>().get_desk_alerts();
                 let alert = alerts.row_data(0).expect("missing party warning");
                 assert_eq!(alert.text.as_str(), format!("Please set {party} first."));
