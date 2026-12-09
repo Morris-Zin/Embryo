@@ -1399,10 +1399,9 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         open: root.quick-entry-open;
         doctype: root.quick-entry-doctype;
-        title: root.payment-outstanding-action == "Please Specify Account" ? root.payment-outstanding-action :
-            root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
-        primary-label: root.payment-outstanding-action == "Please Specify Account" ? "Submit" :
-            root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
+        property <bool> exchange-account: root.payment-outstanding-action == "Please Specify Account";
+        title: self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
+        primary-label: self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
         selection-dialog: root.payment-outstanding-action != "";
         fields: root.quick-entry-fields;
         error-message: root.quick-entry-error;
