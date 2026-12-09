@@ -128,6 +128,11 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
         open();
         assert!(app.get_customer_credit_open());
         assert_eq!(amount(), "500");
+        app.invoke_customer_credit_edited("credit_limit".into(), "500x".into());
+        app.invoke_customer_credit_save();
+        assert!(app.get_customer_credit_open());
+        assert_eq!(app.get_customer_credit_error(), "Enter a valid credit limit.");
+        assert!(!server.requests.lock().unwrap().iter().any(|req| req.route == SAVE));
         app.invoke_customer_credit_edited("credit_limit".into(), "900".into());
         app.invoke_customer_credit_save();
         events.until("failed credit limit save", || !app.get_frappe_form_busy());

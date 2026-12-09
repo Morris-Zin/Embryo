@@ -111,6 +111,7 @@ pub(super) fn open_credit_prompt(app: &AppWindow, state: &PilotState) {
         FrappeDialogField { key: "credit_limit".into(), label: "Credit Limit".into(), fieldtype: "Currency".into(),
             value: credit_value(doc, &company), ..Default::default() },
     ]));
+    app.set_customer_credit_error("".into());
     app.set_customer_credit_open(true);
 }
 
@@ -123,6 +124,7 @@ pub(super) fn bind_credit_prompt(
         let app = weak.unwrap();
         let fields = app.get_customer_credit_fields();
         let (Some(mut company), Some(mut amount)) = (fields.row_data(0), fields.row_data(1)) else { return; };
+        app.set_customer_credit_error("".into());
         if key == "company" {
             let Some(index) = company.select_options.iter().position(|entry| entry == value) else { return; };
             let state = edit_state.borrow();
@@ -148,8 +150,8 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
     if !app.get_customer_credit_open() || app.get_frappe_form_busy() {
         return;
     }
-    app.set_customer_credit_open(false);
     if state.frappe_form_dirty {
+        app.set_customer_credit_open(false);
         show_frappe_form_error(app, CREDIT_ACTION, DIRTY_CUSTOMER);
         return;
     }
@@ -159,12 +161,19 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
     else { return; };
     let fields = app.get_customer_credit_fields();
     let (Some(company), Some(amount)) = (fields.row_data(0), fields.row_data(1)) else { return; };
+    let entered = amount.value.trim();
+    let limit = if entered.is_empty() { Some(0.0) } else {
+        value_as_f64(&Value::String(entered.to_owned())).filter(|value| value.is_finite())
+    };
+    let Some(limit) = limit else {
+        app.set_customer_credit_error("Enter a valid credit limit.".into());
+        return;
+    };
     let Some(client) = state.erp_client.clone() else { return; };
+    app.set_customer_credit_open(false);
     let index = credit_row(&doc, &company.value)
         .unwrap_or_else(|| add_child_row(&mut doc, "credit_limits", "Customer Credit Limit", None));
     doc["credit_limits"][index]["company"] = company.value.as_str().into();
-    let limit = value_as_f64(&Value::String(amount.value.to_string()))
-        .filter(|value| value.is_finite()).unwrap_or_default();
     doc["credit_limits"][index]["credit_limit"] = limit.into();
     doc["__unsaved"] = 1.into();
     spawn_form_write(app, desk, move || {

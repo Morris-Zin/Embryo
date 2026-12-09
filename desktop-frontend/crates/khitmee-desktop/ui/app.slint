@@ -380,6 +380,7 @@ export component AppWindow inherits Window {
     in-out property <bool> purchase-return-prompt-open: false;
     in-out property <bool> customer-credit-open: false;
     in property <[FrappeDialogField]> customer-credit-fields: [];
+    in property <string> customer-credit-error: "";
     callback customer-credit-edited(string, string);
     callback customer-credit-save();
     callback purchase-return-decided(bool);
@@ -1627,6 +1628,7 @@ export component AppWindow inherits Window {
         description: "Set to 0 to use the Customer Group or Company credit limit, if set.";
         selection-dialog: true;
         fields: root.customer-credit-fields;
+        error-message: root.customer-credit-error;
         field-edited(key, value) => { root.customer-credit-edited(key, value); }
         save-clicked => { root.customer-credit-save(); }
         cancelled => { root.customer-credit-open = false; }
