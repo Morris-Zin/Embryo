@@ -1,6 +1,7 @@
 use super::*;
 use super::link_queries::FormLink;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
+use super::super::list::frappe_js_truthy;
 use super::super::{transaction_defaults, transaction_triggers};
 use super::super::transaction_totals::TransactionSettings;
 use crate::frappe_report::export::ExportOutcome;
@@ -378,7 +379,9 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
-    if field == "item_code" && !value.is_empty() {
+    if is_tax_account_edit(table_key, field) {
+        edit_tax_account(app, state, desk, row);
+    } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, table_key.to_owned(), row);
     } else if table_key == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
@@ -387,6 +390,83 @@ fn edit_grid_field(
         apply_tax_charge_type(app, state, row);
     }
     true
+}
+
+pub(super) fn is_tax_account_edit(table: &str, field: &str) -> bool {
+    table == "taxes" && field == "account_head"
+}
+
+fn show_tax_message(app: &AppWindow, message: &str) {
+    app.set_frappe_message_title("Message".into());
+    app.set_frappe_message_text(message.into());
+    app.set_frappe_message_open(true);
+}
+
+pub(super) fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, index: usize) {
+    let Some(row) = state.frappe_current_document_payload.as_mut()
+        .and_then(|doc| doc.get_mut("taxes")?.get_mut(index)) else { return };
+    if !matches!(row["doctype"].as_str(), Some("Sales Taxes and Charges" | "Purchase Taxes and Charges"))
+        || value_is_truthy(row.get("docstatus"))
+    {
+        return;
+    }
+    let Some(account) = row["account_head"].as_str().filter(|name| !name.is_empty()).map(str::to_owned) else { return };
+    if !frappe_js_truthy(&row["charge_type"]) {
+        row["account_head"] = "".into();
+        repaint_frappe_form(app, state);
+        show_tax_message(app, "Please select Charge Type first");
+        return;
+    }
+    let Some(client) = state.erp_client.clone() else { return };
+    let cell = GridLinkCell {
+        table: "taxes".to_owned(), index, name: row["name"].as_str().map(str::to_owned),
+        revision: crate::frappe_write::child_table::child_rows_revision(),
+    };
+    let requested_account = account.clone();
+    spawn_form_operation(app, desk, move || {
+        client.get_method("erpnext.controllers.accounts_controller.get_tax_rate", &[("account_head", &account)])
+    }, move |app, state, desk, result| {
+        let Some(current) = state.frappe_current_document_payload.as_ref().filter(|doc| {
+            cell.row(doc).is_some_and(|row| row["account_head"] == requested_account)
+        }) else { return };
+        let account = match result {
+            Ok(account) => account,
+            Err(error) => {
+                show_tax_message(app, &friendly_message(error.as_ref()));
+                return;
+            }
+        };
+        let mut doc = current.clone();
+        let row = &mut doc["taxes"][index];
+        let rate = account.get("tax_rate").filter(|rate| frappe_js_truthy(rate))
+            .cloned().unwrap_or_else(|| 0.into());
+        let rate_changed = row["charge_type"] != "Actual" && row["rate"].as_f64() != rate.as_f64();
+        if row["charge_type"] != "Actual" {
+            row["rate"] = rate;
+        }
+        row["description"] = account["account_name"].clone();
+        if rate_changed {
+            let settings = TransactionSettings {
+                defaults: &state.sysdefaults, boot: state.frappe_boot.as_ref(),
+                metadata: state.frappe_metadata.get(active_frappe_doctype(state)),
+            };
+            doc = super::super::transaction_totals::calculate_transaction_totals(&doc, &settings);
+        }
+        state.frappe_current_document_payload = Some(doc);
+        repaint_frappe_form(app, state);
+        refresh_tax_modal(app, state, desk, index);
+    });
+}
+
+fn refresh_tax_modal(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, index: usize) {
+    let modal = &desk.write.state.child_row_modal;
+    if modal.open && modal.table_fieldname == "taxes" && modal.row_index == index {
+        let meta = grid_fields(state, "taxes").map(|(_, child)| child);
+        if let Some(doc) = &state.frappe_current_document_payload {
+            desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
+            sync_write_dialogs_to_ui(app, desk);
+        }
+    }
 }
 
 pub(super) fn choose_grid_link(
@@ -854,6 +934,14 @@ pub(super) fn choose_child_link(
     field: &str,
     value: &str,
 ) {
+    let modal = &desk.write.state.child_row_modal;
+    let tax_account = is_tax_account_edit(&modal.table_fieldname, field);
+    if tax_account && app.get_frappe_form_busy() {
+        return;
+    }
+    if tax_account {
+        desk.uncommitted_tax_account = None;
+    }
     let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
     if !desk.write.edit_child_row_field(doc, field, value) {
         return;
@@ -862,7 +950,11 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
-    if field == "item_code" && !value.is_empty() {
+    if tax_account {
+        let index = modal.row_index;
+        edit_tax_account(app, state, desk, index);
+        refresh_tax_modal(app, state, desk, index);
+    } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
     } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, modal.row_index, field.to_owned());
