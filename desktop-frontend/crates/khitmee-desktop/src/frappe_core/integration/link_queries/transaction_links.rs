@@ -25,6 +25,8 @@ pub(super) const RULES: &[Rule] = &[
     rule(SUBCONTRACTING, "", "shipping_address", company_address),
     rule(CUSTOMER_CONTACTS, "", "contact_person", |c| dynamic_link(c, CONTACT, "Customer", "customer")),
     rule(CUSTOMER_CONTACTS, "", "customer_address", |c| dynamic_link(c, ADDRESS, "Customer", "customer")),
+    rule(&["Opportunity"], "", "contact_person", |c| opportunity_party(c, CONTACT)),
+    rule(&["Opportunity"], "", "customer_address", |c| opportunity_party(c, ADDRESS)),
     rule(&["Dunning"], "", "company_address", company_address),
     rule(&["Stock Entry"], "", "supplier_address", supplier_address),
     rule(&["Payment Entry"], "", "contact_person", payment_contact),
@@ -53,6 +55,13 @@ fn selling_party(c: &Context<'_>, method: &'static str) -> Query {
 fn dynamic_link(c: &Context<'_>, method: &'static str, target: &str, field: &str) -> Query {
     Query::Search(Some(method), json!({"link_doctype":target,"link_name":c.doc[field]}),
         missing_party(c, field, target))
+}
+
+fn opportunity_party(c: &Context<'_>, method: &'static str) -> Query {
+    match c.doc["opportunity_from"].as_str() {
+        Some(target @ ("Customer" | "Lead" | "Prospect")) => dynamic_link(c, method, target, "party_name"),
+        _ => filtered(Value::Null),
+    }
 }
 
 fn missing_party(c: &Context<'_>, field: &str, target: &str) -> Option<String> {
@@ -206,6 +215,7 @@ mod tests {
         let boot = json!({"sysdefaults":{"link_field_results_limit":15}});
         let sales = json!({"doctype":"Sales Order","customer":"Buyer","company":"Co"});
         let quotation = json!({"doctype":"Quotation","quotation_to":"Lead","party_name":"Prospect"});
+        let opportunity = json!({"doctype":"Opportunity","opportunity_from":"Lead","party_name":"Prospect"});
         let purchase = json!({"doctype":"Purchase Order","supplier":"Vendor","company":"Co"});
         let subcontract = json!({"doctype":"Subcontracting Order","supplier":"Vendor","company":"Co"});
         let payment = json!({"doctype":"Payment Entry","party_type":"Supplier","party":"Vendor"});
@@ -224,6 +234,8 @@ mod tests {
             (&quotation, "contact_person", "Contact", CONTACT, &lead),
             (&quotation, "customer_address", "Address", ADDRESS, &lead),
             (&quotation, "shipping_address_name", "Address", ADDRESS, &lead),
+            (&opportunity, "contact_person", "Contact", CONTACT, &lead),
+            (&opportunity, "customer_address", "Address", ADDRESS, &lead),
             (&purchase, "contact_person", "Contact", CONTACT, &supplier),
             (&purchase, "supplier_address", "Address", ADDRESS, &supplier),
             (&purchase, "dispatch_address", "Address", ADDRESS, &supplier),
