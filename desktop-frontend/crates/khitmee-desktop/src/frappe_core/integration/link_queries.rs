@@ -24,8 +24,13 @@ impl Context<'_> {
     }
 }
 
+pub(super) struct LinkWarning {
+    pub field: &'static str,
+    pub message: String,
+}
+
 enum Query {
-    Search(Option<&'static str>, Value, Option<String>),
+    Search(Option<&'static str>, Value, Option<LinkWarning>),
     Blocked(&'static str),
 }
 
@@ -176,7 +181,7 @@ impl FormLink<'_> {
         self.request_with_feedback(text).map(|(request, _)| request)
     }
 
-    pub fn request_with_feedback(&self, text: &str) -> Result<(Value, Option<String>), &'static str> {
+    pub fn request_with_feedback(&self, text: &str) -> Result<(Value, Option<LinkWarning>), &'static str> {
         let context = Context {
             doc: self.doc, row: self.row, boot: self.boot, field: self.field,
             target: self.target, fields: self.fields, parent_fields: self.parent_fields,

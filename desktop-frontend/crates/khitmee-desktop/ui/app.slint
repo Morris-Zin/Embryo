@@ -217,6 +217,7 @@ export component AppWindow inherits Window {
     in property <[FrappeSectionBreak]> frappe-section-breaks: [];
     in property <[FrappeSection]> frappe-form-sections: [];
     in property <[FrappeField]> frappe-form-fields: [];
+    in property <string> frappe-focus-field;
     in property <[FrappeDescriptionBlock]> frappe-description-blocks: [];
     in property <[FrappeChildTable]> frappe-child-tables: [];
     in property <[FrappeChildColumn]> frappe-child-columns: [];
@@ -979,6 +980,7 @@ export component AppWindow inherits Window {
         section-breaks: root.frappe-section-breaks;
         sections: root.frappe-form-sections;
         fields: root.frappe-form-fields;
+        focus-field: root.frappe-focus-field;
         description-blocks: root.frappe-description-blocks;
         child-tables: root.frappe-child-tables;
         child-columns: root.frappe-child-columns;

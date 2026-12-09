@@ -842,7 +842,8 @@ pub(super) fn start_link_search(
         match form.request_with_feedback(query) {
             Ok((request, warning)) => {
                 if let Some(warning) = warning {
-                    show_alert(warning, "orange");
+                    show_alert(warning.message, "orange");
+                    reveal_link_prerequisite(app, desk, warning.field);
                 }
                 Some((request, form.lookup()))
             }
@@ -961,6 +962,20 @@ pub(super) fn choose_child_link(
     }
 }
 
+fn reveal_link_prerequisite(app: &AppWindow, desk: &FullDeskControllers, field: &'static str) {
+    let view = FormView::capture(desk, app.get_current_screen());
+    let weak = app.as_weak();
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        let Some(app) = weak.upgrade() else { return };
+        let Some((state, desk)) = active_session(view.session) else { return };
+        if !view.is_current(&desk.borrow(), app.get_current_screen()) {
+            return;
+        }
+        let mut state = state.borrow_mut();
+        super::super::form::reveal_form_field(&app, &mut state, field);
+    });
+}
+
 pub(super) fn choose_form_link(
     app: &AppWindow,
     state: &PilotState,
@@ -978,6 +993,7 @@ pub(super) fn choose_form_link(
     let metadata = state.frappe_metadata.get(&reference).cloned();
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
     let fields: Vec<_> = state.frappe_metadata.get(&reference)
@@ -1071,6 +1087,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {
         return false;
