@@ -196,7 +196,7 @@ fn save(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
     spawn_form_write(app, desk, move || {
         let result = client.post_method("erpnext.stock.doctype.item.item.make_opening_stock_entry", &args)
             .map_err(|error| friendly_message(error.as_ref()))?;
-        if !value_is_truthy(Some(&result)) {
+        if result.is_null() || result.as_str().is_some_and(str::is_empty) || result == false {
             return Err("The server did not return an Opening Stock entry.".into());
         }
         Ok((("Item".into(), item), ()))
