@@ -383,6 +383,9 @@ fn edit_grid_field(
     } else if table_key == "items" && transaction_trigger_field(field) {
         refresh_transaction_item_edit(app, state, desk, row, field.to_owned());
     }
+    if table_key == "taxes" && field == "charge_type" {
+        apply_tax_charge_type(app, state, row);
+    }
     true
 }
 
@@ -422,6 +425,57 @@ pub(super) fn remove_untouched_starter_row(doc: &mut Value, key: &str, child: &V
         })
     {
         delete_child_row(doc, key, 0);
+    }
+}
+
+pub(super) fn apply_tax_charge_type(app: &AppWindow, state: &mut PilotState, index: usize) {
+    let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+    let row = &mut doc["taxes"][index];
+    if !matches!(row["doctype"].as_str(), Some("Sales Taxes and Charges" | "Purchase Taxes and Charges")) {
+        return;
+    }
+    let warning = validate_tax_charge_type(row);
+    repaint_frappe_form(app, state);
+    if let Some(message) = warning {
+        app.set_frappe_message_title("Error".into());
+        app.set_frappe_message_text(message.into());
+        app.set_frappe_message_open(true);
+    }
+}
+
+fn validate_tax_charge_type(row: &mut Value) -> Option<&'static str> {
+    use super::super::list::{frappe_js_number, frappe_js_truthy};
+
+    if let Some(account) = row["account_head"].as_str().filter(|value| !value.is_empty()) {
+        if !frappe_js_truthy(&row["description"]) {
+            row["description"] = account.rsplit_once(" - ").map_or("", |(name, _)| name).into();
+        }
+    }
+    let has_reference = frappe_js_truthy(&row["row_id"]);
+    match row["charge_type"].as_str().unwrap_or_default() {
+        "" if has_reference || frappe_js_truthy(&row["rate"]) || frappe_js_truthy(&row["tax_amount"]) => {
+            row["row_id"] = "".into();
+            row["rate"] = serde_json::json!(0.0);
+            row["tax_amount"] = serde_json::json!(0.0);
+            Some("Please select Charge Type first")
+        }
+        "Actual" | "On Net Total" | "On Paid Amount" if has_reference => {
+            row["row_id"] = "".into();
+            Some("Can refer row only if the charge type is 'On Previous Row Amount' or 'Previous Row Total'")
+        }
+        "On Previous Row Amount" | "On Previous Row Total" if has_reference => {
+            let index = frappe_js_number(&row["idx"]);
+            if index == 1.0 {
+                row["charge_type"] = "".into();
+                Some("Cannot select charge type as 'On Previous Row Amount' or 'On Previous Row Total' for first row")
+            } else if frappe_js_number(&row["row_id"]) >= index {
+                row["row_id"] = "".into();
+                Some("Cannot refer row number greater than or equal to current row number for this Charge type")
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 
@@ -674,6 +728,7 @@ pub(super) fn start_link_search(
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
     let options = update_items.and_then(|dialog| dialog.search_options(key));
+    let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if quick.open || update_items.is_some() {
         None
@@ -750,7 +805,7 @@ pub(super) fn start_link_search(
                     None => client.search_form_link(request),
                 }
             } else {
-                client.search_link(&target, &query, Some(&reference), None, 20)
+                client.search_link(&target, &query, Some(&reference), account_filters.as_ref(), 20)
             }
         }).map_err(|err| friendly_message(err.as_ref())),
         move |app, result| {
