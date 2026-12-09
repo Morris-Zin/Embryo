@@ -662,6 +662,22 @@ impl ErpClient {
         ])
     }
 
+    pub fn validate_form_link(&self, request: &Value, fields: &[&str]) -> WriteResult<Value> {
+        let args: Vec<_> = request.as_object().into_iter().flatten().map(|(key, value)| {
+            (key.as_str(), value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+        }).collect();
+        let fields_json = serde_json::to_string(fields)?;
+        let mut pairs: Vec<_> = args.iter().map(|(key, value)| (*key, value.as_str())).collect();
+        pairs.push(("docname", request["txt"].as_str().unwrap_or_default()));
+        pairs.push(("fields_to_fetch", &fields_json));
+        let method = "frappe.client.validate_link_and_fetch";
+        if fields.is_empty() {
+            self.get_method(method, &pairs)
+        } else {
+            self.post_form_method(method, &pairs)
+        }
+    }
+
     pub fn process_transaction_item(
         &self,
         doc: &Value,

@@ -16,7 +16,7 @@ const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
 #[test]
 fn party_primary_links_search_select_and_clear_like_desk() {
     const DISPLAY: &str = "POST /api/method/frappe.contacts.doctype.address.address.get_address_display";
-    const VALIDATE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
+    const VALIDATE: &str = "/api/method/frappe.client.validate_link_and_fetch";
     run_ui(|events| {
         for (doctype, party, module) in [("Customer", "customer", "selling"), ("Supplier", "supplier", "buying")] {
             let server = DeskServer::new(move |request| {
@@ -33,26 +33,39 @@ fn party_primary_links_search_select_and_clear_like_desk() {
                     assert_eq!(serde_json::from_str::<Value>(&args["filters"]).unwrap(), filters);
                     return DeskReply::json(json!({"message": [{"value": format!("Primary {target}")}]}));
                 }
-                let message = match request.route.as_str() {
-                    VALIDATE => {
-                        let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
-                        let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
-                        assert_eq!(args["reference_doctype"], doctype);
-                        assert_eq!(args["docname"], format!("Primary {}", args["doctype"]));
-                        if args["doctype"] == "Contact" {
-                            assert_eq!(args["fields_to_fetch"], r#"["mobile_no","email_id"]"#);
-                            json!({"name": "Primary Contact", "mobile_no": "123", "email_id": "party@example.invalid"})
+                let message = if request.route.contains(VALIDATE) {
+                    let encoded = request.route.split_once('?').map(|(_, query)| query).unwrap_or(&request.body);
+                    let url = reqwest::Url::parse(&format!("http://fixture/?{encoded}")).unwrap();
+                    let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                    let target = args["doctype"].as_ref();
+                    assert_eq!(args["reference_doctype"], doctype);
+                    assert_eq!(args["docname"], format!("Primary {target}"));
+                    assert_eq!(args["txt"], args["docname"]);
+                    assert_eq!(args["link_fieldname"], format!("{party}_primary_{}", target.to_lowercase()));
+                    assert_eq!(args["query"], format!("erpnext.{module}.doctype.{party}.{party}.get_{party}_primary"));
+                    let mut filters = json!({"type": target});
+                    filters[party] = json!("Party-1");
+                    assert_eq!(serde_json::from_str::<Value>(&args["filters"]).unwrap(), filters);
+                    if target == "Contact" {
+                        assert!(request.route.starts_with("POST "));
+                        let fields = if party == "customer" {
+                            r#"["mobile_no","email_id","first_name"]"#
                         } else {
-                            assert_eq!(args["fields_to_fetch"], "[]");
-                            json!({"name": "Primary Address"})
-                        }
+                            r#"["mobile_no","email_id"]"#
+                        };
+                        assert_eq!(args["fields_to_fetch"], fields);
+                        json!({"name": "Primary Contact", "mobile_no": "123", "email_id": "party@example.invalid", "first_name": "Sam"})
+                    } else {
+                        assert!(request.route.starts_with("GET "));
+                        assert_eq!(args["fields_to_fetch"], "[]");
+                        json!({"name": "Primary Address"})
                     }
-                    DISPLAY => {
+                } else if request.route == DISPLAY {
                         assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
                             json!({"address_dict": "Primary Address"}));
                         json!("1 &amp; 2 Market Road<br>\n<strong>Yangon</strong>")
-                    }
-                    _ => json!({}),
+                } else {
+                    json!({})
                 };
                 DeskReply::json(json!({"message": message}))
             });
@@ -66,13 +79,17 @@ fn party_primary_links_search_select_and_clear_like_desk() {
                 state.frappe_doctypes[0] = doctype.into();
                 state.frappe_current_document = "Party-1".into();
                 state.frappe_current_document_payload = Some(json!({"doctype": doctype, "name": "Party-1", "docstatus": 0}));
-                state.frappe_metadata.insert(doctype.into(), json!({"docs": [{
-                    "name": doctype, "doctype": "DocType", "fields": [
+                let mut fields = vec![
                         {"fieldname": address, "fieldtype": "Link", "options": "Address"},
                         {"fieldname": contact, "fieldtype": "Link", "options": "Contact"},
                         {"fieldname": "mobile_no", "fieldtype": "Read Only", "fetch_from": format!("{contact}.mobile_no")},
                         {"fieldname": "email_id", "fieldtype": "Read Only", "fetch_from": format!("{contact}.email_id")},
-                    ]
+                ];
+                if party == "customer" {
+                    fields.push(json!({"fieldname": "first_name", "fieldtype": "Read Only", "fetch_from": format!("{contact}.first_name")}));
+                }
+                state.frappe_metadata.insert(doctype.into(), json!({"docs": [{
+                    "name": doctype, "doctype": "DocType", "fields": fields
                 }]}));
             }
             let app = &fixture.app;
@@ -89,6 +106,9 @@ fn party_primary_links_search_select_and_clear_like_desk() {
             assert_eq!(doc()["primary_address"], "1 & 2 Market Road\nYangon");
             assert_eq!(doc()["mobile_no"], "123");
             assert_eq!(doc()["email_id"], "party@example.invalid");
+            if party == "customer" {
+                assert_eq!(doc()["first_name"], "Sam");
+            }
             for key in [&address, &contact] {
                 assert!(desk_writes::edit_transaction_header(
                     app, &fixture.state.borrow(), &fixture.desk.borrow(), key, "Link", "",
@@ -99,9 +119,12 @@ fn party_primary_links_search_select_and_clear_like_desk() {
             assert_eq!(doc()["primary_address"], "");
             assert_eq!(doc()["mobile_no"], "");
             assert_eq!(doc()["email_id"], "");
+            if party == "customer" {
+                assert_eq!(doc()["first_name"], "");
+            }
             let requests = server.requests.lock().unwrap();
             assert_eq!(requests.iter().filter(|request| request.route == DISPLAY).count(), 1);
-            assert_eq!(requests.iter().filter(|request| request.route == VALIDATE).count(), 2);
+            assert_eq!(requests.iter().filter(|request| request.route.contains(VALIDATE)).count(), 2);
         }
     });
 }
