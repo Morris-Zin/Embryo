@@ -377,6 +377,11 @@ export component AppWindow inherits Window {
     in property <string> request-transit-warehouse;
     in property <[FrappeDialogField]> request-transit-fields;
     callback request-transit-event(string, string);
+    in property <bool> procurement-dialog-open: false;
+    in property <bool> procurement-dialog-busy: false;
+    in property <string> procurement-dialog-title;
+    in property <[FrappeDialogField]> procurement-dialog-fields;
+    callback procurement-event(string, string, string);
     in property <[FrappeDialogField]> payment-schedule-fields: [];
     callback payment-schedule-toggled(string, bool);
     callback payment-schedule-confirmed();
@@ -726,6 +731,7 @@ export component AppWindow inherits Window {
                 if root.awesomebar-open { root.awesomebar-close-requested(); return accept; }
                 if root.link-popup-open { root.link-popup-dismissed(); return accept; }
                 if root.request-transit-open { root.request-transit-event("close", ""); return accept; }
+                if root.procurement-dialog-open && !root.procurement-dialog-busy { root.procurement-event("close", "", ""); return accept; }
                 if root.comment-panel-open { root.comment-panel-open = false; return accept; }
             }
             if !event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
@@ -1589,8 +1595,21 @@ export component AppWindow inherits Window {
         save-clicked => { root.request-transit-event("submit", ""); }
         cancelled => { root.request-transit-event("close", ""); }
     }
+    if root.procurement-dialog-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: root.procurement-dialog-title;
+        primary-label: "Create Purchase Order";
+        selection-dialog: true;
+        busy: root.procurement-dialog-busy;
+        fields: root.procurement-dialog-fields;
+        field-edited(key, value) => { if !self.busy { root.procurement-event("edit", key, value); } }
+        link-search-requested(key, target) => { if !self.busy { root.procurement-event("lookup", key, ""); } }
+        save-clicked => { root.procurement-event("submit", "", ""); }
+        cancelled => { if !self.busy { root.procurement-event("close", "", ""); } }
+    }
     if root.link-popup-open: FrappeLinkAutocompletePopup {
-        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.request-transit-open;
+        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.request-transit-open || root.procurement-dialog-open;
         x: self.centered ? (parent.width - self.width) / 2 : clamp(root.link-popup-anchor-x, 8px, parent.width - self.width - 8px);
         y: self.centered ? max(16px, (parent.height - self.height) / 2)
             : (root.link-popup-anchor-y + self.height < parent.height

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use slint::Model;
 
 const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
-const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
+pub(super) const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
 const REQUEST_STOCK_ENTRY: &str = "erpnext.stock.doctype.material_request.material_request.make_stock_entry";
 const REQUEST_TRANSIT: &str = "erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry";
 const REQUEST_WORK_ORDERS: &str = "erpnext.stock.doctype.material_request.material_request.raise_work_orders";
@@ -174,7 +174,7 @@ fn items(doc: &Value) -> impl Iterator<Item = &Value> {
     doc["items"].as_array().into_iter().flatten()
 }
 
-fn request_can_create(doc: &Value, boot: Option<&Value>) -> bool {
+pub(super) fn request_can_create(doc: &Value, boot: Option<&Value>) -> bool {
     let precision = boot.and_then(|boot| boot["sysdefaults"].get("float_precision"))
         .map_or(3.0, number).clamp(0.0, 15.0) as i32;
     let factor = 10_f64.powi(precision);
@@ -250,11 +250,11 @@ pub(in crate::frappe_core) fn visible_mapped_actions<'a>(
     }).map(|action| action.label)
 }
 
-fn mapped_doc_args(method: &str, name: &str, selected: &Value) -> Value {
+pub(super) fn mapped_doc_args(method: &str, name: &str, selected: &Value) -> Value {
     json!({"method": method, "source_name": name, "args": "", "selected_children": selected.to_string()})
 }
 
-fn selected_children(app: &AppWindow, doc: &Value) -> Value {
+pub(super) fn selected_children(app: &AppWindow, doc: &Value) -> Value {
     let mut selected = json!({});
     for row in app.get_frappe_child_rows().iter().filter(|row| row.selected) {
         let key = row.table_key.as_str();
@@ -608,6 +608,7 @@ pub(super) fn form_action(
 ) {
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if super::procurement::open(app, state, desk, action) { return; }
     if let Some(mapped) = MAPPED_ACTIONS.iter().find(|mapped| mapped.source == doctype && mapped.label == action) {
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;
@@ -945,7 +946,7 @@ pub(super) fn item_source(
     );
 }
 
-fn fetch_draft(
+pub(super) fn fetch_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
@@ -993,38 +994,30 @@ fn load_draft(
                     );
                     return;
                 }
-                match result {
-                    Ok(mut response) if response["doctype"] == target
-                        && response["docstatus"].as_i64().unwrap_or(0) == 0 =>
-                    {
-                        if let Some(name) = saved_mapped_draft_name(&response) {
-                            navigate_and_load(&app, state, desk, Route::Form {
-                                doctype: target,
-                                name: name.to_owned(),
-                            });
-                            return;
-                        }
-                        // Server mappers can return a document without a client-side local name.
-                        // Give it a draft identity so form loading preserves the mapped values.
-                        response["__islocal"] = json!(1);
-                        response["__unsaved"] = json!(1);
-                        if response["name"].as_str().is_none_or(str::is_empty) {
-                            response["name"] = khitmee_erp::write_path::local_doc_name(&target, 1).into();
-                        }
-                        desk_writes::open_new_form(
-                            &app,
-                            state,
-                            desk,
-                            target,
-                            Some(response),
-                        );
-                    }
-                    Ok(_) => show_alert("ERPNext did not return a draft document", "red"),
-                    Err(error) => show_alert(error, "red"),
-                }
+                show_mapped_response(&app, state, desk, target, result);
             });
         },
     );
+}
+
+pub(super) fn show_mapped_response(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
+    target: String, result: Result<Value, String>) {
+    match result {
+        Ok(mut response) if response["doctype"] == target && response["docstatus"].as_i64().unwrap_or(0) == 0 => {
+            if let Some(name) = saved_mapped_draft_name(&response) {
+                navigate_and_load(app, state, desk, Route::Form { doctype: target, name: name.to_owned() });
+                return;
+            }
+            response["__islocal"] = json!(1);
+            response["__unsaved"] = json!(1);
+            if response["name"].as_str().is_none_or(str::is_empty) {
+                response["name"] = khitmee_erp::write_path::local_doc_name(&target, 1).into();
+            }
+            desk_writes::open_new_form(app, state, desk, target, Some(response));
+        }
+        Ok(_) => show_alert("ERPNext did not return a draft document", "red"),
+        Err(error) => show_alert(error, "red"),
+    }
 }
 
 fn saved_mapped_draft_name(response: &Value) -> Option<&str> {

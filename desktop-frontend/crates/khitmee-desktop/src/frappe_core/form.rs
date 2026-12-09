@@ -2194,6 +2194,7 @@ pub(super) struct FormExtras {
     customer_companies: Option<serde_json::Value>,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
+    pub(super) received_sales_order_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2592,6 +2593,7 @@ fn load_form_extras(
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
@@ -2962,7 +2964,10 @@ fn apply_frappe_form(
         };
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
-    }).chain(mapped(ActionGroup::Create)).collect();
+    }).chain(mapped(ActionGroup::Create))
+        .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
+            state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
+        .collect();
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
