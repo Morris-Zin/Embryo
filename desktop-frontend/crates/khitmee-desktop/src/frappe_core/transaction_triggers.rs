@@ -956,10 +956,20 @@ pub(super) fn select_item(
     row["conversion_factor"] = json!(0);
     row["barcode"] = Value::Null;
     row["pricing_rules"] = json!("");
-    if num(row.get("mapped_additional_discount_amount")) != 0.0 {
+    let dropped_discount = num(row.get("mapped_additional_discount_amount")) != 0.0;
+    if dropped_discount {
         row["mapped_additional_discount_amount"] = json!(0);
     }
     let row = row.clone();
+    if dropped_discount
+        && !doc["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| num(item.get("mapped_additional_discount_amount")) != 0.0)
+    {
+        doc["discount_amount"] = json!(0);
+    }
     let mut ctx = Map::new();
     for field in [
         "item_code",
@@ -1392,30 +1402,33 @@ pub(crate) fn apply_item_trigger(
         }
         "serial_no" => {
             let is_return = value_is_truthy(doc.get("is_return"));
-            if let Some(row) = item_mut(&mut doc, index) {
-                let serial = txt(row.get("serial_no")).replace(',', "\n");
-                if is_return && serial.is_empty() {
-                    return Ok(doc);
-                }
-                if !serial.is_empty() {
-                    row["use_serial_batch_fields"] = json!(1);
-                }
-                row["serial_no"] = json!(serial);
-                if num(row.get("conversion_factor")) == 0.0 {
-                    row["conversion_factor"] = json!(1);
-                }
-                if is_return {
-                    return Ok(doc);
-                }
-                let count = serial
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .count() as f64;
-                let conversion = num(row.get("conversion_factor")).max(1.0);
-                let qty = rounded_field(count / conversion, "qty", row, &precision);
-                put(row, "qty", qty);
-                put(row, "stock_qty", count);
+            let serial = txt(item.get("serial_no"));
+            if serial.is_empty() || item["doctype"] == "Purchase Receipt Item Supplied" {
+                return Ok(doc);
             }
+            let row = &mut doc["items"][index];
+            row["use_serial_batch_fields"] = json!(1);
+            let serial = serial.replace(',', "\n");
+            row["serial_no"] = json!(serial);
+            let mut conversion = num(row.get("conversion_factor"));
+            if conversion == 0.0 {
+                conversion = 1.0;
+                put(row, "conversion_factor", conversion);
+            }
+            if is_return {
+                return Ok(doc);
+            }
+            let count = serial
+                .split('\n')
+                .filter(|serial| !serial.is_empty())
+                .count() as f64;
+            let qty = count / conversion;
+            put(row, "qty", qty);
+            put(row, "stock_qty", count);
+            if qty != num(item.get("qty")) {
+                return apply_item_trigger(client, &doc, index, "qty", settings);
+            }
+            return Ok(doc);
         }
         _ => {}
     }
