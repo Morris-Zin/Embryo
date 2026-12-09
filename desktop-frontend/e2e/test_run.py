@@ -492,6 +492,19 @@ class MatrixTests(unittest.TestCase):
 
 
 class DriverTests(unittest.TestCase):
+    def test_close_error_waits_for_the_kanban_fixture_to_load(self):
+        native = NativeDriver(None, None, {"kanban_open_card": "fixture-card"})
+        close = {"accessibleLabel": "Close Error", "handle": "dismiss"}
+        calls = Mock()
+        calls.tree.side_effect = [[close], []]
+        with patch.object(native, "find", calls.find), patch.object(native, "tree", calls.tree), patch.object(
+            native, "click", calls.click
+        ):
+            native.click_control("Close Error")
+        self.assertEqual([entry[0] for entry in calls.mock_calls], ["find", "tree", "click", "tree"])
+        calls.find.assert_called_once_with("fixture\\-card", "Button", timeout=25)
+        calls.click.assert_called_once_with(close)
+
     def test_delivery_note_link_reuses_the_existing_mandatory_row(self):
         native = NativeDriver(None, None, CONTEXT)
         title = "Delivery Note Item"

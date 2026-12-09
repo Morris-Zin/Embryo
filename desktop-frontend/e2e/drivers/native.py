@@ -703,9 +703,17 @@ class NativeDriver:
             self.click_form_control("Create " + label, "Button")
             return
         if label == "Close Error":
-            close = next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+            if card := self.context.get("kanban_open_card"):
+                self.find(re.escape(card), "Button", timeout=25)
+
+            def error_control():
+                return next((element for element in self.tree() if element.get("accessibleLabel") == label), None)
+
+            close = error_control()
             if close:
                 self.click(close)
+                if not until(lambda: error_control() is None):
+                    raise ActionError("The native Error dialog stayed open")
             return
         if label == "Close Email":
             self.click(self.find("Close", "Button"))
