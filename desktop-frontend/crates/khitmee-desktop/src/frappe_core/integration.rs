@@ -4381,6 +4381,10 @@ pub fn bind_full_desk_callbacks(
                 }
                 return;
             }
+            let modal = &desk_ref.write.state.child_row_modal;
+            let was_inclusive = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                khitmee_erp::write_path::value_is_truthy(doc["taxes"][modal.row_index].get("included_in_print_rate"))
+            });
             let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
             if updated {
@@ -4399,12 +4403,12 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+            if updated && modal.open && !modal.read_only && modal.table_fieldname == "taxes"
                 && matches!(key.as_str(), "charge_type" | "included_in_print_rate")
             {
                 let index = modal.row_index;
                 if key == "included_in_print_rate" {
-                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index, was_inclusive);
                 } else {
                     desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
                 }
@@ -4568,15 +4572,16 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
-                .map(|(_, meta)| meta);
-            let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let table = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let meta = desk_writes::grid_fields(&state_ref, &table).map(|(_, meta)| meta);
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
             if deleted {
-                desk_writes::refresh_journal_totals(&mut state_ref, &key);
+                desk_writes::refresh_journal_totals(&mut state_ref, &table);
             }
-            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None)
+                && !desk_writes::refresh_shipping_after_item_removal(&app, &mut state_ref, &desk_ref, &table)
+            {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
