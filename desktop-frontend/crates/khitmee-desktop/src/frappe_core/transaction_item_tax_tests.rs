@@ -154,6 +154,7 @@ fn tax_category_applies_desk_rule_payload_and_keeps_refreshed_item_taxes() {
     const RULE: &str = "POST /api/method/erpnext.accounts.party.set_taxes";
     const TEMPLATE: &str =
         "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    const ITEM_TAX_MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
     let server = DeskServer::new(|request| {
         let Ok(args) = serde_json::from_str::<Value>(&request.body) else {
             return DeskReply::json(json!({}));
@@ -182,6 +183,10 @@ fn tax_category_applies_desk_rule_payload_and_keeps_refreshed_item_taxes() {
                 }));
                 json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
             }
+            ITEM_TAX_MAP => {
+                assert_eq!(args["tax_template"], "Wholesale VAT");
+                json!(r#"{"VAT":7,"Excise":2}"#)
+            }
             _ => json!({}),
         };
         DeskReply::json(json!({"message": message}))
@@ -208,7 +213,7 @@ fn tax_category_applies_desk_rule_payload_and_keeps_refreshed_item_taxes() {
     assert_eq!(doc["grand_total"].as_f64(), Some(109.0));
     assert_eq!(
         server.requests.lock().unwrap().iter().map(|request| request.route.as_str()).collect::<Vec<_>>(),
-        [ITEM_TAX_INFO, RULE, TEMPLATE]
+        [ITEM_TAX_INFO, RULE, TEMPLATE, ITEM_TAX_MAP]
     );
 }
 
