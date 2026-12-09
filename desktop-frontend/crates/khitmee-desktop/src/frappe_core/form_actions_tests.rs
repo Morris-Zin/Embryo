@@ -770,6 +770,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
     const ITEM_TAXES: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_info";
     const SET_TAXES: &str = "POST /api/method/erpnext.accounts.party.set_taxes";
     const TAX_ROWS: &str = "POST /api/method/erpnext.controllers.accounts_controller.get_taxes_and_charges";
+    const ITEM_MAP: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_tax_map";
     for (doctype, address, display, party) in [
         ("Sales Order", "customer_address", "address_display", Some("Customer")),
         ("Sales Invoice", "shipping_address_name", "shipping_address", Some("Customer")),
@@ -822,6 +823,13 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
                     } else { "Sales Taxes and Charges Template" }}));
                     json!([{"charge_type": "On Net Total", "account_head": "VAT", "rate": 10}])
                 }
+                ITEM_MAP => {
+                    assert_eq!(args, json!({
+                        "doc": {"company": "Co", "taxes": [{"account_head": "VAT", "rate": 10}]},
+                        "tax_template": "Item VAT", "as_json": true,
+                    }));
+                    json!(r#"{"VAT": 25}"#)
+                }
                 _ => panic!("Unexpected request {}", request.route),
             };
             DeskReply::json(json!({"message": message}))
@@ -861,7 +869,7 @@ fn party_refresh_addresses_use_desk_display_and_tax_requests() {
         let requests = server.requests.lock().unwrap();
         let routes: Vec<_> = requests.iter().map(|request| request.route.as_str()).collect();
         let expected = match (with_items, party) {
-            (true, _) => vec![DISPLAY, CATEGORY, ITEM_TAXES, SET_TAXES, TAX_ROWS],
+            (true, _) => vec![DISPLAY, CATEGORY, ITEM_TAXES, SET_TAXES, TAX_ROWS, ITEM_MAP],
             (false, Some(_)) => vec![DISPLAY, CATEGORY, SET_TAXES, TAX_ROWS],
             (false, None) => vec![DISPLAY],
         };
