@@ -523,7 +523,9 @@ pub(super) fn refresh_tax_rows(
     state.frappe_form_dirty = true;
     repaint_frappe_form(app, state);
     if let Err(message) = validation {
-        show_frappe_form_error(app, "Update taxes", message);
+        app.set_frappe_message_title("Error".into());
+        app.set_frappe_message_text(message.into());
+        app.set_frappe_message_open(true);
     }
     true
 }

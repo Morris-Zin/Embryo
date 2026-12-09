@@ -49,6 +49,7 @@ fn transaction_tax_edits_recalculate_rates_amounts_and_references_without_rpc() 
         let server = DeskServer::new(|_| DeskReply::json(json!({})));
         let fixture = tax_form(&server.url);
         let app = &fixture.app;
+        let before = server.requests.lock().unwrap().len();
 
         app.invoke_frappe_grid_edit("taxes".into(), 0, "rate".into(), "20".into());
         assert_eq!(tax_draft(&fixture)["grand_total"].as_f64(), Some(125.5));
@@ -60,7 +61,7 @@ fn transaction_tax_edits_recalculate_rates_amounts_and_references_without_rpc() 
 
         app.invoke_frappe_grid_edit("taxes".into(), 2, "row_id".into(), "1".into());
         assert_eq!(tax_draft(&fixture)["grand_total"].as_f64(), Some(130.0));
-        assert!(server.requests.lock().unwrap().is_empty());
+        assert_eq!(server.requests.lock().unwrap().len(), before);
     });
 }
 
@@ -70,11 +71,13 @@ fn transaction_tax_edits_apply_desk_validation_before_calculation() {
         let server = DeskServer::new(|_| DeskReply::json(json!({})));
         let fixture = tax_form(&server.url);
         let app = &fixture.app;
+        let before = server.requests.lock().unwrap().len();
         app.invoke_frappe_grid_edit("taxes".into(), 0, "rate".into(), "20".into());
         app.invoke_frappe_grid_edit("taxes".into(), 2, "row_id".into(), "3".into());
         assert_eq!(tax_draft(&fixture)["taxes"][2]["row_id"], "");
         assert_eq!(tax_draft(&fixture)["grand_total"].as_f64(), Some(125.5));
-        assert!(app.get_frappe_banner_text().contains("Cannot refer row number"));
+        assert!(app.get_frappe_message_open());
+        assert!(app.get_frappe_message_text().contains("Cannot refer row number"));
 
         fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()
             ["taxes"][1]["charge_type"] = json!("");
@@ -83,8 +86,8 @@ fn transaction_tax_edits_apply_desk_validation_before_calculation() {
         let draft = tax_draft(&fixture);
         assert_eq!(draft["taxes"][1]["tax_amount"].as_f64(), Some(0.0));
         assert_eq!(draft["taxes"][1]["rate"].as_f64(), Some(0.0));
-        assert!(app.get_frappe_banner_text().contains("Please select Charge Type first"));
-        assert!(server.requests.lock().unwrap().is_empty());
+        assert!(app.get_frappe_message_text().contains("Please select Charge Type first"));
+        assert_eq!(server.requests.lock().unwrap().len(), before);
     });
 }
 
@@ -94,6 +97,7 @@ fn transaction_tax_edits_recalculate_after_grid_and_dialog_remove_without_rpc() 
         let server = DeskServer::new(|_| DeskReply::json(json!({})));
         let fixture = tax_form(&server.url);
         let app = &fixture.app;
+        let before = server.requests.lock().unwrap().len();
 
         app.invoke_frappe_grid_select("taxes".into(), 2, true);
         app.invoke_frappe_grid_delete_selected("taxes".into());
@@ -104,6 +108,6 @@ fn transaction_tax_edits_recalculate_after_grid_and_dialog_remove_without_rpc() 
         let draft = tax_draft(&fixture);
         assert_eq!(draft["taxes"].as_array().unwrap().len(), 1);
         assert_eq!(draft["grand_total"].as_f64(), Some(110.0));
-        assert!(server.requests.lock().unwrap().is_empty());
+        assert_eq!(server.requests.lock().unwrap().len(), before);
     });
 }
