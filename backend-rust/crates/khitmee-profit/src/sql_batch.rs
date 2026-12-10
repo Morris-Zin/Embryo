@@ -59,17 +59,22 @@ pub fn sql_quote(value: &str) -> String {
 /// Append a safely single-quoted MariaDB string literal into `out`.
 pub fn sql_quote_into(out: &mut String, value: &str) {
     out.push('\'');
-    for ch in value.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\'' => out.push_str("\\'"),
-            '\0' => out.push_str("\\0"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\x1a' => out.push_str("\\Z"),
-            other => out.push(other),
-        }
+    let mut plain_start = 0usize;
+    for (idx, byte) in value.bytes().enumerate() {
+        let escaped = match byte {
+            b'\\' => "\\\\",
+            b'\'' => "\\'",
+            b'\0' => "\\0",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            0x1a => "\\Z",
+            _ => continue,
+        };
+        out.push_str(&value[plain_start..idx]);
+        out.push_str(escaped);
+        plain_start = idx + 1;
     }
+    out.push_str(&value[plain_start..]);
     out.push('\'');
 }
 
@@ -201,4 +206,57 @@ pub fn row_u64(row: &MySqlRow, col: &str) -> u64 {
                 .map(|v| v.unwrap_or(0).max(0) as u64)
         })
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sql_in_list, sql_quote};
+
+    fn legacy_sql_quote(value: &str) -> String {
+        let mut out = String::with_capacity(value.len() + 2);
+        out.push('\'');
+        for ch in value.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '\'' => out.push_str("\\'"),
+                '\0' => out.push_str("\\0"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\x1a' => out.push_str("\\Z"),
+                other => out.push(other),
+            }
+        }
+        out.push('\'');
+        out
+    }
+
+    #[test]
+    fn sql_quote_matches_legacy_escaping_across_utf8_and_control_boundaries() {
+        let cases = [
+            "",
+            "plain ASCII warehouse",
+            "\\'\0\n\r\x1a",
+            "မင်္ဂလာပါ 'က' \\ tail",
+            "a\0b\u{1a}c\nd\re\\f'g",
+            "emoji 🧾 and unicode café",
+        ];
+        for case in cases {
+            assert_eq!(sql_quote(case), legacy_sql_quote(case));
+        }
+    }
+
+    #[test]
+    fn sql_in_list_matches_legacy_quote_concatenation() {
+        let values = vec![
+            "ACC-SINV-2026-000001".to_string(),
+            "quote'backslash\\nul\0lf\nret\rsub\x1a".to_string(),
+            "မင်္ဂလာပါ".to_string(),
+        ];
+        let expected = values
+            .iter()
+            .map(|v| legacy_sql_quote(v))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(sql_in_list(&values), expected);
+    }
 }

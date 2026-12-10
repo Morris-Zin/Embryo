@@ -593,6 +593,85 @@ fn merge_first_seen_key(slot: &mut Option<String>, candidate: Option<&str>) {
     }
 }
 
+fn merge_owned_first_seen_key(slot: &mut Option<String>, candidate: Option<String>) {
+    let Some(cand) = candidate.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    match slot {
+        None => *slot = Some(cand),
+        Some(existing) if cand.as_str() < existing.as_str() => *existing = cand,
+        _ => {}
+    }
+}
+
+struct SqlGroupedSummaryAggregation {
+    groups: Vec<SummaryGroup>,
+    cap_exceeded: bool,
+    estimated_output_rows: usize,
+}
+
+fn aggregate_sql_grouped_rows(
+    rows: Vec<StoredShopGroupRow>,
+    group_by: SummaryGroupBy,
+    include_returned_invoices: bool,
+    currency_precision: i32,
+    float_precision: i32,
+) -> SqlGroupedSummaryAggregation {
+    let mut groups = Vec::with_capacity(rows.len());
+
+    for row in rows {
+        let normal_present = row.normal_has_rows != 0;
+        let unlinked_present = include_returned_invoices && row.unlinked_return_has_rows != 0;
+        if !normal_present && !unlinked_present {
+            continue;
+        }
+
+        let group_id = match group_by {
+            SummaryGroupBy::Warehouse => row.warehouse,
+            SummaryGroupBy::Monthly => month_label(row.posting_date),
+        };
+        let mut group = SummaryGroup::new(group_id);
+
+        if normal_present {
+            group.qty = row.normal_qty;
+            group.base_amount = row.normal_base_amount;
+            group.buying_amount = row.normal_buying_amount;
+            group.abs_qty_sum = row.normal_abs_qty_sum;
+            group.abs_base_sum = row.normal_abs_base_sum;
+            group.abs_buying_sum = row.normal_abs_buying_sum;
+            merge_owned_first_seen_key(&mut group.first_seen_key, row.normal_first_seen_key);
+        }
+
+        if unlinked_present {
+            group.qty += row.unlinked_return_qty;
+            group.base_amount += row.unlinked_return_base_amount;
+            group.buying_amount += row.unlinked_return_buying_amount;
+            group.abs_qty_sum += row.unlinked_return_abs_qty_sum;
+            group.abs_base_sum += row.unlinked_return_abs_base_sum;
+            group.abs_buying_sum += row.unlinked_return_abs_buying_sum;
+            merge_owned_first_seen_key(
+                &mut group.first_seen_key,
+                row.unlinked_return_first_seen_key,
+            );
+        }
+
+        groups.push(group);
+    }
+
+    let qty_cap = max_safe_abs_sum(float_precision);
+    let money_cap = max_safe_abs_sum(currency_precision);
+    let cap_exceeded = groups.iter().any(|g| {
+        g.abs_qty_sum > qty_cap || g.abs_base_sum.max(g.abs_buying_sum) > money_cap
+    });
+
+    let estimated_output_rows = groups.len() + 1;
+    SqlGroupedSummaryAggregation {
+        groups,
+        cap_exceeded,
+        estimated_output_rows,
+    }
+}
+
 /// Exact port of `query.py::format_summary_groups` matching ERPNext Oracle JSON byte-for-byte.
 pub fn format_summary_groups(
     groups: &BTreeMap<String, SummaryGroup>,
@@ -602,8 +681,43 @@ pub fn format_summary_groups(
     float_precision: i32,
     rounding_method: RoundingMethod,
 ) -> Vec<Value> {
+    format_ordered_summary_groups(
+        groups.values().collect(),
+        group_by,
+        currency,
+        currency_precision,
+        float_precision,
+        rounding_method,
+    )
+}
+
+fn format_summary_group_slice(
+    groups: &[SummaryGroup],
+    group_by: SummaryGroupBy,
+    currency: Option<&str>,
+    currency_precision: i32,
+    float_precision: i32,
+    rounding_method: RoundingMethod,
+) -> Vec<Value> {
+    format_ordered_summary_groups(
+        groups.iter().collect(),
+        group_by,
+        currency,
+        currency_precision,
+        float_precision,
+        rounding_method,
+    )
+}
+
+fn format_ordered_summary_groups(
+    mut ordered: Vec<&SummaryGroup>,
+    group_by: SummaryGroupBy,
+    currency: Option<&str>,
+    currency_precision: i32,
+    float_precision: i32,
+    rounding_method: RoundingMethod,
+) -> Vec<Value> {
     let group_field = group_by.fieldname();
-    let mut ordered: Vec<&SummaryGroup> = groups.values().collect();
     ordered.sort_by(|a, b| {
         let ka = a
             .first_seen_key
@@ -894,6 +1008,49 @@ pub async fn run_summary_report(
     outcome
 }
 
+fn shop_bucket_columns(bucket: &str, filtered_to_present: bool) -> String {
+    let mut columns = Vec::with_capacity(9);
+    if filtered_to_present {
+        columns.push(format!("COUNT(*) AS `{bucket}_has_rows`"));
+        for suffix in [
+            "qty",
+            "base_amount",
+            "buying_amount",
+            "abs_qty_sum",
+            "abs_base_sum",
+            "abs_buying_sum",
+        ] {
+            columns.push(format!(
+                "CAST(COALESCE(SUM(`{bucket}_{suffix}`), 0) AS DECIMAL(24, 6)) AS `{bucket}_{suffix}`"
+            ));
+        }
+        columns.push(format!(
+            "MIN(NULLIF(`{bucket}_first_seen_key`, '')) AS `{bucket}_first_seen_key`"
+        ));
+    } else {
+        let present = format!("`{bucket}_has_rows` <> 0");
+        columns.push(format!(
+            "COUNT(CASE WHEN {present} THEN 1 END) AS `{bucket}_has_rows`"
+        ));
+        for suffix in [
+            "qty",
+            "base_amount",
+            "buying_amount",
+            "abs_qty_sum",
+            "abs_base_sum",
+            "abs_buying_sum",
+        ] {
+            columns.push(format!(
+                "CAST(COALESCE(SUM(CASE WHEN {present} THEN `{bucket}_{suffix}` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `{bucket}_{suffix}`"
+            ));
+        }
+        columns.push(format!(
+            "MIN(CASE WHEN {present} THEN NULLIF(`{bucket}_first_seen_key`, '') END) AS `{bucket}_first_seen_key`"
+        ));
+    }
+    columns.join(", ")
+}
+
 fn build_shop_day_groups_sql(
     company_q: &str,
     from_q: &str,
@@ -935,26 +1092,18 @@ fn build_shop_day_groups_sql(
         ));
     }
 
+    let normal_columns = shop_bucket_columns("normal", !include_returns);
+    let unlinked_columns = if include_returns {
+        format!(", {}", shop_bucket_columns("unlinked_return", false))
+    } else {
+        String::new()
+    };
+
     format!(
         "SELECT 10 AS `_rs`, \
             MIN(`posting_date`) AS `posting_date`, \
             {warehouse_col} AS `warehouse`, \
-            COUNT(CASE WHEN `normal_has_rows` <> 0 THEN 1 END) AS `normal_has_rows`, \
-            CAST(COALESCE(SUM(CASE WHEN `normal_has_rows` <> 0 THEN `normal_qty` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `normal_qty`, \
-            CAST(COALESCE(SUM(CASE WHEN `normal_has_rows` <> 0 THEN `normal_base_amount` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `normal_base_amount`, \
-            CAST(COALESCE(SUM(CASE WHEN `normal_has_rows` <> 0 THEN `normal_buying_amount` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `normal_buying_amount`, \
-            CAST(COALESCE(SUM(CASE WHEN `normal_has_rows` <> 0 THEN `normal_abs_qty_sum` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `normal_abs_qty_sum`, \
-            CAST(COALESCE(SUM(CASE WHEN `normal_has_rows` <> 0 THEN `normal_abs_base_sum` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `normal_abs_base_sum`, \
-            CAST(COALESCE(SUM(CASE WHEN `normal_has_rows` <> 0 THEN `normal_abs_buying_sum` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `normal_abs_buying_sum`, \
-            MIN(CASE WHEN `normal_has_rows` <> 0 THEN NULLIF(`normal_first_seen_key`, '') END) AS `normal_first_seen_key`, \
-            COUNT(CASE WHEN `unlinked_return_has_rows` <> 0 THEN 1 END) AS `unlinked_return_has_rows`, \
-            CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_qty` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_qty`, \
-            CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_base_amount` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_base_amount`, \
-            CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_buying_amount` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_buying_amount`, \
-            CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_abs_qty_sum` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_abs_qty_sum`, \
-            CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_abs_base_sum` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_abs_base_sum`, \
-            CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_abs_buying_sum` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_abs_buying_sum`, \
-            MIN(CASE WHEN `unlinked_return_has_rows` <> 0 THEN NULLIF(`unlinked_return_first_seen_key`, '') END) AS `unlinked_return_first_seen_key` \
+            {normal_columns}{unlinked_columns} \
          FROM `{}` \
          WHERE {} \
          GROUP BY {group_key}",
@@ -1333,16 +1482,35 @@ async fn execute_summary_batched(
         }
     }
 
-    let aggregation = aggregate_stored_and_replay_rows(
-        &stored_rows,
-        &replay_contributions,
-        filters.group_by,
-        filters.include_returned_invoices,
-        warehouse_scope.as_deref(),
-        flags.currency_precision,
-        flags.float_precision,
-        true,
-    );
+    let aggregation = if replay_contributions.is_empty() {
+        aggregate_sql_grouped_rows(
+            stored_rows,
+            filters.group_by,
+            filters.include_returned_invoices,
+            flags.currency_precision,
+            flags.float_precision,
+        )
+    } else {
+        let SummaryAggregation {
+            groups,
+            cap_exceeded,
+            estimated_output_rows,
+        } = aggregate_stored_and_replay_rows(
+            &stored_rows,
+            &replay_contributions,
+            filters.group_by,
+            filters.include_returned_invoices,
+            warehouse_scope.as_deref(),
+            flags.currency_precision,
+            flags.float_precision,
+            true,
+        );
+        SqlGroupedSummaryAggregation {
+            groups: groups.into_values().collect(),
+            cap_exceeded,
+            estimated_output_rows,
+        }
+    };
 
     if aggregation.cap_exceeded || aggregation.estimated_output_rows > filters.max_output_rows {
         return Ok(EngineOutcome::fallback(
@@ -1352,7 +1520,7 @@ async fn execute_summary_batched(
 
     let currency = filters.currency.as_deref().or(company_currency.as_deref());
     let columns = summary_columns(filters.group_by);
-    let result = format_summary_groups(
+    let result = format_summary_group_slice(
         &aggregation.groups,
         filters.group_by,
         currency,
@@ -1936,4 +2104,213 @@ async fn resolve_replay_sle_buying_raw(
     Ok(Some(
         (prev_sv - sle.stock_value).abs() * qty / sle.actual_qty.abs(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sql_grouped_row(
+        posting_date: NaiveDate,
+        warehouse: &str,
+        index: i64,
+        normal_has_rows: i64,
+        unlinked_return_has_rows: i64,
+    ) -> StoredShopGroupRow {
+        let normal_qty = Decimal::new(1_000 + index * 37, 2);
+        let normal_base = Decimal::new(1_000_000 + index * 331, 4);
+        let normal_buying = if index % 4 == 3 {
+            Decimal::new(-(600_000 + index * 127), 4)
+        } else {
+            Decimal::new(600_000 + index * 127, 4)
+        };
+        let unlinked_qty = Decimal::new(-(100 + index), 2);
+        let unlinked_base = Decimal::new(-(100_000 + index * 29), 4);
+        let unlinked_buying = Decimal::new(-(60_000 + index * 19), 4);
+        let key_date = posting_date.format("%Y-%m-%d");
+        StoredShopGroupRow {
+            posting_date,
+            warehouse: warehouse.to_string(),
+            normal_has_rows,
+            normal_qty,
+            normal_base_amount: normal_base,
+            normal_buying_amount: normal_buying,
+            normal_abs_qty_sum: normal_qty.abs(),
+            normal_abs_base_sum: normal_base.abs(),
+            normal_abs_buying_sum: normal_buying.abs(),
+            normal_first_seen_key: match index % 5 {
+                0 => None,
+                1 => Some(String::new()),
+                _ => Some(format!("1|{key_date}|{:012}", 200_000 + index)),
+            },
+            unlinked_return_has_rows,
+            unlinked_return_qty: unlinked_qty,
+            unlinked_return_base_amount: unlinked_base,
+            unlinked_return_buying_amount: unlinked_buying,
+            unlinked_return_abs_qty_sum: unlinked_qty.abs(),
+            unlinked_return_abs_base_sum: unlinked_base.abs(),
+            unlinked_return_abs_buying_sum: unlinked_buying.abs(),
+            unlinked_return_first_seen_key: if unlinked_return_has_rows == 0 || index % 4 == 1 {
+                None
+            } else {
+                Some(format!("1|{key_date}|{:012}", 100_000 + index))
+            },
+        }
+    }
+
+    fn sql_grouped_fixture(group_by: SummaryGroupBy) -> Vec<StoredShopGroupRow> {
+        match group_by {
+            SummaryGroupBy::Warehouse => vec![
+                sql_grouped_row(d(2026, 1, 10), "WH-Z", 4, 30, 2),
+                sql_grouped_row(d(2026, 1, 10), "WH-A", 1, 30, 0),
+                sql_grouped_row(d(2026, 1, 10), "WH-M", 3, 30, 1),
+                sql_grouped_row(d(2026, 1, 10), "WH-B", 2, 0, 2),
+            ],
+            SummaryGroupBy::Monthly => vec![
+                sql_grouped_row(d(2026, 2, 20), "WH-Z", 4, 30, 2),
+                sql_grouped_row(d(2025, 12, 15), "WH-A", 1, 30, 0),
+                sql_grouped_row(d(2026, 1, 10), "", 3, 30, 1),
+                sql_grouped_row(d(2026, 3, 5), "WH-B", 2, 0, 2),
+            ],
+        }
+    }
+
+    fn d(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    fn assert_same_groups(expected: &BTreeMap<String, SummaryGroup>, actual: &[SummaryGroup]) {
+        assert_eq!(expected.len(), actual.len());
+        let actual_by_id: BTreeMap<&str, &SummaryGroup> = actual
+            .iter()
+            .map(|group| (group.group_id.as_str(), group))
+            .collect();
+        for (group_id, expected_group) in expected {
+            let actual_group = actual_by_id
+                .get(group_id.as_str())
+                .unwrap_or_else(|| panic!("missing group {group_id}"));
+            assert_eq!(actual_group.qty, expected_group.qty, "{group_id} qty");
+            assert_eq!(
+                actual_group.base_amount, expected_group.base_amount,
+                "{group_id} base_amount"
+            );
+            assert_eq!(
+                actual_group.buying_amount, expected_group.buying_amount,
+                "{group_id} buying_amount"
+            );
+            assert_eq!(
+                actual_group.abs_qty_sum, expected_group.abs_qty_sum,
+                "{group_id} abs_qty_sum"
+            );
+            assert_eq!(
+                actual_group.abs_base_sum, expected_group.abs_base_sum,
+                "{group_id} abs_base_sum"
+            );
+            assert_eq!(
+                actual_group.abs_buying_sum, expected_group.abs_buying_sum,
+                "{group_id} abs_buying_sum"
+            );
+            assert_eq!(
+                actual_group.first_seen_key, expected_group.first_seen_key,
+                "{group_id} first_seen_key"
+            );
+        }
+    }
+
+    #[test]
+    fn sql_grouped_fast_path_matches_reference_grouping_order_and_rounding() {
+        for group_by in [SummaryGroupBy::Warehouse, SummaryGroupBy::Monthly] {
+            let mut rows = sql_grouped_fixture(group_by);
+            if group_by == SummaryGroupBy::Warehouse {
+                rows[0].normal_first_seen_key = Some("1|2026-01-10|000000000001".to_string());
+                rows[1].normal_first_seen_key = Some("1|2026-01-10|000000000001".to_string());
+            }
+            for include_returns in [false, true] {
+                let reference = aggregate_stored_and_replay_rows(
+                    &rows,
+                    &[],
+                    group_by,
+                    include_returns,
+                    None,
+                    3,
+                    2,
+                    true,
+                );
+                let fast = aggregate_sql_grouped_rows(
+                    rows.clone(),
+                    group_by,
+                    include_returns,
+                    3,
+                    2,
+                );
+
+                assert_eq!(fast.cap_exceeded, reference.cap_exceeded);
+                assert_eq!(fast.estimated_output_rows, reference.estimated_output_rows);
+                assert_same_groups(&reference.groups, &fast.groups);
+
+                for rounding_method in [
+                    RoundingMethod::BankersLegacy,
+                    RoundingMethod::Bankers,
+                    RoundingMethod::Commercial,
+                ] {
+                    let expected_rows = format_summary_groups(
+                        &reference.groups,
+                        group_by,
+                        Some("MMK"),
+                        3,
+                        2,
+                        rounding_method,
+                    );
+                    let actual_rows = format_summary_group_slice(
+                        &fast.groups,
+                        group_by,
+                        Some("MMK"),
+                        3,
+                        2,
+                        rounding_method,
+                    );
+                    assert_eq!(actual_rows, expected_rows);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shop_group_sql_projects_only_buckets_visible_to_the_response() {
+        let without_returns = build_shop_day_groups_sql(
+            "'Company'",
+            "'2026-01-01'",
+            "'2026-01-31'",
+            SummaryGroupBy::Warehouse,
+            None,
+            false,
+        );
+        assert!(without_returns.contains("COUNT(*) AS `normal_has_rows`"));
+        assert!(without_returns.contains("SUM(`normal_qty`)"));
+        assert!(!without_returns.contains("SUM(CASE WHEN `normal_has_rows`"));
+        assert!(!without_returns.contains("unlinked_return"));
+        assert!(without_returns.contains("CHAR_LENGTH(`warehouse`) > 0"));
+        assert!(without_returns.contains("GROUP BY CAST(`warehouse` AS BINARY)"));
+
+        let with_returns = build_shop_day_groups_sql(
+            "'Company'",
+            "'2026-01-01'",
+            "'2026-01-31'",
+            SummaryGroupBy::Monthly,
+            None,
+            true,
+        );
+        assert!(with_returns.contains(
+            "COUNT(CASE WHEN `unlinked_return_has_rows` <> 0 THEN 1 END) AS `unlinked_return_has_rows`"
+        ));
+        assert!(with_returns.contains(
+            "CAST(COALESCE(SUM(CASE WHEN `unlinked_return_has_rows` <> 0 THEN `unlinked_return_qty` ELSE 0 END), 0) AS DECIMAL(24, 6)) AS `unlinked_return_qty`"
+        ));
+        assert!(with_returns.contains(
+            "(`normal_has_rows` <> 0 OR `unlinked_return_has_rows` <> 0)"
+        ));
+        assert!(with_returns.contains("GROUP BY EXTRACT(YEAR_MONTH FROM `posting_date`)"));
+        assert!(!with_returns.contains("CHAR_LENGTH(`warehouse`) > 0"));
+        assert!(without_returns.len() < with_returns.len());
+    }
 }
