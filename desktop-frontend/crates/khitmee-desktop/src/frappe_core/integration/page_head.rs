@@ -523,8 +523,15 @@ pub(super) fn form_action(
     desk: &mut FullDeskControllers,
     action: &str,
 ) {
+    if super::party_groups::invoke(app, state, desk, action) {
+        return;
+    }
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if doctype == "Item" && action == super::item_opening::OPENING {
+        super::item_opening::open(app, state, desk);
+        return;
+    }
     if let Some(mapped) = MAPPED_ACTIONS.iter().find(|mapped| mapped.source == doctype && mapped.label == action) {
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;
@@ -580,21 +587,37 @@ pub(super) fn form_action(
         }
     }
     let company = document["company"].as_str().unwrap_or_default();
-    let ledger_filters = if doctype == "Customer" {
-        // The report controller takes the party as filter text and splits it for MultiSelectList.
-        json!({"party_type": "Customer", "party": docname})
+    let party_name_field = match doctype.as_str() {
+        "Customer" => Some("customer_name"),
+        "Supplier" => Some("supplier_name"),
+        _ => None,
+    };
+    let ledger_filters = if party_name_field.is_some() {
+        json!({"party_type": doctype, "party": docname})
     } else {
         json!({"company": company, "voucher_no": docname})
     };
     match action {
-        "Accounting Ledger" => report(app, state, desk, "General Ledger", ledger_filters),
+        "Accounting Ledger" => {
+            let mut filters = ledger_filters;
+            if let Some(field) = party_name_field {
+                filters["party_name"] = document[field].clone();
+            }
+            report(app, state, desk, "General Ledger", filters);
+        }
+        "Stock Ledger" | "Stock Projected Qty" if doctype == "Item" => {
+            if let Some(filters) = stock_balance_filters(&doctype, &docname, document, state.frappe_boot.as_ref()) {
+                report(app, state, desk, action, filters);
+            }
+        }
         "Stock Ledger" => report(app, state, desk, "Stock Ledger", ledger_filters),
         "Stock Balance" => {
             if let Some(filters) = stock_balance_filters(&doctype, &docname, document, state.frappe_boot.as_ref()) {
                 report(app, state, desk, "Stock Balance", filters);
             }
         }
-        "Accounts Receivable" => report(app, state, desk, action, ledger_filters),
+        "Accounts Receivable" | "Accounts Payable" if party_name_field.is_some() =>
+            report(app, state, desk, action, ledger_filters),
         "Quotation" | "Sales Order" | "Opportunity" | "Payment Entry" | "Pricing Rule"
         | "Bank Account"
             if doctype == "Customer" =>
@@ -835,7 +858,7 @@ pub(super) fn item_source(
     );
 }
 
-fn fetch_draft(
+pub(super) fn fetch_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
@@ -1257,6 +1280,68 @@ mod tests {
                 let body: Value = serde_json::from_str(&run.body).unwrap();
                 assert_eq!(body["report_name"], "Stock Balance");
                 assert_eq!(body["filters"], expected);
+            }
+        });
+    }
+
+    #[test]
+    fn master_form_views_open_reports_with_the_selected_item_or_party() {
+        const RUN: &str = "POST /api/method/frappe.desk.query_report.run";
+        run_ui(|events| {
+            for (doctype, doc_fields, action, report_name, filters) in [
+                ("Item", json!({"is_stock_item": 1}), "Stock Ledger", "Stock Ledger",
+                    json!({"item_code": ["SOURCE-1"]})),
+                ("Item", json!({"is_stock_item": 1}), "Stock Projected Qty", "Stock Projected Qty",
+                    json!({"item_code": "SOURCE-1"})),
+                ("Customer", json!({"customer_name": "Retail Buyer"}), "Accounting Ledger", "General Ledger",
+                    json!({"party_type": "Customer", "party": ["SOURCE-1"], "party_name": "Retail Buyer"})),
+                ("Supplier", json!({"supplier_name": "Parts Vendor"}), "Accounting Ledger", "General Ledger",
+                    json!({"party_type": "Supplier", "party": ["SOURCE-1"], "party_name": "Parts Vendor"})),
+                ("Supplier", json!({"supplier_name": "Parts Vendor"}), "Accounts Payable", "Accounts Payable",
+                    json!({"party_type": "Supplier", "party": ["SOURCE-1"]})),
+            ] {
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    "POST /api/method/frappe.client.get" => DeskReply::json(json!({"message": {
+                        "name": report_name, "report_type": "Script Report", "ref_doctype": doctype,
+                        "filters": [
+                            {"fieldname": "item_code", "options": "Item",
+                             "fieldtype": if report_name == "Stock Projected Qty" { "Link" } else { "MultiSelectList" }},
+                            {"fieldname": "party_type", "fieldtype": "Autocomplete"},
+                            {"fieldname": "party", "fieldtype": "MultiSelectList", "options": "party_type"},
+                            {"fieldname": "party_name", "fieldtype": "Data", "hidden": 1}
+                        ]
+                    }})),
+                    RUN => DeskReply::json(json!({"message": {"result": [], "columns": []}})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: doctype.into(), name: "SOURCE-1".into(),
+                });
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec![doctype.into()];
+                    state.frappe_current_document = "SOURCE-1".into();
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                        {"doctype": "DocType", "name": doctype, "fields": []}
+                    ]}));
+                    let mut doc = json!({"doctype": doctype, "name": "SOURCE-1"});
+                    doc.as_object_mut().unwrap().extend(doc_fields.as_object().unwrap().clone());
+                    state.frappe_current_document_payload = Some(doc);
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+                }
+                assert!(fixture.app.get_frappe_form_view_actions().iter().any(|label| label == action));
+                assert!(server.requests.lock().unwrap().iter().all(|request| request.route != RUN));
+                fixture.app.invoke_frappe_action_selected(action.into());
+                events.until("filtered master report", || {
+                    server.requests.lock().unwrap().iter().any(|request| request.route == RUN)
+                });
+                assert!(matches!(fixture.desk.borrow().router.current(), Route::Report { name } if name == report_name));
+                let requests = server.requests.lock().unwrap();
+                let run = requests.iter().find(|request| request.route == RUN).unwrap();
+                let body: Value = serde_json::from_str(&run.body).unwrap();
+                assert_eq!(body["report_name"], report_name);
+                assert_eq!(body["filters"], filters);
             }
         });
     }
