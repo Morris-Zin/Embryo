@@ -318,6 +318,7 @@ mod tests {
             state.frappe_doctypes = vec![doctype.clone()];
             state.frappe_current_document = if submitted { "JV-1".into() } else { String::new() };
             state.frappe_boot = Some(json!({"user":{"can_create":[doctype],"can_write":[doctype]}}));
+            state.desk_loads.form_extras = Some(Default::default());
             state.frappe_metadata.insert(doctype.clone(), json!({"docs":[
                 {"doctype":"DocType","name":doctype,"fields":[
                     {"fieldname":"naming_series","fieldtype":"Select","default":"JV-A-","options":"JV-A-\nJV-B-"},
