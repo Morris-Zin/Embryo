@@ -2099,6 +2099,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.payment_save_after_account = false;
     app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
+    app.set_delivery_date_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
@@ -4702,6 +4703,22 @@ pub fn bind_full_desk_callbacks(
             desk.borrow_mut().payment_schedules.clear();
             app.unwrap().set_payment_schedule_dialog_open(false);
         }
+    });
+    app.on_delivery_date_toggled({
+        let app = app.as_weak();
+        move |key, checked| {
+            let model = app.unwrap().get_delivery_date_fields();
+            if let Some((index, mut field)) = model.iter().enumerate().find(|(_, field)| field.key == key) {
+                field.checked = checked;
+                model.set_row_data(index, field);
+            }
+        }
+    });
+    app.on_delivery_date_confirmed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || page_head::confirm_delivery_note(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut())
     });
     app.on_purchase_return_decided({
         let app = app.as_weak();
