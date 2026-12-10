@@ -79,7 +79,7 @@ fn multiple_variants_send_the_selected_attribute_values() {
             } else {
                 let args: Value = serde_json::from_str(&request.body).unwrap_or_default();
                 match request.route.as_str() {
-                    "POST /api/method/frappe.client.get_list" => {
+                    "POST /api/method/frappe.client.get_list" if args["doctype"] == "Item Attribute Value" => {
                         assert_eq!(args, json!({"doctype":"Item Attribute Value", "filters":[["parent","=","Color"]],
                             "fields":["attribute_value"], "limit_page_length":0, "parent":"Item Attribute", "order_by":"idx"}));
                         json!([{"attribute_value":"Blue"}, {"attribute_value":"Red"}])
