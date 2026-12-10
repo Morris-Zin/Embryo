@@ -762,7 +762,7 @@ export component FrappeFormView inherits Rectangle {
                 picked(index, name) => {
                     root.source-name = "";
                     root.source-quantity = "1";
-                    if name == "Product Bundle" {
+                    if name == "Product Bundle" && root.doctype-title != "Material Request" {
                         root.source-type = name;
                     } else {
                         root.source-event("open", name, "");
