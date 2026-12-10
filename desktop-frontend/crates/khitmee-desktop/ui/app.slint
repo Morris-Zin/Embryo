@@ -44,7 +44,6 @@ export component AppWindow inherits Window {
     callback frappe-link-search(string, string, string, string);
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
-    callback frappe-party-item-rule-search(string);
     callback party-card-action(string, string, string);
     in property <[string]> frappe-form-actions: [];
     in property <[string]> frappe-form-custom-buttons;
@@ -259,6 +258,7 @@ export component AppWindow inherits Window {
     in property <[FrappeFormPanel]> frappe-form-panels: [];
     in property <length> frappe-party-item-rule-search-y: -1px;
     in property <string> frappe-party-item-rule-query;
+    callback frappe-party-item-rule-search(string);
     in property <image> frappe-form-avatar-image;
     in property <bool> frappe-form-has-avatar-image;
     in property <string> frappe-form-modified-by;
