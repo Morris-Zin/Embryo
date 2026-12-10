@@ -2695,7 +2695,10 @@ fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
             ("attributes", "attribute", "Item Attribute", &["Size"][..]),
         ] {
             let metadata = json!({"fields":[{"fieldname":field,"fieldtype":"Link","options":target}]});
-            assert!(fixture.desk.borrow_mut().write.open_child_row_modal(&doc, table, 0, Some(&metadata)));
+            let child_doctype = doc[table][0]["doctype"].as_str().unwrap();
+            assert!(fixture.desk.borrow_mut().write.open_child_row_modal(
+                &doc, table, table, child_doctype, 0, Some(&metadata), false,
+            ));
             app.invoke_child_modal_field_edited(field.into(), "partial".into());
             assert!(!app.get_frappe_form_busy());
             for value in values {

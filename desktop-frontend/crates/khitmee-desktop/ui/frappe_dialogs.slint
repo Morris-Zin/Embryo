@@ -731,7 +731,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
                             read-only: field.read-only;
-                            show-search-affordance: field.fieldtype == "Link";
+                            show-search-affordance: field.fieldtype == "Link" && !field.read-only;
                             edited(val) => { root.field-edited(field.key, val); }
                             accepted(_) => { root.field-committed(field.key); }
                             focus-lost(_) => { root.field-committed(field.key); }
