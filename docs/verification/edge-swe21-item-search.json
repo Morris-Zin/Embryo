@@ -1,0 +1,140 @@
+{
+  "baseline": "bd7e2e73",
+  "candidate": "100d3eaa",
+  "candidate_binary_sha256": "977625dac09d50d9f4347808b103eb7156dc300cdca15c3abb0e87674ab52059",
+  "direct_http": {
+    "fixture": "khitmee-perf, Shop 1 - KMD, Standard Selling, limit 15",
+    "actor": "Administrator",
+    "measurement": "4 warmup and 40 measured pairs, alternating request order, with an independent same-session Python request for each block. Both native responses matched the complete ordered Python response in every block. Database shared with stock parity job.",
+    "cases": {
+      "item_category": {
+        "medians_ms": {
+          "base_ms": 2.567,
+          "candidate_ms": 2.546
+        },
+        "baseline_first_20_pairs_median_delta_ms": -0.20438449999999997,
+        "candidate_first_20_pairs_median_delta_ms": 0.0942489999999998
+      },
+      "item_distinct_hit": {
+        "medians_ms": {
+          "base_ms": 3.347,
+          "candidate_ms": 2.34
+        },
+        "baseline_first_20_pairs_median_delta_ms": -1.1261204999999999,
+        "candidate_first_20_pairs_median_delta_ms": -0.9074905
+      },
+      "item_exact": {
+        "medians_ms": {
+          "base_ms": 2.289,
+          "candidate_ms": 2.206
+        },
+        "baseline_first_20_pairs_median_delta_ms": -0.06355100000000002,
+        "candidate_first_20_pairs_median_delta_ms": 0.031537499999999996
+      },
+      "item_new_miss": {
+        "medians_ms": {
+          "base_ms": 3.09,
+          "candidate_ms": 2.087
+        },
+        "baseline_first_20_pairs_median_delta_ms": -1.0494945,
+        "candidate_first_20_pairs_median_delta_ms": -0.9114545000000001
+      }
+    }
+  },
+  "ranking": {
+    "command": "cargo run --locked --release -p khitmee-read --example catalog_ranking",
+    "method": "The same example source ran against both release revisions. Eight fresh runs per build on the same Linux CPU, alternating order; 20,000 synthetic items, 384 queries per batch. The harness asserts expected ordered item indexes before timing each batch.",
+    "arms": {
+      "bd7e2e73": {
+        "arena_bytes": 3463178,
+        "build_ns": [
+          58048259,
+          48636135,
+          47691190,
+          52517608,
+          48358176,
+          57240845,
+          59363791,
+          107602077
+        ],
+        "batch_ns": {
+          "distinct_hits": [
+            202071310,
+            207461661,
+            198835628,
+            198643024,
+            212579815,
+            225838214,
+            464981254,
+            217624316
+          ],
+          "distinct_misses": [
+            177461773,
+            190749002,
+            171480187,
+            172878516,
+            172294740,
+            183596486,
+            318132892,
+            193639312
+          ],
+          "common_prefix": [
+            1429043,
+            1400178,
+            1305781,
+            1321502,
+            1435070,
+            1346320,
+            3462755,
+            1516463
+          ]
+        }
+      },
+      "100d3eaa": {
+        "arena_bytes": 4105266,
+        "build_ns": [
+          73252598,
+          66584036,
+          59770034,
+          58758309,
+          62424889,
+          67320274,
+          116489587,
+          76105039
+        ],
+        "batch_ns": {
+          "distinct_hits": [
+            1412698,
+            1284654,
+            1273337,
+            1214491,
+            1279692,
+            1280909,
+            2363955,
+            2158043
+          ],
+          "distinct_misses": [
+            524934,
+            511211,
+            475014,
+            450280,
+            497218,
+            465579,
+            994641,
+            858721
+          ],
+          "common_prefix": [
+            652776,
+            739939,
+            614346,
+            619986,
+            720010,
+            592879,
+            938197,
+            1060109
+          ]
+        }
+      }
+    }
+  }
+}
