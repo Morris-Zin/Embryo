@@ -25,6 +25,7 @@ pub(super) mod item_stock;
 mod item_stock_tests;
 mod journal_entry;
 mod stock_warehouses;
+mod source_picker;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
 pub(super) mod party_groups;
@@ -1272,6 +1273,8 @@ pub struct FullDeskControllers {
     pub report: ReportController,
     pub write: FrappeWriteController,
     update_items: Option<update_items::UpdateItems>,
+    source_picker: Option<source_picker::SourcePicker>,
+    source_search: RouteGeneration,
     pub views: FrappeViewsController,
     report_window: std::cell::Cell<(usize, usize)>,
     pub active_doctype: String,
@@ -1339,6 +1342,8 @@ impl FullDeskControllers {
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
             update_items: None,
+            source_picker: None,
+            source_search: RouteGeneration::default(),
             views: FrappeViewsController::new("Sales Invoice", today),
             report_window: std::cell::Cell::new((0, 24)),
             active_doctype: "Sales Invoice".to_owned(),
@@ -2099,6 +2104,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
     update_items::close(app, desk);
+    source_picker::close(app, desk);
     app.set_link_popup_open(false);
     app.set_child_modal_open(false);
 }
@@ -3388,6 +3394,15 @@ pub fn bind_full_desk_callbacks(
                 page_head::action(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), action.as_str());
             }
         }
+    });
+    app.on_frappe_source_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, key, value| source_picker::event(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
+            action.as_str(), key.as_str(), value.as_str(),
+        )
     });
     app.on_frappe_form_source_picked({
         let app = app.as_weak();
