@@ -50,6 +50,16 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if target == "Stock Entry" && super::item_stock::invoke(&app, &mut state, &mut desk, &field) {
+                return;
+            }
+            if super::item_prices::dashboard_action(&app, &mut state, &mut desk, &target, &field) {
+                return;
+            }
+            if target == "Customer" && field == "credit_limits" {
+                super::party_groups::open_credit_prompt(&app, &state);
+                return;
+            }
             if super::item_transactions::create(&app, &state, &desk, target.as_str())
                 || super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str())
             {
@@ -197,6 +207,7 @@ pub(super) fn bind_grid(
                 return;
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
                 journal_entry::initialize_account(doc, index);
                 refresh_journal_totals(&mut state, key.as_str());
@@ -263,6 +274,7 @@ pub(super) fn bind_grid(
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
+                super::master_fields::initialize_child(&mut draft, key.as_str(), index);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
                 }
@@ -452,6 +464,10 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
+    if super::master_fields::child_edited(app, state, desk, table_key, row, field) {
+        return true;
+    }
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
     if stock_entry::handles(doc, table_key, field) {
         edit_stock_entry_row(app, state, desk, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
@@ -1159,7 +1175,12 @@ pub(super) fn start_link_search(
     let options = update_items.and_then(|dialog| dialog.search_options(key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
-    let request = if quick.open || update_items.is_some() {
+    let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
+        let page_length = state.frappe_boot.as_ref().and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
+            .filter(|limit| *limit > 0).unwrap_or(10);
+        Some((serde_json::json!({"doctype": target, "txt": query, "page_length": page_length,
+            "reference_doctype": "", "link_fieldname": key, "filters": {"is_group": 0}}), None))
+    } else if quick.open || update_items.is_some() {
         None
     } else {
         let child = &desk.write.state.child_row_modal;
@@ -1189,12 +1210,22 @@ pub(super) fn start_link_search(
             ignore_user_permissions,
         };
         match form.request_with_feedback(query) {
-            Ok((request, warning)) => {
+            Ok((mut request, warning)) => {
                 if let Some(warning) = warning {
                     show_alert(warning.message, "orange");
                     reveal_link_prerequisite(app, desk, warning.field);
                 }
-                Some((request, form.lookup()))
+                let cached = state.desk_loads.form_extras.as_ref()
+                    .and_then(|extras| extras.item_price_filters.as_ref())
+                    .filter(|(item, _)| doctype == "Item Price" && key == "price_list"
+                        && doc["item_code"] == item.as_str());
+                let lookup = if let Some((_, filters)) = cached {
+                    request["filters"] = filters.clone();
+                    None
+                } else {
+                    form.lookup()
+                };
+                Some((request, lookup))
             }
             Err(message) => {
                 desk.write.dismiss_link_popup();
@@ -1251,7 +1282,7 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
-            app.set_link_popup_allow_create(desk.update_items.is_none() && !desk.write.state.quick_entry.open
+            app.set_link_popup_allow_create(!app.get_item_stock_dialog_open() && desk.update_items.is_none() && !desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
                 && desk.write.state.link_popup.grid_cell.is_none()
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
@@ -1292,7 +1323,9 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| journal_entry::handles(doc, &modal.table_fieldname, field));
     let stock_warehouse = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
-    if (tax_account || stock_item || journal_account || stock_warehouse) && app.get_frappe_form_busy() {
+    let master_item = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
+    if (tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {
@@ -1306,6 +1339,9 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
+    if super::master_fields::child_edited(app, state, desk, &modal.table_fieldname, modal.row_index, field) {
+        return;
+    }
     if stock_item {
         edit_stock_entry_row(app, state, desk, modal.row_index, field);
     } else if journal_account {
@@ -1352,28 +1388,59 @@ pub(super) fn choose_form_link(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let sysdefaults = state.sysdefaults.clone();
     let metadata = state.frappe_metadata.get(&reference).cloned();
+    let meta = metadata.as_ref().and_then(|payload| extract_doctype_meta(payload, &reference));
+    let field_meta = meta.as_ref().map(frappe_fields).unwrap_or_default();
+    let validation = state.frappe_current_document_payload.as_ref()
+        .filter(|doc| party_primary_link(doc, &key).is_some())
+        .and_then(|doc| {
+            FormLink {
+                doc, row: &Value::Null, doctype: &reference, table: "", reference: &reference,
+                field: &key, target: &target, boot: state.frappe_boot.as_ref().unwrap_or(&Value::Null),
+                parent_fields: field_meta, fields: field_meta,
+                ignore_user_permissions: field_meta.iter().find(|field| field["fieldname"] == key)
+                    .and_then(|field| field.get("ignore_user_permissions")),
+            }.request_with_feedback(&chosen).ok().map(|(request, _)| request)
+        });
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::party_groups::supplier_group_edited(doc, &key)
+            || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
-    let fields: Vec<_> = state.frappe_metadata.get(&reference)
-        .and_then(|payload| extract_doctype_meta(payload, &reference))
-        .map(|meta| {
-            frappe_fields(&meta).iter().filter_map(|field| {
-                let (link, source) = field["fetch_from"].as_str()?.split_once('.')?;
-                let destination = field["fieldname"].as_str()?;
-                (link == key).then(|| (source.to_owned(), destination.to_owned(),
-                    value_is_truthy(field.get("fetch_if_empty"))))
-            }).collect()
-        })
-        .unwrap_or_default();
+    let mut fields: Vec<_> = field_meta.iter().filter_map(|field| {
+        let (link, source) = field["fetch_from"].as_str()?.split_once('.')?;
+        let destination = field["fieldname"].as_str()?;
+        (link == key).then(|| (source.to_owned(), destination.to_owned(),
+            value_is_truthy(field.get("fetch_if_empty"))))
+    }).collect();
+    let fetch = match (reference.as_str(), key.as_str()) {
+        ("Customer", "lead_name") => Some(("company_name", "customer_name")),
+        ("Customer", "default_sales_partner") => Some(("commission_rate", "default_commission_rate")),
+        _ => None,
+    };
+    if let Some((source, destination)) = fetch.filter(|(_, destination)| !fields.iter().any(|(_, name, _)| name.as_str() == *destination)) {
+        fields.push((source.into(), destination.into(), false));
+    }
+    if reference == "Item Price" {
+        let fetches: &[(&str, &str)] = match key.as_str() {
+            "item_code" => &[("item_name", "item_name"), ("description", "item_description"), ("stock_uom", "uom")],
+            "price_list" => &[("buying", "buying"), ("selling", "selling"), ("currency", "currency")],
+            _ => &[],
+        };
+        for &(source, destination) in fetches {
+            if !fields.iter().any(|(_, name, _)| name == destination) {
+                fields.push((source.into(), destination.into(), false));
+            }
+        }
+    }
     spawn_form_operation(app, desk, move || {
         let sources: Vec<_> = fields.iter().map(|(source, _, _)| source.as_str()).collect();
-        let values = khitmee_erp::views::retry_when_busy(|| {
-            client.validate_link_and_fetch(&target, &chosen, &reference, &sources)
+        let values = khitmee_erp::views::retry_when_busy(|| match &validation {
+            Some(request) => client.validate_form_link(request, &sources),
+            None => client.validate_link_and_fetch(&target, &chosen, &reference, &sources),
         }).map_err(|error| friendly_message(error.as_ref()))?;
         let name = values["name"].as_str().ok_or_else(|| format!("Could not find {target}: {chosen}"))?;
         let mut fetched: Vec<_> = fields.into_iter().filter_map(|(source, destination, only_empty)| {
@@ -1444,6 +1511,47 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    if super::master_fields::restrict_to_companies(doc, key) {
+        super::master_fields::apply_company_restriction(doc);
+        return Ok(None);
+    }
+    if super::party_groups::supplier_group_edited(doc, key) {
+        super::party_groups::set_supplier_defaults(client, doc)?;
+        return Ok(None);
+    }
+    match party_primary_link(doc, key) {
+        Some(PartyPrimaryLink::Address) => {
+            let html = match doc[key].as_str().filter(|value| !value.is_empty()) {
+                Some(address) => client.post_method(
+                    "frappe.contacts.doctype.address.address.get_address_display",
+                    &serde_json::json!({"address_dict": address}),
+                ).map_err(|error| friendly_message(error.as_ref()))?
+                    .as_str().unwrap_or_default().to_owned(),
+                None => String::new(),
+            };
+            doc["primary_address"] = crate::frappe_report::format::strip_html_tags(&html).into();
+            return Ok(None);
+        }
+        Some(PartyPrimaryLink::Contact) => {
+            if doc[key].as_str().is_none_or(str::is_empty) {
+                doc["mobile_no"] = "".into();
+                doc["email_id"] = "".into();
+                if let Some(meta) = settings.metadata.and_then(|payload|
+                    extract_doctype_meta(payload, doc["doctype"].as_str().unwrap_or_default()))
+                {
+                    for field in frappe_fields(&meta) {
+                        if let Some((link, _)) = field["fetch_from"].as_str().and_then(|value| value.split_once('.')) {
+                            if let Some(destination) = field["fieldname"].as_str().filter(|_| link == key) {
+                                doc[destination] = "".into();
+                            }
+                        }
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        None => {}
+    }
     if journal_entry::handles_header(doc, key) {
         journal_entry::edit_header(client, doc, key, settings)?;
         return Ok(None);
@@ -1466,6 +1574,19 @@ fn apply_edited_header(
     Ok(None)
 }
 
+enum PartyPrimaryLink {
+    Address,
+    Contact,
+}
+
+fn party_primary_link(doc: &Value, field: &str) -> Option<PartyPrimaryLink> {
+    match (doc["doctype"].as_str()?, field) {
+        ("Customer", "customer_primary_address") | ("Supplier", "supplier_primary_address") => Some(PartyPrimaryLink::Address),
+        ("Customer", "customer_primary_contact") | ("Supplier", "supplier_primary_contact") => Some(PartyPrimaryLink::Contact),
+        _ => None,
+    }
+}
+
 fn show_transaction_header_warning(app: &AppWindow, key: &str, message: &str) {
     if key == "tax_category" {
         app.set_frappe_message_title("Cannot apply taxes".into());
@@ -1480,6 +1601,9 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if super::item_opening::valuation_edited(app, state, desk, key, text) {
+        return true;
+    }
     if super::journal_voucher::edit(app, state, desk, key, fieldtype, text) {
         return true;
     }
@@ -1492,6 +1616,9 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::master_fields::restrict_to_companies(doc, key)
+            || super::party_groups::supplier_group_edited(doc, key)
+            || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
             || journal_entry::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
