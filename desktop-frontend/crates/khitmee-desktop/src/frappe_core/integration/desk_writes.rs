@@ -210,6 +210,7 @@ pub(super) fn bind_grid(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
             let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
@@ -221,6 +222,7 @@ pub(super) fn bind_grid(
                 refresh_journal_totals(&mut state, key.as_str());
             } else if key == "items" && doc["doctype"] == "Stock Entry" {
                 stock_warehouses::inherit_row_defaults(doc, index);
+                stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
             }
             state.frappe_form_dirty = true;
             let name = state.frappe_current_document.clone();
@@ -278,6 +280,7 @@ pub(super) fn bind_grid(
             let mut draft = original.clone();
             let child_doctype = table["options"].as_str().unwrap_or_default();
             let fields = frappe_fields(&child);
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
             remove_untouched_starter_row(&mut draft, key.as_str(), &child);
             let mut item_rows = Vec::new();
             for row in rows {
@@ -285,6 +288,7 @@ pub(super) fn bind_grid(
                 super::master_fields::initialize_child(&mut draft, key.as_str(), index);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
+                    stock_entry::inherit_tracking_preference(&mut draft["items"][index], legacy_tracking);
                 }
                 for (field, value) in row {
                     let fieldtype = fields.iter().find(|definition| definition["fieldname"] == field.as_str())
@@ -1686,19 +1690,24 @@ fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControll
     let defaults = state.sysdefaults.clone();
     let boot = state.frappe_boot.clone();
     let metadata = state.frappe_metadata.get("Stock Entry").cloned();
+    let selector_enabled = !boot.as_ref().is_some_and(|boot|
+        frappe_js_truthy(&boot["sysdefaults"]["disable_serial_no_and_batch_selector"]));
     let input = input.to_owned();
     spawn_form_operation(app, desk, move || {
         let settings = TransactionSettings { defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref() };
         let precision = settings.precision(&doc);
-        stock_entry::scan(&client, &mut doc, &input, child.as_ref(), &precision).map(|message| (doc, message))
-    }, move |app, state, _, result| {
+        stock_entry::scan(&client, &mut doc, &input, child.as_ref(), &precision).map(|outcome| (doc, outcome))
+    }, move |app, state, desk, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
         match result {
-            Ok((doc, message)) => {
+            Ok((doc, outcome)) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
                 repaint_frappe_form(app, state);
-                show_alert(message, "green");
+                show_alert(outcome.message, "green");
+                if let Some(index) = outcome.selector_row.filter(|_| selector_enabled) {
+                    stock_selector::open(app, state, desk, index);
+                }
             }
             Err(error) => show_alert(error, "red"),
         }
@@ -1893,8 +1902,15 @@ pub(super) fn open_new_form(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
     doctype: String,
-    draft: Option<Value>,
+    mut draft: Option<Value>,
 ) {
+    if doctype == "Stock Entry" && stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref()) {
+        if let Some(items) = draft.as_mut().and_then(|doc| doc["items"].as_array_mut()) {
+            for row in items {
+                stock_entry::inherit_tracking_preference(row, true);
+            }
+        }
+    }
     navigate_route(app, state, desk, Route::NewForm { doctype: doctype.clone() });
     state.frappe_current_document.clear();
     state.frappe_current_document_payload = Some(draft.unwrap_or_else(|| {
