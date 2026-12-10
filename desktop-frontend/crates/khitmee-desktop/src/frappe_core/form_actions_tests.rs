@@ -2631,5 +2631,87 @@ fn item_setup_duplicate_and_asset_changes_follow_desk() {
             assert_eq!(draft()[key], 0);
         }
         assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == SERIES).count(), 2);
+
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_current_document_payload.as_mut().unwrap()["is_fixed_asset"] = json!(1);
+            state.frappe_current_document_payload.as_mut().unwrap()["auto_create_assets"] = json!(0);
+        }
+        app.invoke_frappe_action_selected("Duplicate".into());
+        events.until("asset series in the duplicated draft", || {
+            server.requests.lock().unwrap().iter().filter(|request| request.route == SERIES).count() == 3
+                && fixture.state.borrow().desk_loads.form_enriched
+        });
+        assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "auto_create_assets", "Check", "1"));
+        super::super::form::repaint_frappe_form(app, &mut fixture.state.borrow_mut());
+        let series = app.get_frappe_form_fields().iter().find(|field| field.key == "asset_naming_series").unwrap();
+        assert!(series.required);
+        assert_eq!(series.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(),
+            ["ACC-ASS-.YYYY.-", "ASSET-"]);
+    });
+}
+
+#[test]
+fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
+    run_ui(|events| {
+        const CUSTOMER: &str = "GET /api/method/frappe.desk.form.load.getdoc";
+        const ATTRIBUTE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
+        let server = DeskServer::new(|request| {
+            if request.route.starts_with(CUSTOMER) {
+                let query = request.route.split_once('?').unwrap().1;
+                let url = reqwest::Url::parse(&format!("http://fixture/?{query}")).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(args["doctype"], "Customer");
+                let name = args["name"].as_ref();
+                assert!(matches!(name, "Buyer" | "Buyer 2"));
+                return DeskReply::json(json!({"docs": [{"name": name, "customer_group": format!("Group for {name}")}]}));
+            }
+            if request.route == ATTRIBUTE {
+                let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(args["doctype"], "Item Attribute");
+                assert_eq!(args["docname"], "Size");
+                assert_eq!(args["reference_doctype"], "Item Variant Attribute");
+                assert_eq!(serde_json::from_str::<Value>(&args["fields_to_fetch"]).unwrap(),
+                    json!(["numeric_values", "from_range", "to_range", "increment"]));
+                return DeskReply::json(json!({"message": {"name":"Size", "numeric_values":1, "from_range":1, "to_range":4, "increment":1}}));
+            }
+            DeskReply::json(json!({}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Item".into() });
+        let doc = json!({
+            "doctype":"Item", "__islocal":1,
+            "customer_items":[{"doctype":"Item Customer Detail","name":"customer-row","customer_name":""}],
+            "attributes":[{"doctype":"Item Variant Attribute","name":"attribute-row","attribute":""}],
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Item".into();
+            state.frappe_current_document_payload = Some(doc.clone());
+        }
+        for (table, field, target, values) in [
+            ("customer_items", "customer_name", "Customer", &["Buyer", "Buyer 2"][..]),
+            ("attributes", "attribute", "Item Attribute", &["Size"][..]),
+        ] {
+            let metadata = json!({"fields":[{"fieldname":field,"fieldtype":"Link","options":target}]});
+            assert!(fixture.desk.borrow_mut().write.open_child_row_modal(&doc, table, 0, Some(&metadata)));
+            app.invoke_child_modal_field_edited(field.into(), "partial".into());
+            assert!(!app.get_frappe_form_busy());
+            for value in values {
+                app.invoke_child_modal_field_edited(field.into(), (*value).into());
+                app.invoke_child_modal_field_committed(field.into(), (*value).into());
+            }
+            events.until("committed Item link defaults", || !app.get_frappe_form_busy());
+        }
+        let state = fixture.state.borrow();
+        let doc = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(doc["customer_items"][0]["customer_name"], "Buyer 2");
+        assert_eq!(doc["customer_items"][0]["customer_group"], "Group for Buyer 2");
+        assert_eq!(doc["attributes"][0]["numeric_values"], 1);
+        assert_eq!(doc["attributes"][0]["to_range"], 4);
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.iter().filter(|request| request.route.starts_with(CUSTOMER)).count(), 2);
+        assert_eq!(requests.iter().filter(|request| request.route == ATTRIBUTE).count(), 1);
     });
 }
