@@ -2118,3 +2118,101 @@ fn item_connections_create_transactions_with_the_triggered_item_row() {
         }
     });
 }
+
+#[test]
+fn item_setup_duplicate_and_asset_changes_follow_desk() {
+    run_ui(|events| {
+        const SERIES: &str = "POST /api/method/erpnext.stock.doctype.item.item.get_asset_naming_series";
+        let server = DeskServer::new(|request| {
+            if request.route == SERIES {
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({}));
+                return DeskReply::json(json!({"message": "ACC-ASS-.YYYY.-\nASSET-"}));
+            }
+            DeskReply::json(json!({"message": {}}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Item".into(), name: "ORIGINAL".into(),
+        });
+        let app = &fixture.app;
+        let mut fields = vec![
+            json!({"fieldname":"item_code", "fieldtype":"Data", "label":"Item Code"}),
+            json!({"fieldname":"item_name", "fieldtype":"Data", "label":"Item Name"}),
+            json!({"fieldname":"description", "fieldtype":"Text"}),
+            json!({"fieldname":"asset_naming_series", "fieldtype":"Select", "depends_on":"is_fixed_asset"}),
+            json!({"fieldname":"serial_no_series", "fieldtype":"Data"}),
+        ];
+        for key in ["is_fixed_asset", "auto_create_assets", "is_stock_item", "has_serial_no",
+                    "has_batch_no", "create_new_batch", "disabled"] {
+            fields.push(json!({"fieldname":key, "fieldtype":"Check"}));
+        }
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Item".into()];
+            state.frappe_metadata.insert("Item".into(), json!({"docs": [{
+                "name":"Item", "doctype":"DocType", "autoname":"field:item_code", "fields":fields,
+            }]}));
+            state.frappe_boot = Some(json!({"user": {"name":"Administrator",
+                "defaults":{"enable_serial_and_batch_no_for_item":"1"}}}));
+            state.frappe_current_document = "ORIGINAL".into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype":"Item", "name":"ORIGINAL", "item_code":"ORIGINAL",
+                "item_name":"ORIGINAL", "description":"ORIGINAL", "docstatus":0,
+                "is_stock_item":1, "has_serial_no":1, "has_batch_no":1, "create_new_batch":1,
+                "uoms":[{"doctype":"UOM Conversion Detail", "name":"old-row", "uom":"Case",
+                    "conversion_factor":12}],
+                "__onload":{"stock_exists":true,"asset_exists":true},
+            }));
+            state.desk_loads.form_extras = Some(Default::default());
+            super::super::form::repaint_frappe_form(app, &mut state);
+        }
+        for key in ["is_stock_item", "is_fixed_asset"] {
+            assert!(app.get_frappe_form_fields().iter().any(|field| field.key == key && field.read_only));
+        }
+        app.invoke_frappe_action_selected("Duplicate".into());
+        events.until("duplicate has editable Item Code", || app.get_frappe_form_fields().iter()
+            .any(|field| field.key == "item_code" && !field.read_only));
+        let draft = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        assert!(draft()["item_name"].is_null());
+        assert!(draft()["description"].is_null());
+        assert!(draft()["__onload"].is_null());
+        assert_eq!(draft()["uoms"][0]["conversion_factor"], 12);
+        assert_ne!(draft()["uoms"][0]["name"], "old-row");
+        assert!(app.get_frappe_form_fields().iter().any(|field| field.key == "serial_no_series"));
+
+        for typed in ["C", "CO", "COP", "COPY"] {
+            assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "item_code", "Data", typed));
+        }
+        assert_eq!(draft()["item_name"], "COPY");
+        assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "item_name", "Data", "Custom"));
+        assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "item_code", "Data", "COPY-2"));
+        assert_eq!(draft()["item_name"], "Custom");
+
+        let asset = |value| {
+            assert!(desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
+                &fixture.desk.borrow(), "is_fixed_asset", "Check", value));
+            events.until("asset naming series", || !app.get_frappe_form_busy());
+        };
+        asset("1");
+        assert_eq!(draft()["is_stock_item"], 0);
+        for key in ["has_serial_no", "has_batch_no", "create_new_batch"] {
+            assert_eq!(draft()[key], 0);
+        }
+        assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "auto_create_assets", "Check", "1"));
+        super::super::form::repaint_frappe_form(app, &mut fixture.state.borrow_mut());
+        let series = app.get_frappe_form_fields().iter()
+            .find(|field| field.key == "asset_naming_series").unwrap();
+        assert!(series.required);
+        assert_eq!(series.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(),
+            ["ACC-ASS-.YYYY.-", "ASSET-"]);
+        asset("0");
+        assert_eq!(draft()["is_stock_item"], 1);
+        for key in ["has_serial_no", "has_batch_no", "create_new_batch"] {
+            assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), key, "Check", "1"));
+        }
+        assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "is_stock_item", "Check", "0"));
+        for key in ["has_serial_no", "has_batch_no", "create_new_batch"] {
+            assert_eq!(draft()[key], 0);
+        }
+        assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == SERIES).count(), 2);
+    });
+}
