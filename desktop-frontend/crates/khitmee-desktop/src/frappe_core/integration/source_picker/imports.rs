@@ -68,8 +68,6 @@ impl ItemImport {
 
     fn request(self, fields: &[FrappeDialogField], doc: &Value) -> Result<(&'static str, Value), &'static str> {
         let value = |key: &str| fields.iter().find(|field| field.key == key).map(|field| field.value.trim()).unwrap_or_default();
-        let quantity = |key: &str| value(key).parse::<f64>().ok().filter(|qty| qty.is_finite() && *qty > 0.0)
-            .ok_or("Enter a quantity greater than zero.");
         match self {
             Self::Bom { stock_entry } => {
                 if doc["company"].as_str().is_none_or(str::is_empty) { return Err("Company field is required"); }
@@ -99,12 +97,24 @@ impl ItemImport {
                 }
                 Ok(("erpnext.projects.doctype.timesheet.timesheet.get_projectwise_timesheet_data", args))
             }
-            Self::ProductBundle => Ok((page_head::PRODUCT_BUNDLE_ITEMS,
-                page_head::product_bundle_row(doc, "Material Request", value("product_bundle"), quantity("quantity")?))),
+            Self::ProductBundle => unreachable!(),
         }
     }
 
-    pub(super) fn submit(self, app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
+    pub(super) fn submit(self, app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+        if matches!(self, Self::ProductBundle) {
+            let Some(picker) = &desk.source_picker else { return };
+            let value = |key: &str| picker.fields.iter().find(|field| field.key == key)
+                .map_or("", |field| field.value.trim()).to_owned();
+            let bundle = value("product_bundle");
+            let quantity = value("quantity");
+            if !quantity.parse::<f64>().is_ok_and(|qty| qty.is_finite() && qty > 0.0) {
+                return show_alert("Enter a quantity greater than zero.", "orange");
+            }
+            close(app, desk);
+            page_head::item_source(app, state, desk, "Product Bundle", &bundle, &quantity);
+            return;
+        }
         let (Some(picker), Some(doc), Some(client)) = (&desk.source_picker,
             &state.frappe_current_document_payload, state.erp_client.clone()) else { return };
         let (method, args) = match self.request(&picker.fields, doc) {
@@ -113,7 +123,8 @@ impl ItemImport {
         };
         let (table, child_type) = match self {
             Self::Bom { stock_entry: true } => ("items", "Stock Entry Detail"),
-            Self::Bom { stock_entry: false } | Self::ProductBundle => ("items", "Material Request Item"),
+            Self::Bom { stock_entry: false } => ("items", "Material Request Item"),
+            Self::ProductBundle => unreachable!(),
             Self::Timesheets => ("timesheets", "Sales Invoice Timesheet"),
         };
         let child = desk_writes::grid_fields(state, table).map(|(_, child)| child);
@@ -124,10 +135,7 @@ impl ItemImport {
         let boot = state.frappe_boot.clone();
         let meta = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
         if spawn_form_operation(app, desk, move || -> Result<Value, String> {
-            let rows = match self {
-                Self::ProductBundle => client.get_method(method, &[("row", &args.to_string())]),
-                _ => client.post_method(method, &args),
-            }.map_err(|error| friendly_message(error.as_ref()))?;
+            let rows = client.post_method(method, &args).map_err(|error| friendly_message(error.as_ref()))?;
             match self {
                 Self::Bom { stock_entry } => {
                     let rows = rows.as_array().ok_or("BOM does not contain any stock item")?;
@@ -181,21 +189,7 @@ impl ItemImport {
                         }
                     }
                 }
-                Self::ProductBundle => {
-                    let rows = rows.as_array().ok_or("ERPNext did not return any bundle items.")?;
-                    if let Some(items) = draft[table].as_array_mut().filter(|items| items.first().is_some_and(|row|
-                        row["item_code"].as_str().is_none_or(str::is_empty))) {
-                        items.remove(0);
-                    }
-                    for row in rows.iter().filter_map(Value::as_object) {
-                        let index = add_child_row(&mut draft, table, child_type, child.as_ref());
-                        for (key, value) in row {
-                            if !matches!(key.as_str(), "doctype" | "name" | "parent" | "parenttype" | "parentfield" | "idx") && !value.is_null() {
-                                draft[table][index][key] = value.clone();
-                            }
-                        }
-                    }
-                }
+                Self::ProductBundle => unreachable!(),
             }
             Ok(draft)
         }, move |app, state, desk, result| {
