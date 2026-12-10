@@ -597,6 +597,9 @@ pub fn append_sales_invoice_items_batch(
     push_sql_datetime(&mut now_lit, now);
     let mut user_lit = String::with_capacity(user.len() + 4);
     push_sql_str(&mut user_lit, user);
+    let mut price_list_rate_lit = String::with_capacity(32);
+    let mut rate_lit = String::with_capacity(32);
+    let mut amount_lit = String::with_capacity(32);
 
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
         let _ = write!(
@@ -617,6 +620,12 @@ pub fn append_sales_invoice_items_batch(
             if i > 0 {
                 sql.push(',');
             }
+            price_list_rate_lit.clear();
+            push_sql_dec(&mut price_list_rate_lit, r.price_list_rate);
+            rate_lit.clear();
+            push_sql_dec(&mut rate_lit, r.rate);
+            amount_lit.clear();
+            push_sql_dec(&mut amount_lit, r.amount);
             sql.push('(');
             push_sql_str(sql, &r.name);
             sql.push(',');
@@ -654,31 +663,31 @@ pub fn append_sales_invoice_items_batch(
             sql.push(',');
             push_sql_dec(sql, r.stock_qty);
             sql.push(',');
-            push_sql_dec(sql, r.price_list_rate);
+            sql.push_str(&price_list_rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.price_list_rate);
+            sql.push_str(&price_list_rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.rate);
+            sql.push_str(&rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.rate);
+            sql.push_str(&rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.rate);
+            sql.push_str(&rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.amount);
+            sql.push_str(&amount_lit);
             sql.push(',');
-            push_sql_dec(sql, r.rate);
+            sql.push_str(&rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.amount);
+            sql.push_str(&amount_lit);
             sql.push(',');
             push_sql_dec(sql, r.stock_uom_rate);
             sql.push(',');
-            push_sql_dec(sql, r.rate);
+            sql.push_str(&rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.amount);
+            sql.push_str(&amount_lit);
             sql.push(',');
-            push_sql_dec(sql, r.rate);
+            sql.push_str(&rate_lit);
             sql.push(',');
-            push_sql_dec(sql, r.amount);
+            sql.push_str(&amount_lit);
             sql.push(',');
             push_sql_str(sql, &r.income_account);
             sql.push(',');
@@ -954,6 +963,21 @@ pub fn append_sle_batch(
     push_sql_datetime(&mut now_lit, now);
     let mut user_lit = String::with_capacity(user.len() + 4);
     push_sql_str(&mut user_lit, user);
+    let first_date_lit = rows.first().map(|r| {
+        let mut lit = String::with_capacity(12);
+        push_sql_date(&mut lit, r.posting_date);
+        (r.posting_date, lit)
+    });
+    let first_time_lit = rows.first().map(|r| {
+        let mut lit = String::with_capacity(17);
+        push_sql_time(&mut lit, r.posting_time);
+        (r.posting_time, lit)
+    });
+    let first_datetime_lit = rows.first().map(|r| {
+        let mut lit = String::with_capacity(30);
+        push_sql_datetime(&mut lit, r.posting_datetime);
+        (r.posting_datetime, lit)
+    });
 
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
         let _ = write!(
@@ -987,11 +1011,29 @@ pub fn append_sle_batch(
             sql.push(',');
             push_sql_str(sql, &r.warehouse);
             sql.push(',');
-            push_sql_date(sql, r.posting_date);
+            if let Some((date, lit)) = &first_date_lit
+                && *date == r.posting_date
+            {
+                sql.push_str(lit);
+            } else {
+                push_sql_date(sql, r.posting_date);
+            }
             sql.push(',');
-            push_sql_time(sql, r.posting_time);
+            if let Some((time, lit)) = &first_time_lit
+                && *time == r.posting_time
+            {
+                sql.push_str(lit);
+            } else {
+                push_sql_time(sql, r.posting_time);
+            }
             sql.push(',');
-            push_sql_datetime(sql, r.posting_datetime);
+            if let Some((datetime, lit)) = &first_datetime_lit
+                && *datetime == r.posting_datetime
+            {
+                sql.push_str(lit);
+            } else {
+                push_sql_datetime(sql, r.posting_datetime);
+            }
             sql.push_str(",0,");
             push_sql_str(sql, &r.voucher_type);
             sql.push(',');
@@ -1521,5 +1563,100 @@ mod tests {
         assert!(sql.contains("FORCE INDEX (`unique_item_warehouse`)"));
         assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
         assert!(!sql.contains("ORDER BY `item_code`, `warehouse`, `name`"));
+    }
+
+    #[test]
+    fn sales_invoice_items_repeat_exact_scaled_decimal_literals() {
+        let rate = Decimal::new(123_400, 4);
+        let amount = Decimal::new(246_800, 4);
+        let row = SalesInvoiceItemInsert {
+            name: "zsi0000001".to_string(),
+            parent: "ACC-SINV-2026-317830".to_string(),
+            idx: 1,
+            barcode: None,
+            item_code: "KM-00001".to_string(),
+            item_name: "Scaled Item".to_string(),
+            description: "Scaled Item".to_string(),
+            item_group: None,
+            brand: None,
+            qty: Decimal::new(2, 0),
+            stock_uom: "Nos".to_string(),
+            uom: "Nos".to_string(),
+            conversion_factor: Decimal::ONE,
+            stock_qty: Decimal::new(2, 0),
+            price_list_rate: Decimal::new(98_765, 4),
+            rate,
+            amount,
+            stock_uom_rate: Decimal::new(55_555, 4),
+            income_account: "Sales - KMD".to_string(),
+            expense_account: "Cost of Goods Sold - KMD".to_string(),
+            warehouse: "Shop 1 - KMD".to_string(),
+            incoming_rate: Decimal::new(44_444, 4),
+            actual_qty: Decimal::new(10, 0),
+            cost_center: "Main - KMD".to_string(),
+            grant_commission: 1,
+        };
+        let mut sql = String::new();
+        append_sales_invoice_items_batch(
+            &mut sql,
+            NaiveDate::from_ymd_opt(2026, 12, 5)
+                .unwrap()
+                .and_hms_micro_opt(18, 51, 16, 156393)
+                .unwrap(),
+            "Administrator",
+            &[row],
+        );
+        assert_eq!(sql.matches("12.3400").count(), 6);
+        assert_eq!(sql.matches("24.6800").count(), 4);
+        assert_eq!(sql.matches("9.8765").count(), 2);
+    }
+
+    #[test]
+    fn sle_batch_preserves_distinct_posting_temporal_literals() {
+        let make_row = |name: &str, day: u32, hour: u32, micros: u32| {
+            let posting_date = NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            let posting_time = NaiveTime::from_hms_micro_opt(hour, 2, 3, micros).unwrap();
+            SleInsert {
+                name: name.to_string(),
+                item_code: "KM-00001".to_string(),
+                warehouse: "Shop 1 - KMD".to_string(),
+                posting_date,
+                posting_time,
+                posting_datetime: posting_date.and_time(posting_time),
+                voucher_type: "Stock Entry".to_string(),
+                voucher_no: "MAT-STE-2026-08216".to_string(),
+                voucher_detail_no: format!("detail-{name}"),
+                actual_qty: Decimal::ONE,
+                qty_after_transaction: Decimal::new(10, 0),
+                incoming_rate: Decimal::new(125, 2),
+                outgoing_rate: Decimal::ZERO,
+                valuation_rate: Decimal::new(125, 2),
+                stock_value: Decimal::new(1250, 2),
+                stock_value_difference: Decimal::new(125, 2),
+                stock_queue: "[]".to_string(),
+                company: "Khit Me Distribution".to_string(),
+                stock_uom: "Nos".to_string(),
+                fiscal_year: "2026".to_string(),
+            }
+        };
+        let rows = vec![
+            make_row("zsls000001", 5, 1, 123456),
+            make_row("zsls000002", 6, 4, 654321),
+        ];
+        let mut sql = String::new();
+        append_sle_batch(
+            &mut sql,
+            NaiveDate::from_ymd_opt(2026, 12, 5)
+                .unwrap()
+                .and_hms_micro_opt(18, 51, 16, 156393)
+                .unwrap(),
+            "Administrator",
+            &rows,
+        );
+        let first_tuple = "'2026-12-05','01:02:03.123456','2026-12-05 01:02:03.123456'";
+        let second_tuple = "'2026-12-06','04:02:03.654321','2026-12-06 04:02:03.654321'";
+        let first_pos = sql.find(first_tuple).expect("first temporal tuple");
+        let second_pos = sql.find(second_tuple).expect("second temporal tuple");
+        assert!(first_pos < second_pos);
     }
 }
