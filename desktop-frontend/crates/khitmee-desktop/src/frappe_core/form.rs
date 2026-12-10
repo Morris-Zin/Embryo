@@ -2192,6 +2192,8 @@ pub(super) struct FormExtras {
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
     pub(super) customer_companies: Option<serde_json::Value>,
+    pub(super) item_prices: Option<serde_json::Value>,
+    pub(super) item_price_filters: Option<(String, serde_json::Value)>,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2397,8 +2399,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
-                if doctype == "Item" && matching && dirty {
-                    extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
+                if dirty && matching {
+                    extras.item_prices = state.desk_loads.form_extras.as_ref().and_then(|current| current.item_prices.clone());
+                    if doctype == "Item" {
+                        extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
+                    }
                 }
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
@@ -2409,6 +2414,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+                if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
+                    load_item_price_panel(app, state, desk, &tab.label);
+                }
             }
             Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
             Err(message) => show_frappe_form_error(app, "Open document", &message),
@@ -2462,9 +2470,12 @@ fn load_deferred_form_data(
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
         let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
-    }, |app, state, _, (extras, sprites, currencies)| {
+    }, |app, state, _, (mut extras, sprites, currencies)| {
         state.desk_loads.form_enriched = true;
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
+        if let Some(current) = state.desk_loads.form_extras.as_ref() {
+            extras.item_prices = current.item_prices.clone();
+        }
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
             state.frappe_icon_cache.clear();
             state.frappe_icon_sprites.extend(sprites);
@@ -2488,6 +2499,7 @@ fn build_form_panels(
     doc: &serde_json::Value,
     meta: &serde_json::Value,
     extras: &FormExtras,
+    boot: Option<&serde_json::Value>,
     can_write: bool,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
@@ -2585,6 +2597,17 @@ No limits set. Every item can be sold to this customer.".to_owned()
         push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
         y += 250.0;
     }
+    if doctype == "Item" && fields.contains(&"prices_html") {
+        if let Some(prices) = extras.item_prices.as_ref() {
+            let (price_panels, end) = super::integration::item_prices::panels(doc, prices,
+                frappe_boot_user_can(boot, "can_create", "Item Price"), y);
+            panels.extend(price_panels);
+            y = end;
+        }
+    } else if doctype == "Item Price" && fields.contains(&"bulk_import_help") {
+        push("item-price-import", "", "", vec![action("Import in Bulk", "Data Import", "bulk_import_help", "")], y, 42.0);
+        y += 42.0;
+    }
     (panels, y)
 }
 
@@ -2599,6 +2622,12 @@ fn load_form_extras(
     mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+    if doctype == "Item Price" {
+        if let Some(item) = document["item_code"].as_str().filter(|item| !item.is_empty()) {
+            extras.item_price_filters = super::integration::item_prices::price_list_filters(client, item)
+                .ok().map(|filters| (item.to_owned(), filters));
+        }
+    }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if doctype == "Item" && extras.onload.is_none() {
             extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
@@ -2697,6 +2726,25 @@ const PARTY_SPECIFIC_METHOD: &str =
 
 /// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
 /// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(super) fn tab_contains(state: &PilotState, tab_label: &str, key: &str) -> bool {
+    let doctype = active_frappe_doctype(state);
+    let Some(meta) = state.frappe_metadata.get(doctype)
+        .and_then(|metadata| super::boot::frappe_root_meta(metadata, doctype)) else { return false; };
+    let mut tab = "Details";
+    for field in frappe_fields(&meta) {
+        if field["fieldtype"] == "Tab Break" {
+            tab = field["label"].as_str().unwrap_or_default();
+        } else if tab == tab_label && field["fieldname"] == key {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn load_item_price_panel(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, tab: &str) {
+    super::integration::item_prices::load_panel(app, state, desk, tab);
+}
+
 pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, tab_label: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(meta) = state.frappe_metadata.get(&doctype)
@@ -3187,6 +3235,7 @@ fn apply_frappe_form(
         &document,
         meta,
         &extras,
+        boot.as_ref(),
         form_can_write,
         cursor_y,
     );
@@ -4402,7 +4451,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, false, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, None, false, 0.0,
         );
 
         assert_eq!(panels.len(), 1);

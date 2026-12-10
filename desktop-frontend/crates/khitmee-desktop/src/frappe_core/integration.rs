@@ -12,6 +12,9 @@ mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
 mod item_opening_tests;
+pub(super) mod item_prices;
+#[cfg(test)]
+mod item_price_tests;
 mod stock_entry;
 mod journal_entry;
 mod stock_warehouses;

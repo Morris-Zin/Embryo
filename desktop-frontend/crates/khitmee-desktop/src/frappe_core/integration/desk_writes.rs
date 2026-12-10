@@ -50,6 +50,9 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if super::item_prices::dashboard_action(&app, &mut state, &mut desk, &target, &field) {
+                return;
+            }
             if target == "Customer" && field == "credit_limits" {
                 super::party_groups::open_credit_prompt(&app, &state);
                 return;
@@ -1191,12 +1194,22 @@ pub(super) fn start_link_search(
             ignore_user_permissions,
         };
         match form.request_with_feedback(query) {
-            Ok((request, warning)) => {
+            Ok((mut request, warning)) => {
                 if let Some(warning) = warning {
                     show_alert(warning.message, "orange");
                     reveal_link_prerequisite(app, desk, warning.field);
                 }
-                Some((request, form.lookup()))
+                let cached = state.desk_loads.form_extras.as_ref()
+                    .and_then(|extras| extras.item_price_filters.as_ref())
+                    .filter(|(item, _)| doctype == "Item Price" && key == "price_list"
+                        && doc["item_code"] == item.as_str());
+                let lookup = if let Some((_, filters)) = cached {
+                    request["filters"] = filters.clone();
+                    None
+                } else {
+                    form.lookup()
+                };
+                Some((request, lookup))
             }
             Err(message) => {
                 desk.write.dismiss_link_popup();
@@ -1376,12 +1389,24 @@ pub(super) fn choose_form_link(
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
-    let fields: Vec<_> = field_meta.iter().filter_map(|field| {
+    let mut fields: Vec<_> = field_meta.iter().filter_map(|field| {
         let (link, source) = field["fetch_from"].as_str()?.split_once('.')?;
         let destination = field["fieldname"].as_str()?;
         (link == key).then(|| (source.to_owned(), destination.to_owned(),
             value_is_truthy(field.get("fetch_if_empty"))))
     }).collect();
+    if reference == "Item Price" {
+        let fetches: &[(&str, &str)] = match key.as_str() {
+            "item_code" => &[("item_name", "item_name"), ("description", "item_description"), ("stock_uom", "uom")],
+            "price_list" => &[("buying", "buying"), ("selling", "selling"), ("currency", "currency")],
+            _ => &[],
+        };
+        for &(source, destination) in fetches {
+            if !fields.iter().any(|(_, name, _)| name == destination) {
+                fields.push((source.into(), destination.into(), false));
+            }
+        }
+    }
     spawn_form_operation(app, desk, move || {
         let sources: Vec<_> = fields.iter().map(|(source, _, _)| source.as_str()).collect();
         let values = khitmee_erp::views::retry_when_busy(|| match &validation {
