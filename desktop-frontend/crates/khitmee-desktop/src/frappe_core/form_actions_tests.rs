@@ -2370,7 +2370,7 @@ fn mapping_picker_imports_only_selected_child_rows() {
             }
             MAP => DeskReply::json(json!({"message": {"doctype": "Sales Order",
                 "name": "new-sales-order-1", "docstatus": 0, "__islocal": 1,
-                "items": [{"item_code": "Item 2", "qty": 4}]}})),
+                "items": [{"item_code": "Item 2", "qty": 4}, {"item_code": "Item 30", "qty": 2}]}})),
             _ => DeskReply::json(json!({"message": {}})),
         });
         let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Sales Order".into() });
@@ -2405,9 +2405,9 @@ fn mapping_picker_imports_only_selected_child_rows() {
             .any(|row| row.key == "ROW-filtered"));
         assert!(app.get_frappe_source_rows().iter().any(|row| row.key == "ROW-30" && row.checked));
         app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
-        events.until_with_timers("specific mapped row", || {
+        events.until_with_timers("both selected rows mapped", || {
             fixture.state.borrow().frappe_current_document_payload.as_ref()
-                .is_some_and(|doc| doc["items"] == json!([{"item_code": "Item 2", "qty": 4}]))
+                .is_some_and(|doc| doc["items"] == json!([{"item_code": "Item 2", "qty": 4}, {"item_code": "Item 30", "qty": 2}]))
         });
         let requests = server.requests.lock().unwrap();
         let child = requests.iter().find(|request| {
