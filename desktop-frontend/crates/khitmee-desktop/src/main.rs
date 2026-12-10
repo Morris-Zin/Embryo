@@ -1993,6 +1993,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app.on_frappe_tab_selected({
         let app = app.as_weak();
         let state = state.clone();
+        let desk = desk.clone();
         move |index| {
             let app = app.unwrap();
             let mut state = state.borrow_mut();
@@ -2001,6 +2002,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let tab_label = app.get_frappe_form_tabs().row_data(index as usize).map(|tab| tab.label.to_string());
             if let Some(label) = tab_label {
                 frappe_core::form::load_party_item_panels(&app, &mut state, &label);
+                frappe_core::form::load_item_stock_panel(&app, &state, &desk.borrow(), &label);
+                frappe_core::form::load_item_price_panel(&app, &mut state, &desk.borrow(), &label);
             }
         }
     });
@@ -2035,7 +2038,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
             }
-            if fieldtype == "Check" {
+            if fieldtype == "Check" || (doctype == "Item" && matches!(key.as_str(), "item_code" | "stock_uom")) {
                 render_frappe_form(&app, &mut state, true);
             }
         }
