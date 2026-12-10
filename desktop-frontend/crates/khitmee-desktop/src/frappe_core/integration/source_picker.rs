@@ -7,6 +7,49 @@ use imports::ItemImport;
 
 const PAGE: usize = 20;
 const SEARCH: &str = "frappe.desk.search.search_widget";
+const REQUEST_PURPOSES: [&str; 3] = ["Material Transfer", "Material Issue", "Customer Provided"];
+
+#[derive(Clone, Copy)]
+struct ChildSource {
+    doctype: &'static str,
+    fieldname: &'static str,
+    columns: &'static [&'static str],
+}
+
+impl ChildSource {
+    fn for_parent(source: &str, target: &Value) -> Option<Self> {
+        let pricing = &["item_code", "item_name", "qty", "rate", "amount"][..];
+        let billing = &["item_code", "item_name", "qty", "amount", "billed_amt"][..];
+        let receiving = &["item_code", "item_name", "qty", "received_qty"][..];
+        let (doctype, columns) = match source {
+            "Quotation" => ("Quotation Item", pricing),
+            "Supplier Quotation" => ("Supplier Quotation Item", pricing),
+            "Delivery Note" => ("Delivery Note Item", billing),
+            "Purchase Receipt" => ("Purchase Receipt Item", billing),
+            "Purchase Invoice" => ("Purchase Invoice Item", receiving),
+            "Purchase Order" if target["doctype"] == "Purchase Receipt" => ("Purchase Order Item", receiving),
+            "Purchase Order" if target["doctype"] == "Purchase Invoice" => ("Purchase Order Item", billing),
+            "Sales Order" if target["doctype"] == "Sales Invoice" => ("Sales Order Item", billing),
+            "Sales Order" if target["doctype"] == "Delivery Note" => (
+                "Sales Order Item", &["item_code", "item_name", "qty", "delivered_qty"][..],
+            ),
+            "Material Request" => ("Material Request Item", &["item_code", "item_name", "qty", "ordered_qty"][..]),
+            "Pick List" => ("Pick List Item", &["item_code", "item_name", "stock_qty", "delivered_qty"][..]),
+            _ => return None,
+        };
+        Some(Self { doctype, fieldname: if source == "Pick List" { "locations" } else { "items" }, columns })
+    }
+
+    fn fetch(self, client: &ErpClient, source: &str, parents: Value, limit: usize) -> khitmee_erp::ErpResult<Value> {
+        let names = parents.as_array().into_iter().flatten().filter_map(|row| row["name"].as_str()).collect::<Vec<_>>();
+        let fields = ["name", "parent"].into_iter().chain(self.columns.iter().copied()).collect::<Vec<_>>();
+        client.post_method("frappe.client.get_list", &json!({
+            "doctype": self.doctype, "parent": source, "order_by": "parent",
+            "fields": json!(fields).to_string(), "limit_page_length": limit + 5,
+            "filters": json!([["parentfield", "=", self.fieldname], ["parent", "in", names]]).to_string(),
+        }))
+    }
+}
 
 #[derive(Default)]
 pub(super) struct SourcePicker {
@@ -22,6 +65,11 @@ pub(super) struct SourcePicker {
     custom_filters: Vec<Value>,
     query: &'static str,
     limit: usize,
+    child: Option<ChildSource>,
+    child_mode: bool,
+    child_limit: usize,
+    children: Vec<FrappeDialogField>,
+    merge_taxes: Option<bool>,
     rows: Vec<FrappeDialogField>,
     selected: Vec<FrappeDialogField>,
 }
@@ -31,6 +79,7 @@ impl SourcePicker {
         if let Some(direct) = ItemImport::for_source(source, target) {
             return Self { source: source.into(), direct: Some(direct), fields: direct.fields(target), ..Default::default() };
         }
+        let doctype = page_head::item_source_doctype(source);
         let text = |key: &str| target[key].as_str().unwrap_or_default();
         let company = ("company", "=", target["company"].clone());
         let submitted = ("docstatus", "=", json!(1));
@@ -96,6 +145,21 @@ impl SourcePicker {
                         ("status", "not in", json!(["Closed", "Completed", "Return Issued"])),
                         company, ("is_return", "=", json!(0))], "",
                 ),
+                ("Stock Entry", "Purchase Invoice") => (
+                    vec![supplier, ("posting_date", "Posting Date", "")], vec![submitted], "",
+                ),
+                ("Stock Entry", "Material Request") => (
+                    vec![("material_request_type", "Purpose", REQUEST_PURPOSES[0]), schedule],
+                    vec![submitted, ("material_request_type", "in", json!(REQUEST_PURPOSES)),
+                        ("status", "not in", json!(["Transferred", "Issued", "Cancelled", "Stopped"]))], "",
+                ),
+                ("Stock Entry", "Transit Entry") => (
+                    vec![("stock_entry_type", "Stock Entry Type", "Material Transfer"),
+                        ("purpose", "Purpose", "Material Transfer"), ("add_to_transit", "Add to Transit", "1"),
+                        ("posting_date", "Posting Date", "")],
+                    vec![submitted, ("purpose", "=", json!("Material Transfer")), ("add_to_transit", "=", json!(1)),
+                        ("per_transferred", "<", json!(100))], "",
+                ),
                 _ => (Vec::new(), Vec::new(), ""),
             };
         if source == "Sales Order" && target["doctype"] == "Sales Invoice"
@@ -109,13 +173,17 @@ impl SourcePicker {
         Self {
             source: source.into(),
             limit: PAGE,
+            child_limit: PAGE,
+            child: (target["doctype"] != "Stock Entry").then(|| ChildSource::for_parent(source, target)).flatten(),
             query,
             filters: filters.into_iter().filter(|(_, _, value)| !value.is_null() && value != "")
-                .map(|(field, op, value)| json!([source, field, op, value])).collect(),
+                .map(|(field, op, value)| json!([doctype, field, op, value])).collect(),
             fields: setters.iter().map(|&(key, label, value)| FrappeDialogField {
                 key: key.into(), label: label.into(), value: value.into(),
                 fieldtype: match key {
                     "schedule_date" | "valid_till" | "posting_date" | "delivery_date" => "Date",
+                    "material_request_type" => "Select",
+                    "stock_entry_type" | "purpose" | "add_to_transit" => "Data",
                     _ => "Link",
                 }.into(),
                 options: match key {
@@ -127,7 +195,12 @@ impl SourcePicker {
                     "sales_order" => "Sales Order",
                     _ => "",
                 }.into(),
-                read_only: source == "Pick List" && key == "customer",
+                select_options: if key == "material_request_type" {
+                    slint_model(REQUEST_PURPOSES.into_iter().map(SharedString::from).collect())
+                } else { Default::default() },
+                read_only: (source == "Pick List" && key == "customer") ||
+                    (source == "Transit Entry" && key != "posting_date"),
+                required: (source == "Pick List" && key == "customer") || key == "material_request_type",
                 ..Default::default()
             }).collect(),
             ..Default::default()
@@ -141,7 +214,7 @@ impl SourcePicker {
 
     fn show_filter_columns(&mut self, app: &AppWindow, metadata: &Value) {
         self.filter_columns = vec![FrappeDialogField { key: "name".into(), label: "ID".into(), ..Default::default() }];
-        if let Some(meta) = extract_doctype_meta(metadata, &self.source) {
+        if let Some(meta) = extract_doctype_meta(metadata, page_head::item_source_doctype(&self.source)) {
             self.filter_columns.extend(frappe_fields(&meta).iter().filter_map(|field| {
                 let key = field["fieldname"].as_str()?;
                 let kind = field["fieldtype"].as_str()?;
@@ -180,7 +253,7 @@ impl SourcePicker {
             "is" => return None,
             _ => parse(input)?,
         };
-        self.custom_filters.push(json!([self.source, column.key.as_str(), operator, value]));
+        self.custom_filters.push(json!([page_head::item_source_doctype(&self.source), column.key.as_str(), operator, value]));
         Some(())
     }
 
@@ -194,9 +267,32 @@ impl SourcePicker {
     }
 
     fn show_rows(&self, app: &AppWindow) {
-        let rows = self.selected.iter().cloned().chain(self.rows.iter()
-            .filter(|row| !self.selected.iter().any(|selected| selected.key == row.key)).cloned()).collect();
-        app.set_frappe_source_rows(slint_model(rows));
+        if self.child_mode {
+            app.set_frappe_source_rows(slint_model(self.children.clone()));
+        } else {
+            let rows = self.selected.iter().cloned().chain(self.rows.iter()
+                .filter(|row| !self.selected.iter().any(|selected| selected.key == row.key)).cloned()).collect();
+            app.set_frappe_source_rows(slint_model(rows));
+        }
+    }
+
+    fn mapper_args(&self) -> Option<Value> {
+        self.child?;
+        let mut args = json!({
+            "allow_child_item_selection": u8::from(self.child_mode),
+            "filtered_children": self.children.iter().filter(|row| row.checked)
+                .map(|row| row.key.as_str()).collect::<Vec<_>>(),
+        });
+        for field in self.fields.iter().filter(|field| !field.value.is_empty()) {
+            args[field.key.as_str()] = json!(field.value.as_str());
+        }
+        if !self.term.is_empty() {
+            args["search_term"] = json!(self.term);
+        }
+        if let Some(merge_taxes) = self.merge_taxes {
+            args["merge_taxes"] = json!(u8::from(merge_taxes));
+        }
+        Some(args)
     }
 }
 
@@ -228,9 +324,19 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         {
             return;
         }
-        let picker = SourcePicker::new(key, doc);
+        if key == page_head::EXPIRED_BATCHES {
+            return page_head::map_item_sources(app, state, desk, key, &[], "", None);
+        }
+        let mut picker = SourcePicker::new(key, doc);
+        if matches!(key, "Delivery Note" | "Purchase Receipt" | "Purchase Invoice")
+            && desk_writes::grid_fields(state, "taxes").is_some()
+        {
+            picker.merge_taxes = Some(false);
+        }
         let direct = picker.direct.is_some();
         app.set_frappe_source_direct(direct);
+        app.set_frappe_source_child_type(picker.child.map(|child| child.doctype).unwrap_or_default().into());
+        app.set_frappe_source_can_merge_taxes(picker.merge_taxes.is_some());
         app.set_frappe_source_type(key.into());
         app.set_frappe_source_fields(slint_model(picker.fields.clone()));
         app.set_frappe_source_more(false);
@@ -248,13 +354,14 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
             picker.filter_operator.clear();
             picker.filter_value.clear();
             if !app.get_frappe_source_filter_open() || !picker.filter_columns.is_empty() { return; }
-            if let Some(meta) = state.frappe_metadata.get(&picker.source) {
+            let doctype = page_head::item_source_doctype(&picker.source);
+            if let Some(meta) = state.frappe_metadata.get(doctype) {
                 return picker.show_filter_columns(app, meta);
             }
             let Some(client) = state.erp_client.clone() else { return };
             let source = picker.source.clone();
             let view = FormView::capture(desk, app.get_current_screen());
-            let requested = source.clone();
+            let requested = page_head::item_source_doctype(&source).to_owned();
             return spawn_erp(app.as_weak(), move || crate::frappe_fetch_doctype_metadata(&client, &requested),
                 move |app, result| with_desk_state(|_, desk| {
                     if !view.is_current(desk, app.get_current_screen()) { return; }
@@ -284,15 +391,46 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
             return desk_writes::start_link_search(app, desk, client, key, field.label.as_str(), field.options.as_str(), term, state, None);
         }
         "filter" | "choose-link" => {
-            if let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) {
-                field.value = value.into();
-                field.checked = field.fieldtype == "Check" && value == "1";
-                if action == "choose-link" || field.fieldtype == "Check" {
-                    app.set_frappe_source_fields(slint_model(picker.fields.clone()));
+            let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) else { return };
+            if field.fieldtype == "Select" {
+                let Some(index) = field.select_options.iter().position(|option| option == value) else { return };
+                field.select_index = index as i32;
+            }
+            field.value = value.into();
+            let checkbox = field.fieldtype == "Check";
+            field.checked = checkbox && value == "1";
+            if key == "material_request_type" {
+                picker.fields.retain(|field| field.key != "customer");
+                if value == REQUEST_PURPOSES[2] {
+                    picker.fields.insert(1, FrappeDialogField {
+                        key: "customer".into(), label: "Customer".into(), fieldtype: "Link".into(),
+                        options: "Customer".into(), required: true, ..Default::default()
+                    });
                 }
             }
+            if action == "choose-link" || checkbox || key == "material_request_type" {
+                app.set_frappe_source_fields(slint_model(picker.fields.clone()));
+            }
         }
-        "more" => picker.limit += PAGE,
+        "more" => {
+            if picker.child_mode { picker.child_limit += PAGE; } else { picker.limit += PAGE; }
+        }
+        "children" if picker.child.is_some() => {
+            picker.child_mode = value == "1";
+            picker.children.clear();
+            picker.show_rows(app);
+            app.set_frappe_source_more(false);
+        }
+        "merge-taxes" if picker.merge_taxes.is_some() => {
+            picker.merge_taxes = Some(value == "1");
+            return;
+        }
+        "check" if picker.child_mode => {
+            if let Some(row) = picker.children.iter_mut().find(|row| row.key == key) {
+                row.checked = value == "1";
+            }
+            return;
+        }
         "check" => {
             picker.selected.retain(|row| row.key != key);
             if value == "1" {
@@ -310,13 +448,21 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
                 }
                 return direct.submit(app, state, desk);
             }
-            if picker.selected.is_empty() {
+            if let Some(field) = picker.fields.iter().find(|field| field.required && field.value.is_empty()) {
+                return show_alert(format!("{} is required.", field.label), "orange");
+            }
+            let mut names = picker.selected.iter().map(|row| row.key.to_string()).collect::<Vec<_>>();
+            for row in picker.children.iter().filter(|row| row.checked) {
+                let parent = row.value.to_string();
+                if !names.contains(&parent) { names.push(parent); }
+            }
+            if names.is_empty() {
                 return show_alert(format!("Please select {}", picker.source), "orange");
             }
             let source = picker.source.clone();
-            let names = picker.selected.iter().map(|row| row.key.to_string()).collect::<Vec<_>>();
+            let args = picker.mapper_args();
             close(app, desk);
-            return page_head::map_item_sources(app, state, desk, &source, &names, "");
+            return page_head::map_item_sources(app, state, desk, &source, &names, "", args.as_ref());
         }
         _ => return,
     }
@@ -326,15 +472,20 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
 fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, debounce: bool) {
     let Some(client) = state.erp_client.clone() else { return };
     let Some(picker) = desk.source_picker.as_ref() else { return };
-    let source = picker.source.clone();
+    let source = page_head::item_source_doctype(&picker.source).to_owned();
     let term = picker.term.clone();
     let query = picker.query;
     let limit = picker.limit;
+    let child = picker.child.filter(|_| picker.child_mode);
+    let child_limit = picker.child_limit;
     let fields = picker.fields.iter().map(|field| field.key.to_string()).collect::<Vec<_>>();
-    let field_args = json!(fields).to_string();
+    let field_args = if child.is_some() { r#"["name"]"#.to_owned() } else { json!(fields).to_string() };
     let mut filters = picker.filters.clone();
     filters.extend(picker.fields.iter().filter(|f| !f.value.is_empty())
-        .map(|f| json!([source, f.key.as_str(), "=", f.value.as_str()])));
+        .map(|f| {
+            let value = if f.key == "add_to_transit" { json!(1) } else { json!(f.value.as_str()) };
+            json!([source, f.key.as_str(), "=", value])
+        }));
     filters.extend(picker.custom_filters.iter().cloned());
     let filters = json!(filters).to_string();
     let search = desk.source_search.clone();
@@ -347,11 +498,15 @@ fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, d
             return;
         }
         spawn_erp(app.as_weak(), move || {
-            client.get_method(SEARCH, &[
+            let parents = client.get_method(SEARCH, &[
                 ("doctype", &source), ("txt", &term), ("filters", &filters),
                 ("filter_fields", &field_args), ("page_length", &(limit + 5).to_string()),
                 ("query", query), ("query_filters_as_dict", "true"), ("as_dict", "1"),
-            ])
+            ])?;
+            match child {
+                Some(child) => child.fetch(&client, &source, parents, child_limit),
+                None => Ok(parents),
+            }
         }, move |app, result| {
             with_desk_state(|_, desk| {
                 if !view.is_current(desk, app.get_current_screen()) || !desk.source_search.is_current(generation) {
@@ -361,6 +516,20 @@ fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, d
                 match result {
                     Ok(rows) => {
                         let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+                        if let Some(child) = child {
+                            app.set_frappe_source_more(rows.len() > child_limit);
+                            picker.children = rows.iter().take(child_limit).filter_map(|row| {
+                                let key = row["name"].as_str()?;
+                                let parent = row["parent"].as_str()?;
+                                let label = std::iter::once(parent.to_owned()).chain(child.columns.iter().filter_map(|field| {
+                                    let value = &row[*field];
+                                    if value.is_null() { return None; }
+                                    Some(value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+                                })).collect::<Vec<_>>().join(" · ");
+                                Some(FrappeDialogField { key: key.into(), value: parent.into(), label: label.into(), ..Default::default() })
+                            }).collect();
+                            return picker.show_rows(&app);
+                        }
                         app.set_frappe_source_more(rows.len() > limit);
                         picker.rows = rows.iter().take(limit).filter_map(|row| {
                             let key = row["name"].as_str()?;
