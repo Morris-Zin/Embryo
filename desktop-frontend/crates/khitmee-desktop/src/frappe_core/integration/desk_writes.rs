@@ -288,7 +288,7 @@ pub(super) fn bind_grid(
                     }
                 }
             }
-            let stock_items = stock_entry::handles(&draft, key.as_str(), "item_code");
+            let stock_items = !upload && stock_entry::handles(&draft, key.as_str(), "item_code");
             if !item_rows.is_empty() && (stock_items || transaction_item_doctype(active_frappe_doctype(&state))) {
                 let Some(client) = state.erp_client.clone() else { return false };
                 let original = original.clone();
@@ -510,24 +510,47 @@ fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskCo
         table: "uoms".into(), index, name: row["name"].as_str().map(str::to_owned),
         revision: crate::frappe_write::child_table::child_rows_revision(),
     };
+    if desk.form_draft.pending.get() {
+        let mut pending = desk.pending_item_uoms.borrow_mut();
+        if !pending.contains(&cell) {
+            pending.push_back(cell);
+        }
+        return;
+    }
+    let original_factor = row["conversion_factor"].clone();
+    app.set_item_uom_lookup_pending(true);
     spawn_form_operation(app, desk, move || {
         khitmee_erp::views::retry_when_busy(|| {
             client.post_method("erpnext.stock.doctype.item.item.get_uom_conv_factor", &args)
         })
     }, move |app, state, desk, result| {
-        let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
-        if doc["stock_uom"] != stock_uom || !cell.row(doc).is_some_and(|row| row["uom"] == uom) {
-            return;
-        }
-        match result {
-            Ok(factor) if frappe_js_truthy(&factor) => {
-                doc["uoms"][index]["conversion_factor"] = factor;
-                repaint_frappe_form(app, state);
-                refresh_grid_modal(app, state, desk, "uoms", index);
+        if let Some(doc) = state.frappe_current_document_payload.as_mut().filter(|doc| {
+            doc["stock_uom"] == stock_uom && cell.row(doc)
+                .is_some_and(|row| row["uom"] == uom && row["conversion_factor"] == original_factor)
+        }) {
+            match result {
+                Ok(factor) if frappe_js_truthy(&factor) => {
+                    let modal = &mut desk.write.state.child_row_modal;
+                    if modal.open && modal.table_fieldname == "uoms" && modal.row_index == index {
+                        if let Some(field) = modal.fields.iter_mut().find(|field| field.key == "conversion_factor") {
+                            field.value = crate::frappe_write::state::json_value_to_display_string(Some(&factor));
+                        }
+                        sync_write_dialogs_to_ui(app, desk);
+                    }
+                    doc["uoms"][index]["conversion_factor"] = factor;
+                    repaint_frappe_form(app, state);
+                }
+                Ok(_) => {}
+                Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
             }
-            Ok(_) => {}
-            Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
         }
+        while !desk.form_draft.pending.get() {
+            let Some(cell) = desk.pending_item_uoms.borrow_mut().pop_front() else { break; };
+            if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some() {
+                lookup_item_uom_factor(app, state, desk, cell.index);
+            }
+        }
+        app.set_item_uom_lookup_pending(desk.form_draft.pending.get());
     });
 }
 
@@ -1390,7 +1413,10 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
     let master_item = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
-    if (item_uom || tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
+    if app.get_frappe_form_busy()
+        && (tax_account || stock_item || journal_account || stock_warehouse || master_item
+            || item_uom && !app.get_item_uom_lookup_pending())
+    {
         return;
     }
     if tax_account {

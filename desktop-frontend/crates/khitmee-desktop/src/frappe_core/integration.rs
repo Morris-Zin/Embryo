@@ -1288,6 +1288,7 @@ pub struct FullDeskControllers {
     view_generation: RouteGeneration,
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
+    pending_item_uoms: RefCell<std::collections::VecDeque<crate::frappe_write::state::GridLinkCell>>,
     payment_schedules: Vec<serde_json::Value>,
     payment_allocate: Cell<Option<i64>>,
     payment_save_after_account: bool,
@@ -1360,6 +1361,7 @@ impl FullDeskControllers {
             uncommitted_tax_account: None,
             pending_tax_accounts: Default::default(),
             pending_attachments: attachments::PendingAttachments::default(),
+            pending_item_uoms: Default::default(),
             payment_schedules: Vec::new(),
             payment_allocate: Cell::new(None),
             payment_save_after_account: false,
@@ -2085,6 +2087,8 @@ impl FormView {
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     app.set_item_stock_dialog_open(false);
     app.set_item_valuation_cancel_value("".into());
+    app.set_item_uom_lookup_pending(false);
+    desk.pending_item_uoms.get_mut().clear();
     app.set_item_opening_stock_open(false);
     app.set_customer_credit_open(false);
     desk.form_draft.open();
@@ -4613,7 +4617,8 @@ pub fn bind_full_desk_callbacks(
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
             let modal = &desk.write.state.child_row_modal;
-            if !modal.open || modal.read_only || app.get_frappe_form_busy() {
+            let uom_lookup = app.get_item_uom_lookup_pending() && modal.table_fieldname == "uoms" && key == "uom";
+            if !modal.open || modal.read_only || (app.get_frappe_form_busy() && !uom_lookup) {
                 return;
             }
             let Some(field) = modal.fields.iter().find(|field| field.key == key.as_str()) else { return };
