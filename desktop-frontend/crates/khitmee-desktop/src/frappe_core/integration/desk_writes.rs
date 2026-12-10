@@ -50,6 +50,13 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if super::item_prices::dashboard_action(&app, &mut state, &mut desk, &target, &field) {
+                return;
+            }
+            if target == "Customer" && field == "credit_limits" {
+                super::party_groups::open_credit_prompt(&app, &state);
+                return;
+            }
             if super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str()) {
                 return;
             }
@@ -1193,12 +1200,22 @@ pub(super) fn start_link_search(
             ignore_user_permissions,
         };
         match form.request_with_feedback(query) {
-            Ok((request, warning)) => {
+            Ok((mut request, warning)) => {
                 if let Some(warning) = warning {
                     show_alert(warning.message, "orange");
                     reveal_link_prerequisite(app, desk, warning.field);
                 }
-                Some((request, form.lookup()))
+                let cached = state.desk_loads.form_extras.as_ref()
+                    .and_then(|extras| extras.item_price_filters.as_ref())
+                    .filter(|(item, _)| doctype == "Item Price" && key == "price_list"
+                        && doc["item_code"] == item.as_str());
+                let lookup = if let Some((_, filters)) = cached {
+                    request["filters"] = filters.clone();
+                    None
+                } else {
+                    form.lookup()
+                };
+                Some((request, lookup))
             }
             Err(message) => {
                 desk.write.dismiss_link_popup();
@@ -1376,6 +1393,7 @@ pub(super) fn choose_form_link(
         });
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::party_groups::supplier_group_edited(doc, &key)
             || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
@@ -1395,6 +1413,18 @@ pub(super) fn choose_form_link(
     };
     if let Some((source, destination)) = fetch.filter(|(_, destination)| !fields.iter().any(|(_, name, _)| name.as_str() == *destination)) {
         fields.push((source.into(), destination.into(), false));
+    }
+    if reference == "Item Price" {
+        let fetches: &[(&str, &str)] = match key.as_str() {
+            "item_code" => &[("item_name", "item_name"), ("description", "item_description"), ("stock_uom", "uom")],
+            "price_list" => &[("buying", "buying"), ("selling", "selling"), ("currency", "currency")],
+            _ => &[],
+        };
+        for &(source, destination) in fetches {
+            if !fields.iter().any(|(_, name, _)| name == destination) {
+                fields.push((source.into(), destination.into(), false));
+            }
+        }
     }
     spawn_form_operation(app, desk, move || {
         let sources: Vec<_> = fields.iter().map(|(source, _, _)| source.as_str()).collect();
@@ -1473,6 +1503,10 @@ fn apply_edited_header(
 ) -> Result<Option<String>, String> {
     if super::master_fields::restrict_to_companies(doc, key) {
         super::master_fields::apply_company_restriction(doc);
+        return Ok(None);
+    }
+    if super::party_groups::supplier_group_edited(doc, key) {
+        super::party_groups::set_supplier_defaults(client, doc)?;
         return Ok(None);
     }
     match party_primary_link(doc, key) {
@@ -1557,6 +1591,9 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if super::item_opening::valuation_edited(app, state, desk, key, text) {
+        return true;
+    }
     if super::journal_voucher::edit(app, state, desk, key, fieldtype, text) {
         return true;
     }
@@ -1570,6 +1607,7 @@ pub(crate) fn edit_transaction_header(
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
             || super::master_fields::restrict_to_companies(doc, key)
+            || super::party_groups::supplier_group_edited(doc, key)
             || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
             || journal_entry::handles_header(doc, key)

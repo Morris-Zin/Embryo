@@ -523,8 +523,15 @@ pub(super) fn form_action(
     desk: &mut FullDeskControllers,
     action: &str,
 ) {
+    if super::party_groups::invoke(app, state, desk, action) {
+        return;
+    }
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if doctype == "Item" && action == super::item_opening::OPENING {
+        super::item_opening::open(app, state, desk);
+        return;
+    }
     if let Some(mapped) = MAPPED_ACTIONS.iter().find(|mapped| mapped.source == doctype && mapped.label == action) {
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;

@@ -378,6 +378,19 @@ export component AppWindow inherits Window {
     callback payment-schedule-confirmed();
     callback payment-schedule-cancelled();
     in-out property <bool> purchase-return-prompt-open: false;
+    in property <string> item-valuation-cancel-value: "";
+    callback item-valuation-decided(bool);
+    in-out property <bool> item-opening-stock-open: false;
+    in property <[FrappeDialogField]> item-opening-stock-fields: [];
+    in property <string> item-opening-stock-error: "";
+    callback item-opening-stock-edited(string, string);
+    callback item-opening-stock-save();
+    callback item-opening-stock-full();
+    in-out property <bool> customer-credit-open: false;
+    in property <[FrappeDialogField]> customer-credit-fields: [];
+    in property <string> customer-credit-error: "";
+    callback customer-credit-edited(string, string);
+    callback customer-credit-save();
     callback purchase-return-decided(bool);
     in-out property <bool> confirm-dialog-open: false;
     in property <string> confirm-dialog-title: "Confirm Action";
@@ -651,7 +664,8 @@ export component AppWindow inherits Window {
     callback kanban-add-clicked(string);
     callback kanban-board-selected(string);
     callback kanban-card-opened(string);
-    callback kanban-card-moved(string, string, string);
+    callback kanban-card-moved(string, string, string, float);
+    callback kanban-card-positioned(int, int, float);
     callback kanban-refresh-clicked();
     callback calendar-prev-period();
     callback calendar-next-period();
@@ -701,7 +715,7 @@ export component AppWindow inherits Window {
     callback invoice-back-to-list();
 
     property <bool> desk-shortcuts: root.current-screen >= 5 && root.current-screen != 8;
-    property <bool> desk-modal-open: (root.current-screen == 9 && root.workspace-chart-filter-title != "") || root.chart-dialog-open || root.report-dashboard-dialog != "" || root.frappe-group-editor-open || root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.frappe-message-open || root.purchase-return-prompt-open || root.update-items-open || root.payment-schedule-dialog-open;
+    property <bool> desk-modal-open: (root.current-screen == 9 && root.workspace-chart-filter-title != "") || root.chart-dialog-open || root.report-dashboard-dialog != "" || root.frappe-group-editor-open || root.startup-connecting || root.quick-entry-open || root.child-modal-open || root.confirm-dialog-open || root.frappe-message-open || root.purchase-return-prompt-open || root.update-items-open || root.payment-schedule-dialog-open || root.item-opening-stock-open || root.item-valuation-cancel-value != "" || root.customer-credit-open;
     property <bool> desk-new-available: root.current-screen == 5 || root.current-screen == 6
         || root.current-screen == 7 || root.current-screen == 12 || root.current-screen == 13;
 
@@ -1272,7 +1286,8 @@ export component AppWindow inherits Window {
         view-selected(v) => { root.frappe-view-selected(v); }
         board-selected(b) => { root.kanban-board-selected(b); }
         card-opened(name) => { root.kanban-card-opened(name); }
-        card-moved(name, from-col, to-col) => { root.kanban-card-moved(name, from-col, to-col); }
+        card-moved(name, from-col, to-col, y) => { root.kanban-card-moved(name, from-col, to-col, y); }
+        card-positioned(lane, card, midpoint) => { root.kanban-card-positioned(lane, card, midpoint); }
         refresh-clicked => { root.kanban-refresh-clicked(); }
         filter-changed(key, text) => { root.kanban-filter-changed(key, text); }
         add-clicked(column) => { root.kanban-add-clicked(column); }
@@ -1615,6 +1630,42 @@ export component AppWindow inherits Window {
         destructive: false;
         confirmed => { root.purchase-return-decided(self.checked); }
         cancelled => { root.purchase-return-prompt-open = false; }
+    }
+
+    if root.item-valuation-cancel-value != "": FrappeConfirmDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Change Valuation Method";
+        message: "Changing the valuation method to Moving Average will affect new transactions. Backdated entries can cause earlier FIFO entries to be reposted and change closing balances.\n\nYou cannot switch this item back to FIFO afterward.\n\nDo you want to change valuation method?";
+        confirm-label: "Yes";
+        cancel-label: "No";
+        destructive: false;
+        confirmed => { root.item-valuation-decided(true); }
+        cancelled => { root.item-valuation-decided(false); }
+    }
+    if root.item-opening-stock-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Add Opening Stock";
+        fields: root.item-opening-stock-fields;
+        error-message: root.item-opening-stock-error;
+        busy: root.frappe-form-busy;
+        field-edited(key, value) => { root.item-opening-stock-edited(key, value); }
+        edit-full-form-clicked => { root.item-opening-stock-full(); }
+        save-clicked => { root.item-opening-stock-save(); }
+        cancelled => { if !root.frappe-form-busy { root.item-opening-stock-open = false; } }
+    }
+    if root.customer-credit-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "Set Credit Limit";
+        description: "Set to 0 to use the Customer Group or Company credit limit, if set.";
+        selection-dialog: true;
+        fields: root.customer-credit-fields;
+        error-message: root.customer-credit-error;
+        field-edited(key, value) => { root.customer-credit-edited(key, value); }
+        save-clicked => { root.customer-credit-save(); }
+        cancelled => { root.customer-credit-open = false; }
     }
 
     if root.confirm-dialog-open: FrappeConfirmDialog {

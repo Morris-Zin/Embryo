@@ -5,6 +5,7 @@ mod accounts;
 mod masters;
 mod stock;
 mod transaction_links;
+pub(super) use stock::item_sale_purchase_flags;
 
 struct Context<'a> {
     doc: &'a Value,

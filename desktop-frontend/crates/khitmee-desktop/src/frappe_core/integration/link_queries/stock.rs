@@ -230,13 +230,12 @@ impl Lookup {
     }
 
     pub(in super::super) fn apply(&self, client: &ErpClient, request: &mut Value) -> ErpResult<()> {
-        let (doctype, name, fields) = match self {
-            Self::PriceList(item) => ("Item", item, "[\"is_sales_item\",\"is_purchase_item\"]"),
-            Self::SourceWarehouse(company) => ("Company", company, "sample_retention_warehouse"),
+        let data = match self {
+            Self::PriceList(item) => item_sale_purchase_flags(client, item)?,
+            Self::SourceWarehouse(company) => client.get_method("frappe.client.get_value", &[
+                ("doctype", "Company"), ("filters", company), ("fieldname", "sample_retention_warehouse"),
+            ])?,
         };
-        let data = client.get_method("frappe.client.get_value", &[
-            ("doctype", doctype), ("filters", name), ("fieldname", fields),
-        ])?;
         self.apply_value(request, &data);
         Ok(())
     }
@@ -245,11 +244,7 @@ impl Lookup {
         let filters = &mut request["filters"];
         match self {
             Self::PriceList(_) => {
-                let selling = value_is_truthy(data.get("is_sales_item"));
-                let buying = value_is_truthy(data.get("is_purchase_item"));
-                if selling != buying {
-                    filters[if selling { "selling" } else { "buying" }] = json!(1);
-                }
+                *filters = super::super::item_prices::filters_for_item(data);
             }
             Self::SourceWarehouse(_) => {
                 if let Some(warehouse) = nonempty(&data["sample_retention_warehouse"]) {
@@ -258,6 +253,13 @@ impl Lookup {
             }
         }
     }
+}
+
+pub(in crate::frappe_core::integration) fn item_sale_purchase_flags(client: &ErpClient, item: &str) -> ErpResult<Value> {
+    client.get_method("frappe.client.get_value", &[
+        ("doctype", "Item"), ("filters", item),
+        ("fieldname", r#"["is_sales_item","is_purchase_item"]"#),
+    ])
 }
 
 #[cfg(test)]
