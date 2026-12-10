@@ -32,6 +32,9 @@ pub(super) mod party_groups;
 #[cfg(test)]
 mod master_group_tests;
 pub(super) mod update_items;
+pub(super) mod procurement;
+#[cfg(test)]
+mod procurement_tests;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form,
@@ -1275,6 +1278,7 @@ pub struct FullDeskControllers {
     update_items: Option<update_items::UpdateItems>,
     source_picker: Option<source_picker::SourcePicker>,
     source_search: RouteGeneration,
+    procurement_dialog: Option<procurement::PurchaseOrderDialog>,
     pub views: FrappeViewsController,
     report_window: std::cell::Cell<(usize, usize)>,
     pub active_doctype: String,
@@ -1344,6 +1348,7 @@ impl FullDeskControllers {
             update_items: None,
             source_picker: None,
             source_search: RouteGeneration::default(),
+            procurement_dialog: None,
             views: FrappeViewsController::new("Sales Invoice", today),
             report_window: std::cell::Cell::new((0, 24)),
             active_doctype: "Sales Invoice".to_owned(),
@@ -2102,6 +2107,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_delivery_date_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
     app.set_request_transit_open(false);
+    procurement::close(app, desk);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
@@ -4250,6 +4256,8 @@ pub fn bind_full_desk_callbacks(
                     item_stock::select_target(&app, chosen.into());
                 } else if desk_ref.source_picker.is_some() {
                     source_picker::event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose-link", &key, &chosen);
+                } else if desk_ref.procurement_dialog.is_some() {
+                    procurement::event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose", &key, &chosen);
                 } else if app.get_request_transit_open() && key == "in_transit_warehouse" {
                     page_head::request_transit_event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose", &chosen);
                 } else if desk_ref.update_items.is_some() {
@@ -4289,6 +4297,13 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |action, value| page_head::request_transit_event(&app.unwrap(), &mut state.borrow_mut(),
             &mut desk.borrow_mut(), action.as_str(), value.as_str())
+    });
+    app.on_procurement_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, key, value| procurement::event(&app.unwrap(), &mut state.borrow_mut(),
+            &mut desk.borrow_mut(), action.as_str(), key.as_str(), value.as_str())
     });
     app.on_created_order_picked({
         let app = app.as_weak();
