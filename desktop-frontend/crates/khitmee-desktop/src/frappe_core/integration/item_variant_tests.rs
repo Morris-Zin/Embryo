@@ -108,3 +108,55 @@ fn multiple_variants_send_the_selected_attribute_values() {
         }));
     });
 }
+
+#[test]
+fn existing_and_manufacturer_variants_open_saved_items() {
+    run_ui(|events| {
+        for (action, code) in [("Single Variant", "SHIRT-BL"), ("Variant", "SHIRT-MFG")] {
+            let server = DeskServer::new(move |request| {
+                let message = match request.route.as_str() {
+                    "POST /api/method/erpnext.controllers.item_variant.get_variant" => {
+                        let args: Value = serde_json::from_str(&request.body).unwrap();
+                        if action == "Variant" {
+                            assert_eq!(args, json!({"template":"SHIRT", "manufacturer":"MFG",
+                                "manufacturer_part_no":"42"}));
+                            json!({"doctype":"Item","name":code,"variant_of":"SHIRT"})
+                        } else {
+                            assert_eq!(args, json!({"template":"SHIRT","args":{"Color":"Blue","use_template_image":0}}));
+                            json!(code)
+                        }
+                    }
+                    _ => Value::Null,
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = template(&server.url);
+            let app = &fixture.app;
+            if action == "Variant" {
+                fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()
+                    ["variant_based_on"] = json!("Manufacturer");
+            }
+            app.invoke_frappe_action_selected(action.into());
+            assert!(app.get_quick_entry_open());
+            if action == "Variant" {
+                app.invoke_quick_entry_field_edited("manufacturer".into(), "MFG".into());
+                app.invoke_quick_entry_field_edited("manufacturer_part_no".into(), "42".into());
+            } else {
+                app.invoke_quick_entry_field_edited("Color".into(), "Blue".into());
+            }
+            app.invoke_quick_entry_save_clicked();
+            if action == "Single Variant" {
+                events.until("existing variant action", || app.get_quick_entry_prompt_action() == "Open Variant");
+                assert_eq!(fixture.state.borrow().frappe_current_document, "SHIRT");
+                app.invoke_quick_entry_save_clicked();
+            }
+            events.until("variant form route", || {
+                matches!(fixture.desk.borrow().router.current(), Route::Form { doctype, name }
+                    if doctype == "Item" && name == code)
+            });
+            assert!(!app.get_quick_entry_open());
+            assert!(server.requests.lock().unwrap().iter().all(|request|
+                !request.route.ends_with(".create_variant")));
+        }
+    });
+}
