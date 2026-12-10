@@ -171,6 +171,47 @@ fn drag_to_closed(v2: bool, method: &'static str, args: Value) {
 }
 
 #[test]
+fn kanban_v2_uses_the_saved_column_and_removes_cards_saved_off_board() {
+    run_ui(|events| {
+        for saved in ["Open", "Archived"] {
+            let server = DeskServer::new(move |request| {
+                assert_eq!(request.route, SET_VALUE);
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                    "doctype": DOCTYPE, "name": OPEN_CARD, "fieldname": "status", "value": "Closed",
+                }));
+                DeskReply::json(json!({"message": {"name": OPEN_CARD, "status": saved}}))
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Kanban {
+                doctype: DOCTYPE.into(), board: BOARD.into(),
+            });
+            let app = &fixture.app;
+            {
+                let mut desk = fixture.desk.borrow_mut();
+                desk.views.active_doctype = DOCTYPE.into();
+                desk.views.active_view = FrappeViewMode::Kanban;
+                let mut kanban = kanban_state(true);
+                kanban.columns[0].cards.insert(0, card("TODO-OPEN-OTHER", "Open"));
+                kanban.columns[0].count_text = "2".into();
+                desk.views.kanban = kanban;
+                sync_views_to_ui(app, &desk);
+            }
+            app.invoke_kanban_card_moved(OPEN_CARD.into(), "Open".into(), "Closed".into(), 0.0);
+            events.until("Kanban v2 saved column", || !app.get_kanban_loading());
+            let open = app.get_kanban_columns().row_data(0).unwrap();
+            let closed = app.get_kanban_columns().row_data(1).unwrap();
+            assert_eq!(closed.cards.row_count(), 1);
+            assert_eq!(closed.count_text, "1");
+            let expected = if saved == "Open" { vec![OPEN_CARD, "TODO-OPEN-OTHER"] }
+                else { vec!["TODO-OPEN-OTHER"] };
+            assert_eq!(open.cards.iter().map(|card| card.name.to_string()).collect::<Vec<_>>(), expected);
+            assert_eq!(open.count_text.to_string(), expected.len().to_string());
+            assert_eq!(app.get_view_error_message(), "The card was saved in another column");
+            assert_eq!(server.requests.lock().unwrap().len(), 1);
+        }
+    });
+}
+
+#[test]
 fn dragging_within_a_legacy_kanban_lane_persists_the_new_order() {
     run_ui(|events| {
         const OTHER: &str = "TODO-OPEN-OTHER";
