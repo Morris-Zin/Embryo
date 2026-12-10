@@ -2228,6 +2228,7 @@ pub(super) struct FormExtras {
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
     pub(super) customer_companies: Option<serde_json::Value>,
+    pub(super) party_overview: Option<super::integration::party_overview::Overview>,
     pub(super) item_prices: Option<serde_json::Value>,
     pub(super) item_price_filters: Option<(String, serde_json::Value)>,
     pub(super) item_stock_rows: Vec<serde_json::Value>,
@@ -2576,25 +2577,32 @@ fn build_form_panels(
             actions: slint_model(actions), y: panel_y, height,
         });
     };
-    if fields.contains(&"overview_html") && doctype == "Customer" {
-        let companies = extras.customer_companies.as_ref().and_then(|value| value.as_array());
-        let has_activity = companies.is_some_and(|companies| !companies.is_empty());
-        let heading = if has_activity { "Customer activity" } else { "No activity yet" };
-        let company_text = companies.into_iter().flatten().filter_map(|row| {
-            row.as_str().or_else(|| row["company"].as_str())
-        }).collect::<Vec<_>>().join(", ");
-        let description = if has_activity { company_text.as_str() } else {
+    if fields.contains(&"overview_html") && matches!(doctype, "Customer" | "Supplier") {
+        let activity = extras.party_overview.as_ref().is_some()
+            || extras.customer_companies.as_ref().and_then(|value| value.as_array()).is_some_and(|rows| !rows.is_empty());
+        let empty = if doctype == "Customer" {
             "Quotations, orders, invoices and payments for this customer will show up here."
+        } else {
+            "Quotations, orders, bills and payments for this supplier will show up here."
         };
-        let mut actions = vec![
-            action("New Quotation", "Quotation", "party_name", ""),
-            action("New Sales Order", "Sales Order", "customer", ""),
-        ];
-        if has_activity && can_write {
+        let mut actions = if let Some(overview) = &extras.party_overview {
+            overview.cards(doctype).into_iter().map(|(label, report)| {
+                action(&label, report, "party_overview", "")
+            }).collect()
+        } else { Vec::new() };
+        if activity && doctype == "Customer" && can_write {
             actions.push(action("Set Credit Limit", "Customer", "credit_limits", ""));
+        } else if !activity {
+            let targets = if doctype == "Customer" { ["Quotation", "Sales Order"] }
+                else { ["Request for Quotation", "Purchase Order"] };
+            actions.extend(targets.into_iter().filter(|target| frappe_boot_user_can(boot, "can_create", target))
+                .map(|target| action(&format!("New {target}"), target, "", "")));
         }
-        push("overview", heading, description, actions, y, 194.0);
-        y += 194.0;
+        let heading = if activity { "Overview" } else { "No activity yet" };
+        let description = extras.party_overview.as_ref().map_or(empty, |overview| overview.company.as_str());
+        push(if activity { "items" } else { "overview" }, heading, description, actions, y,
+            if activity { 270.0 } else { 194.0 });
+        y += if activity { 270.0 } else { 194.0 };
     }
     let mut address_height = 0.0f32;
     for (field, list, kind, target, empty) in [
@@ -2735,11 +2743,9 @@ fn load_form_extras(
             extras.avatar_bytes = client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default();
         }
         let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
-        if doctype == "Customer" && has_field("overview_html") {
-            extras.customer_companies = client.post_method(
-                "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
-                &serde_json::json!({"customer": name}),
-            ).ok();
+        if has_field("overview_html") {
+            (extras.customer_companies, extras.party_overview) =
+                super::integration::party_overview::load(client, doctype, name, boot);
         }
         if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
             extras.onload = client.load_doc_with_info(doctype, name).ok()

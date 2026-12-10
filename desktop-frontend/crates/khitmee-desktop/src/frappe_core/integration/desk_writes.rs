@@ -51,6 +51,10 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if field == "party_overview" {
+                super::party_overview::navigate(&app, &state, &mut desk, &target);
+                return;
+            }
             if super::party_items::panel_action(&app, &mut state, &mut desk, target.as_str(), field.as_str()) {
                 return;
             }

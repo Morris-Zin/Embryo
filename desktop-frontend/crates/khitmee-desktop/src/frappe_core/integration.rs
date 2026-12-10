@@ -11,6 +11,7 @@ pub(crate) mod desk_writes;
 pub(super) mod party_configuration;
 mod item_transactions;
 mod party_items;
+pub(super) mod party_overview;
 mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
