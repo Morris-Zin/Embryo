@@ -186,12 +186,12 @@ pub(super) struct ScanOutcome {
     pub selector_row: Option<usize>,
 }
 
-pub(super) fn legacy_tracking_preferred(boot: Option<&Value>) -> bool {
+pub(in crate::frappe_core) fn legacy_tracking_preferred(boot: Option<&Value>) -> bool {
     let Some(value) = boot.and_then(|boot| boot["user"]["defaults"].get("use_serial_batch_fields")) else { return false };
     number(value.as_array().and_then(|values| values.first()).unwrap_or(value)) == 1.0
 }
 
-pub(super) fn inherit_tracking_preference(row: &mut Value, legacy_tracking: bool) {
+pub(in crate::frappe_core) fn inherit_tracking_preference(row: &mut Value, legacy_tracking: bool) {
     if legacy_tracking && !truthy(&row["serial_and_batch_bundle"]) {
         row["use_serial_batch_fields"] = json!(1);
     }

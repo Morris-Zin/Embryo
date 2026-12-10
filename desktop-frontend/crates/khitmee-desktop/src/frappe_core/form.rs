@@ -2360,6 +2360,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                                 }
                             }
                         }
+                        if target == "Stock Entry" && super::integration::stock_entry::legacy_tracking_preferred(boot.as_ref()) {
+                            for row in doc["items"].as_array_mut().into_iter().flatten() {
+                                super::integration::stock_entry::inherit_tracking_preference(row, true);
+                            }
+                        }
                         doc
                     }
                 }
