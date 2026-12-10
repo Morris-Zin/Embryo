@@ -3,6 +3,7 @@ use crate::frappe_core::{boot::frappe_boot_user_can, form::frappe_truthy};
 use crate::frappe_write::child_table::add_child_row;
 use serde_json::{Value, json};
 use slint::Model;
+use std::collections::HashMap;
 
 const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
 const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
@@ -952,13 +953,23 @@ pub(super) fn map_item_sources(
     quantity: &str,
     mapping_args: Option<&Value>,
 ) {
-    let Route::NewForm { doctype } = desk.router.current() else {
+    if names.is_empty() {
         return;
+    }
+    let (doctype, name) = match desk.router.current() {
+        Route::Form { doctype, name } => (doctype, Some(name.as_str())),
+        Route::NewForm { doctype } => (doctype, None),
+        _ => return,
     };
     let Some(method) = item_source_method(doctype, source) else {
         return;
     };
-    let Some(mut draft) = state.frappe_current_document_payload.clone() else {
+    let Some(mut draft) = state.frappe_current_document_payload.clone()
+        .filter(|draft| {
+            draft["docstatus"] == 0 && draft["doctype"] == doctype.as_str()
+                && name.is_none_or(|name| draft["name"] == name)
+        })
+    else {
         return;
     };
     let target = doctype.clone();
@@ -988,7 +999,7 @@ pub(super) fn map_item_sources(
             "transaction_date": draft["transaction_date"], "ignore_pricing_rule": draft["ignore_pricing_rule"],
             "doctype": target,
         });
-        load_draft(app, state, desk, target, move |client| {
+        load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
             let items = khitmee_erp::views::retry_when_busy(|| {
                 client.get_method(method, &[("row", &row.to_string())])
             }).map_err(|error| friendly_message(error.as_ref()))?;
@@ -1021,24 +1032,80 @@ pub(super) fn map_item_sources(
                 }
                 draft = preview;
             }
-            Ok(draft)
+            Ok(DraftOutcome::Mapped(draft, Vec::new()))
         });
         return;
     }
     let mut args = json!({
-        "method": method, "source_names": json!(names).to_string(), "target_doc": draft.to_string(),
+        "method": method, "target_doc": draft.to_string(),
     });
     if let Some(mapping_args) = mapping_args {
         args["args"] = mapping_args.to_string().into();
     }
-    fetch_draft(
-        app,
-        state,
-        desk,
-        &target,
-        "frappe.model.mapper.map_docs",
-        args,
-    );
+    let source_field = items_meta.as_ref().and_then(|(_, child)| {
+        crate::frappe_core::boot::frappe_fields(child).iter().rev()
+            .find(|field| field["options"] == source)?["fieldname"].as_str().map(str::to_owned)
+    });
+    let source = source.to_owned();
+    let names = names.to_vec();
+    load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
+        let mut pending = Vec::new();
+        let mut duplicates = Vec::new();
+        for name in &names {
+            if let Some(field) = &source_field {
+                let imported = item_quantities(items(&draft).filter(|row| row[field] == name.as_str()));
+                if !imported.is_empty() {
+                    let source_doc = client.load_doc_with_info(&source, name)
+                        .map_err(|error| friendly_message(error.as_ref()))?.doc;
+                    if item_quantities(items(&source_doc)).into_iter().all(|(item, qty)| {
+                        qty <= imported.get(item).copied().unwrap_or_default()
+                    }) {
+                        duplicates.push(format!("{source} {name}"));
+                        continue;
+                    }
+                }
+            }
+            pending.push(name);
+        }
+        if pending.is_empty() {
+            return Ok(DraftOutcome::DuplicateSource(duplicates));
+        }
+        args["source_names"] = json!(pending).to_string().into();
+        client.post_method("frappe.model.mapper.map_docs", &args)
+            .map(|document| DraftOutcome::Mapped(document, duplicates))
+            .map_err(|error| friendly_message(error.as_ref()))
+    });
+}
+
+fn item_quantities<'a>(rows: impl Iterator<Item = &'a Value>) -> HashMap<&'a str, f64> {
+    let mut quantities = HashMap::new();
+    for row in rows {
+        if let Some(item) = row["item_code"].as_str() {
+            *quantities.entry(item).or_default() += number(&row["qty"]);
+        }
+    }
+    quantities
+}
+
+enum DraftOutcome {
+    Mapped(Value, Vec<String>),
+    DuplicateSource(Vec<String>),
+}
+
+fn show_duplicate_sources(app: &AppWindow, sources: Vec<String>) {
+    if sources.is_empty() {
+        return;
+    }
+    let message = sources.iter().map(|source| format!("You have already selected items from {source}"))
+        .collect::<Vec<_>>().join("\n");
+    app.set_frappe_message_title("Message".into());
+    app.set_frappe_message_text(message.into());
+    app.set_frappe_message_open(true);
+}
+
+enum DraftDestination {
+    Created(String),
+    Current(String),
 }
 
 pub(super) fn fetch_draft(
@@ -1049,9 +1116,10 @@ pub(super) fn fetch_draft(
     endpoint: &'static str,
     args: Value,
 ) {
-    load_draft(app, state, desk, target.to_owned(), move |client| {
+    load_draft(app, state, desk, DraftDestination::Created(target.to_owned()), move |client| {
         client
             .post_method(endpoint, &args)
+            .map(|document| DraftOutcome::Mapped(document, Vec::new()))
             .map_err(|error| friendly_message(error.as_ref()))
     });
 }
@@ -1060,8 +1128,8 @@ fn load_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
-    target: String,
-    load: impl FnOnce(khitmee_erp::ErpClient) -> Result<Value, String> + Send + 'static,
+    destination: DraftDestination,
+    load: impl FnOnce(khitmee_erp::ErpClient) -> Result<DraftOutcome, String> + Send + 'static,
 ) {
     let Some(client) = state.erp_client.clone() else {
         return;
@@ -1089,13 +1157,36 @@ fn load_draft(
                     );
                     return;
                 }
+                let target = match &destination {
+                    DraftDestination::Created(target) | DraftDestination::Current(target) => target,
+                };
                 match result {
-                    Ok(mut response) if response["doctype"] == target
+                    Ok(DraftOutcome::DuplicateSource(sources)) => show_duplicate_sources(&app, sources),
+                    Ok(DraftOutcome::Mapped(mut response, duplicates)) if response["doctype"] == target.as_str()
                         && response["docstatus"].as_i64().unwrap_or(0) == 0 =>
                     {
+                        if matches!(&destination, DraftDestination::Current(_)) {
+                            if let Some(before) = current_document.as_ref() {
+                                if !response["name"].is_null() && response["name"] != before["name"] {
+                                    show_alert("ERPNext returned a different draft document", "red");
+                                    return;
+                                }
+                                for key in ["name", "__islocal", "__onload"] {
+                                    if let Some(value) = before.get(key) {
+                                        response[key] = value.clone();
+                                    }
+                                }
+                            }
+                            response["__unsaved"] = json!(1);
+                            state.frappe_current_document_payload = Some(response);
+                            state.frappe_form_dirty = true;
+                            crate::frappe_core::form::repaint_frappe_form(&app, state);
+                            show_duplicate_sources(&app, duplicates);
+                            return;
+                        }
                         if let Some(name) = saved_mapped_draft_name(&response) {
                             navigate_and_load(&app, state, desk, Route::Form {
-                                doctype: target,
+                                doctype: target.clone(),
                                 name: name.to_owned(),
                             });
                             return;
@@ -1105,13 +1196,13 @@ fn load_draft(
                         response["__islocal"] = json!(1);
                         response["__unsaved"] = json!(1);
                         if response["name"].as_str().is_none_or(str::is_empty) {
-                            response["name"] = khitmee_erp::write_path::local_doc_name(&target, 1).into();
+                            response["name"] = khitmee_erp::write_path::local_doc_name(target, 1).into();
                         }
                         desk_writes::open_new_form(
                             &app,
                             state,
                             desk,
-                            target,
+                            target.clone(),
                             Some(response),
                         );
                     }
@@ -1133,6 +1224,178 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn item_mapping_shows_feedback_for_a_fully_imported_source() {
+        const SOURCE: &str = "POST /api/method/frappe.desk.form.load.getdoc";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                SOURCE => DeskReply::json(json!({"docs": [{
+                    "name": "PO-1", "doctype": "Purchase Order", "items": [{"item_code": "Widget", "qty": 3}],
+                }]})),
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Purchase Invoice".into(), name: "PI-1".into(),
+            });
+            let app = &fixture.app;
+            let doc = json!({"doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                "items": [{"item_code": "Widget", "qty": 1, "purchase_order": "PO-1"},
+                          {"item_code": "Widget", "qty": 2, "purchase_order": "PO-1"}],
+            });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Purchase Invoice".into()];
+                state.frappe_current_document = "PI-1".into();
+                state.frappe_current_document_payload = Some(doc.clone());
+                state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Purchase Invoice", "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": "Purchase Invoice Item"},
+                    ]},
+                    {"doctype": "DocType", "name": "Purchase Invoice Item", "fields": [
+                        {"fieldname": "purchase_order", "fieldtype": "Link", "options": "Purchase Order"},
+                    ]},
+                ]}));
+            }
+            app.invoke_frappe_form_source_picked("Purchase Order".into(), "PO-1".into(), "".into());
+            events.until("duplicate source message", || app.get_frappe_message_open());
+            assert_eq!(app.get_frappe_message_text(), "You have already selected items from Purchase Order PO-1");
+            assert_eq!(fixture.state.borrow().frappe_current_document_payload, Some(doc));
+            let requests = server.requests.lock().unwrap();
+            assert!(requests.iter().all(|request| !request.route.ends_with(".map_docs")));
+            let source = requests.iter().find(|request| request.route == SOURCE).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&source.body).unwrap(),
+                json!({"doctype": "Purchase Order", "name": "PO-1"}));
+        });
+    }
+
+    #[test]
+    fn item_mapping_refreshes_the_current_saved_draft_without_reloading_it() {
+        const MAPPER: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                match request.route.as_str() {
+                    MAPPER => DeskReply::json(json!({"message": {
+                        "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                        "items": [{"item_code": "Imported", "purchase_order": "PO-1"}],
+                        "remarks": "Unsaved note",
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                }
+            });
+            let route = Route::Form { doctype: "Purchase Invoice".into(), name: "PI-1".into() };
+            let fixture = DeskFixture::signed_in(&server.url, route.clone());
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Purchase Invoice".into()];
+                state.frappe_current_document = "PI-1".into();
+                state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Purchase Invoice", "fields": []}
+                ]}));
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                    "remarks": "Unsaved note", "items": [],
+                }));
+                state.desk_loads.form_extras = Some(Default::default());
+                state.frappe_active_tab = 1;
+                state.frappe_form_dirty = true;
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            assert!(app.get_frappe_form_source_actions().iter().any(|action| action == "Purchase Order"));
+            app.invoke_frappe_form_source_picked("Purchase Order".into(), "PO-1".into(), "".into());
+            events.until("imported items", || fixture.state.borrow().frappe_current_document_payload.as_ref()
+                .is_some_and(|doc| doc["items"][0]["item_code"] == "Imported"));
+            let state = fixture.state.borrow();
+            assert_eq!(fixture.desk.borrow().router.current(), &route);
+            assert_eq!(state.frappe_current_document, "PI-1");
+            assert_eq!(state.frappe_active_tab, 1);
+            assert!(state.frappe_form_dirty);
+            let requests = server.requests.lock().unwrap();
+            assert!(requests.iter().all(|request| !request.route.ends_with("/PI-1")
+                && !request.route.ends_with(".getdoc")));
+            let mapped = requests.iter().filter(|request| request.route == MAPPER).collect::<Vec<_>>();
+            assert_eq!(mapped.len(), 1);
+            let args: Value = serde_json::from_str(&mapped[0].body).unwrap();
+            assert_eq!(args["method"], "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice");
+            assert_eq!(args["source_names"], r#"["PO-1"]"#);
+            let target: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+            assert_eq!(target["name"], "PI-1");
+            assert_eq!(target["remarks"], "Unsaved note");
+        });
+    }
+
+    #[test]
+    fn item_mapping_picker_skips_only_fully_imported_sources() {
+        const SOURCE: &str = "POST /api/method/frappe.desk.form.load.getdoc";
+        const MAPPER: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                route if route.starts_with("GET /api/method/frappe.desk.search.search_widget") => {
+                    DeskReply::json(json!({"message": [{"name": "PO-1"}, {"name": "PO-2"}, {"name": "PO-3"}]}))
+                }
+                SOURCE => {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args["doctype"], "Purchase Order");
+                    let mut rows = vec![json!({"item_code": "Widget", "qty": 3})];
+                    if args["name"] == "PO-2" {
+                        rows.push(json!({"item_code": "Widget", "qty": 3}));
+                    }
+                    DeskReply::json(json!({"docs": [{
+                        "doctype": "Purchase Order", "name": args["name"], "items": rows,
+                    }]}))
+                }
+                MAPPER => {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args["source_names"], r#"["PO-2"]"#);
+                    let mut target: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+                    assert_eq!(target["name"], "PI-1");
+                    target["items"].as_array_mut().unwrap()
+                        .push(json!({"item_code": "Widget", "qty": 3, "purchase_order": "PO-2"}));
+                    DeskReply::json(json!({"message": target}))
+                }
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let route = Route::Form { doctype: "Purchase Invoice".into(), name: "PI-1".into() };
+            let fixture = DeskFixture::signed_in(&server.url, route.clone());
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Purchase Invoice".into()];
+                state.frappe_current_document = "PI-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
+                    "items": [
+                        {"item_code": "Widget", "qty": 1, "purchase_order": "PO-1"},
+                        {"item_code": "Widget", "qty": 2, "purchase_order": "PO-1"},
+                        {"item_code": "Widget", "qty": 3, "purchase_order": "PO-2"},
+                        {"item_code": "Widget", "qty": 3, "purchase_order": "PO-3"},
+                    ],
+                }));
+                state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Purchase Invoice", "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": "Purchase Invoice Item"},
+                    ]},
+                    {"doctype": "DocType", "name": "Purchase Invoice Item", "fields": [
+                        {"fieldname": "purchase_order", "fieldtype": "Link", "options": "Purchase Order"},
+                    ]},
+                ]}));
+            }
+            app.invoke_frappe_source_event("open".into(), "Purchase Order".into(), "".into());
+            events.until_with_timers("purchase order choices", || app.get_frappe_source_rows().row_count() == 3);
+            for name in ["PO-1", "PO-2", "PO-3"] {
+                app.invoke_frappe_source_event("check".into(), name.into(), "1".into());
+            }
+            app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
+            events.until("duplicate sources message", || app.get_frappe_message_open());
+            assert_eq!(app.get_frappe_message_text(),
+                "You have already selected items from Purchase Order PO-1\nYou have already selected items from Purchase Order PO-3");
+            assert_eq!(fixture.desk.borrow().router.current(), &route);
+            let state = fixture.state.borrow();
+            assert!(state.frappe_form_dirty);
+            assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap().len(), 5);
+        });
+    }
 
     #[test]
     fn sales_order_delivery_note_uses_selected_delivery_dates_and_opens_draft() {
