@@ -1211,7 +1211,8 @@ pub(super) fn start_link_search(
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
-    let options = desk.source_picker.as_ref().and_then(|picker| picker.link_options(key))
+    let options = desk.source_picker.as_ref()
+        .and_then(|picker| picker.link_options(key, state.frappe_current_document_payload.as_ref()?))
         .or_else(|| desk.procurement_dialog.as_ref()?.lookup(key))
         .or_else(|| {
             let doc = state.frappe_current_document_payload.as_ref()?;
