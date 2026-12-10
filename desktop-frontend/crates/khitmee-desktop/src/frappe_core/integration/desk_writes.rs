@@ -2,6 +2,7 @@ use super::*;
 use super::journal_entry;
 use super::link_queries::FormLink;
 use super::stock_entry;
+use super::stock_selector;
 use super::stock_warehouses;
 use super::super::form::{frappe_child_table_multiple_add, set_edited_field};
 use super::super::list::frappe_js_truthy;
@@ -943,6 +944,7 @@ fn edit_stock_entry_row(
     let defaults = state.sysdefaults.clone();
     let boot = state.frappe_boot.clone();
     let metadata = state.frappe_metadata.get("Stock Entry").cloned();
+    let item_changed = field == "item_code";
     let field = field.to_owned();
     let original = doc.clone();
     spawn_form_operation(app, desk, move || {
@@ -955,9 +957,16 @@ fn edit_stock_entry_row(
         if state.frappe_current_document_payload.as_ref() != Some(&original) {
             return;
         }
+        let select = item_changed && result.as_ref().is_ok_and(|doc| {
+            let row = &doc["items"][index];
+            frappe_js_truthy(&row["has_serial_no"]) || frappe_js_truthy(&row["has_batch_no"])
+        });
         match result {
             Ok(doc) => show_transaction_item_result(app, state, desk, doc, None, None),
             Err(error) => show_alert(error, "red"),
+        }
+        if select {
+            stock_selector::open(app, state, desk, index);
         }
     });
 }
@@ -1220,7 +1229,8 @@ pub(super) fn start_link_search(
                 "filters": {"company": doc["company"], "is_group": 0, "warehouse_type": "Transit"},
             }))
         })
-        .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)));
+        .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)))
+        .or_else(|| stock_selector::link_options(state, quick, key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {

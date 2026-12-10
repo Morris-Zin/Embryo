@@ -553,6 +553,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> error-message: "";
     in property <bool> busy: false;
     callback field-edited(string, string);
+    callback field-committed(string);
     callback link-search-requested(string, string);
     callback save-clicked();
     callback edit-full-form-clicked();
@@ -732,6 +733,8 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             read-only: field.read-only;
                             show-search-affordance: field.fieldtype == "Link";
                             edited(val) => { root.field-edited(field.key, val); }
+                            accepted(_) => { root.field-committed(field.key); }
+                            focus-lost(_) => { root.field-committed(field.key); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
                     }
@@ -761,7 +764,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
 
                 DialogActionButton {
                     text: root.busy ? "Saving..." : root.primary-label;
-                    width: root.selection-dialog ? 180px : 96px;
+                    width: root.primary-label == "Add Serial / Batch Bundle" ? 210px : root.selection-dialog ? 180px : 96px;
                     primary: true;
                     enabled: !root.busy;
                     clicked => { root.save-clicked(); }
@@ -959,7 +962,12 @@ export component FrappeChildRowModal inherits Rectangle {
                             selected(value) => { root.field-edited(field.key, value); }
                         }
 
-                        if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.key == "add_serial_batch_bundle": DialogActionButton {
+                            text: field.label;
+                            enabled: !root.read-only && !field.read-only;
+                            clicked => { root.field-accepted(field.key, ""); }
+                        }
+                        if field.key != "add_serial_batch_bundle" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
