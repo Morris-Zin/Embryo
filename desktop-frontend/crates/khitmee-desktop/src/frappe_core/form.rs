@@ -2236,6 +2236,7 @@ pub(super) struct FormExtras {
     pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
     pub(super) party_specific_items: Option<serde_json::Value>,
+    pub(super) party_rule_list: super::integration::party_items::RuleList,
     pub(super) item_asset_naming_series: Option<String>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2530,6 +2531,9 @@ fn load_deferred_form_data(
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if let Some(current) = state.desk_loads.form_extras.as_ref() {
             extras.item_prices = current.item_prices.clone();
+            extras.frequently_ordered_items.clone_from(&current.frequently_ordered_items);
+            extras.party_specific_items.clone_from(&current.party_specific_items);
+            extras.party_rule_list.clone_from(&current.party_rule_list);
             if current.item_stock_loaded {
                 extras.item_stock_loaded = true;
                 extras.item_stock_rows.clone_from(&current.item_stock_rows);
@@ -2654,31 +2658,34 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
     }
     if fields.contains(&"party_specific_items_html") {
         let rows = extras.party_specific_items.as_ref().and_then(|value| value.as_array()).map(Vec::as_slice).unwrap_or_default();
-        let names = rows.iter().filter_map(|row| {
-            let value = row["based_on_value"].as_str()?;
-            let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
-            let label = row["item_name"].as_str().filter(|name| !name.is_empty()).unwrap_or(value);
-            Some(format!("{kind}: {label}"))
-        }).collect::<Vec<_>>();
-        let description = if names.is_empty() {
-            "When selling to this customer, only these items can be selected.
-
-No limits set. Every item can be sold to this customer.".to_owned()
+        let searchable = extras.party_rule_list.search_visible(rows.len());
+        let (visible, total) = extras.party_rule_list.page(rows);
+        let context = if doctype == "Customer" {
+            "When selling to this customer, only these items can be selected."
         } else {
-            format!("When selling to this customer, only these items can be selected.
-
-{}", names.join(", "))
+            "When buying from this supplier, only these items can be selected."
         };
+        let status = if rows.is_empty() {
+            "No limits set.".into()
+        } else if total == 0 {
+            "No matching restrictions.".into()
+        } else if visible.len() < total {
+            format!("Showing {} of {total}", visible.len())
+        } else {
+            String::new()
+        };
+        let description = if status.is_empty() { context.into() } else { format!("{context}\n{status}") };
         let mut actions = Vec::new();
         let can = |permission| frappe_boot_user_can(boot, permission, "Party Specific Item");
         if can("can_create") {
             actions.push(action("Add", "Party Specific Item", "party", ""));
         }
-        for row in rows {
+        let more = visible.len() < total;
+        for row in visible {
             let Some(value) = row["based_on_value"].as_str() else { continue };
             let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
-            let label = row["item_name"].as_str().unwrap_or(value);
-            actions.push(action(label, kind, "", value));
+            let label = row["item_name"].as_str().filter(|name| !name.is_empty()).unwrap_or(value);
+            actions.push(action(&format!("{kind}: {label}"), kind, "", value));
             if let Some(name) = row["name"].as_str() {
                 if kind != "Item" && frappe_truthy(row.get("item_count")) {
                     actions.push(action(&format!("View items in {label}"), "Party Specific Item", &format!("show:{name}"), ""));
@@ -2688,8 +2695,13 @@ No limits set. Every item can be sold to this customer.".to_owned()
                 }
             }
         }
-        let height = (114.0 + actions.len() as f32 * 32.0).max(250.0);
-        push("items", &format!("{doctype} Specific Items"), &description, actions, y, height);
+        if more {
+            actions.push(action("Load More", "Party Specific Item", "more", ""));
+        }
+        let offset = if searchable { 146.0 } else { 114.0 };
+        let height = (offset + actions.len() as f32 * 32.0).max(250.0);
+        let kind = if searchable { "party-item-rules-search" } else { "items" };
+        push(kind, &format!("{doctype} Specific Items"), &description, actions, y, height);
         y += height;
     }
     if doctype == "Item" && fields.contains(&"prices_html") {
@@ -3409,6 +3421,9 @@ fn apply_frappe_form(
     );
     cursor_y = panel_end;
     let has_panels = !panels.is_empty();
+    let rule_panel = panels.iter().find(|panel| panel.kind == "party-item-rules-search");
+    app.set_frappe_party_item_rule_search_y(rule_panel.map_or(-1.0, |panel| panel.y + 91.0));
+    app.set_frappe_party_item_rule_query(extras.party_rule_list.query.as_str().into());
     app.set_frappe_form_panels(slint_model(panels));
     let dashboard_enabled = boot
         .as_ref()
@@ -4208,6 +4223,8 @@ pub(crate) fn show_form_pick_document_empty_state(
     app.set_frappe_activity_y(140.0);
     app.set_status_text(format!("Choose a {doctype} document").into());
     app.set_frappe_form_tabs(slint_model(Vec::<FrappeFormTab>::new()));
+    app.set_frappe_party_item_rule_search_y(-1.0);
+    app.set_frappe_party_item_rule_query("".into());
     app.set_frappe_form_panels(slint_model(Vec::<FrappeFormPanel>::new()));
     app.set_frappe_form_has_avatar_image(false);
     app.set_frappe_form_avatar_image(slint::Image::default());

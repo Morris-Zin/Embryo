@@ -5,6 +5,48 @@ use serde_json::{json, Value};
 
 const RULE: &str = "Party Specific Item";
 const RULES: &str = "erpnext.selling.doctype.party_specific_item.party_specific_item.get_party_specific_items";
+const PAGE_SIZE: usize = 10;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::frappe_core) struct RuleList {
+    pub query: String,
+    extra_pages: usize,
+}
+
+impl RuleList {
+    pub(in crate::frappe_core) fn search_visible(&self, row_count: usize) -> bool {
+        row_count > PAGE_SIZE || !self.query.is_empty()
+    }
+
+    pub(in crate::frappe_core) fn page<'a>(&self, rows: &'a [Value]) -> (Vec<&'a Value>, usize) {
+        let term = self.query.trim().to_lowercase();
+        let mut visible = Vec::new();
+        let mut total = 0;
+        let limit = (1 + self.extra_pages) * PAGE_SIZE;
+        for row in rows {
+            if term.is_empty() || row.as_object().into_iter().flat_map(|row| row.values()).any(|value| {
+                !value.is_null() && crate::frappe_report::format::value_to_text(value).to_lowercase().contains(&term)
+            }) {
+                total += 1;
+                if visible.len() < limit {
+                    visible.push(row);
+                }
+            }
+        }
+        (visible, total)
+    }
+}
+
+pub(super) fn search_rules(app: &AppWindow, state: &mut PilotState, query: &str) {
+    if party(state).is_none() || !allowed(state, "can_read") {
+        return;
+    }
+    let count = rules(state).len();
+    if let Some(extras) = state.desk_loads.form_extras.as_mut().filter(|extras| extras.party_rule_list.search_visible(count)) {
+        extras.party_rule_list = RuleList { query: query.into(), ..Default::default() };
+        super::super::form::render_frappe_form(app, state, true);
+    }
+}
 pub(super) const ITEM_QUERY: &str = "erpnext.selling.doctype.party_specific_item.party_specific_item.party_item_query";
 
 fn party(state: &PilotState) -> Option<(&str, &str)> {
@@ -47,7 +89,16 @@ pub(super) fn panel_action(
     if target != RULE {
         return false;
     }
-    if action == "party" && allowed(state, "can_create") && !desk.write.state.quick_entry.open {
+    if action == "more" && allowed(state, "can_read") {
+        let more = state.desk_loads.form_extras.as_ref().is_some_and(|extras| {
+            let (rows, total) = extras.party_rule_list.page(rules(state));
+            rows.len() < total
+        });
+        if more {
+            state.desk_loads.form_extras.as_mut().unwrap().party_rule_list.extra_pages += 1;
+            super::super::form::render_frappe_form(app, state, true);
+        }
+    } else if action == "party" && allowed(state, "can_create") && !desk.write.state.quick_entry.open {
         open_prompt(app, state, desk, doctype);
     } else if let Some(name) = action.strip_prefix("remove:").filter(|_| allowed(state, "can_delete")) {
         if let Some(rule) = rule(state, name).filter(|rule| !frappe_truthy(rule.get("party"))) {
@@ -170,7 +221,9 @@ pub(super) fn remove(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
 fn refresh(app: &AppWindow, state: &mut PilotState, rows: khitmee_erp::ErpResult<Value>, success: &str) {
     match rows {
         Ok(rows) => {
-            state.desk_loads.form_extras.get_or_insert_with(Default::default).party_specific_items = Some(rows);
+            let extras = state.desk_loads.form_extras.get_or_insert_with(Default::default);
+            extras.party_specific_items = Some(rows);
+            extras.party_rule_list.extra_pages = 0;
             repaint_frappe_form(app, state);
             show_alert(success, "green");
         }
