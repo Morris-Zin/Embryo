@@ -50,7 +50,7 @@ pub(in crate::frappe_core) fn load(
     let endpoint = |method: &str| format!("{}.{method}", party.prefix);
     let companies = client.post_method(&endpoint(&format!("get_{}_companies", party.key)), &args).ok();
     let company = companies.as_ref().and_then(Value::as_array).and_then(|companies| {
-        let default = boot.and_then(|boot| boot["user"]["defaults"].get("company"));
+        let default = boot.and_then(|boot| boot["user"]["defaults"].get("Company").or_else(|| boot["user"]["defaults"].get("company")));
         let default = default.and_then(|value| value.as_array().and_then(|items| items.first()).or(Some(value)))
             .and_then(Value::as_str);
         default.filter(|default| companies.iter().any(|company| company == *default))
@@ -60,12 +60,12 @@ pub(in crate::frappe_core) fn load(
     args["company"] = json!(company);
     let accounts = [party.invoice, "GL Entry"].iter()
         .all(|doctype| frappe_boot_user_can(boot, "can_read", doctype));
+    let sales_args = json!({(party.key): name, "company": company, "period": "Current Fiscal Year"});
+    let sales = client.post_method(&endpoint(&format!("get_{}_overview", party.key)), &sales_args)
+        .unwrap_or(Value::Null);
     let balances = if accounts {
         client.post_method(&endpoint(party.balance), &args).unwrap_or(Value::Null)
     } else { Value::Null };
-    args["period"] = json!("Current Fiscal Year");
-    let sales = client.post_method(&endpoint(&format!("get_{}_overview", party.key)), &args)
-        .unwrap_or(Value::Null);
     let sales = if accounts { sales } else { Value::Null };
     let overview = Overview { company: company.into(), sales, balances };
     (companies, Some(overview))
@@ -115,7 +115,7 @@ pub(super) fn navigate(app: &AppWindow, state: &PilotState, desk: &mut FullDeskC
 
 #[cfg(test)]
 mod tests {
-    use crate::frappe_core::desktop_test_support::{DeskReply, DeskServer};
+    use super::super::desktop_test_support::{DeskReply, DeskServer};
     use super::*;
 
     #[test]
