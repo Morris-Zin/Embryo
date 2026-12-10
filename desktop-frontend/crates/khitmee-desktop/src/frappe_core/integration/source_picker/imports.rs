@@ -229,7 +229,7 @@ fn number(value: &Value) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frappe_core::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+    use super::super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
 
     #[test]
     fn stock_entry_bom_appends_valued_components_to_the_current_draft() {
