@@ -540,6 +540,9 @@ fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskCo
                 Ok(factor) if frappe_js_truthy(&factor) => {
                     let modal = &mut desk.write.state.child_row_modal;
                     if modal.open && modal.table_fieldname == "uoms" && modal.row_index == index {
+                        if let Some(field) = modal.fields.iter().find(|field| field.key == "uom") {
+                            project_item_uom_field(app, "uom", &field.value);
+                        }
                         if let Some(field) = modal.fields.iter_mut().find(|field| field.key == "conversion_factor") {
                             field.value = crate::frappe_write::state::json_value_to_display_string(Some(&factor));
                             project_item_uom_field(app, "conversion_factor", &field.value);
