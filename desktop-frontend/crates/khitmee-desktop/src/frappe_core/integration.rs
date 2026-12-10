@@ -2585,6 +2585,7 @@ pub fn sync_report_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     let view = desk.report.project_view_window(first, size);
     app.set_report_name(view.report_name.into());
     app.set_report_type(view.report_type.into());
+    app.set_report_uses_local_excel(desk.report.excel_uses_local_rows());
     app.set_report_meta_subtitle(view.meta_subtitle.into());
     app.set_report_is_loading(view.is_loading);
     app.set_report_error_message(view.error_message.into());
@@ -4149,7 +4150,7 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
-            if matches!(desk.report.state().mode, crate::frappe_report::ReportMode::QueryOrScript) {
+            if !desk.report.excel_uses_local_rows() {
                 let Some(export) = desk.report.query_excel_export() else {
                     show_alert("No data to export", "red");
                     return;
@@ -5772,6 +5773,51 @@ mod tests {
             startup_report_route(Some("report"), Some("Item".into()), None),
             Route::Report { name: "General Ledger".into() }
         );
+    }
+
+    #[test]
+    fn prepared_query_report_excel_exports_the_synchronous_snapshot() {
+        use super::desktop_test_support::{DeskReply, DeskServer};
+        use serde_json::{json, Value};
+        const RUN: &str = "POST /api/method/frappe.desk.query_report.run";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            RUN => DeskReply::json(json!({"message": {
+                "columns": ["Region", "Amount:Currency"],
+                "result": [["East", 5], ["West", 2], ["Total", 7]], "add_total_row": 1,
+            }})),
+            _ => DeskReply::json(json!({"message": "ok"})),
+        });
+        let client = khitmee_erp::ErpClient::login(&server.url, "Fixture", "fixture").unwrap();
+        let mut report = ReportController::new("USD");
+        report.set_metadata(khitmee_erp::report::parse_report_metadata_doc(&json!({
+            "name": "Sales by Region", "prepared_report": 1,
+            "filters": [{"fieldname": "company", "label": "Company", "default": "Fixture Co"}],
+        })));
+        let mut completed_run = report.for_run();
+        completed_run.run_active_report(&client, true).unwrap();
+        report.set_filter_value("company", "Unapplied Co");
+        report.finish_run(completed_run);
+        report.toggle_sort(1);
+
+        assert!(report.excel_uses_local_rows());
+        assert!(report.query_excel_export().is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = report.export_current(ExportFormat::ExcelTsv, Some(dir.path())).unwrap();
+        assert_eq!(outcome.path.extension().unwrap(), "tsv");
+        assert_eq!(std::fs::read_to_string(outcome.path).unwrap(),
+            "\u{feff}Region\tAmount\r\nWest\t2\r\nEast\t5\r\nTotal\t7\r\n");
+        {
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1].route, RUN);
+            assert_eq!(serde_json::from_str::<Value>(&requests[1].body).unwrap(), json!({
+                "report_name": "Sales by Region", "filters": {"company": "Fixture Co"},
+                "ignore_prepared_report": true, "are_default_filters": false,
+            }));
+        }
+        report.run_active_report(&client, false).unwrap();
+        assert!(!report.excel_uses_local_rows());
+        assert!(report.query_excel_export().is_some());
     }
 
     #[test]

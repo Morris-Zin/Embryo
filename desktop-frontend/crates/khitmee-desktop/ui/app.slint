@@ -304,6 +304,7 @@ export component AppWindow inherits Window {
     in property <string> report-module-title: "Reports";
     in property <string> report-name: "Report";
     in property <string> report-type: "Query Report";
+    in property <bool> report-uses-local-excel;
     in property <string> report-meta-subtitle: "";
     in property <bool> report-is-loading: false;
     in property <string> report-error-message: "";
@@ -1239,6 +1240,7 @@ export component AppWindow inherits Window {
         module-title: root.report-module-title;
         report-name: root.report-name;
         report-type: root.report-type;
+        uses-local-excel: root.report-uses-local-excel;
         meta-subtitle: root.report-meta-subtitle;
         is-loading: root.report-is-loading;
         error-message: root.report-error-message;
