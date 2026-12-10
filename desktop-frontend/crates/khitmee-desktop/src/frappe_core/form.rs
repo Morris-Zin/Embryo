@@ -1080,6 +1080,7 @@ pub(crate) fn frappe_field_is_read_only(
 ) -> bool {
     let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
     form_read_only
+        || super::integration::stock_manufacturing::field_read_only(document, fieldname)
         || frappe_boolish(field.get("read_only"))
         || field
             .get("read_only_depends_on")
@@ -3032,6 +3033,9 @@ fn apply_frappe_form(
         .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
     let fallback_currency = company_currency.unwrap_or(&state.sysdefaults.default_currency).to_owned();
     let mut form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
+    if super::integration::stock_manufacturing::hide_get_items(document) {
+        form_js_hidden_fields.insert("get_items".into());
+    }
     let mut form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let item_onload = document.get("__onload").or(extras.onload.as_ref());
     if doctype == "Item" {
@@ -3181,6 +3185,8 @@ fn apply_frappe_form(
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
     }).chain(mapped(ActionGroup::Create))
+        .chain(super::integration::stock_manufacturing::disassemble_available(document)
+            .then(|| super::integration::stock_manufacturing::DISASSEMBLE.into()))
         .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
             state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
         .collect();
