@@ -1080,6 +1080,7 @@ pub(crate) fn frappe_field_is_read_only(
 ) -> bool {
     let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
     form_read_only
+        || super::integration::journal_actions::reversal_field_locked(document, fieldname)
         || frappe_boolish(field.get("read_only"))
         || field
             .get("read_only_depends_on")
@@ -1410,7 +1411,8 @@ pub(crate) fn append_frappe_child_table(
         .get("fieldname")
         .and_then(|value| value.as_str())
         .unwrap_or("items");
-    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"));
+    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"))
+        || super::integration::journal_actions::reversal_field_locked(document, table_fieldname);
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
     let allow_add = !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
@@ -3121,6 +3123,7 @@ fn apply_frappe_form(
         actions.push("Duplicate".into());
     }
     use super::integration::page_head::{ActionGroup, visible_mapped_actions};
+    use super::integration::journal_actions;
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
             ("Sales Invoice", false, 1) => (
@@ -3181,6 +3184,7 @@ fn apply_frappe_form(
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
     }).chain(mapped(ActionGroup::Create))
+        .chain(journal_actions::intercompany_available(document).then(|| journal_actions::INTERCOMPANY.into()))
         .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
             state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
         .collect();
@@ -3198,6 +3202,7 @@ fn apply_frappe_form(
     app.set_frappe_form_custom_buttons(slint_model(
         custom_buttons.iter().copied().map(SharedString::from)
             .chain(mapped(ActionGroup::Standalone))
+            .chain(journal_actions::quick_available(document).then(|| journal_actions::QUICK.into()))
             .chain(update_items.then(|| super::integration::update_items::LABEL.into()))
             .collect(),
     ));
@@ -3212,6 +3217,7 @@ fn apply_frappe_form(
         && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .chain(group_details)
         .chain(party_link)

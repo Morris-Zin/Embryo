@@ -28,6 +28,7 @@ pub(super) mod item_stock;
 #[cfg(test)]
 mod item_stock_tests;
 mod journal_entry;
+pub(super) mod journal_actions;
 mod stock_warehouses;
 mod source_picker;
 pub(super) mod payment_outstanding;
@@ -4407,6 +4408,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if journal_actions::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
             if party_items::submit(&app, &state.borrow(), &mut desk) {
                 return;
             }

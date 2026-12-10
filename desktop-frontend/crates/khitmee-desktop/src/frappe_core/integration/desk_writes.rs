@@ -123,6 +123,7 @@ fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
     app.get_frappe_form_busy()
         || !app.get_frappe_show_primary_action()
         || doc["docstatus"].as_i64().unwrap_or(0) != 0
+        || super::journal_actions::reversal_field_locked(doc, table["fieldname"].as_str().unwrap_or_default())
         || value_is_truthy(table.get("read_only"))
 }
 
@@ -1237,7 +1238,8 @@ pub(super) fn start_link_search(
             }))
         })
         .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)))
-        .or_else(|| stock_selector::link_options(state, quick, key));
+        .or_else(|| stock_selector::link_options(state, quick, key))
+        .or_else(|| super::journal_actions::link_options(state, quick, key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let party_filters = super::party_items::search_filters(state, desk, key, target);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
