@@ -2003,6 +2003,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(label) = tab_label {
                 frappe_core::form::load_party_item_panels(&app, &mut state, &label);
                 frappe_core::form::load_item_stock_panel(&app, &state, &desk.borrow(), &label);
+                frappe_core::form::load_item_price_panel(&app, &mut state, &desk.borrow(), &label);
             }
         }
     });

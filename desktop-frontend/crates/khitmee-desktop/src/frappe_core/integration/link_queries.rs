@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 mod accounts;
 mod stock;
 mod transaction_links;
+pub(super) use stock::item_sale_purchase_flags;
 
 struct Context<'a> {
     doc: &'a Value,
@@ -73,6 +74,10 @@ const BUYING: &[&str] = &[
 ];
 const CONTROLLER_QUERIES: &[Rule] = &[
     rule(&["Item"], "", "item_group", |_| filtered(json!({"is_group":0}))),
+    rule(&["Customer"], "", "customer_primary_address", customer_primary),
+    rule(&["Customer"], "", "customer_primary_contact", customer_primary),
+    rule(&["Supplier"], "", "supplier_primary_address", supplier_primary),
+    rule(&["Supplier"], "", "supplier_primary_contact", supplier_primary),
     rule(&["POS Invoice"], "items", "item_code", |c| custom(
         "erpnext.accounts.doctype.pos_invoice.pos_invoice.item_query",
         json!({"has_variants":["=",0],"is_sales_item":["=",1],"disabled":["=",0],
@@ -94,6 +99,16 @@ const CONTROLLER_QUERIES: &[Rule] = &[
 ];
 
 const ITEM_QUERY: &str = "erpnext.controllers.queries.item_query";
+
+fn customer_primary(c: &Context<'_>) -> Query {
+    custom("erpnext.selling.doctype.customer.customer.get_customer_primary",
+        json!({"customer": c.doc["name"], "type": c.target}))
+}
+
+fn supplier_primary(c: &Context<'_>) -> Query {
+    custom("erpnext.buying.doctype.supplier.supplier.get_supplier_primary",
+        json!({"supplier": c.doc["name"], "type": c.target}))
+}
 
 fn selling_item(c: &Context<'_>) -> Query {
     let customer = if c.doc["doctype"] == "Quotation" && c.doc["quotation_to"] == "Customer" {
