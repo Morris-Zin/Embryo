@@ -917,12 +917,17 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
             ("Purchase Invoice", "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_stock_entry"),
             ("Material Request", REQUEST_STOCK_ENTRY),
             (EXPIRED_BATCHES, "erpnext.stock.doctype.stock_entry.stock_entry.get_expired_batch_items"),
+            ("Bill of Materials", "erpnext.manufacturing.doctype.bom.bom.get_bom_items"),
         ],
         _ => &[],
     }
 }
 
 pub(in crate::frappe_core) fn item_source_visible(source: &str, doc: &Value, boot: Option<&Value>) -> bool {
+    if doc["doctype"] == "Stock Entry" && source == "Bill of Materials" {
+        return matches!(doc["purpose"].as_str(), Some("Material Issue" | "Material Receipt" | "Material Transfer" | "Send to Subcontractor"))
+            && !frappe_truthy(doc.get("subcontracting_inward_order"));
+    }
     match (doc["doctype"].as_str(), source) {
         (Some("Stock Entry"), _) => !frappe_truthy(doc.get("subcontracting_inward_order"))
             && (source != EXPIRED_BATCHES || doc["purpose"] == "Material Issue"),
