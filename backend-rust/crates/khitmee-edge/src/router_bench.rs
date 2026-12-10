@@ -401,7 +401,8 @@ async fn direct_proxy_tcp_latency_receipt() {
     println!(
         "edge_direct_proxy_tcp_latency_receipt={}",
         json!({
-            "runtime": "windows-loopback-release",
+            "os": std::env::consts::OS,
+            "transport": "tcp-loopback",
             "iterations": iterations,
             "get_resource_item": get_summary,
             "post_small_json": small_summary,
