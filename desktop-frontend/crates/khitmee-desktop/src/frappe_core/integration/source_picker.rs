@@ -76,7 +76,7 @@ pub(super) struct SourcePicker {
 
 impl SourcePicker {
     fn new(source: &str, target: &Value) -> Self {
-        if let Some(direct) = ItemImport::for_source(source) {
+        if let Some(direct) = ItemImport::for_source(source, target) {
             return Self { source: source.into(), direct: Some(direct), fields: direct.fields(target), ..Default::default() };
         }
         let doctype = page_head::item_source_doctype(source);
