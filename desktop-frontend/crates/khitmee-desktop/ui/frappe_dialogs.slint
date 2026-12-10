@@ -171,6 +171,7 @@ component DialogMultiLineField inherits Rectangle {
     in property <string> accessible-name: "";
     in property <bool> read-only: false;
     callback edited(string);
+    callback focus-lost(string);
 
     height: 76px;
     border-radius: 6px;
@@ -196,6 +197,7 @@ component DialogMultiLineField inherits Rectangle {
         vertical-alignment: top;
         accessible-role: none;
         edited => { root.edited(self.text); }
+        changed has-focus => { if !self.has-focus { root.focus-lost(self.text); } }
     }
 
     if root.text == "": Text {
@@ -945,6 +947,7 @@ export component FrappeChildRowModal inherits Rectangle {
                             accessible-name: field.label;
                             read-only: root.read-only || field.read-only;
                             edited(val) => { root.field-edited(field.key, val); }
+                            focus-lost(val) => { root.field-committed(field.key, val); }
                         }
 
                         if field.fieldtype == "Select": ComboBox {

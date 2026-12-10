@@ -140,6 +140,7 @@ component FormTextArea inherits DeskInputAccessibility {
 }
 
 component FormFieldControl inherits Rectangle {
+    in property <bool> stock-scan: false;
     in property <bool> journal-entry: false;
     in property <bool> commit-on-blur: false;
     callback pending-payment-edit(string, string);
@@ -281,9 +282,17 @@ component FormFieldControl inherits Rectangle {
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
-            commit-on-blur: root.commit-on-blur;
-            pending-edited(value) => { root.pending-payment-edit(field.key, value); }
-            edit-finished => { root.payment-edit-finished(field.key); }
+            commit-on-blur: root.commit-on-blur || root.stock-scan;
+            pending-edited(value) => { if !root.stock-scan { root.pending-payment-edit(field.key, value); } }
+            edit-finished => {
+                if root.stock-scan {
+                    let barcode = self.text;
+                    self.text = "";
+                    if barcode != "" { root.field-edited(field.key, barcode); }
+                } else {
+                    root.payment-edit-finished(field.key);
+                }
+            }
             read-only: root.busy || field.read-only;
             edited(value) => {
                 if field.link-doctype != "" && value != "" {
@@ -1012,6 +1021,7 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                stock-scan: root.doctype-title == "Stock Entry" && field.key == "scan_barcode";
                 journal-entry: root.doctype-title == "Journal Entry";
                 commit-on-blur: root.doctype-title == "Payment Entry" &&
                     (field.key == "paid_amount" || field.key == "received_amount" ||
