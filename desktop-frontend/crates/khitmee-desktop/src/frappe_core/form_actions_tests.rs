@@ -2466,6 +2466,7 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
                 let factor = match args["uom"].as_str() {
                     Some("Box") => json!(12),
                     Some("Pack") => json!(6),
+                    Some("Case") => json!(24),
                     _ => Value::Null,
                 };
                 DeskReply::json(json!({"message": factor}))
@@ -2508,11 +2509,17 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
         assert!(app.get_child_modal_open());
         app.invoke_child_modal_field_edited("uom".into(), "Pack".into());
         app.invoke_child_modal_field_committed("uom".into(), "Pack".into());
+        app.invoke_child_modal_field_edited("uom".into(), "Case".into());
         events.until("modal UOM conversion factor", || factor() == 6);
+        assert_eq!(app.get_child_modal_fields().iter().find(|field| field.key == "uom").unwrap().value, "Case");
+        app.invoke_child_modal_field_committed("uom".into(), "Case".into());
         app.invoke_child_modal_field_edited("uom".into(), "Unknown".into());
         app.invoke_child_modal_field_committed("uom".into(), "Unknown".into());
         events.until("unknown conversion lookup finished", || !app.get_frappe_form_busy());
         assert_eq!(factor(), 6);
+        assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["uoms"][0]["uom"],
+            "Unknown");
+        assert_eq!(app.get_child_modal_fields().iter().find(|field| field.key == "uom").unwrap().value, "Unknown");
         app.invoke_child_modal_closed();
         desk_writes::choose_form_link(
             app, &fixture.state.borrow(), &fixture.desk.borrow(),
@@ -2529,6 +2536,7 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
         assert_eq!(lookups, [
             json!({"uom": "Box", "stock_uom": "Nos"}),
             json!({"uom": "Pack", "stock_uom": "Nos"}),
+            json!({"uom": "Case", "stock_uom": "Nos"}),
             json!({"uom": "Unknown", "stock_uom": "Nos"}),
         ]);
         assert!(requests.iter().any(|request| request.route == VALIDATE
