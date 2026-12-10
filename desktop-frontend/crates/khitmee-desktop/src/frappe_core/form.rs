@@ -2586,7 +2586,7 @@ fn build_form_panels(
             "Quotations, orders, bills and payments for this supplier will show up here."
         };
         let mut actions = if let Some(overview) = &extras.party_overview {
-            overview.cards(doctype).into_iter().map(|(label, report)| {
+            overview.cards(doctype, boot).into_iter().map(|(label, report)| {
                 action(&label, report, "party_overview", "")
             }).collect()
         } else { Vec::new() };
