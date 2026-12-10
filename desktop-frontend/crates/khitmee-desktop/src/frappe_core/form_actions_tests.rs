@@ -2267,7 +2267,7 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
             let url = reqwest::Url::parse(&format!("http://localhost/{path}")).unwrap();
             let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
             let row: Value = serde_json::from_str(&args["row"]).unwrap();
-            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1",
+            assert_eq!(row, json!({"item_code": "BUNDLE-1", "quantity": 2.0, "parent": "MR-1", "name": "MR-1",
                 "parenttype": "Material Request", "doctype": "Material Request", "company": "Test Co",
                 "transaction_date": "2026-01-02", "material_request_type": "Purchase"}));
             DeskReply::json(json!({"message": [{"item_code": "COMPONENT", "uom": "Nos", "qty": 6}]}))
@@ -2284,7 +2284,7 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
                 {"doctype": "DocType", "name": "Material Request Item", "fields": []},
             ]}));
             state.frappe_current_document_payload = Some(json!({"doctype": "Material Request", "name": "MR-1",
-                "docstatus": 0, "company": "Test Co", "transaction_date": "2026-01-02", "material_request_type": "Purchase",
+                "docstatus": 0, "company": "Test Co", "transaction_date": "2026-01-02", "material_request_type": "Purchase", "schedule_date": "2026-01-09",
                 "items": [{"item_code": ""}, {"item_code": "EXISTING", "qty": 4, "idx": 2}]}));
         }
         let app = &fixture.app;
@@ -2304,6 +2304,7 @@ fn mapping_picker_imports_a_product_bundle_into_a_saved_material_request() {
         assert_eq!(rows[1]["qty"], 6);
         assert_eq!(rows[1]["doctype"], "Material Request Item");
         assert_eq!(rows[1]["idx"], 2);
+        assert_eq!(rows[1]["schedule_date"], "2026-01-09");
         assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["__unsaved"], 1);
         assert!(!app.get_frappe_source_direct());
     });

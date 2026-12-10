@@ -1097,6 +1097,7 @@ fn material_request_bundle_row(draft: &Value, name: &str, quantity: f64) -> Valu
     }
     if let Some(parent) = draft.get("name") {
         row["parent"] = parent.clone();
+        row["name"] = parent.clone();
     }
     row
 }
@@ -1218,10 +1219,17 @@ pub(super) fn map_item_sources(
             let items = items.as_array().filter(|items| !items.is_empty())
                 .ok_or_else(|| "ERPNext did not return any bundle items.".to_owned())?;
             let first = crate::frappe_write::child_row_count(&draft, "items") + 1;
+            let required_by = draft.get("schedule_date").filter(|date| frappe_truthy(Some(date)))
+                .or_else(|| draft["items"].get(0).and_then(|row| row.get("schedule_date"))).cloned();
             for item in items.iter().filter_map(Value::as_object) {
                 let index = add_child_row(
                     &mut draft, "items", table["options"].as_str().unwrap_or_default(), Some(&child),
                 );
+                if request_bundle {
+                    if let Some(required_by) = &required_by {
+                        draft["items"][index]["schedule_date"] = required_by.clone();
+                    }
+                }
                 for (key, value) in item {
                     if !matches!(key.as_str(), "doctype" | "name" | "parent" | "parenttype" | "parentfield" | "idx")
                         && !value.is_null()
