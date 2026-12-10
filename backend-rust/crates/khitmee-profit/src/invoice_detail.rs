@@ -1316,6 +1316,58 @@ struct SleEntry {
     creation: NaiveDateTime,
 }
 
+#[derive(Debug)]
+struct SleRecord {
+    item_code: String,
+    warehouse: String,
+    voucher_no: String,
+    voucher_detail_no: String,
+    entry: SleEntry,
+}
+
+fn detect_same_batch_ordering_ties(records: &[SleRecord]) -> HashSet<(String, String)> {
+    let mut seen_orderings: HashMap<(&str, &str), HashSet<(NaiveDateTime, NaiveDateTime)>> =
+        HashMap::new();
+    let mut tie_pairs = HashSet::new();
+    for record in records {
+        let pair = (record.item_code.as_str(), record.warehouse.as_str());
+        if !seen_orderings
+            .entry(pair)
+            .or_default()
+            .insert((record.entry.posting_datetime, record.entry.creation))
+        {
+            tie_pairs.insert((record.item_code.clone(), record.warehouse.clone()));
+        }
+    }
+    tie_pairs
+}
+
+fn build_latest_sle_index<'a>(
+    records: &'a [SleRecord],
+) -> HashMap<(&'a str, &'a str, &'a str, &'a str), usize> {
+    let mut latest_sle: HashMap<(&'a str, &'a str, &'a str, &'a str), usize> =
+        HashMap::with_capacity(records.len());
+    for (idx, record) in records.iter().enumerate() {
+        let key = (
+            record.item_code.as_str(),
+            record.warehouse.as_str(),
+            record.voucher_no.as_str(),
+            record.voucher_detail_no.as_str(),
+        );
+        match latest_sle.get(&key) {
+            Some(prev_idx)
+                if (
+                    records[*prev_idx].entry.posting_datetime,
+                    records[*prev_idx].entry.creation,
+                ) >= (record.entry.posting_datetime, record.entry.creation) => {}
+            _ => {
+                latest_sle.insert(key, idx);
+            }
+        }
+    }
+    latest_sle
+}
+
 #[derive(Debug, Clone)]
 struct PackedItemComponent {
     parent: String,
@@ -1356,6 +1408,13 @@ impl InvoiceLineOrder {
     }
 }
 
+/// Controls whether report-only tree keys are populated on rendered child rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderedRowKeyMode {
+    ExportCsv,
+    ReportTree,
+}
+
 /// Linked-return handling mode for `render_invoice_batch_with_options`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkedReturnMode {
@@ -1388,6 +1447,7 @@ pub async fn render_clean_invoice_batch(
         currency,
         LinkedReturnMode::Reject,
         InvoiceLineOrder::ReportPage,
+        RenderedRowKeyMode::ReportTree,
     )
     .await
 }
@@ -1406,6 +1466,7 @@ pub async fn render_invoice_batch_with_options(
     currency: Option<&str>,
     linked_return_mode: LinkedReturnMode,
     invoice_line_order: InvoiceLineOrder,
+    tree_key_mode: RenderedRowKeyMode,
 ) -> Result<Result<Vec<InvoiceRenderedRow>, FallbackReason>, EngineError> {
     if invoice_names.is_empty() {
         return Ok(Ok(Vec::new()));
@@ -1525,7 +1586,7 @@ pub async fn render_invoice_batch_with_options(
         return Ok(Err(FallbackReason::ReturnOrDebitNote));
     }
 
-    let mut returned_by_parent_item: HashMap<(String, String), Vec<LinkedReturnEntry>> =
+    let mut returned_by_parent_item: HashMap<String, HashMap<String, Vec<LinkedReturnEntry>>> =
         HashMap::new();
     if allow_linked_returns {
         for rrow in return_rows {
@@ -1543,7 +1604,9 @@ pub async fn render_invoice_batch_with_options(
                 return Ok(Err(FallbackReason::ReturnOrDebitNote));
             };
             returned_by_parent_item
-                .entry((return_against, si_item))
+                .entry(return_against)
+                .or_default()
+                .entry(si_item)
                 .or_default()
                 .push(LinkedReturnEntry {
                     qty: rrow
@@ -1560,7 +1623,7 @@ pub async fn render_invoice_batch_with_options(
         }
     }
 
-    let mut packed_by_parent_item: HashMap<(String, String), Vec<PackedItemComponent>> =
+    let mut packed_by_parent_item: HashMap<String, HashMap<String, Vec<PackedItemComponent>>> =
         HashMap::new();
     for prow in packed_rows {
         let comp = PackedItemComponent {
@@ -1594,13 +1657,14 @@ pub async fn render_invoice_batch_with_options(
             return Ok(Err(FallbackReason::ProductBundle));
         }
         packed_by_parent_item
-            .entry((comp.parent.clone(), comp.parent_item.clone()))
+            .entry(comp.parent.clone())
+            .or_default()
+            .entry(comp.parent_item.clone())
             .or_default()
             .push(comp);
     }
 
-    let mut lines_by_invoice: HashMap<String, Vec<RawInvoiceLine>> =
-        HashMap::with_capacity(invoice_names.len());
+    let mut raw_lines: Vec<RawInvoiceLine> = Vec::with_capacity(raw_line_rows.len());
     for row in raw_line_rows {
         let parent: String = row.try_get("parent")?;
         let update_stock = row_i64(&row, "update_stock");
@@ -1610,7 +1674,9 @@ pub async fn render_invoice_batch_with_options(
         let is_stock_item = row_i64(&row, "is_stock_item");
         let item_code: String = row.try_get("item_code").unwrap_or_default();
         let warehouse: String = row.try_get("warehouse").unwrap_or_default();
-        let is_bundle = packed_by_parent_item.contains_key(&(parent.clone(), item_code.clone()));
+        let is_bundle = packed_by_parent_item
+            .get(parent.as_str())
+            .is_some_and(|by_item| by_item.contains_key(item_code.as_str()));
 
         if update_stock != 1
             || is_debit_note != 0
@@ -1652,17 +1718,18 @@ pub async fn render_invoice_batch_with_options(
             stock_qty: stock_qty.to_f64().unwrap_or(0.0),
             base_net_amount: base_net_amount.to_f64().unwrap_or(0.0),
         };
+        raw_lines.push(line);
+    }
+    let mut lines_by_invoice: HashMap<&str, Vec<&RawInvoiceLine>> =
+        HashMap::with_capacity(invoice_names.len());
+    for line in &raw_lines {
         lines_by_invoice
-            .entry(line.parent.clone())
+            .entry(line.parent.as_str())
             .or_default()
             .push(line);
     }
 
-    type SleKey = (String, String, String, String);
-    let mut latest_sle: HashMap<SleKey, SleEntry> = HashMap::with_capacity(sle_rows.len());
-    let mut seen_orderings: HashMap<(String, String), HashSet<(NaiveDateTime, NaiveDateTime)>> =
-        HashMap::new();
-    let mut tie_pairs: HashSet<(String, String)> = HashSet::new();
+    let mut sle_records: Vec<SleRecord> = Vec::with_capacity(sle_rows.len());
 
     for row in sle_rows {
         let item_code: String = row
@@ -1705,45 +1772,40 @@ pub async fn render_invoice_batch_with_options(
             return Ok(Err(FallbackReason::SetBReplayRequired));
         };
 
-        let pair = (item_code.clone(), warehouse.clone());
-        if !seen_orderings
-            .entry(pair.clone())
-            .or_default()
-            .insert((posting_datetime, creation))
-        {
-            tie_pairs.insert(pair);
-        }
-
-        let key = (item_code, warehouse, voucher_no, voucher_detail_no);
-        let entry = SleEntry {
-            stock_value: stock_value.to_f64().unwrap_or(0.0),
-            stock_value_difference: stock_value_diff.to_f64().unwrap_or(0.0),
-            actual_qty: actual_qty.to_f64().unwrap_or(0.0),
-            posting_datetime,
-            creation,
-        };
-        match latest_sle.get(&key) {
-            Some(prev)
-                if (prev.posting_datetime, prev.creation)
-                    >= (entry.posting_datetime, entry.creation) => {}
-            _ => {
-                latest_sle.insert(key, entry);
-            }
-        }
+        sle_records.push(SleRecord {
+            item_code,
+            warehouse,
+            voucher_no,
+            voucher_detail_no,
+            entry: SleEntry {
+                stock_value: stock_value.to_f64().unwrap_or(0.0),
+                stock_value_difference: stock_value_diff.to_f64().unwrap_or(0.0),
+                actual_qty: actual_qty.to_f64().unwrap_or(0.0),
+                posting_datetime,
+                creation,
+            },
+        });
     }
 
+    let mut tie_pairs = detect_same_batch_ordering_ties(&sle_records);
+    let latest_sle = build_latest_sle_index(&sle_records);
+
     // RTT 2: Cross-voucher tie detection + ALL needed predecessor stock_value lookups in 1 batched RTT!
-    let matched_tuples: Vec<(String, String, NaiveDateTime, NaiveDateTime)> = latest_sle
+    let matched_tuples: Vec<PredKeyRef<'_>> = latest_sle
         .iter()
-        .map(|((ic, wh, _, _), e)| (ic.clone(), wh.clone(), e.posting_datetime, e.creation))
+        .map(|((ic, wh, _, _), idx)| {
+            let entry = &sle_records[*idx].entry;
+            (*ic, *wh, entry.posting_datetime, entry.creation)
+        })
         .collect();
-    let mut pred_needed: Vec<(String, String, NaiveDateTime, NaiveDateTime)> = Vec::new();
-    for ((ic, wh, _, _), sle) in &latest_sle {
+    let mut pred_needed: Vec<PredKeyRef<'_>> = Vec::new();
+    for ((ic, wh, _, _), idx) in &latest_sle {
+        let sle = &sle_records[*idx].entry;
         let derived_prev = sle.stock_value - sle.stock_value_difference;
         if derived_prev.abs() < 1e-4
             || is_rounding_ambiguous(sle.stock_value_difference, Some(flags.currency_precision))
         {
-            pred_needed.push((ic.clone(), wh.clone(), sle.posting_datetime, sle.creation));
+            pred_needed.push((*ic, *wh, sle.posting_datetime, sle.creation));
         }
     }
     let (cross_voucher_ties, pred_values) = detect_ties_and_predecessors_batched(
@@ -1756,9 +1818,10 @@ pub async fn render_invoice_batch_with_options(
     tie_pairs.extend(cross_voucher_ties);
 
     // Render each invoice in exact `invoice_names` order!
+    let include_tree_keys = matches!(tree_key_mode, RenderedRowKeyMode::ReportTree);
     let mut rendered: Vec<InvoiceRenderedRow> = Vec::with_capacity(invoice_names.len() * 3);
     for inv_name in invoice_names {
-        let Some(lines) = lines_by_invoice.get(inv_name) else {
+        let Some(lines) = lines_by_invoice.get(inv_name.as_str()) else {
             continue;
         };
         if lines.is_empty() {
@@ -1767,7 +1830,6 @@ pub async fn render_invoice_batch_with_options(
 
         let mut child_rows: Vec<InvoiceRenderedRow> = Vec::with_capacity(lines.len() * 2);
         for line in lines {
-            let bundle_key = (line.parent.clone(), line.item_code.clone());
             let mut qty = line.stock_qty;
             let mut base_amount = flt(
                 line.base_net_amount,
@@ -1776,10 +1838,13 @@ pub async fn render_invoice_batch_with_options(
             );
 
             let (mut buying_amount, packed_rendered) = if let Some(components) =
-                packed_by_parent_item.get(&bundle_key)
+                packed_by_parent_item
+                    .get(line.parent.as_str())
+                    .and_then(|by_item| by_item.get(line.item_code.as_str()))
             {
                 if returned_by_parent_item
-                    .contains_key(&(line.parent.clone(), line.item_row.clone()))
+                    .get(line.parent.as_str())
+                    .is_some_and(|by_item| by_item.contains_key(line.item_row.as_str()))
                 {
                     return Ok(Err(FallbackReason::ProductBundle));
                 }
@@ -1801,6 +1866,7 @@ pub async fn render_invoice_batch_with_options(
                         &line.item_row,
                         comp.qty,
                         &latest_sle,
+                        &sle_records,
                         &tie_pairs,
                         &pred_values,
                         flags.currency_precision,
@@ -1836,13 +1902,13 @@ pub async fn render_invoice_batch_with_options(
                     comp_rows.push(InvoiceRenderedRow {
                         is_total: false,
                         indent: Some(2.0),
-                        parent_invoice: Some(line.item_code.clone()),
+                        parent_invoice: include_tree_keys.then(|| line.item_code.clone()),
                         sales_invoice: comp.item_code.clone(),
                         customer: line.customer.clone(),
                         customer_group: line.customer_group.clone(),
                         customer_name: line.customer_name.clone(),
                         posting_date: Some(line.posting_date.format("%Y-%m-%d").to_string()),
-                        item_code: Some(comp.item_code.clone()),
+                        item_code: include_tree_keys.then(|| comp.item_code.clone()),
                         item_name: None,
                         item_group: Some(String::new()),
                         brand: Some(String::new()),
@@ -1875,6 +1941,7 @@ pub async fn render_invoice_batch_with_options(
                     &line.item_row,
                     qty,
                     &latest_sle,
+                    &sle_records,
                     &tie_pairs,
                     &pred_values,
                     flags.currency_precision,
@@ -1909,8 +1976,9 @@ pub async fn render_invoice_batch_with_options(
             };
 
             if allow_linked_returns
-                && let Some(ret_rows) =
-                    returned_by_parent_item.get_mut(&(line.parent.clone(), line.item_row.clone()))
+                && let Some(ret_rows) = returned_by_parent_item
+                    .get_mut(line.parent.as_str())
+                    .and_then(|by_item| by_item.get_mut(line.item_row.as_str()))
             {
                 apply_linked_return_fold(
                     &mut qty,
@@ -1945,13 +2013,13 @@ pub async fn render_invoice_batch_with_options(
             child_rows.push(InvoiceRenderedRow {
                 is_total: false,
                 indent: Some(1.0),
-                parent_invoice: Some(line.parent.clone()),
+                parent_invoice: include_tree_keys.then(|| line.parent.clone()),
                 sales_invoice: line.item_code.clone(),
                 customer: line.customer.clone(),
                 customer_group: line.customer_group.clone(),
                 customer_name: line.customer_name.clone(),
                 posting_date: Some(line.posting_date.format("%Y-%m-%d").to_string()),
-                item_code: Some(line.item_code.clone()),
+                item_code: include_tree_keys.then(|| line.item_code.clone()),
                 item_name: line.item_name.clone(),
                 item_group: line.item_group.clone(),
                 brand: line.brand.clone(),
@@ -2033,7 +2101,7 @@ pub async fn render_invoice_batch_with_options(
     Ok(Ok(rendered))
 }
 
-type PredKey = (String, String, NaiveDateTime, NaiveDateTime);
+type PredKeyRef<'a> = (&'a str, &'a str, NaiveDateTime, NaiveDateTime);
 
 #[allow(clippy::too_many_arguments)]
 fn resolve_sle_buying_raw_cached(
@@ -2042,21 +2110,19 @@ fn resolve_sle_buying_raw_cached(
     voucher_no: &str,
     voucher_detail_no: &str,
     qty: f64,
-    latest_sle: &HashMap<(String, String, String, String), SleEntry>,
+    latest_sle: &HashMap<(&str, &str, &str, &str), usize>,
+    sle_records: &[SleRecord],
     tie_pairs: &HashSet<(String, String)>,
-    pred_values: &HashMap<PredKey, Option<f64>>,
+    pred_values: &HashMap<PredKeyRef<'_>, Option<f64>>,
     currency_precision: i32,
 ) -> Option<f64> {
-    if tie_pairs.contains(&(item_code.to_string(), warehouse.to_string())) {
+    if !tie_pairs.is_empty()
+        && tie_pairs.contains(&(item_code.to_string(), warehouse.to_string()))
+    {
         return None;
     }
-    let key = (
-        item_code.to_string(),
-        warehouse.to_string(),
-        voucher_no.to_string(),
-        voucher_detail_no.to_string(),
-    );
-    let sle = latest_sle.get(&key)?;
+    let key = (item_code, warehouse, voucher_no, voucher_detail_no);
+    let sle = &sle_records[*latest_sle.get(&key)?].entry;
     if sle.actual_qty == 0.0 {
         return None;
     }
@@ -2064,12 +2130,7 @@ fn resolve_sle_buying_raw_cached(
     let prev_stock_value = if derived_prev.abs() < 1e-4
         || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
     {
-        let pkey = (
-            item_code.to_string(),
-            warehouse.to_string(),
-            sle.posting_datetime,
-            sle.creation,
-        );
+        let pkey = (item_code, warehouse, sle.posting_datetime, sle.creation);
         match pred_values.get(&pkey).copied().flatten() {
             Some(v) if v != 0.0 => v,
             _ => return None,
@@ -2083,27 +2144,27 @@ fn resolve_sle_buying_raw_cached(
 
 /// Pipelined cross-voucher SLE tie detection (tuple `IN` in 400-row chunks) + batched exact
 /// predecessor `stock_value` lookups in ONE single multi-statement `raw_sql` roundtrip!
-async fn detect_ties_and_predecessors_batched(
+async fn detect_ties_and_predecessors_batched<'a>(
     conn: &mut MySqlConnection,
     company: &str,
-    tuples: &[PredKey],
-    pred_needed: &[PredKey],
-) -> Result<(HashSet<(String, String)>, HashMap<PredKey, Option<f64>>), EngineError> {
+    tuples: &[PredKeyRef<'a>],
+    pred_needed: &[PredKeyRef<'a>],
+) -> Result<(HashSet<(String, String)>, HashMap<PredKeyRef<'a>, Option<f64>>), EngineError> {
     if tuples.is_empty() && pred_needed.is_empty() {
         return Ok((HashSet::new(), HashMap::new()));
     }
 
     let co_q = sql_quote(company);
-    let unique_ties: Vec<&PredKey> = {
+    let unique_ties: Vec<PredKeyRef<'a>> = {
         let mut seen = HashSet::with_capacity(tuples.len());
-        tuples.iter().filter(|t| seen.insert(*t)).collect()
+        tuples.iter().copied().filter(|t| seen.insert(*t)).collect()
     };
-    let unique_preds: Vec<PredKey> = {
+    let unique_preds: Vec<PredKeyRef<'a>> = {
         let mut seen = HashSet::with_capacity(pred_needed.len());
         pred_needed
             .iter()
-            .filter(|t| seen.insert((*t).clone()))
-            .cloned()
+            .copied()
+            .filter(|t| seen.insert(*t))
             .collect()
     };
 
@@ -2162,7 +2223,8 @@ async fn detect_ties_and_predecessors_batched(
 
     let rows = raw_fetch_all_conn(conn, &sql).await?;
     let mut ties = HashSet::new();
-    let mut preds: HashMap<PredKey, Option<f64>> = HashMap::with_capacity(unique_preds.len());
+    let mut preds: HashMap<PredKeyRef<'a>, Option<f64>> =
+        HashMap::with_capacity(unique_preds.len());
     for row in rows {
         match row_rs_tag(&row) {
             1 => {
@@ -2185,7 +2247,7 @@ async fn detect_ties_and_predecessors_batched(
                         .try_get::<Decimal, _>("stock_value")
                         .ok()
                         .and_then(|d| d.to_f64());
-                    preds.insert(key.clone(), sv);
+                    preds.insert(*key, sv);
                 }
             }
             _ => {}
@@ -2202,7 +2264,13 @@ pub async fn detect_cross_voucher_sle_ties(
     company: &str,
     tuples: &[(String, String, NaiveDateTime, NaiveDateTime)],
 ) -> Result<HashSet<(String, String)>, EngineError> {
-    let (ties, _) = detect_ties_and_predecessors_batched(conn, company, tuples, &[]).await?;
+    let tuple_refs: Vec<PredKeyRef<'_>> = tuples
+        .iter()
+        .map(|(ic, wh, posting_datetime, creation)| {
+            (ic.as_str(), wh.as_str(), *posting_datetime, *creation)
+        })
+        .collect();
+    let (ties, _) = detect_ties_and_predecessors_batched(conn, company, &tuple_refs, &[]).await?;
     Ok(ties)
 }
 
@@ -2237,4 +2305,296 @@ pub async fn fetch_exact_predecessor_stock_value(
             .ok()
             .and_then(|d| d.to_f64())
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    static ALLOCATION_COUNTING_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static ALLOCATION_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    struct CountingAllocator;
+
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if ALLOCATION_COUNTING_ACTIVE.load(Ordering::Relaxed) {
+                ALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
+            }
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING_ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn sle_record(
+        voucher_detail_no: &str,
+        posting_second: u32,
+        creation_second: u32,
+        stock_value: f64,
+        stock_value_difference: f64,
+        actual_qty: f64,
+    ) -> SleRecord {
+        let day = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+        SleRecord {
+            item_code: "KM-ITEM-1".to_string(),
+            warehouse: "Shop 1 - KMD".to_string(),
+            voucher_no: "ACC-SINV-2026-00001".to_string(),
+            voucher_detail_no: voucher_detail_no.to_string(),
+            entry: SleEntry {
+                stock_value,
+                stock_value_difference,
+                actual_qty,
+                posting_datetime: day.and_hms_opt(10, 0, 0).unwrap()
+                    + Duration::seconds(posting_second as i64),
+                creation: day.and_hms_opt(10, 1, 0).unwrap()
+                    + Duration::seconds(creation_second as i64),
+            },
+        }
+    }
+
+    #[test]
+    fn borrowed_sle_index_selects_latest_and_resolves_without_key_copies() {
+        let older = sle_record("SII-1", 0, 0, 210.0, 10.0, 8.0);
+        let newer = sle_record("SII-1", 1, 1, 110.0, 10.0, 4.0);
+        let records = vec![older, newer];
+        let latest = build_latest_sle_index(&records);
+        assert_eq!(latest.len(), 1);
+        assert_eq!(*latest.values().next().unwrap(), 1);
+
+        let resolved = resolve_sle_buying_raw_cached(
+            "KM-ITEM-1",
+            "Shop 1 - KMD",
+            "ACC-SINV-2026-00001",
+            "SII-1",
+            2.0,
+            &latest,
+            &records,
+            &HashSet::new(),
+            &HashMap::new(),
+            3,
+        );
+        assert_eq!(resolved, Some(5.0));
+    }
+
+    #[test]
+    fn same_batch_ordering_tie_detection_is_content_based() {
+        let first = sle_record("SII-1", 0, 0, 110.0, 10.0, 4.0);
+        let mut second = sle_record("SII-2", 0, 0, 110.0, 10.0, 4.0);
+        let tied = detect_same_batch_ordering_ties(&[
+            first,
+            sle_record("SII-2", 0, 0, 110.0, 10.0, 4.0),
+        ]);
+        assert!(
+            tied.contains(&("KM-ITEM-1".to_string(), "Shop 1 - KMD".to_string()))
+        );
+
+        second.entry.creation += Duration::seconds(1);
+        let untied = detect_same_batch_ordering_ties(&[
+            sle_record("SII-1", 0, 0, 110.0, 10.0, 4.0),
+            second,
+        ]);
+        assert!(untied.is_empty());
+    }
+
+    type OwnedPredKey = (String, String, NaiveDateTime, NaiveDateTime);
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_sle_buying_raw_owned_keys(
+        item_code: &str,
+        warehouse: &str,
+        voucher_no: &str,
+        voucher_detail_no: &str,
+        qty: f64,
+        latest_sle: &HashMap<(String, String, String, String), SleEntry>,
+        tie_pairs: &HashSet<(String, String)>,
+        pred_values: &HashMap<OwnedPredKey, Option<f64>>,
+        currency_precision: i32,
+    ) -> Option<f64> {
+        if tie_pairs.contains(&(item_code.to_string(), warehouse.to_string())) {
+            return None;
+        }
+        let key = (
+            item_code.to_string(),
+            warehouse.to_string(),
+            voucher_no.to_string(),
+            voucher_detail_no.to_string(),
+        );
+        let sle = latest_sle.get(&key)?;
+        if sle.actual_qty == 0.0 {
+            return None;
+        }
+        let derived_prev = sle.stock_value - sle.stock_value_difference;
+        let prev_stock_value = if derived_prev.abs() < 1e-4
+            || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
+        {
+            let pkey = (
+                item_code.to_string(),
+                warehouse.to_string(),
+                sle.posting_datetime,
+                sle.creation,
+            );
+            match pred_values.get(&pkey).copied().flatten() {
+                Some(v) if v != 0.0 => v,
+                _ => return None,
+            }
+        } else {
+            (derived_prev * 1e9).round_ties_even() / 1e9
+        };
+
+        Some((prev_stock_value - sle.stock_value).abs() * qty / sle.actual_qty.abs())
+    }
+
+    #[test]
+    #[ignore = "performance evidence only"]
+    fn sle_lookup_borrowed_key_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let row_count = 4_000usize;
+        let iterations = 25usize;
+        let records: Vec<SleRecord> = (0..row_count)
+            .map(|idx| {
+                let mut record = sle_record(
+                    &format!("SII-{idx:07}"),
+                    idx as u32,
+                    idx as u32,
+                    110.0 + idx as f64,
+                    10.0,
+                    4.0,
+                );
+                record.voucher_no = format!("ACC-SINV-2026-{:05}", idx / 3);
+                record
+            })
+            .collect();
+        let latest_owned: HashMap<(String, String, String, String), SleEntry> = records
+            .iter()
+            .map(|record| {
+                (
+                    (
+                        record.item_code.clone(),
+                        record.warehouse.clone(),
+                        record.voucher_no.clone(),
+                        record.voucher_detail_no.clone(),
+                    ),
+                    record.entry.clone(),
+                )
+            })
+            .collect();
+        let latest_borrowed = build_latest_sle_index(&records);
+        let tie_pairs = HashSet::new();
+        let owned_preds = HashMap::new();
+        let borrowed_preds = HashMap::new();
+        let run_old = || {
+            let mut sum = 0.0;
+            for record in &records {
+                if let Some(value) = resolve_sle_buying_raw_owned_keys(
+                    &record.item_code,
+                    &record.warehouse,
+                    &record.voucher_no,
+                    &record.voucher_detail_no,
+                    2.0,
+                    &latest_owned,
+                    &tie_pairs,
+                    &owned_preds,
+                    3,
+                ) {
+                    sum += value;
+                }
+            }
+            sum
+        };
+        let run_new = || {
+            let mut sum = 0.0;
+            for record in &records {
+                if let Some(value) = resolve_sle_buying_raw_cached(
+                    &record.item_code,
+                    &record.warehouse,
+                    &record.voucher_no,
+                    &record.voucher_detail_no,
+                    2.0,
+                    &latest_borrowed,
+                    &records,
+                    &tie_pairs,
+                    &borrowed_preds,
+                    3,
+                ) {
+                    sum += value;
+                }
+            }
+            sum
+        };
+        let mut old_times = Vec::with_capacity(iterations);
+        let mut new_times = Vec::with_capacity(iterations);
+
+        for _ in 0..iterations {
+            let start = Instant::now();
+            let old_sum = black_box(run_old());
+            old_times.push(start.elapsed().as_nanos());
+
+            let start = Instant::now();
+            let new_sum = black_box(run_new());
+            new_times.push(start.elapsed().as_nanos());
+            assert_eq!(old_sum, new_sum);
+        }
+
+        ALLOCATION_COUNTING_ACTIVE.store(true, Ordering::SeqCst);
+        ALLOCATION_COUNT.store(0, Ordering::SeqCst);
+        black_box(run_old());
+        ALLOCATION_COUNTING_ACTIVE.store(false, Ordering::SeqCst);
+        let old_allocations = ALLOCATION_COUNT.load(Ordering::SeqCst);
+
+        ALLOCATION_COUNTING_ACTIVE.store(true, Ordering::SeqCst);
+        ALLOCATION_COUNT.store(0, Ordering::SeqCst);
+        black_box(run_new());
+        ALLOCATION_COUNTING_ACTIVE.store(false, Ordering::SeqCst);
+        let new_allocations = ALLOCATION_COUNT.load(Ordering::SeqCst);
+
+        assert_eq!(old_allocations, row_count * 6);
+        assert_eq!(new_allocations, 0);
+        old_times.sort_unstable();
+        new_times.sort_unstable();
+        println!(
+            "{{\"row_count\":{row_count},\"sle_lookup_old_median_ns\":{},\"sle_lookup_new_median_ns\":{},\"sle_lookup_old_allocations_per_pass\":{old_allocations},\"sle_lookup_new_allocations_per_pass\":{new_allocations}}}",
+            old_times[old_times.len() / 2],
+            new_times[new_times.len() / 2]
+        );
+    }
+
+    #[test]
+    fn predecessor_values_resolve_through_borrowed_keys() {
+        let record = sle_record("SII-1", 0, 0, 100.0, 100.0, 4.0);
+        let records = vec![record];
+        let latest = build_latest_sle_index(&records);
+        let mut pred_values = HashMap::new();
+        pred_values.insert(
+            (
+                records[0].item_code.as_str(),
+                records[0].warehouse.as_str(),
+                records[0].entry.posting_datetime,
+                records[0].entry.creation,
+            ),
+            Some(120.0),
+        );
+        let resolved = resolve_sle_buying_raw_cached(
+            "KM-ITEM-1",
+            "Shop 1 - KMD",
+            "ACC-SINV-2026-00001",
+            "SII-1",
+            2.0,
+            &latest,
+            &records,
+            &HashSet::new(),
+            &pred_values,
+            3,
+        );
+        assert_eq!(resolved, Some(10.0));
+    }
 }
