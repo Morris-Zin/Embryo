@@ -9,7 +9,10 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 pub(super) mod item_variants;
+pub(super) mod party_configuration;
 mod item_transactions;
+mod party_items;
+pub(super) mod party_overview;
 mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
@@ -1293,6 +1296,7 @@ pub struct FullDeskControllers {
     payment_allocate: Cell<Option<i64>>,
     payment_save_after_account: bool,
     item_variant_dialog: Option<item_variants::VariantDialog>,
+    party_link_role: Option<party_configuration::PartyRole>,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
@@ -1366,6 +1370,7 @@ impl FullDeskControllers {
             payment_allocate: Cell::new(None),
             payment_save_after_account: false,
             item_variant_dialog: None,
+            party_link_role: None,
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
@@ -2107,6 +2112,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.payment_allocate.set(None);
     desk.payment_save_after_account = false;
     desk.item_variant_dialog = None;
+    desk.party_link_role = None;
     app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
     app.set_delivery_date_dialog_open(false);
@@ -3471,6 +3477,8 @@ pub fn bind_full_desk_callbacks(
                 "Reload" => desk_writes::reload_form(&app, &state_ref, &desk_ref),
                 "Single Variant" | "Multiple Variants" | "Variant" if doctype == "Item" =>
                     item_variants::open(&app, &state_ref, &mut desk_ref, action.as_str()),
+                "Link with Customer" | "Link with Supplier" =>
+                    party_configuration::open(&app, &state_ref, &mut desk_ref, action.as_str()),
                 "Copy to Clipboard" => {
                     if let Some(document) = &state_ref.frappe_current_document_payload {
                         app.invoke_copy_form_to_clipboard(document.to_string().into());
@@ -4375,6 +4383,7 @@ pub fn bind_full_desk_callbacks(
                         key.as_str(), "Item Attribute Value", val.as_str(), &state_ref, None);
                 }
             }
+            party_items::edited(&mut desk_ref, key.as_str());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
@@ -4415,6 +4424,12 @@ pub fn bind_full_desk_callbacks(
             if item_variants::submit(&app, &mut state.borrow_mut(), &mut desk) {
                 return;
             }
+            if party_items::submit(&app, &state.borrow(), &mut desk) {
+                return;
+            }
+            if party_configuration::submit(&app, &state.borrow(), &mut desk) {
+                return;
+            }
             if desk.write.state.quick_entry.doctype == stock_selector::TITLE {
                 stock_selector::submit(&app, &state.borrow(), &mut desk);
             } else if app.get_payment_outstanding_action().is_empty() {
@@ -4452,6 +4467,7 @@ pub fn bind_full_desk_callbacks(
             }
             desk_ref.write.state.quick_entry.close();
             desk_ref.item_variant_dialog = None;
+            desk_ref.party_link_role = None;
             app.set_payment_outstanding_action("".into());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -4844,6 +4860,9 @@ pub fn bind_full_desk_callbacks(
                 || !desk.write.state.confirm_dialog.open
                 || desk.write.state.confirm_dialog.kind != Some(kind)
             {
+                return;
+            }
+            if kind == ConfirmActionKind::Delete && party_items::remove(&app, &state, &mut desk) {
                 return;
             }
             let action = match kind {
