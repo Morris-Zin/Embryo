@@ -2120,6 +2120,87 @@ fn item_connections_create_transactions_with_the_triggered_item_row() {
 }
 
 #[test]
+fn item_uom_changes_update_conversion_rows_like_desk() {
+    const FACTOR: &str = "POST /api/method/erpnext.stock.doctype.item.item.get_uom_conv_factor";
+    const VALIDATE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            FACTOR => {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                let factor = match args["uom"].as_str() {
+                    Some("Box") => json!(12),
+                    Some("Pack") => json!(6),
+                    _ => Value::Null,
+                };
+                DeskReply::json(json!({"message": factor}))
+            }
+            VALIDATE => DeskReply::json(json!({"message": {"name": "Each"}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Item".into(), name: "SKU-1".into(),
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Item".into()];
+            state.frappe_current_document = "SKU-1".into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": "Item", "name": "SKU-1", "stock_uom": "Nos",
+                "uoms": [{"doctype": "UOM Conversion Detail", "name": "factor-1",
+                          "uom": "Pair", "conversion_factor": 2}],
+            }));
+            state.frappe_metadata.insert("Item".into(), json!({"docs": [
+                {"doctype": "DocType", "name": "Item", "fields": [
+                    {"fieldname": "stock_uom", "fieldtype": "Link", "options": "UOM"},
+                    {"fieldname": "uoms", "fieldtype": "Table", "options": "UOM Conversion Detail"},
+                ]},
+                {"doctype": "DocType", "name": "UOM Conversion Detail", "fields": [
+                    {"fieldname": "uom", "fieldtype": "Link", "options": "UOM"},
+                    {"fieldname": "conversion_factor", "fieldtype": "Float"},
+                ]},
+            ]}));
+            state.frappe_boot = Some(json!({"user": {"name": "Administrator", "can_write": ["Item"]}}));
+            state.desk_loads.form_extras = Some(Default::default());
+            super::super::form::repaint_frappe_form(app, &mut state);
+        }
+        let factor = || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().unwrap()["uoms"][0]["conversion_factor"].clone();
+        app.invoke_frappe_grid_edit("uoms".into(), 0, "uom".into(), "Box".into());
+        events.until("inline UOM conversion factor", || factor() == 12);
+        app.invoke_frappe_grid_open("uoms".into(), 0);
+        assert!(app.get_child_modal_open());
+        app.invoke_child_modal_field_edited("uom".into(), "Pack".into());
+        app.invoke_child_modal_field_committed("uom".into(), "Pack".into());
+        events.until("modal UOM conversion factor", || factor() == 6);
+        app.invoke_child_modal_field_edited("uom".into(), "Unknown".into());
+        app.invoke_child_modal_field_committed("uom".into(), "Unknown".into());
+        events.until("unknown conversion lookup finished", || !app.get_frappe_form_busy());
+        assert_eq!(factor(), 6);
+        app.invoke_child_modal_closed();
+        desk_writes::choose_form_link(
+            app, &fixture.state.borrow(), &fixture.desk.borrow(),
+            "stock_uom".into(), "UOM".into(), "Each".into(),
+        );
+        events.until("stock UOM and converted rows updated", || {
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            doc["stock_uom"] == "Each" && doc["uoms"] == json!([])
+        });
+        let requests = server.requests.lock().unwrap();
+        let lookups: Vec<Value> = requests.iter().filter(|request| request.route == FACTOR)
+            .map(|request| serde_json::from_str(&request.body).unwrap()).collect();
+        assert_eq!(lookups, [
+            json!({"uom": "Box", "stock_uom": "Nos"}),
+            json!({"uom": "Pack", "stock_uom": "Nos"}),
+            json!({"uom": "Unknown", "stock_uom": "Nos"}),
+        ]);
+        assert!(requests.iter().any(|request| request.route == VALIDATE
+            && request.body.contains("docname=Each")));
+    });
+}
+
+#[test]
 fn item_setup_duplicate_and_asset_changes_follow_desk() {
     run_ui(|events| {
         const SERIES: &str = "POST /api/method/erpnext.stock.doctype.item.item.get_asset_naming_series";

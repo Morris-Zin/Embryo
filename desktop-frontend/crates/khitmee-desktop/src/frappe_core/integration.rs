@@ -2110,7 +2110,7 @@ fn reactive_modal_field<'a>(
     let doc = state.frappe_current_document_payload.as_ref()?;
     let table = &modal.table_fieldname;
     let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
-        || master_fields::handles_child(doc, table, key)
+        || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
         || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
     if !modal.open || modal.read_only || !reactive {
         return None;

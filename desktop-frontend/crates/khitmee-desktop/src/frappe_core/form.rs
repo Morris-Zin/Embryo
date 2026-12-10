@@ -1920,6 +1920,9 @@ pub(crate) fn edit_frappe_form_field(
                 doc["item_name"] = doc["item_code"].clone();
             }
             "is_stock_item" if !frappe_truthy(doc.get("is_stock_item")) => clear_item_tracking(doc),
+            "stock_uom" => {
+                doc["uoms"] = serde_json::json!([]);
+            }
             _ => {}
         }
     }
