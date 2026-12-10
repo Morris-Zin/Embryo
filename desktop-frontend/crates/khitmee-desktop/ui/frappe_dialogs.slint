@@ -91,7 +91,7 @@ component DialogActionButton inherits Rectangle {
     }
 }
 
-component DialogTextField inherits Rectangle {
+export component DialogTextField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder-text: "";
     in property <string> accessible-name: "";
@@ -171,6 +171,7 @@ component DialogMultiLineField inherits Rectangle {
     in property <string> accessible-name: "";
     in property <bool> read-only: false;
     callback edited(string);
+    callback focus-lost(string);
 
     height: 76px;
     border-radius: 6px;
@@ -196,6 +197,7 @@ component DialogMultiLineField inherits Rectangle {
         vertical-alignment: top;
         accessible-role: none;
         edited => { root.edited(self.text); }
+        changed has-focus => { if !self.has-focus { root.focus-lost(self.text); } }
     }
 
     if root.text == "": Text {
@@ -547,9 +549,11 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> title: "New " + root.doctype;
     in property <string> primary-label: "Save";
     in property <bool> selection-dialog: false;
+    in property <string> description: "";
     in property <string> error-message: "";
     in property <bool> busy: false;
     callback field-edited(string, string);
+    callback field-committed(string);
     callback link-search-requested(string, string);
     callback save-clicked();
     callback edit-full-form-clicked();
@@ -631,6 +635,14 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+
+            if root.description != "": Text {
+                text: root.description;
+                color: FrappeTokens.description-text;
+                font-family: Design.font-family;
+                font-size: 13px;
+                wrap: word-wrap;
             }
 
             Flickable {
@@ -721,6 +733,8 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             read-only: field.read-only;
                             show-search-affordance: field.fieldtype == "Link";
                             edited(val) => { root.field-edited(field.key, val); }
+                            accepted(_) => { root.field-committed(field.key); }
+                            focus-lost(_) => { root.field-committed(field.key); }
                             search-triggered => { root.link-search-requested(field.key, field.options); }
                         }
                     }
@@ -750,7 +764,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
 
                 DialogActionButton {
                     text: root.busy ? "Saving..." : root.primary-label;
-                    width: root.selection-dialog ? 180px : 96px;
+                    width: root.primary-label == "Add Serial / Batch Bundle" ? 210px : root.selection-dialog ? 180px : 96px;
                     primary: true;
                     enabled: !root.busy;
                     clicked => { root.save-clicked(); }
@@ -936,6 +950,7 @@ export component FrappeChildRowModal inherits Rectangle {
                             accessible-name: field.label;
                             read-only: root.read-only || field.read-only;
                             edited(val) => { root.field-edited(field.key, val); }
+                            focus-lost(val) => { root.field-committed(field.key, val); }
                         }
 
                         if field.fieldtype == "Select": ComboBox {
@@ -947,7 +962,12 @@ export component FrappeChildRowModal inherits Rectangle {
                             selected(value) => { root.field-edited(field.key, value); }
                         }
 
-                        if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.key == "add_serial_batch_bundle": DialogActionButton {
+                            text: field.label;
+                            enabled: !root.read-only && !field.read-only;
+                            clicked => { root.field-accepted(field.key, ""); }
+                        }
+                        if field.key != "add_serial_batch_bundle" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
@@ -983,7 +1003,9 @@ export component FrappeMessageDialog inherits Rectangle {
     in property <string> message: "";
     in property <string> close-label: "Close";
     in property <string> action-label;
+    in property <[string]> links;
     callback action();
+    callback link-picked(string);
     callback closed();
 
     visible: open;
@@ -996,7 +1018,7 @@ export component FrappeMessageDialog inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         width: min(480px, parent.width - 48px);
-        height: min(320px, max(170px, message-copy.preferred-height + 104px));
+        height: min(320px, max(170px, message-copy.preferred-height + root.links.length * 36px + 104px));
         border-radius: 12px;
         border-width: 1px;
         border-color: FrappeTokens.border;
@@ -1023,7 +1045,8 @@ export component FrappeMessageDialog inherits Rectangle {
             }
 
             Flickable {
-                vertical-stretch: 1;
+                visible: root.links.length == 0;
+                vertical-stretch: root.links.length == 0 ? 1 : 0;
                 content-width: self.width;
                 content-height: message-copy.preferred-height;
                 message-copy := Text {
@@ -1036,6 +1059,19 @@ export component FrappeMessageDialog inherits Rectangle {
                     vertical-alignment: top;
                     accessible-role: text;
                     accessible-label: root.message;
+                }
+            }
+            if root.links.length > 0: Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: root.links.length * 36px;
+                VerticalLayout {
+                    width: parent.width;
+                    spacing: 4px;
+                    for name in root.links: DialogActionButton {
+                        text: name;
+                        clicked => { root.link-picked(name); }
+                    }
                 }
             }
 

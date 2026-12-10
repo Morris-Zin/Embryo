@@ -558,6 +558,9 @@ pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json:
             _ => {}
         }
     }
+    if doc["doctype"] == "Item" && field["fieldname"] == "asset_naming_series" {
+        return frappe_truthy(doc.get("is_fixed_asset")) && frappe_truthy(doc.get("auto_create_assets"));
+    }
     // oracle semantics: mandatory_depends_on eval-expressions make the asterisk conditional
     // on live document state (e.g. Onboarding Step module_onboarding when action == "Complete Onboarding").
     if let Some(expression) = field
@@ -1799,7 +1802,8 @@ pub(crate) fn frappe_build_tab_layouts(
             .and_then(|value| value.as_str())
             .and_then(|value| value.strip_prefix("field:"))
             .unwrap_or_default();
-        let is_saved_autoname_target = !autoname_target.is_empty()
+        let is_saved_autoname_target = !frappe_truthy(document.get("__islocal"))
+            && !autoname_target.is_empty()
             && field.get("fieldname").and_then(|value| value.as_str()) == Some(autoname_target)
             && document
                 .get(autoname_target)
@@ -1912,6 +1916,7 @@ pub(crate) fn edit_frappe_form_field(
         show_frappe_form_error(app, "Edit", "Open the document before editing.");
         return false;
     };
+    let previous_code = doc["item_code"].as_str().unwrap_or_default().to_owned();
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
@@ -1925,6 +1930,19 @@ pub(crate) fn edit_frappe_form_field(
         }
         _ => {}
     }
+    if doc["doctype"] == "Item" {
+        let item_name = doc["item_name"].as_str().unwrap_or_default();
+        match key {
+            "item_code" if item_name.is_empty() || item_name == previous_code => {
+                doc["item_name"] = doc["item_code"].clone();
+            }
+            "is_stock_item" if !frappe_truthy(doc.get("is_stock_item")) => clear_item_tracking(doc),
+            "stock_uom" => {
+                doc["uoms"] = serde_json::json!([]);
+            }
+            _ => {}
+        }
+    }
     doc["__unsaved"] = serde_json::json!(1);
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
@@ -1932,6 +1950,12 @@ pub(crate) fn edit_frappe_form_field(
         app.set_frappe_primary_action_text("Save".into());
     }
     true
+}
+
+pub(super) fn clear_item_tracking(doc: &mut serde_json::Value) {
+    for field in ["has_serial_no", "has_batch_no", "create_new_batch"] {
+        doc[field] = serde_json::json!(0);
+    }
 }
 
 pub(crate) fn show_frappe_form_error(app: &AppWindow, action: &str, message: &str) {
@@ -2203,9 +2227,16 @@ pub(super) struct FormExtras {
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
-    customer_companies: Option<serde_json::Value>,
+    pub(super) customer_companies: Option<serde_json::Value>,
+    pub(super) item_prices: Option<serde_json::Value>,
+    pub(super) item_price_filters: Option<(String, serde_json::Value)>,
+    pub(super) item_stock_rows: Vec<serde_json::Value>,
+    pub(super) item_stock_loaded: bool,
+    pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
+    pub(super) item_asset_naming_series: Option<String>,
+    pub(super) received_sales_order_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2307,6 +2338,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let transaction = super::transaction_defaults::supported(&target);
                         let overrides = if transaction { None } else { seed.as_ref() };
                         let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
+                        if matches!(target.as_str(), "Customer" | "Supplier") {
+                            doc["represents_company"] = "".into();
+                        }
                         if transaction {
                             super::transaction_defaults::initialize(
                                 &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
@@ -2381,7 +2415,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2409,6 +2443,17 @@ pub(crate) fn refresh_frappe_form_with_document(
                     apply_router_route(app, desk.router.current(), desk.router.can_go_back(), desk.router.can_go_forward());
                 }
                 desk.active_document = name.clone();
+                if dirty && matching {
+                    extras.item_prices = state.desk_loads.form_extras.as_ref().and_then(|current| current.item_prices.clone());
+                    if let Some(current) = state.desk_loads.form_extras.as_ref() {
+                        extras.item_stock_loaded = current.item_stock_loaded;
+                        extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                        extras.item_stock_more = current.item_stock_more;
+                    }
+                    if doctype == "Item" {
+                        extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
+                    }
+                }
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
@@ -2418,6 +2463,10 @@ pub(crate) fn refresh_frappe_form_with_document(
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+                if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
+                    load_item_stock_panel(app, state, desk, &tab.label);
+                    load_item_price_panel(app, state, desk, &tab.label);
+                }
             }
             Ok(None) => show_form_pick_document_empty_state(app, state, &doctype),
             Err(message) => show_frappe_form_error(app, "Open document", &message),
@@ -2471,9 +2520,21 @@ fn load_deferred_form_data(
         let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &doctype, &known_sprites);
         let (extras, currencies) = load_form_extras(&client, &doctype, &metadata, &meta, &document, boot.as_ref(), &known_currencies, extras);
         (extras, sprites, currencies)
-    }, |app, state, _, (extras, sprites, currencies)| {
+    }, |app, state, _, (mut extras, sprites, currencies)| {
+        if let Some(current) = &state.desk_loads.form_extras {
+            extras.item_asset_naming_series = current.item_asset_naming_series.clone()
+                .or(extras.item_asset_naming_series);
+        }
         state.desk_loads.form_enriched = true;
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
+        if let Some(current) = state.desk_loads.form_extras.as_ref() {
+            extras.item_prices = current.item_prices.clone();
+            if current.item_stock_loaded {
+                extras.item_stock_loaded = true;
+                extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                extras.item_stock_more = current.item_stock_more;
+            }
+        }
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
             state.frappe_icon_cache.clear();
             state.frappe_icon_sprites.extend(sprites);
@@ -2497,6 +2558,8 @@ fn build_form_panels(
     doc: &serde_json::Value,
     meta: &serde_json::Value,
     extras: &FormExtras,
+    boot: Option<&serde_json::Value>,
+    can_write: bool,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
     if frappe_truthy(doc.get("__islocal")) {
@@ -2523,10 +2586,14 @@ fn build_form_panels(
         let description = if has_activity { company_text.as_str() } else {
             "Quotations, orders, invoices and payments for this customer will show up here."
         };
-        push("overview", heading, description, vec![
+        let mut actions = vec![
             action("New Quotation", "Quotation", "party_name", ""),
             action("New Sales Order", "Sales Order", "customer", ""),
-        ], y, 194.0);
+        ];
+        if has_activity && can_write {
+            actions.push(action("Set Credit Limit", "Customer", "credit_limits", ""));
+        }
+        push("overview", heading, description, actions, y, 194.0);
         y += 194.0;
     }
     let mut address_height = 0.0f32;
@@ -2589,6 +2656,23 @@ No limits set. Every item can be sold to this customer.".to_owned()
         push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
         y += 250.0;
     }
+    if doctype == "Item" && fields.contains(&"prices_html") {
+        if let Some(prices) = extras.item_prices.as_ref() {
+            let (price_panels, end) = super::integration::item_prices::panels(doc, prices,
+                frappe_boot_user_can(boot, "can_create", "Item Price"), y);
+            panels.extend(price_panels);
+            y = end;
+        }
+    } else if doctype == "Item Price" && fields.contains(&"bulk_import_help") {
+        push("item-price-import", "", "", vec![action("Import in Bulk", "Data Import", "bulk_import_help", "")], y, 42.0);
+        y += 42.0;
+    }
+    if doctype == "Item" && fields.contains(&"stock_levels_html") && extras.item_stock_loaded {
+        let (stock_panels, end) = super::integration::item_stock::panels(&extras.item_stock_rows,
+            extras.item_stock_more, frappe_boot_user_can(boot, "can_write", "Stock Entry"), y);
+        panels.extend(stock_panels);
+        y = end;
+    }
     (panels, y)
 }
 
@@ -2603,7 +2687,20 @@ fn load_form_extras(
     mut extras: FormExtras,
 ) -> (FormExtras, HashMap<String, String>) {
     let name = document.get("name").and_then(|value| value.as_str()).unwrap_or_default();
+    if doctype == "Item Price" {
+        if let Some(item) = document["item_code"].as_str().filter(|item| !item.is_empty()) {
+            extras.item_price_filters = super::integration::item_prices::price_list_filters(client, item)
+                .ok().map(|filters| (item.to_owned(), filters));
+        }
+    }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        if doctype == "Item" && extras.onload.is_none() {
+            extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
+        }
+        if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
+            extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
+        }
+        extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
@@ -2698,6 +2795,31 @@ const PARTY_SPECIFIC_METHOD: &str =
 
 /// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
 /// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(crate) fn load_item_stock_panel(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, tab: &str) {
+    if tab == "Inventory" {
+        super::integration::item_stock::load_panel(app, state, desk, 0);
+    }
+}
+
+pub(super) fn tab_contains(state: &PilotState, tab_label: &str, key: &str) -> bool {
+    let doctype = active_frappe_doctype(state);
+    let Some(meta) = state.frappe_metadata.get(doctype)
+        .and_then(|metadata| super::boot::frappe_root_meta(metadata, doctype)) else { return false; };
+    let mut tab = "Details";
+    for field in frappe_fields(&meta) {
+        if field["fieldtype"] == "Tab Break" {
+            tab = field["label"].as_str().unwrap_or_default();
+        } else if tab == tab_label && field["fieldname"] == key {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn load_item_price_panel(app: &AppWindow, state: &mut PilotState, desk: &FullDeskControllers, tab: &str) {
+    super::integration::item_prices::load_panel(app, state, desk, tab);
+}
+
 pub(crate) fn load_party_item_panels(app: &AppWindow, state: &mut PilotState, tab_label: &str) {
     let doctype = active_frappe_doctype(state).to_owned();
     let Some(meta) = state.frappe_metadata.get(&doctype)
@@ -2875,8 +2997,45 @@ fn apply_frappe_form(
         .map(|(_, currency)| currency.as_str())
         .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
     let fallback_currency = company_currency.unwrap_or(&state.sysdefaults.default_currency).to_owned();
-    let form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
-    let form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let mut form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
+    let mut form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
+    let item_onload = document.get("__onload").or(extras.onload.as_ref());
+    if doctype == "Item" {
+        let defaults = boot.as_ref().map(|boot| &boot["user"]["defaults"]);
+        let item_default = |key: &str| defaults.and_then(|defaults| defaults.get(key))
+            .map(|value| value.as_array().and_then(|values| values.first()).unwrap_or(value));
+        if !khitmee_erp::write_path::value_is_truthy(item_default("enable_serial_and_batch_no_for_item")) {
+            form_js_hidden_fields.extend(["serial_no_series", "batch_number_series", "create_new_batch",
+                "has_expiry_date", "retain_sample"].map(str::to_owned));
+            form_js_read_only_fields.extend(["has_serial_no", "has_batch_no"].map(str::to_owned));
+        }
+        if frappe_truthy(document.get("is_fixed_asset")) {
+            form_js_read_only_fields.extend(["has_serial_no", "serial_no_series"].map(str::to_owned));
+        }
+        if !frappe_truthy(document.get("auto_create_assets")) {
+            form_js_hidden_fields.insert("asset_naming_series".to_owned());
+        }
+        if is_unsaved_new {
+            form_js_hidden_fields.insert("disabled".to_owned());
+        } else if let Some(onload) = item_onload {
+            if frappe_truthy(onload.get("stock_exists")) {
+                form_js_read_only_fields.extend(["is_stock_item", "is_customer_provided_item",
+                    "has_serial_no", "has_batch_no", "has_variants"].map(str::to_owned));
+            }
+            if frappe_truthy(onload.get("asset_exists")) {
+                form_js_read_only_fields.insert("is_fixed_asset".to_owned());
+            }
+        }
+        if item_default("item_naming_by").and_then(serde_json::Value::as_str) != Some("Naming Series")
+            || frappe_truthy(document.get("variant_of"))
+            || (!is_unsaved_new && meta["naming_rule"] == "By \"Naming Series\" field")
+        {
+            form_js_hidden_fields.insert("naming_series".to_owned());
+        }
+        if !frappe_boot_user_can(boot.as_ref(), "can_create", "Item Price") {
+            form_js_hidden_fields.insert("standard_rate".to_owned());
+        }
+    }
     let form_js_disabled = frappe_form_js_disables_form(&meta, boot.as_ref(), &document);
     let can = |permission| frappe_boot_user_can(boot.as_ref(), permission, &doctype);
     let has_form_permission = |permission: &str| boot.as_ref().is_some_and(|boot| {
@@ -2940,17 +3099,21 @@ fn apply_frappe_form(
             ("Delivery Note", false, 1) if super::integration::page_head::delivery_note_can_invoice(document) =>
                 (&[], &["Sales Invoice"], &[]),
             ("Purchase Order", false, 1) => (&[], &["Purchase Receipt", "Purchase Invoice"], &[]),
-            ("Purchase Receipt", false, 1) => (&[], &["Purchase Invoice"], &[]),
-            ("Purchase Invoice", false, 1) => (&[], &["Payment"], &[]),
+            ("Purchase Receipt", false, 1) => (&[], &["Landed Cost Voucher"], &[]),
+            ("Purchase Invoice", false, 1) => (&[], &["Payment", "Payment Request", "Landed Cost Voucher"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
-            ("Item" | "Warehouse", false, _) if
+            ("Item", false, _) if
+                super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
+                (&["Stock Balance", "Stock Ledger", "Stock Projected Qty"], &[], &[]),
+            ("Warehouse", false, _) if
                 super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
                 (&["Stock Balance"], &[], &[]),
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
-                &["Get Customer Group Details"],
+                &[],
             ),
+            ("Supplier", false, _) => (&["Accounting Ledger", "Accounts Payable"], &[], &[]),
             _ => (&[], &[], &[]),
         };
     let mapped = |group| {
@@ -2963,7 +3126,16 @@ fn apply_frappe_form(
             has_form_permission("create"),
         ).filter(|_| !is_unsaved_new).map(SharedString::from)
     };
+    let create_actions = if doctype == "Supplier" && !is_unsaved_new {
+        &["Purchase Order", "Purchase Invoice", "Request for Quotation", "Supplier Quotation", "Bank Account", "Pricing Rule"]
+    } else {
+        create_actions
+    };
     let visible_create = create_actions.iter().filter_map(|&label| {
+        if label == "Landed Cost Voucher" {
+            return super::integration::page_head::can_create_landed_cost_voucher(document, boot.as_ref())
+                .then(|| SharedString::from(label));
+        }
         if label == "Payment Request" {
             return super::integration::page_head::can_request_invoice_payment(document, boot.as_ref())
                 .then(|| SharedString::from(label));
@@ -2974,7 +3146,10 @@ fn apply_frappe_form(
         };
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
-    }).chain(mapped(ActionGroup::Create)).collect();
+    }).chain(mapped(ActionGroup::Create))
+        .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
+            state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
+        .collect();
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
@@ -2997,8 +3172,16 @@ fn apply_frappe_form(
     let party_link = (!is_unsaved_new).then(|| {
         super::integration::party_configuration::link_action(doctype, boot.as_ref())
     }).flatten();
+    let onload = document.get("__onload").filter(|onload| onload.is_object())
+        .or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
+    let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
+        && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
+    let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
-        .chain(party_link).map(SharedString::from).collect()));
+        .chain(opening.then_some(super::integration::item_opening::OPENING))
+        .chain(group_details)
+        .chain(party_link)
+        .map(SharedString::from).collect()));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")
     {
@@ -3006,9 +3189,10 @@ fn apply_frappe_form(
     } else {
         Vec::new()
     }));
-    app.set_frappe_form_source_actions(slint_model(if is_unsaved_new {
+    app.set_frappe_form_source_actions(slint_model(if docstatus == 0 {
         super::integration::page_head::item_sources(doctype)
             .iter()
+            .filter(|(source, _)| super::integration::page_head::item_source_visible(source, document, boot.as_ref()))
             .map(|(source, _)| SharedString::from(*source))
             .collect()
     } else {
@@ -3016,8 +3200,9 @@ fn apply_frappe_form(
     }));
     app.set_frappe_form_create_primary(
         (doctype == "Sales Invoice" && docstatus == 1)
+            || (doctype == "Material Request" && app.get_frappe_form_create_actions().row_count() > 0)
             || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
-            || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| label == "Purchase Return")),
+            || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| matches!(label.as_str(), "Purchase Return" | "Debit Note"))),
     );
     app.set_frappe_form_new(is_unsaved_new);
     app.set_frappe_form_single(khitmee_erp::write_path::is_single_doctype(meta));
@@ -3184,6 +3369,8 @@ fn apply_frappe_form(
         &document,
         meta,
         &extras,
+        boot.as_ref(),
+        form_can_write,
         cursor_y,
     );
     cursor_y = panel_end;
@@ -3717,7 +3904,15 @@ fn apply_frappe_form(
                     description_y += part_height;
                     previous_margin = margin_after;
                 }
-                let select_options: Vec<SharedString> = field["options"].as_str()
+                let options = if doctype == "Item" && fieldname == "asset_naming_series" {
+                    item_onload.and_then(|onload| onload["asset_naming_series"].as_str())
+                        .filter(|series| !series.is_empty())
+                        .or(extras.item_asset_naming_series.as_deref())
+                        .or_else(|| field["options"].as_str())
+                } else {
+                    field["options"].as_str()
+                };
+                let select_options: Vec<SharedString> = options
                     .filter(|_| fieldtype == "Select")
                     .map(|options| options.split('\n').map(|option| option.trim().into()).collect())
                     .unwrap_or_default();
@@ -4398,7 +4593,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, None, false, 0.0,
         );
 
         assert_eq!(panels.len(), 1);

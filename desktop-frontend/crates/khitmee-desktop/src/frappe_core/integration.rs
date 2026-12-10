@@ -9,13 +9,34 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 pub(super) mod party_configuration;
+mod item_transactions;
 mod link_queries;
+pub(super) mod item_opening;
+#[cfg(test)]
+mod item_opening_tests;
+pub(super) mod item_prices;
+#[cfg(test)]
+mod item_price_tests;
 mod stock_entry;
+mod stock_selector;
+mod master_fields;
+#[cfg(test)]
+mod master_link_tests;
+pub(super) mod item_stock;
+#[cfg(test)]
+mod item_stock_tests;
 mod journal_entry;
 mod stock_warehouses;
+mod source_picker;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
+pub(super) mod party_groups;
+#[cfg(test)]
+mod master_group_tests;
 pub(super) mod update_items;
+pub(super) mod procurement;
+#[cfg(test)]
+mod procurement_tests;
 
 use crate::frappe_core::{
     active_frappe_doctype, live_erp_client, refresh_frappe_form,
@@ -1257,6 +1278,9 @@ pub struct FullDeskControllers {
     pub report: ReportController,
     pub write: FrappeWriteController,
     update_items: Option<update_items::UpdateItems>,
+    source_picker: Option<source_picker::SourcePicker>,
+    source_search: RouteGeneration,
+    procurement_dialog: Option<procurement::PurchaseOrderDialog>,
     pub views: FrappeViewsController,
     report_window: std::cell::Cell<(usize, usize)>,
     pub active_doctype: String,
@@ -1325,6 +1349,9 @@ impl FullDeskControllers {
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
             update_items: None,
+            source_picker: None,
+            source_search: RouteGeneration::default(),
+            procurement_dialog: None,
             views: FrappeViewsController::new("Sales Invoice", today),
             report_window: std::cell::Cell::new((0, 24)),
             active_doctype: "Sales Invoice".to_owned(),
@@ -2059,6 +2086,10 @@ impl FormView {
 }
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    app.set_item_stock_dialog_open(false);
+    app.set_item_valuation_cancel_value("".into());
+    app.set_item_opening_stock_open(false);
+    app.set_customer_credit_open(false);
     desk.form_draft.open();
     desk.uncommitted_tax_account = None;
     desk.pending_tax_accounts.clear();
@@ -2078,11 +2109,15 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.party_link_role = None;
     app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
+    app.set_delivery_date_dialog_open(false);
     app.set_purchase_return_prompt_open(false);
+    app.set_request_transit_open(false);
+    procurement::close(app, desk);
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
     update_items::close(app, desk);
+    source_picker::close(app, desk);
     app.set_link_popup_open(false);
     app.set_child_modal_open(false);
 }
@@ -2092,7 +2127,11 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
+    let table = &modal.table_fieldname;
+    let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
+        || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
+    if !modal.open || modal.read_only || !reactive {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
@@ -3225,6 +3264,9 @@ pub fn bind_full_desk_callbacks(
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
+    item_stock::bind(app, state, desk);
+    item_opening::bind(app, state, desk);
+    party_groups::bind_credit_prompt(app, state, desk);
     party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
@@ -3367,6 +3409,15 @@ pub fn bind_full_desk_callbacks(
                 page_head::action(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), action.as_str());
             }
         }
+    });
+    app.on_frappe_source_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, key, value| source_picker::event(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
+            action.as_str(), key.as_str(), value.as_str(),
+        )
     });
     app.on_frappe_form_source_picked({
         let app = app.as_weak();
@@ -4210,7 +4261,15 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.update_items.is_some() {
+                if app.get_item_stock_dialog_open() && key == item_stock::TARGET {
+                    item_stock::select_target(&app, chosen.into());
+                } else if desk_ref.source_picker.is_some() {
+                    source_picker::event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose-link", &key, &chosen);
+                } else if desk_ref.procurement_dialog.is_some() {
+                    procurement::event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose", &key, &chosen);
+                } else if app.get_request_transit_open() && key == "in_transit_warehouse" {
+                    page_head::request_transit_event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose", &chosen);
+                } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,
                         &state.borrow(),
@@ -4224,6 +4283,8 @@ pub fn bind_full_desk_callbacks(
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
+                } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "warehouse" {
+                    stock_selector::action(&app, &state.borrow(), &mut desk_ref, &key);
                 } else if !desk_ref.write.state.quick_entry.open {
                     desk_writes::choose_form_link(&app, &state.borrow(), &desk_ref, key, target, chosen);
                 }
@@ -4239,6 +4300,34 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             desk_ref.write.dismiss_link_popup();
             sync_write_dialogs_to_ui(&app, &desk_ref);
+        }
+    });
+    app.on_request_transit_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, value| page_head::request_transit_event(&app.unwrap(), &mut state.borrow_mut(),
+            &mut desk.borrow_mut(), action.as_str(), value.as_str())
+    });
+    app.on_procurement_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, key, value| procurement::event(&app.unwrap(), &mut state.borrow_mut(),
+            &mut desk.borrow_mut(), action.as_str(), key.as_str(), value.as_str())
+    });
+    app.on_created_order_picked({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |name| {
+            let app = app.unwrap();
+            let doctype = app.get_created_order_doctype();
+            if !doctype.is_empty() && app.get_created_order_names().iter().any(|order| order == name) {
+                app.set_frappe_message_open(false);
+                navigate_and_load(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(),
+                    Route::Form { doctype: doctype.to_string(), name: name.to_string() });
+            }
         }
     });
     app.on_link_popup_create_requested({
@@ -4266,6 +4355,7 @@ pub fn bind_full_desk_callbacks(
     });
     app.on_quick_entry_field_edited({
         let app = app.as_weak();
+        let state = state.clone();
         let desk = desk.clone();
         move |key, val| {
             let app = app.unwrap();
@@ -4274,8 +4364,17 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
+            if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
+                stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
+    });
+    app.on_stock_selector_field_committed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |key| stock_selector::action(&app.unwrap(), &state.borrow(), &mut desk.borrow_mut(), key.as_str())
     });
     app.on_quick_entry_link_search_requested({
         let app = app.as_weak();
@@ -4308,7 +4407,9 @@ pub fn bind_full_desk_callbacks(
             if party_configuration::submit(&app, &state.borrow(), &mut desk) {
                 return;
             }
-            if app.get_payment_outstanding_action().is_empty() {
+            if desk.write.state.quick_entry.doctype == stock_selector::TITLE {
+                stock_selector::submit(&app, &state.borrow(), &mut desk);
+            } else if app.get_payment_outstanding_action().is_empty() {
                 desk_writes::start_quick_entry(&app, &mut desk);
             } else {
                 payment_outstanding::submit(&app, &mut state.borrow_mut(), &mut desk);
@@ -4323,7 +4424,9 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
+            if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE {
+                stock_selector::edit_full_form(&app, &mut state_ref, &mut desk_ref);
+            } else if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {
                 let doctype = draft["doctype"].as_str().unwrap_or_default().to_owned();
                 sync_write_dialogs_to_ui(&app, &desk_ref);
                 desk_writes::open_new_form(&app, &mut state_ref, &mut desk_ref, doctype, Some(draft));
@@ -4455,6 +4558,12 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |key, value| {
             let mut desk = desk.borrow_mut();
+            if key == "add_serial_batch_bundle" && desk.write.state.child_row_modal.open
+                && !desk.write.state.child_row_modal.read_only && desk.write.state.child_row_modal.table_fieldname == "items"
+            {
+                stock_selector::open(&app.unwrap(), &state.borrow(), &desk, desk.write.state.child_row_modal.row_index);
+                return;
+            }
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
                 .map(|(previous, field)| {
                     let next = crate::frappe_write::state::coerce_field_json_value(&field.fieldtype, value.as_str());
@@ -4670,6 +4779,22 @@ pub fn bind_full_desk_callbacks(
             desk.borrow_mut().payment_schedules.clear();
             app.unwrap().set_payment_schedule_dialog_open(false);
         }
+    });
+    app.on_delivery_date_toggled({
+        let app = app.as_weak();
+        move |key, checked| {
+            let model = app.unwrap().get_delivery_date_fields();
+            if let Some((index, mut field)) = model.iter().enumerate().find(|(_, field)| field.key == key) {
+                field.checked = checked;
+                model.set_row_data(index, field);
+            }
+        }
+    });
+    app.on_delivery_date_confirmed({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move || page_head::confirm_delivery_note(&app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut())
     });
     app.on_purchase_return_decided({
         let app = app.as_weak();
@@ -5094,19 +5219,35 @@ pub fn bind_full_desk_callbacks(
             sync_views_to_ui(&app.unwrap(), &desk);
         }
     });
+    let kanban_midpoints = Rc::new(RefCell::new(std::collections::HashMap::new()));
+    app.on_kanban_card_positioned({
+        let midpoints = kanban_midpoints.clone();
+        move |column, card, midpoint| {
+            midpoints.borrow_mut().insert((column as usize, card as usize), midpoint);
+        }
+    });
     app.on_kanban_card_moved({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |name, from_col, to_col| {
+        move |name, from_col, to_col, y| {
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if desk_ref.views.kanban.loading {
                 return;
             }
+            let slot = {
+                let midpoints = kanban_midpoints.borrow();
+                desk_ref.views.kanban.columns.iter().enumerate()
+                    .find(|(_, lane)| lane.name == to_col.as_str())
+                    .map_or(0, |(index, lane)| lane.cards.iter().enumerate()
+                        .filter(|(_, card)| card.name != name.as_str())
+                        .take_while(|(card, _)| midpoints.get(&(index, *card)).is_some_and(|midpoint| y >= *midpoint))
+                        .count())
+            };
             queue_view_work(&app, &mut state_ref, &mut desk_ref, move |views, client| {
-                let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str());
+                let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str(), slot);
             });
         }
     });

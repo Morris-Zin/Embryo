@@ -2,8 +2,10 @@ use khitmee_erp::write_path::value_is_truthy;
 use serde_json::{json, Value};
 
 mod accounts;
+mod masters;
 mod stock;
 mod transaction_links;
+pub(super) use stock::item_sale_purchase_flags;
 
 struct Context<'a> {
     doc: &'a Value,
@@ -200,7 +202,7 @@ impl FormLink<'_> {
             doc: self.doc, row: self.row, boot: self.boot, field: self.field,
             target: self.target, fields: self.fields, parent_fields: self.parent_fields,
         };
-        let rule = accounts::RULES.iter().chain(stock::RULES)
+        let rule = accounts::RULES.iter().chain(masters::RULES).chain(stock::RULES)
             .chain(transaction_links::RULES).chain(CONTROLLER_QUERIES)
             .find(|rule| rule.matches(self.doctype, self.table, self.field, self.target));
         let mut request = json!({
