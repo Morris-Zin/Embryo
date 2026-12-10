@@ -499,6 +499,14 @@ pub(super) fn item_uom_cell(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == "Item" && table == "uoms" && field == "uom"
 }
 
+fn project_item_uom_field(app: &AppWindow, key: &str, value: &str) {
+    let fields = app.get_child_modal_fields();
+    if let Some((index, mut field)) = fields.iter().enumerate().find(|(_, field)| field.key == key) {
+        field.value = value.into();
+        fields.set_row_data(index, field);
+    }
+}
+
 fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize) {
     let Some(client) = state.erp_client.clone() else { return };
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
@@ -534,8 +542,8 @@ fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskCo
                     if modal.open && modal.table_fieldname == "uoms" && modal.row_index == index {
                         if let Some(field) = modal.fields.iter_mut().find(|field| field.key == "conversion_factor") {
                             field.value = crate::frappe_write::state::json_value_to_display_string(Some(&factor));
+                            project_item_uom_field(app, "conversion_factor", &field.value);
                         }
-                        sync_write_dialogs_to_ui(app, desk);
                     }
                     doc["uoms"][index]["conversion_factor"] = factor;
                     repaint_frappe_form(app, state);
@@ -1438,6 +1446,7 @@ pub(super) fn choose_child_link(
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
     } else if item_uom {
+        project_item_uom_field(app, "uom", value);
         lookup_item_uom_factor(app, state, desk, modal.row_index);
     } else if stock_warehouse {
         edit_stock_warehouse(app, state, desk, modal.row_index, field);
