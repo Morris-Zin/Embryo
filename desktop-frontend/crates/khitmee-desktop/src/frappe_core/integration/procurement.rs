@@ -1,4 +1,5 @@
 use super::*;
+use super::page_head::{DraftDestination, DraftOutcome};
 use crate::frappe_core::form::frappe_truthy;
 use serde_json::{Value, json};
 
@@ -250,7 +251,11 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
                 if split {
                     if let Some(name) = order.as_str() { navigate_and_load(app, state, desk, Route::Form { doctype: "Purchase Order".into(), name: name.into() }); }
                 } else {
-                    page_head::show_mapped_response(app, state, desk, "Purchase Order".into(), Ok(order.clone()));
+                    page_head::show_mapped_response(
+                        app, state, desk,
+                        DraftDestination::Created("Purchase Order".into()),
+                        Ok(DraftOutcome::Mapped(order.clone(), Vec::new())),
+                    );
                 }
             } else if split {
                 page_head::show_created_orders(app, "Purchase Order", &rows);
