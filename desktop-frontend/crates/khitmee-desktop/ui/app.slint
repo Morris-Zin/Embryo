@@ -1649,7 +1649,8 @@ export component AppWindow inherits Window {
     if root.frappe-source-direct: FrappeQuickEntryDialog {
         width: parent.width; height: parent.height;
         open: true;
-        title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : "Get Items from BOM";
+        title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : root.frappe-source-type == "Product Bundle"
+            ? "Get Items from Product Bundle" : "Get Items from BOM";
         primary-label: root.frappe-source-type == "Timesheet" ? "Get Timesheets"
             : root.frappe-doctype-title == "Stock Entry" ? "Get Items from BOM" : "Get Items";
         selection-dialog: true;
