@@ -1,5 +1,6 @@
 {
   "candidate": "dfc5231d",
+  "qualification": "Historical pre-guard measurement. Repeated ERPNext executions exposed an order-dependent GL counterpart on the 200-line transfer. Commit 36d5ab37 delegates that case to ERPNext. The transfer latency measured here applies only to the earlier binary. See edge-swe21-combined.json for the verified branch behavior.",
   "candidate_binary_sha256": "106ff7266cf2886d2d66c6f4ab2951b1537e7a60fa5328e56ba3af4cbed4a9eb",
   "sql_construction": {
     "command": "cargo run --offline --locked --release -p khitmee-core --example sql_construction_bench -- --lines 200 --iterations 500",

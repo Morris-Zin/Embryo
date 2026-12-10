@@ -481,19 +481,9 @@ pub struct TransferGlSpec {
     pub rows: Vec<TransferGlRow>,
 }
 
-/// Build exact ERPNext GL entries for a submitted `Material Transfer` `Stock Entry`.
-///
-/// Faithfully mirrors `stock_controller.py::get_gl_entries` + `merge_similar_entries`:
-/// - Each outgoing SLE contributes `flt(-out_stock_value_difference, prec)` credit to
-///   `source_warehouse_account` (and matching debit to `stock_adjustment_account`).
-/// - Each incoming SLE contributes `flt(in_stock_value_difference, prec)` debit to
-///   `target_warehouse_account` (and matching credit to `stock_adjustment_account`).
-/// - After merging by `(account, cost_center)`:
-///   - When `target_debit == source_credit` (no rounding residual) -> 2 GL rows
-///     (Target Debit + Source Credit, both `against = stock_adjustment_account`).
-///   - When `target_debit != source_credit` (e.g. 0.01 SLE rounding residual, verified in
-///     `oracle_vectors.json::direct_transfer_10_lines`) -> 3 GL rows, with the net residual
-///     posted to `stock_adjustment_account` so `SUM(debit) == SUM(credit)` is exact!
+/// Builds balanced Material Transfer GL entries from signed stock-ledger amounts.
+/// A residual between distinct inventory accounts has an order-dependent ERPNext
+/// counterpart. Native posting must check eligibility before using those entries.
 pub fn build_transfer_gl(spec: &TransferGlSpec) -> Result<Vec<PendingGlEntry>, EngineError> {
     if !spec.enable_perpetual_inventory {
         return Ok(Vec::new());
