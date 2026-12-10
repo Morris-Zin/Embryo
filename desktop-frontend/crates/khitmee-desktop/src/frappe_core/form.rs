@@ -2191,7 +2191,7 @@ pub(super) struct FormExtras {
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
-    customer_companies: Option<serde_json::Value>,
+    pub(super) customer_companies: Option<serde_json::Value>,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2488,6 +2488,7 @@ fn build_form_panels(
     doc: &serde_json::Value,
     meta: &serde_json::Value,
     extras: &FormExtras,
+    can_write: bool,
     mut y: f32,
 ) -> (Vec<FrappeFormPanel>, f32) {
     if frappe_truthy(doc.get("__islocal")) {
@@ -2514,10 +2515,14 @@ fn build_form_panels(
         let description = if has_activity { company_text.as_str() } else {
             "Quotations, orders, invoices and payments for this customer will show up here."
         };
-        push("overview", heading, description, vec![
+        let mut actions = vec![
             action("New Quotation", "Quotation", "party_name", ""),
             action("New Sales Order", "Sales Order", "customer", ""),
-        ], y, 194.0);
+        ];
+        if has_activity && can_write {
+            actions.push(action("Set Credit Limit", "Customer", "credit_limits", ""));
+        }
+        push("overview", heading, description, actions, y, 194.0);
         y += 194.0;
     }
     let mut address_height = 0.0f32;
@@ -2943,7 +2948,7 @@ fn apply_frappe_form(
             ("Customer", false, _) => (
                 &["Accounts Receivable", "Accounting Ledger"],
                 &["Quotation", "Sales Order", "Opportunity", "Payment Entry", "Pricing Rule", "Bank Account"],
-                &["Get Customer Group Details"],
+                &[],
             ),
             _ => (&[], &[], &[]),
         };
@@ -2992,8 +2997,10 @@ fn apply_frappe_form(
         .or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
     let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
         && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
+    let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
         .chain(opening.then_some(super::integration::item_opening::OPENING))
+        .chain(group_details)
         .map(SharedString::from).collect()));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")
@@ -3180,6 +3187,7 @@ fn apply_frappe_form(
         &document,
         meta,
         &extras,
+        form_can_write,
         cursor_y,
     );
     cursor_y = panel_end;
@@ -4394,7 +4402,7 @@ mod form_layout_tests {
             ..Default::default()
         };
         let (panels, _) = super::build_form_panels(
-            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, 0.0,
+            &["party_specific_items_html"], "Customer", &json!({}), &json!({}), &extras, false, 0.0,
         );
 
         assert_eq!(panels.len(), 1);
