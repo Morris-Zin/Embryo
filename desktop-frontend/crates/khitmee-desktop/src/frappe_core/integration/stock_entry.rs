@@ -7,11 +7,14 @@ use serde_json::{json, Value};
 const STOCK_ENTRY: &str = "Stock Entry";
 const CHILD: &str = "Stock Entry Detail";
 const UOM: &str = "erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details";
+const SCAN: &str = "erpnext.stock.utils.scan_barcode";
+const SAMPLE: &str = "erpnext.stock.doctype.stock_entry.stock_entry.validate_sample_quantity";
 const RATE: &str = "erpnext.stock.utils.get_incoming_rate";
 
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == STOCK_ENTRY && table == "items"
-        && matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate")
+        && matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate"
+            | "serial_no" | "batch_no" | "sample_quantity")
 }
 
 pub(super) fn edit_row(
@@ -21,6 +24,27 @@ pub(super) fn edit_row(
     field: &str,
     precision: &TransactionPrecision<'_>,
 ) -> Result<(), String> {
+    let field = if field == "serial_no" {
+        let row = &mut doc["items"][index];
+        let Some(serials) = row["serial_no"].as_str().filter(|serials| !serials.is_empty()) else { return Ok(()) };
+        let serials = serials.replace(',', "\n");
+        let quantity = serials.split('\n').filter(|serial| !serial.is_empty()).count() as f64;
+        row["serial_no"] = json!(serials);
+        activate_legacy_fields(row);
+        let factor = number(&row["conversion_factor"]);
+        if !truthy(&row["conversion_factor"]) {
+            row["conversion_factor"] = json!(1);
+        }
+        let quantity = quantity / if factor == 0.0 { 1.0 } else { factor };
+        if number(&row["qty"]) == quantity { return Ok(()); }
+        row["qty"] = json!(quantity);
+        "qty"
+    } else {
+        if field == "batch_no" && truthy(&doc["items"][index]["batch_no"]) {
+            activate_legacy_fields(&mut doc["items"][index]);
+        }
+        field
+    };
     let warehouse = |row: &Value| {
         ["s_warehouse", "t_warehouse"].into_iter()
             .find_map(|field| row[field].as_str().filter(|value| !value.is_empty()))
@@ -77,7 +101,7 @@ pub(super) fn edit_row(
             rate_calls = u8::from(from_source);
             recalculate_amount = true;
         }
-        "conversion_factor" => rate_calls = 1,
+        "conversion_factor" | "batch_no" => rate_calls = 1,
         "transfer_qty" => {
             let qty = number(&row["qty"]);
             let transfer = number(&row["transfer_qty"]);
@@ -144,7 +168,86 @@ pub(super) fn edit_row(
             .map(|row| number(&row["base_amount"])).sum();
         doc["total_additional_costs"] = json!(rounded_field(total, "total_additional_costs", doc, precision));
     }
+    let row = &doc["items"][index];
+    if matches!(field, "batch_no" | "sample_quantity") && doc["purpose"] == "Material Receipt"
+        && truthy(&row["sample_quantity"]) && truthy(&row["transfer_qty"])
+    {
+        let quantity = client.post_method(SAMPLE, &json!({
+            "batch_no": row["batch_no"], "item_code": row["item_code"], "sample_quantity": row["sample_quantity"],
+            "qty": row["transfer_qty"], "company": doc["company"],
+        })).map_err(|error| friendly_message(error.as_ref()))?;
+        doc["items"][index]["sample_quantity"] = quantity;
+    }
     Ok(())
+}
+
+pub(super) fn scan(
+    client: &ErpClient, doc: &mut Value, input: &str, child: Option<&Value>, precision: &TransactionPrecision<'_>,
+) -> Result<String, String> {
+    doc["scan_barcode"] = json!("");
+    let mut context = json!({});
+    for field in ["company", "set_warehouse"] {
+        if let Some(value) = doc.get(field) { context[field] = value.clone(); }
+    }
+    let data = client.post_method(SCAN, &json!({"search_value": input, "ctx": context}))
+        .map_err(|error| friendly_message(error.as_ref()))?;
+    let warehouse_field = if doc["purpose"] == "Material Receipt" { "t_warehouse" } else { "s_warehouse" };
+    if let Some(warehouse) = data["warehouse"].as_str().filter(|value| !value.is_empty()) {
+        doc["last_scanned_warehouse"] = json!(warehouse);
+        let label = if warehouse_field == "t_warehouse" { "Target Warehouse" } else { "Source Warehouse" };
+        return Ok(format!("{warehouse} will be set as the {label} in subsequently scanned items"));
+    }
+    let item = data["item_code"].as_str().filter(|value| !value.is_empty())
+        .ok_or_else(|| "Cannot find Item or Warehouse with this Barcode".to_owned())?;
+    let warehouse = doc["last_scanned_warehouse"].as_str().filter(|value| !value.is_empty());
+    let default_warehouse = warehouse.or_else(|| data["default_warehouse"].as_str().filter(|value| !value.is_empty()));
+    let items = doc["items"].as_array();
+    let matching = items.and_then(|rows| rows.iter().position(|row| {
+        row["item_code"] == item && !truthy(&row["has_item_scanned"])
+            && (!truthy(&data["uom"]) || frappe_js_equal(&data["uom"], &row["uom"]))
+            && (!truthy(&data["batch_no"]) || !truthy(&row["batch_no"]) || frappe_js_equal(&row["batch_no"], &data["batch_no"]))
+            && default_warehouse.is_none_or(|warehouse| !truthy(&row[warehouse_field]) || row[warehouse_field] == warehouse)
+    }));
+    let empty = items.and_then(|rows| rows.iter().position(|row| !truthy(&row["item_code"])));
+    let index = matching.or(empty).unwrap_or_else(|| {
+        let index = crate::frappe_write::child_table::add_child_row(doc, "items", CHILD, child);
+        super::stock_warehouses::inherit_row_defaults(doc, index);
+        index
+    });
+    let warehouse = doc["last_scanned_warehouse"].clone();
+    let row = &mut doc["items"][index];
+    let serial = data["serial_no"].as_str().filter(|value| !value.is_empty());
+    let serials = row["serial_no"].as_str().unwrap_or_default();
+    if let Some(serial) = serial {
+        if serials.contains(serial) { return Err(format!("Serial No {serial} already scanned")); }
+    }
+    if truthy(&data["barcode"]) { row["barcode"] = data["barcode"].clone(); }
+    if truthy(&warehouse) { row[warehouse_field] = warehouse; }
+    let new_item = !truthy(&row["item_code"]);
+    row["item_code"] = json!(item);
+    row["use_serial_batch_fields"] = json!(1);
+    row["qty"] = json!(number(&row["qty"]) + 1.0);
+    if new_item { edit_row(client, doc, index, "item_code", precision)?; }
+    edit_row(client, doc, index, "qty", precision)?;
+    if let Some(serial) = serial {
+        let row = &mut doc["items"][index];
+        let existing = row["serial_no"].as_str().unwrap_or_default();
+        row["serial_no"] = json!(if existing.is_empty() { serial.to_owned() } else { format!("{existing}\n{serial}") });
+        edit_row(client, doc, index, "serial_no", precision)?;
+    }
+    for (field, key) in [("batch_no", "batch_no"), ("uom", "uom")] {
+        if truthy(&data[key]) && !frappe_js_equal(&doc["items"][index][field], &data[key]) {
+            doc["items"][index][field] = data[key].clone();
+            edit_row(client, doc, index, field, precision)?;
+        }
+    }
+    let number = index + 1;
+    Ok(if new_item { format!("Row #{number}: Item added") } else { format!("Row #{number}: Qty increased by 1") })
+}
+
+fn activate_legacy_fields(row: &mut Value) {
+    row["use_serial_batch_fields"] = json!(1);
+    row["serial_and_batch_bundle"] = json!("");
 }
 
 #[cfg(test)]
@@ -241,6 +344,89 @@ mod tests {
         });
     }
 
+
+    #[test]
+    fn stock_entry_legacy_serial_and_batch_edits_clear_bundle_and_revalue() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": 5})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["items"][0]["conversion_factor"] = json!(2);
+                doc["items"][0]["serial_and_batch_bundle"] = json!("OLD-BUNDLE");
+            }
+            app.invoke_frappe_grid_open("items".into(), 0);
+            app.invoke_child_modal_field_edited("serial_no".into(), "SN1,,SN2,SN3,SN4".into());
+            app.invoke_child_modal_field_committed("serial_no".into(), "SN1,,SN2,SN3,SN4".into());
+            events.until("serial quantities and valuation", || !app.get_frappe_form_busy());
+            app.invoke_child_modal_field_committed("batch_no".into(), "B1".into());
+            events.until("batch valuation", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+            assert_eq!(row["serial_no"], "SN1\n\nSN2\nSN3\nSN4");
+            assert_eq!(row["qty"].as_f64(), Some(2.0));
+            assert_eq!(row["transfer_qty"].as_f64(), Some(4.0));
+            assert_eq!(row["basic_amount"].as_f64(), Some(20.0));
+            assert_eq!(row["use_serial_batch_fields"], 1);
+            assert_eq!(row["serial_and_batch_bundle"], "");
+            assert_eq!(row["batch_no"], "B1");
+            let requests = server.requests.lock().unwrap();
+            let args: Vec<_> = requests.iter().filter(|req| req.route == RATE)
+                .map(|req| serde_json::from_str::<Value>(&req.body).unwrap()).collect();
+            let expected = json!({"args": {
+                "item_code": "OLD", "posting_date": "2026-12-09", "posting_time": "10:00:00",
+                "warehouse": "Stores", "serial_no": row["serial_no"], "batch_no": "", "company": "Co",
+                "qty": -4.0, "voucher_type": "Stock Entry", "voucher_no": "line", "allow_zero_valuation": 1
+            }});
+            assert_eq!(args.len(), 2);
+            assert_eq!(args[0], expected);
+            let mut expected_batch = expected;
+            expected_batch["args"]["batch_no"] = json!("B1");
+            assert_eq!(args[1], expected_batch);
+        });
+    }
+
+
+    #[test]
+    fn stock_entry_barcode_uses_desk_scan_context_and_increments_a_matching_row() {
+        const SCAN: &str = "POST /api/method/erpnext.stock.utils.scan_barcode";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route == SCAN {
+                    json!({"item_code": "OLD", "barcode": "BAR-1", "uom": "Box"})
+                } else {
+                    json!(5)
+                };
+                DeskReply::json(json!({"message": message}))
+            });
+            let fixture = fixture(&server);
+            assert!(super::super::desk_writes::edit_transaction_header(
+                &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), "scan_barcode", "Data", "BAR-1",
+            ));
+            events.until("barcode stock edit", || !fixture.app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["items"].as_array().unwrap().len(), 1);
+            let row = &doc["items"][0];
+            assert_eq!(row["barcode"], "BAR-1");
+            assert_eq!(row["qty"].as_f64(), Some(4.0));
+            assert_eq!(row["basic_amount"].as_f64(), Some(20.0));
+            assert_eq!(row["use_serial_batch_fields"], 1);
+            assert_eq!(doc["scan_barcode"], "");
+            let requests = server.requests.lock().unwrap();
+            let scan = requests.iter().find(|req| req.route == SCAN).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&scan.body).unwrap(), json!({
+                "search_value": "BAR-1", "ctx": {"company": "Co"}
+            }));
+            let rate = requests.iter().find(|req| req.route == RATE).unwrap();
+            let rate: Value = serde_json::from_str(&rate.body).unwrap();
+            assert_eq!(rate["args"]["qty"].as_f64(), Some(-4.0));
+            assert_eq!(rate["args"]["warehouse"], "Stores");
+        });
+    }
+
     fn fixture(server: &DeskServer) -> DeskFixture {
         let fixture = DeskFixture::signed_in(&server.url,
             Route::Form { doctype:"Stock Entry".into(), name:"STE-1".into() });
@@ -256,7 +442,9 @@ mod tests {
                 {"name":"Stock Entry Detail","fields":[
                     {"fieldname":"item_code","fieldtype":"Link","options":"Item","in_list_view":1},
                     {"fieldname":"qty","fieldtype":"Float","in_list_view":1},
-                    {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1}
+                    {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1},
+                    {"fieldname":"serial_no","fieldtype":"Small Text"},
+                    {"fieldname":"batch_no","fieldtype":"Link","options":"Batch"}
                 ]}
             ]}));
             state.frappe_current_document_payload = Some(json!({
