@@ -115,9 +115,10 @@ fn procurement_split_invalidates_cached_reads_after_leaving_the_form() {
         let before = fixture.state.borrow().desk_loads.write_revision;
         app.invoke_procurement_event("submit".into(), "".into(), "".into());
         assert!(app.get_procurement_dialog_busy());
-        navigate_route(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut(), Route::Home);
+        let destination = Route::Home { workspace: "Desk Fixture".into() };
+        navigate_route(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut(), destination.clone());
         events.until("write cache invalidation", || fixture.state.borrow().desk_loads.write_revision != before);
-        assert_eq!(fixture.desk.borrow().router.current(), &Route::Home);
+        assert_eq!(fixture.desk.borrow().router.current(), &destination);
         assert!(!app.get_procurement_dialog_open());
     });
 }
