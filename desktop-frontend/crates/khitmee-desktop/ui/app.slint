@@ -384,6 +384,10 @@ export component AppWindow inherits Window {
     in property <[FrappeDialogField]> child-modal-fields: [];
     in property <bool> child-modal-read-only: false;
     in-out property <bool> payment-schedule-dialog-open: false;
+    in property <bool> request-transit-open: false;
+    in property <string> request-transit-warehouse;
+    in property <[FrappeDialogField]> request-transit-fields;
+    callback request-transit-event(string, string);
     in property <[FrappeDialogField]> payment-schedule-fields: [];
     callback payment-schedule-toggled(string, bool);
     callback payment-schedule-confirmed();
@@ -427,6 +431,9 @@ export component AppWindow inherits Window {
     in-out property <bool> frappe-message-open: false;
     in property <string> frappe-message-title: "Message";
     in property <string> frappe-message-text: "";
+    in-out property <string> created-order-doctype;
+    in-out property <[string]> created-order-names;
+    callback created-order-picked(string);
     in-out property <bool> comment-panel-open: false;
     in-out property <int> comment-panel-tab: 0;
     in property <[FrappeCommentItem]> comment-panel-comments: [];
@@ -760,6 +767,7 @@ export component AppWindow inherits Window {
                 if root.awesomebar-open { root.awesomebar-close-requested(); return accept; }
                 if root.link-popup-open { root.link-popup-dismissed(); return accept; }
                 if root.frappe-source-direct { root.frappe-source-event("close", "", ""); return accept; }
+                if root.request-transit-open { root.request-transit-event("close", ""); return accept; }
                 if root.comment-panel-open { root.comment-panel-open = false; return accept; }
             }
             if root.frappe-source-direct { return reject; }
@@ -1639,6 +1647,18 @@ export component AppWindow inherits Window {
         cancelled => { root.frappe-source-event("close", "", ""); }
     }
 
+    if root.request-transit-open: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: "In Transit Transfer";
+        primary-label: "Create Stock Entry";
+        selection-dialog: true;
+        fields: root.request-transit-fields;
+        field-edited(key, value) => { root.request-transit-event("edit", value); }
+        link-search-requested(key, target) => { root.request-transit-event("lookup", ""); }
+        save-clicked => { root.request-transit-event("submit", ""); }
+        cancelled => { root.request-transit-event("close", ""); }
+    }
     if root.item-stock-dialog-open: FrappeQuickEntryDialog {
         width: parent.width; height: parent.height;
         open: true;
@@ -1654,7 +1674,7 @@ export component AppWindow inherits Window {
         cancelled => { if !root.frappe-form-busy { root.item-stock-dialog-open = false; } }
     }
     if root.link-popup-open: FrappeLinkAutocompletePopup {
-        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.frappe-source-type != "" || root.item-stock-dialog-open;
+        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.frappe-source-type != "" || root.item-stock-dialog-open || root.request-transit-open;
         x: self.centered ? (parent.width - self.width) / 2 : clamp(root.link-popup-anchor-x, 8px, parent.width - self.width - 8px);
         y: self.centered ? max(16px, (parent.height - self.height) / 2)
             : (root.link-popup-anchor-y + self.height < parent.height
@@ -1763,12 +1783,18 @@ export component AppWindow inherits Window {
         open <=> root.frappe-message-open;
         title: root.frappe-message-title;
         message: root.frappe-message-text;
+        links: root.created-order-names;
+        link-picked(name) => { root.created-order-picked(name); }
         action-label: root.report-dashboard-link;
         action => {
             root.go-to-report-dashboard(root.report-dashboard-link);
             root.report-dashboard-link = "";
         }
-        closed => { root.report-dashboard-link = ""; }
+        closed => {
+            root.report-dashboard-link = "";
+            root.created-order-doctype = "";
+            root.created-order-names = [];
+        }
     }
 
     if shell-chrome.visible && root.notifications-open: Rectangle {

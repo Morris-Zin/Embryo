@@ -1212,7 +1212,13 @@ pub(super) fn start_link_search(
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
     let options = update_items.and_then(|dialog| dialog.search_options(key))
-        .or_else(|| desk.source_picker.as_ref()?.link_options(key, state.frappe_current_document_payload.as_ref()?));
+        .or_else(|| desk.source_picker.as_ref()?.link_options(key, state.frappe_current_document_payload.as_ref()?))
+        .or_else(|| {
+            let doc = state.frappe_current_document_payload.as_ref()?;
+            (app.get_request_transit_open() && key == "in_transit_warehouse").then(|| serde_json::json!({
+                "filters": {"company": doc["company"], "is_group": 0, "warehouse_type": "Transit"},
+            }))
+        });
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
@@ -1322,7 +1328,7 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
-            app.set_link_popup_allow_create(!app.get_item_stock_dialog_open() && desk.update_items.is_none() && desk.source_picker.is_none() && !desk.write.state.quick_entry.open
+            app.set_link_popup_allow_create(!app.get_item_stock_dialog_open() && desk.update_items.is_none() && desk.source_picker.is_none() && !app.get_request_transit_open() && !desk.write.state.quick_entry.open
                 && !desk.write.state.child_row_modal.open
                 && desk.write.state.link_popup.grid_cell.is_none()
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",

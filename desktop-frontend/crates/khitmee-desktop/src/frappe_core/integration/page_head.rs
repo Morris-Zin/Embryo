@@ -7,6 +7,9 @@ use std::collections::HashMap;
 
 const DELIVERY_NOTE_RESERVATION_ARGS: &str = r#"{"for_reserved_stock":1}"#;
 const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
+const REQUEST_STOCK_ENTRY: &str = "erpnext.stock.doctype.material_request.material_request.make_stock_entry";
+const REQUEST_TRANSIT: &str = "erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry";
+const REQUEST_WORK_ORDERS: &str = "erpnext.stock.doctype.material_request.material_request.raise_work_orders";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::frappe_core) enum ActionGroup {
@@ -40,8 +43,45 @@ const PURCHASE_RETURN: MappedAction = MappedAction {
     visible: |doc, _| purchase_receipt_open(doc),
 };
 
+const fn request_action(label: &'static str, target: &'static str, mapper: &'static str,
+    visible: fn(&Value, &Value) -> bool) -> MappedAction {
+    MappedAction { source: "Material Request", label, target, group: ActionGroup::Create,
+        mapper, permission: CreatePermission::Unrestricted, visible }
+}
+
 const MAPPED_ACTIONS: &[MappedAction] = &[
     PURCHASE_RETURN,
+    request_action("Pick List", "Pick List", "erpnext.stock.doctype.material_request.material_request.create_pick_list",
+        |doc, _| doc["material_request_type"] == "Material Transfer"
+            && items(doc).any(|row| number(&row["stock_qty"]) > number(&row["picked_qty"]))),
+    request_action("Material Transfer", "Stock Entry", REQUEST_STOCK_ENTRY,
+        |doc, _| doc["material_request_type"] == "Material Transfer"),
+    request_action("Material Transfer (In Transit)", "Stock Entry", REQUEST_TRANSIT,
+        |doc, _| doc["material_request_type"] == "Material Transfer"),
+    request_action("Issue Material", "Stock Entry", REQUEST_STOCK_ENTRY,
+        |doc, _| doc["material_request_type"] == "Material Issue"),
+    request_action("Material Receipt", "Stock Entry", REQUEST_STOCK_ENTRY,
+        |doc, _| doc["material_request_type"] == "Customer Provided"),
+    request_action("Request for Quotation", "Request for Quotation",
+        "erpnext.stock.doctype.material_request.material_request.make_request_for_quotation",
+        |doc, _| doc["material_request_type"] == "Purchase"),
+    request_action("Supplier Quotation", "Supplier Quotation",
+        "erpnext.stock.doctype.material_request.material_request.make_supplier_quotation",
+        |doc, _| doc["material_request_type"] == "Purchase"),
+    request_action("Work Order", "Work Order", REQUEST_WORK_ORDERS,
+        |doc, _| doc["material_request_type"] == "Manufacture"),
+    MappedAction {
+        source: "Sales Order",
+        label: "Material Request",
+        target: "Material Request",
+        group: ActionGroup::Create,
+        mapper: "erpnext.selling.doctype.sales_order.sales_order.make_material_request",
+        permission: CreatePermission::Target,
+        visible: |doc, _| doc["status"] != "Closed" && doc["status"] != "On Hold"
+            && !frappe_truthy(doc.get("is_subcontracted"))
+            && (!frappe_truthy(doc.get("order_type"))
+                || (doc["order_type"] != "Maintenance" && number(&doc["per_delivered"]) < 100.0)),
+    },
     MappedAction {
         source: "Purchase Invoice",
         label: "Purchase Receipt",
@@ -182,6 +222,65 @@ fn items(doc: &Value) -> impl Iterator<Item = &Value> {
     doc["items"].as_array().into_iter().flatten()
 }
 
+fn request_can_create(doc: &Value, boot: Option<&Value>) -> bool {
+    let precision = boot.and_then(|boot| boot["sysdefaults"].get("float_precision"))
+        .map_or(3.0, number).clamp(0.0, 15.0) as i32;
+    let factor = 10_f64.powi(precision);
+    doc["status"] != "Stopped" && (number(&doc["per_ordered"]) * factor).round() < 100.0 * factor
+}
+
+fn transit_field(warehouse: &str) -> FrappeDialogField {
+    FrappeDialogField { key: "in_transit_warehouse".into(), label: "In Transit Warehouse".into(),
+        fieldtype: "Link".into(), options: "Warehouse".into(), value: warehouse.into(), required: true,
+        ..Default::default() }
+}
+
+pub(super) fn request_transit_event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
+    action: &str, value: &str) {
+    if !app.get_request_transit_open() { return; }
+    match action {
+        "close" => {
+            app.set_request_transit_open(false);
+            if desk.write.state.link_popup.open {
+                desk.write.dismiss_link_popup();
+                sync_write_dialogs_to_ui(app, desk);
+            }
+        }
+        "edit" => app.set_request_transit_warehouse(value.into()),
+        "choose" => {
+            app.set_request_transit_warehouse(value.into());
+            app.set_request_transit_fields(slint_model(vec![transit_field(value)]));
+        }
+        "lookup" => {
+            let Some(client) = state.erp_client.clone() else { return };
+            desk_writes::start_link_search(app, desk, client, "in_transit_warehouse", "In Transit Warehouse",
+                "Warehouse", app.get_request_transit_warehouse().as_str(), state, None);
+        }
+        "submit" => {
+            let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
+            if !visible_mapped_actions("Material Request", ActionGroup::Create, doc, &Value::Null,
+                state.frappe_boot.as_ref(), false).any(|label| label == "Material Transfer (In Transit)") { return; }
+            let warehouse = app.get_request_transit_warehouse();
+            if warehouse.trim().is_empty() { return show_alert("In Transit Warehouse is required.", "orange"); }
+            let args = json!({"source_name": state.frappe_current_document, "in_transit_warehouse": warehouse.trim()});
+            app.set_request_transit_open(false);
+            fetch_draft(app, state, desk, "Stock Entry", REQUEST_TRANSIT, args);
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn show_created_orders(app: &AppWindow, doctype: &str, orders: &[Value]) -> bool {
+    let names: Vec<SharedString> = orders.iter().filter_map(|name| name.as_str().map(Into::into)).collect();
+    if names.is_empty() { return false; }
+    app.set_created_order_doctype(doctype.into());
+    app.set_created_order_names(slint_model(names));
+    app.set_frappe_message_title(format!("Created {doctype}{}", if orders.len() > 1 { "s" } else { "" }).into());
+    app.set_frappe_message_text("".into());
+    app.set_frappe_message_open(true);
+    true
+}
+
 pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
     !frappe_truthy(doc.get("is_return"))
         && number(&doc["per_returned"]) != 100.0
@@ -210,6 +309,7 @@ pub(in crate::frappe_core) fn visible_mapped_actions<'a>(
 ) -> impl Iterator<Item = &'static str> + 'a {
     MAPPED_ACTIONS.iter().filter(move |action| {
         action.source == source && action.group == group && number(&doc["docstatus"]) == 1.0
+            && (source != "Material Request" || request_can_create(doc, boot))
             && match action.permission {
                 CreatePermission::Target => frappe_boot_user_can(boot, "can_create", action.target),
                 CreatePermission::CurrentForm => can_create_current,
@@ -608,6 +708,35 @@ pub(super) fn form_action(
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;
         };
+        if (doctype == "Material Request" || action == "Material Request")
+            && !visible_mapped_actions(&doctype, ActionGroup::Create, doc, &Value::Null,
+                state.frappe_boot.as_ref(), false).any(|label| label == action)
+        {
+            return;
+        }
+        if mapped.mapper == REQUEST_TRANSIT && !docname.is_empty() {
+            app.set_request_transit_warehouse("".into());
+            app.set_request_transit_fields(slint_model(vec![transit_field("")]));
+            app.set_request_transit_open(true);
+            return;
+        }
+        if mapped.mapper == REQUEST_WORK_ORDERS && !docname.is_empty() {
+            let Some(client) = state.erp_client.clone() else { return };
+            let args = json!({"material_request": docname, "company": doc["company"]});
+            spawn_form_write(app, desk, move || {
+                let orders = client.post_method(REQUEST_WORK_ORDERS, &args)
+                    .map_err(|error| friendly_message(error.as_ref()))?;
+                Ok((("Material Request".into(), docname.clone()), (docname, orders)))
+            }, move |app, state, _, result| match result {
+                Ok((name, orders)) => {
+                    if orders.as_array().is_some_and(|orders| show_created_orders(app, "Work Order", orders)) {
+                        crate::frappe_core::form::refresh_frappe_form(app, state, &name);
+                    }
+                }
+                Err(error) => show_alert(error, "red"),
+            });
+            return;
+        }
         if mapped.label == PURCHASE_RETURN.label {
             if !docname.is_empty() && number(&doc["docstatus"]) == 1.0 && (mapped.visible)(doc, &Value::Null) {
                 if items(doc).any(|row| number(&row["rejected_qty"]) > 0.0) {
@@ -1533,6 +1662,28 @@ mod tests {
              "erpnext.stock.doctype.stock_entry.stock_entry.make_stock_in_entry",
              json!({"add_to_transit": 1, "purpose": "Material Transfer", "per_transferred": 1}),
              json!({"per_transferred": 100})),
+            ("Material Request", "Pick List", "Pick List",
+             "erpnext.stock.doctype.material_request.material_request.create_pick_list",
+             json!({"material_request_type": "Material Transfer", "items": [{"stock_qty": 5, "picked_qty": 3}]}),
+             json!({"items": [{"stock_qty": 5, "picked_qty": 5}]})),
+            ("Material Request", "Material Transfer", "Stock Entry",
+             "erpnext.stock.doctype.material_request.material_request.make_stock_entry",
+             json!({"material_request_type": "Material Transfer"}), json!({"status": "Stopped"})),
+            ("Material Request", "Issue Material", "Stock Entry",
+             "erpnext.stock.doctype.material_request.material_request.make_stock_entry",
+             json!({"material_request_type": "Material Issue"}), json!({"per_ordered": 100})),
+            ("Material Request", "Material Receipt", "Stock Entry",
+             "erpnext.stock.doctype.material_request.material_request.make_stock_entry",
+             json!({"material_request_type": "Customer Provided"}), json!({"material_request_type": "Purchase"})),
+            ("Material Request", "Request for Quotation", "Request for Quotation",
+             "erpnext.stock.doctype.material_request.material_request.make_request_for_quotation",
+             json!({"material_request_type": "Purchase"}), json!({"per_ordered": 100})),
+            ("Material Request", "Supplier Quotation", "Supplier Quotation",
+             "erpnext.stock.doctype.material_request.material_request.make_supplier_quotation",
+             json!({"material_request_type": "Purchase"}), json!({"status": "Stopped"})),
+            ("Sales Order", "Material Request", "Material Request",
+             "erpnext.selling.doctype.sales_order.sales_order.make_material_request",
+             json!({"order_type": "Sales", "per_delivered": 50}), json!({"status": "On Hold"})),
         ];
 
         run_ui(|events| {
@@ -1597,6 +1748,48 @@ mod tests {
     }
 
     #[test]
+    fn material_request_in_transit_filters_warehouses_and_opens_mapped_stock_entry() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                "POST /api/method/frappe.desk.search.search_link" => {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args["doctype"], "Warehouse");
+                    assert_eq!(args["filters"], json!({"company": "Test Co", "is_group": 0, "warehouse_type": "Transit"}));
+                    DeskReply::json(json!({"message": [{"value": "Transit Warehouse"}]}))
+                }
+                "POST /api/method/erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry" => {
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
+                        json!({"source_name": "MR-1", "in_transit_warehouse": "Transit Warehouse"}));
+                    DeskReply::json(json!({"message": {"doctype": "Stock Entry", "name": "new-stock-entry-1",
+                        "docstatus": 0, "__islocal": 1, "add_to_transit": 1, "to_warehouse": "Transit Warehouse"}}))
+                }
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Material Request".into(), name: "MR-1".into() });
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Material Request".into(), "Stock Entry".into()];
+                state.frappe_current_document = "MR-1".into();
+                state.frappe_metadata.insert("Stock Entry".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Stock Entry", "fields": []}
+                ]}));
+                state.frappe_current_document_payload = Some(json!({"doctype": "Material Request", "name": "MR-1",
+                    "docstatus": 1, "material_request_type": "Material Transfer", "company": "Test Co"}));
+            }
+            app.invoke_frappe_action_selected("Material Transfer (In Transit)".into());
+            assert!(app.get_request_transit_open());
+            app.invoke_request_transit_event("lookup".into(), "".into());
+            events.until("transit warehouses", || app.get_link_popup_options().row_count() == 1);
+            app.invoke_link_popup_option_selected("Transit Warehouse".into());
+            app.invoke_request_transit_event("submit".into(), "".into());
+            events.until("in-transit Stock Entry", || fixture.state.borrow().frappe_current_document_payload
+                .as_ref().is_some_and(|doc| doc["add_to_transit"] == 1 && doc["to_warehouse"] == "Transit Warehouse"));
+            assert!(!app.get_request_transit_open());
+        });
+    }
+
+    #[test]
     fn customer_create_actions_use_the_desk_mapper_and_keep_its_draft() {
         const ROUTE: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
         run_ui(|events| {
@@ -1657,6 +1850,47 @@ mod tests {
                     "source_name": "CUSTOMER-1", "args": "", "selected_children": "{}",
                 }));
             }
+        });
+    }
+
+    #[test]
+    fn material_request_work_order_sends_source_and_company_then_reloads() {
+        run_ui(|events| {
+            const MAKE: &str = "POST /api/method/erpnext.stock.doctype.material_request.material_request.raise_work_orders";
+            let updated = json!({"name": "MR-1", "doctype": "Material Request", "docstatus": 1,
+                "material_request_type": "Manufacture", "status": "Ordered", "per_ordered": 100});
+            let server = DeskServer::new(move |request| match request.route.as_str() {
+                MAKE => {
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
+                        json!({"material_request": "MR-1", "company": "Test Co"}));
+                    DeskReply::json(json!({"message": ["WO-1"]}))
+                }
+                "GET /api/resource/Material%20Request/MR-1" => DeskReply::json(json!({"data": updated})),
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Material Request".into(), name: "MR-1".into() });
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Material Request".into()];
+                state.frappe_current_document = "MR-1".into();
+                state.frappe_metadata.insert("Material Request".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Material Request", "fields": []}
+                ]}));
+                state.frappe_current_document_payload = Some(json!({"doctype": "Material Request", "name": "MR-1", "docstatus": 1,
+                    "material_request_type": "Manufacture", "company": "Test Co", "status": "Pending"}));
+                state.desk_loads.form_extras = Some(Default::default());
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            assert!(app.get_frappe_form_create_actions().iter().any(|label| label == "Work Order"));
+            app.invoke_frappe_action_selected("Work Order".into());
+            events.until("reloaded Material Request", || fixture.state.borrow().frappe_current_document_payload
+                .as_ref().is_some_and(|doc| doc["status"] == "Ordered"));
+            assert!(!app.get_frappe_form_create_actions().iter().any(|label| label == "Work Order"));
+            assert_eq!(app.get_created_order_names().row_data(0).unwrap(), "WO-1");
+            assert!(app.get_frappe_message_open());
+            app.invoke_created_order_picked("WO-1".into());
+            assert_eq!(fixture.desk.borrow().router.current(), &Route::Form { doctype: "Work Order".into(), name: "WO-1".into() });
         });
     }
 
