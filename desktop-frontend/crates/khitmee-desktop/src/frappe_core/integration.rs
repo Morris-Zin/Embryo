@@ -9,6 +9,9 @@ pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
 mod link_queries;
+pub(super) mod item_opening;
+#[cfg(test)]
+mod item_opening_tests;
 pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
@@ -2066,6 +2069,8 @@ impl FormView {
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     app.set_item_stock_dialog_open(false);
+    app.set_item_valuation_cancel_value("".into());
+    app.set_item_opening_stock_open(false);
     app.set_customer_credit_open(false);
     desk.form_draft.open();
     desk.uncommitted_tax_account = None;
@@ -3231,6 +3236,7 @@ pub fn bind_full_desk_callbacks(
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
     item_stock::bind(app, state, desk);
+    item_opening::bind(app, state, desk);
     party_groups::bind_credit_prompt(app, state, desk);
     party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({

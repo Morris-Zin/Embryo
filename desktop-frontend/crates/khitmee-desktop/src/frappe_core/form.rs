@@ -2409,6 +2409,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                         extras.item_stock_rows.clone_from(&current.item_stock_rows);
                         extras.item_stock_more = current.item_stock_more;
                     }
+                    if doctype == "Item" {
+                        extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
+                    }
                 }
                 state.desk_loads.form_loaded = (state.desk_loads.write_revision == write_revision)
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
@@ -2646,6 +2649,9 @@ fn load_form_extras(
         }
     }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
+        if doctype == "Item" && extras.onload.is_none() {
+            extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
+        }
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
@@ -3061,10 +3067,15 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
+    let onload = document.get("__onload").filter(|onload| onload.is_object())
+        .or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
+    let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
+        && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
-    app.set_frappe_form_grouped_actions(slint_model(
-        grouped_actions.iter().copied().chain(group_details).map(SharedString::from).collect(),
-    ));
+    app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(opening.then_some(super::integration::item_opening::OPENING))
+        .chain(group_details)
+        .map(SharedString::from).collect()));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")
     {
