@@ -2194,6 +2194,9 @@ pub(super) struct FormExtras {
     pub(super) customer_companies: Option<serde_json::Value>,
     pub(super) item_prices: Option<serde_json::Value>,
     pub(super) item_price_filters: Option<(String, serde_json::Value)>,
+    pub(super) item_stock_rows: Vec<serde_json::Value>,
+    pub(super) item_stock_loaded: bool,
+    pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
     party_specific_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2401,6 +2404,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                 desk.active_document = name.clone();
                 if dirty && matching {
                     extras.item_prices = state.desk_loads.form_extras.as_ref().and_then(|current| current.item_prices.clone());
+                    if let Some(current) = state.desk_loads.form_extras.as_ref() {
+                        extras.item_stock_loaded = current.item_stock_loaded;
+                        extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                        extras.item_stock_more = current.item_stock_more;
+                    }
                     if doctype == "Item" {
                         extras.onload = state.desk_loads.form_extras.as_ref().and_then(|current| current.onload.clone());
                     }
@@ -2415,6 +2423,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 crate::runtime::perf_trace::data_applied(app.window());
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
                 if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
+                    load_item_stock_panel(app, state, desk, &tab.label);
                     load_item_price_panel(app, state, desk, &tab.label);
                 }
             }
@@ -2475,6 +2484,11 @@ fn load_deferred_form_data(
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if let Some(current) = state.desk_loads.form_extras.as_ref() {
             extras.item_prices = current.item_prices.clone();
+            if current.item_stock_loaded {
+                extras.item_stock_loaded = true;
+                extras.item_stock_rows.clone_from(&current.item_stock_rows);
+                extras.item_stock_more = current.item_stock_more;
+            }
         }
         if state.desk_loads.form_extras.as_ref() != Some(&extras) || !sprites.is_empty() || !currencies.is_empty() {
             state.frappe_icon_cache.clear();
@@ -2608,6 +2622,12 @@ No limits set. Every item can be sold to this customer.".to_owned()
         push("item-price-import", "", "", vec![action("Import in Bulk", "Data Import", "bulk_import_help", "")], y, 42.0);
         y += 42.0;
     }
+    if doctype == "Item" && fields.contains(&"stock_levels_html") && extras.item_stock_loaded {
+        let (stock_panels, end) = super::integration::item_stock::panels(&extras.item_stock_rows,
+            extras.item_stock_more, frappe_boot_user_can(boot, "can_write", "Stock Entry"), y);
+        panels.extend(stock_panels);
+        y = end;
+    }
     (panels, y)
 }
 
@@ -2726,6 +2746,12 @@ const PARTY_SPECIFIC_METHOD: &str =
 
 /// Desk renders the party panels (Frequently Bought, Customer Specific Items) only when their
 /// tab is opened, so their lookups are not part of the form load. Called on tab selection.
+pub(crate) fn load_item_stock_panel(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, tab: &str) {
+    if tab == "Inventory" {
+        super::integration::item_stock::load_panel(app, state, desk, 0);
+    }
+}
+
 pub(super) fn tab_contains(state: &PilotState, tab_label: &str, key: &str) -> bool {
     let doctype = active_frappe_doctype(state);
     let Some(meta) = state.frappe_metadata.get(doctype)
