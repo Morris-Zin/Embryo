@@ -2198,6 +2198,11 @@ fn spawn_form_job<T: Send + 'static>(
     true
 }
 
+fn parse_dialog_number(input: &str) -> Option<f64> {
+    crate::frappe_report::format::value_as_f64(&serde_json::json!(input))
+        .filter(|value| value.is_finite())
+}
+
 fn saved_form_session(
     app: &AppWindow,
     state: &PilotState,
