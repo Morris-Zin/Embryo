@@ -36,11 +36,58 @@ const PURCHASE_RETURN: MappedAction = MappedAction {
     group: ActionGroup::Create,
     mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_return",
     permission: CreatePermission::Unrestricted,
-    visible: |doc, _| !frappe_truthy(doc.get("is_return")) && doc["status"] != "Closed",
+    visible: |doc, _| purchase_receipt_open(doc),
 };
 
 const MAPPED_ACTIONS: &[MappedAction] = &[
     PURCHASE_RETURN,
+    MappedAction {
+        source: "Purchase Invoice",
+        label: "Purchase Receipt",
+        target: "Purchase Receipt",
+        group: ActionGroup::Create,
+        mapper: "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_purchase_receipt",
+        permission: CreatePermission::Target,
+        visible: |doc, _| number(&doc["per_received"]) < 100.0
+            && number(&doc["update_stock"]) == 0.0,
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Purchase Invoice",
+        target: "Purchase Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| purchase_receipt_open(doc) && number(&doc["per_billed"]) < 100.0,
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Debit Note",
+        target: "Purchase Invoice",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| number(&doc["is_return"]) == 1.0 && number(&doc["per_billed"]) != 100.0,
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Delivery Note",
+        target: "Delivery Note",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_inter_company_delivery_note",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| frappe_truthy(doc.get("is_internal_supplier"))
+            && !frappe_truthy(doc.get("inter_company_reference")),
+    },
+    MappedAction {
+        source: "Purchase Receipt",
+        label: "Make Stock Entry",
+        target: "Stock Entry",
+        group: ActionGroup::Create,
+        mapper: "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_stock_entry",
+        permission: CreatePermission::Unrestricted,
+        visible: |doc, _| purchase_receipt_open(doc),
+    },
     MappedAction {
         source: "Sales Invoice",
         label: "Return / Credit Note",
@@ -140,6 +187,10 @@ pub(in crate::frappe_core) fn delivery_note_can_invoice(doc: &Value) -> bool {
         && doc["status"] != "Closed"
         && number(&doc["per_billed"]) < 100.0
         && !items(doc).any(|item| frappe_truthy(item.get("against_sales_invoice")))
+}
+
+fn purchase_receipt_open(doc: &Value) -> bool {
+    !frappe_truthy(doc.get("is_return")) && doc["status"] != "Closed"
 }
 
 fn can_return_invoice(doc: &Value, _: &Value) -> bool {
@@ -395,9 +446,19 @@ const PAYMENT_REQUEST: &str = "erpnext.accounts.doctype.payment_request.payment_
 const AVAILABLE_PAYMENT_SCHEDULES: &str =
     "erpnext.accounts.doctype.payment_request.payment_request.get_available_payment_schedules";
 
+pub(in crate::frappe_core) fn can_create_landed_cost_voucher(doc: &Value, boot: Option<&Value>) -> bool {
+    doc["docstatus"] == 1 && match doc["doctype"].as_str() {
+        Some("Purchase Receipt") => true,
+        Some("Purchase Invoice") => frappe_truthy(doc.get("update_stock"))
+            && frappe_boot_user_can(boot, "can_create", "Landed Cost Voucher"),
+        _ => false,
+    }
+}
+
 pub(in crate::frappe_core) fn can_request_invoice_payment(doc: &Value, boot: Option<&Value>) -> bool {
     doc["docstatus"] == 1
-        && !crate::frappe_core::form::frappe_truthy(doc.get("is_return"))
+        && !frappe_truthy(doc.get("is_return"))
+        && (doc["doctype"] != "Purchase Invoice" || !frappe_truthy(doc.get("on_hold")))
         && doc["outstanding_amount"].as_f64().or_else(|| doc["outstanding_amount"].as_str()?.parse().ok())
             .is_some_and(|amount| amount > 0.0)
         && crate::frappe_core::boot::frappe_boot_user_can(boot, "in_create", "Payment Request")
@@ -407,14 +468,18 @@ fn request_invoice_payment(app: &AppWindow, state: &mut PilotState, desk: &mut F
     let Some(doc) = state.frappe_current_document_payload.clone() else { return };
     let Some(client) = state.erp_client.clone() else { return };
     let name = state.frappe_current_document.clone();
-    if doc["doctype"] != "Sales Invoice" || name.is_empty()
-        || !can_request_invoice_payment(&doc, state.frappe_boot.as_ref())
+    let doctype = match doc["doctype"].as_str() {
+        Some("Sales Invoice") => "Sales Invoice",
+        Some("Purchase Invoice") => "Purchase Invoice",
+        _ => return,
+    };
+    if name.is_empty() || !can_request_invoice_payment(&doc, state.frappe_boot.as_ref())
     {
         return;
     }
     spawn_form_operation(app, desk, move || {
         let schedules = client.post_method(AVAILABLE_PAYMENT_SCHEDULES, &json!({
-            "reference_doctype": "Sales Invoice", "reference_name": name
+            "reference_doctype": doctype, "reference_name": name
         }))?;
         let schedules = schedules.as_array().cloned().unwrap_or_default();
         if schedules.is_empty() {
@@ -483,13 +548,19 @@ fn make_invoice_payment_request(
     app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, doc: &Value, schedules: Option<Vec<Value>>,
 ) {
     let text = |field| doc[field].as_str().unwrap_or_default();
+    let doctype = text("doctype");
+    let (direction, party_type, party, party_name) = if doctype == "Purchase Invoice" {
+        ("Outward", "Supplier", "supplier", "supplier_name")
+    } else {
+        ("Inward", "Customer", "customer", "customer_name")
+    };
     let mut args = json!({
-        "dt": "Sales Invoice", "dn": text("name"), "recipient_id": text("contact_email"),
-        "payment_request_type": "Inward", "party_type": "Customer",
-        "party": text("customer"), "party_name": text("customer_name"),
+        "dt": doctype, "dn": text("name"), "recipient_id": text("contact_email"),
+        "payment_request_type": direction, "party_type": party_type,
+        "party": text(party), "party_name": text(party_name),
     });
     if let Some(schedules) = schedules {
-        args["reference_doctype"] = json!("Sales Invoice");
+        args["reference_doctype"] = json!(doctype);
         args["reference_name"] = json!(text("name"));
         args["schedules"] = json!(json!(schedules).to_string());
     }
@@ -659,7 +730,15 @@ pub(super) fn form_action(
             }
             desk_writes::open_new_form(app, state, desk, action.into(), Some(draft));
         }
-        "Payment Request" if doctype == "Sales Invoice" => request_invoice_payment(app, state, desk),
+        "Landed Cost Voucher" if !docname.is_empty()
+            && can_create_landed_cost_voucher(document, state.frappe_boot.as_ref()) =>
+        {
+            fetch_draft(app, state, desk, "Landed Cost Voucher",
+                "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv",
+                json!({"doctype": doctype, "docname": docname}));
+        }
+        "Payment Request" if matches!(doctype.as_str(), "Sales Invoice" | "Purchase Invoice") =>
+            request_invoice_payment(app, state, desk),
         _ => show_alert(format!("{action} is available in web Desk"), "orange"),
     }
 }
@@ -996,6 +1075,49 @@ mod tests {
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
 
     #[test]
+    fn landed_cost_voucher_uses_the_submitted_purchase_document() {
+        const MAKE: &str = "POST /api/method/erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_lcv";
+        run_ui(|events| {
+            for doctype in ["Purchase Receipt", "Purchase Invoice"] {
+                let server = DeskServer::new(|request| match request.route.as_str() {
+                    MAKE => DeskReply::json(json!({"message": {
+                        "doctype": "Landed Cost Voucher", "name": "new-voucher-1", "docstatus": 0, "__islocal": 1,
+                    }})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: doctype.into(), name: "PUR-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec![doctype.into(), "Landed Cost Voucher".into()];
+                    state.frappe_current_document = "PUR-1".into();
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": doctype, "name": "PUR-1", "docstatus": 1, "update_stock": 1,
+                    }));
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs": [
+                        {"doctype": "DocType", "name": doctype, "fields": []}
+                    ]}));
+                    state.frappe_boot = Some(if doctype == "Purchase Invoice" {
+                        json!({"user": {"can_create": ["Landed Cost Voucher"]}})
+                    } else { json!({"user": {}}) });
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert!(app.get_frappe_form_create_actions().iter().any(|label| label == "Landed Cost Voucher"));
+                app.invoke_frappe_action_selected("Landed Cost Voucher".into());
+                events.until("landed cost draft", || matches!(fixture.desk.borrow().router.current(),
+                    Route::NewForm { doctype } if doctype == "Landed Cost Voucher"));
+                let requests = server.requests.lock().unwrap();
+                let mapper = requests.iter().find(|request| request.route == MAKE).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&mapper.body).unwrap(),
+                    json!({"doctype": doctype, "docname": "PUR-1"}));
+            }
+        });
+    }
+
+    #[test]
     fn mapped_actions_render_and_send_desk_mapper_arguments() {
         const ROUTE: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
         let cases = [
@@ -1014,6 +1136,18 @@ mod tests {
             ("Purchase Invoice", "Return / Debit Note", "Purchase Invoice",
              "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_debit_note",
              json!({"outstanding_amount": -5, "grand_total": 10}), json!({"outstanding_amount": -10})),
+            ("Purchase Invoice", "Purchase Receipt", "Purchase Receipt",
+             "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_purchase_receipt",
+             json!({"update_stock": 0, "per_received": 20}), json!({"update_stock": 1})),
+            ("Purchase Receipt", "Debit Note", "Purchase Invoice",
+             "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice",
+             json!({"is_return": 1, "per_billed": 20}), json!({"per_billed": 100})),
+            ("Purchase Receipt", "Delivery Note", "Delivery Note",
+             "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_inter_company_delivery_note",
+             json!({"is_internal_supplier": 1}), json!({"inter_company_reference": "DN-1"})),
+            ("Purchase Receipt", "Make Stock Entry", "Stock Entry",
+             "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_stock_entry",
+             json!({"status": "To Bill"}), json!({"status": "Closed"})),
             ("Sales Order", "Pick List", "Pick List",
              "erpnext.selling.doctype.sales_order.sales_order.create_pick_list",
              json!({"per_delivered": 99.9}), json!({"__onload": {"has_reserved_stock": true}})),
@@ -1063,6 +1197,9 @@ mod tests {
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
                 }
                 assert!(rendered(), "{source}: {label}");
+                if label == "Debit Note" {
+                    assert!(!app.get_frappe_form_create_actions().iter().any(|item| item == "Purchase Invoice"));
+                }
                 if label == "Credit Note" {
                     assert!(!app.get_frappe_form_create_actions().iter().any(|item| item == "Sales Invoice"));
                 }
@@ -1246,7 +1383,12 @@ mod tests {
         const LOOKUP: &str = "POST /api/method/erpnext.accounts.doctype.payment_request.payment_request.get_available_payment_schedules";
         const MAKE: &str = "POST /api/method/erpnext.accounts.doctype.payment_request.payment_request.make_payment_request";
         run_ui(|events| {
-            for mode in ["no schedules", "disabled", "selected"] {
+            for (doctype, mode, direction, party_type) in [
+                ("Sales Invoice", "no schedules", "Inward", "Customer"),
+                ("Sales Invoice", "disabled", "Inward", "Customer"),
+                ("Sales Invoice", "selected", "Inward", "Customer"),
+                ("Purchase Invoice", "selected", "Outward", "Supplier"),
+            ] {
                 let schedules = json!([
                     {"name": "TERM-1", "payment_term": "Now", "payment_amount": 30, "due_date": "2026-12-09"},
                     {"name": "TERM-2", "payment_term": "Later", "payment_amount": 70, "due_date": "2026-12-20"}
@@ -1263,19 +1405,19 @@ mod tests {
                     _ => DeskReply::json(json!({"message": {}})),
                 });
                 let fixture = DeskFixture::signed_in(&server.url, Route::Form {
-                    doctype: "Sales Invoice".into(), name: "INV-1".into(),
+                    doctype: doctype.into(), name: "INV-1".into(),
                 });
                 let app = &fixture.app;
                 {
                     let mut state = fixture.state.borrow_mut();
-                    state.frappe_doctypes = vec!["Sales Invoice".into(), "Payment Request".into()];
+                    state.frappe_doctypes = vec![doctype.into(), "Payment Request".into()];
                     state.frappe_current_document = "INV-1".into();
                     state.frappe_current_document_payload = Some(json!({
-                        "doctype": "Sales Invoice", "name": "INV-1", "docstatus": 1, "outstanding_amount": 100,
-                        "customer": "CUST-1", "customer_name": "Example", "contact_email": "accounts@example.test",
+                        "doctype": doctype, "name": "INV-1", "docstatus": 1, "outstanding_amount": 100,
+                        "customer": "PARTY-1", "customer_name": "Example", "supplier": "PARTY-1", "supplier_name": "Example", "contact_email": "accounts@example.test",
                         "currency": "USD"
                     }));
-                    for doctype in ["Sales Invoice", "Payment Request"] {
+                    for doctype in [doctype, "Payment Request"] {
                         state.frappe_metadata.insert(doctype.into(), json!({"docs": [
                             {"doctype": "DocType", "name": doctype, "fields": []}
                         ]}));
@@ -1285,8 +1427,15 @@ mod tests {
                     assert_eq!(app.get_frappe_form_create_actions().row_count(), 0);
                     state.frappe_boot = Some(json!({"user": {"in_create": ["Payment Request"]}}));
                     crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    if doctype == "Purchase Invoice" {
+                        state.frappe_current_document_payload.as_mut().unwrap()["on_hold"] = json!(1);
+                        crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                        assert!(!app.get_frappe_form_create_actions().iter().any(|value| value == "Payment Request"));
+                        state.frappe_current_document_payload.as_mut().unwrap()["on_hold"] = json!(0);
+                        crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    }
                 }
-                assert_eq!(app.get_frappe_form_create_actions().row_data(0).unwrap(), "Payment Request");
+                assert!(app.get_frappe_form_create_actions().iter().any(|value| value == "Payment Request"));
                 assert!(server.requests.lock().unwrap().iter().all(|request| !matches!(request.route.as_str(), LOOKUP | MAKE)));
                 app.invoke_frappe_action_selected("Payment Request".into());
                 if mode == "selected" {
@@ -1301,19 +1450,19 @@ mod tests {
                 let requests = server.requests.lock().unwrap();
                 let lookup = requests.iter().find(|request| request.route == LOOKUP).unwrap();
                 assert_eq!(serde_json::from_str::<Value>(&lookup.body).unwrap(), json!({
-                    "reference_doctype": "Sales Invoice", "reference_name": "INV-1"
+                    "reference_doctype": doctype, "reference_name": "INV-1"
                 }));
                 let make = requests.iter().find(|request| request.route == MAKE).unwrap();
                 let mut expected = json!({
-                    "dt": "Sales Invoice", "dn": "INV-1", "recipient_id": "accounts@example.test",
-                    "payment_request_type": "Inward", "party_type": "Customer",
-                    "party": "CUST-1", "party_name": "Example"
+                    "dt": doctype, "dn": "INV-1", "recipient_id": "accounts@example.test",
+                    "payment_request_type": direction, "party_type": party_type,
+                    "party": "PARTY-1", "party_name": "Example"
                 });
                 if mode == "selected" {
                     let mut row = schedules[1].clone();
                     row["__checked"] = json!(1);
                     row["currency"] = json!("USD");
-                    expected["reference_doctype"] = json!("Sales Invoice");
+                    expected["reference_doctype"] = json!(doctype);
                     expected["reference_name"] = json!("INV-1");
                     expected["schedules"] = json!(json!([row]).to_string());
                 }
