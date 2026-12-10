@@ -1441,7 +1441,7 @@ mod tests {
                 let actions = app.get_frappe_form_source_actions();
                 assert!((0..actions.row_count()).any(|i| actions.row_data(i).unwrap() == label));
                 app.invoke_frappe_source_event("open".into(), label.into(), "".into());
-                events.until("stock source results", || app.get_frappe_source_rows().row_count() == 2);
+                events.until_with_timers(&format!("{label} source results"), || app.get_frappe_source_rows().row_count() == 2);
                 for name in ["SOURCE-1", "SOURCE-2"] {
                     app.invoke_frappe_source_event("check".into(), name.into(), "1".into());
                 }
