@@ -2300,6 +2300,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let transaction = super::transaction_defaults::supported(&target);
                         let overrides = if transaction { None } else { seed.as_ref() };
                         let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
+                        if matches!(target.as_str(), "Customer" | "Supplier") {
+                            doc["represents_company"] = "".into();
+                        }
                         if transaction {
                             super::transaction_defaults::initialize(
                                 &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),

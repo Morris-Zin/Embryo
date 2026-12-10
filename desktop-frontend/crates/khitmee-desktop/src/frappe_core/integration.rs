@@ -16,6 +16,9 @@ pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
 mod stock_entry;
+mod master_fields;
+#[cfg(test)]
+mod master_link_tests;
 pub(super) mod item_stock;
 #[cfg(test)]
 mod item_stock_tests;
@@ -2104,7 +2107,11 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
+    let table = &modal.table_fieldname;
+    let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || master_fields::handles_child(doc, table, key)
+        || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
+    if !modal.open || modal.read_only || !reactive {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;

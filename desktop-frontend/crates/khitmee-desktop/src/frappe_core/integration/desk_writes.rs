@@ -205,6 +205,7 @@ pub(super) fn bind_grid(
                 return;
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
+            super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
                 journal_entry::initialize_account(doc, index);
                 refresh_journal_totals(&mut state, key.as_str());
@@ -271,6 +272,7 @@ pub(super) fn bind_grid(
             let mut item_rows = Vec::new();
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
+                super::master_fields::initialize_child(&mut draft, key.as_str(), index);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
                 }
@@ -460,6 +462,10 @@ fn edit_grid_field(
     state.frappe_form_dirty = true;
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
+    if super::master_fields::child_edited(app, state, desk, table_key, row, field) {
+        return true;
+    }
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
     if stock_entry::handles(doc, table_key, field) {
         edit_stock_entry_row(app, state, desk, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
@@ -1315,7 +1321,9 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| journal_entry::handles(doc, &modal.table_fieldname, field));
     let stock_warehouse = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
-    if (tax_account || stock_item || journal_account || stock_warehouse) && app.get_frappe_form_busy() {
+    let master_item = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
+    if (tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {
@@ -1329,6 +1337,9 @@ pub(super) fn choose_child_link(
     app.set_frappe_form_dirty(true);
     app.set_frappe_primary_action_text("Save".into());
     let modal = &desk.write.state.child_row_modal;
+    if super::master_fields::child_edited(app, state, desk, &modal.table_fieldname, modal.row_index, field) {
+        return;
+    }
     if stock_item {
         edit_stock_entry_row(app, state, desk, modal.row_index, field);
     } else if journal_account {
@@ -1403,6 +1414,14 @@ pub(super) fn choose_form_link(
         (link == key).then(|| (source.to_owned(), destination.to_owned(),
             value_is_truthy(field.get("fetch_if_empty"))))
     }).collect();
+    let fetch = match (reference.as_str(), key.as_str()) {
+        ("Customer", "lead_name") => Some(("company_name", "customer_name")),
+        ("Customer", "default_sales_partner") => Some(("commission_rate", "default_commission_rate")),
+        _ => None,
+    };
+    if let Some((source, destination)) = fetch.filter(|(_, destination)| !fields.iter().any(|(_, name, _)| name.as_str() == *destination)) {
+        fields.push((source.into(), destination.into(), false));
+    }
     if reference == "Item Price" {
         let fetches: &[(&str, &str)] = match key.as_str() {
             "item_code" => &[("item_name", "item_name"), ("description", "item_description"), ("stock_uom", "uom")],
@@ -1490,6 +1509,10 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    if super::master_fields::restrict_to_companies(doc, key) {
+        super::master_fields::apply_company_restriction(doc);
+        return Ok(None);
+    }
     if super::party_groups::supplier_group_edited(doc, key) {
         super::party_groups::set_supplier_defaults(client, doc)?;
         return Ok(None);
@@ -1591,6 +1614,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::master_fields::restrict_to_companies(doc, key)
             || super::party_groups::supplier_group_edited(doc, key)
             || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
