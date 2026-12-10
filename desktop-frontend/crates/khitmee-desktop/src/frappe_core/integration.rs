@@ -8,6 +8,7 @@ mod desk_services;
 pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
+mod item_transactions;
 mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
