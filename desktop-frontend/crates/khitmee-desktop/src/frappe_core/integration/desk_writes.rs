@@ -957,14 +957,16 @@ fn edit_stock_entry_row(
         if state.frappe_current_document_payload.as_ref() != Some(&original) {
             return;
         }
+        let select = item_changed && result.as_ref().is_ok_and(|doc| {
+            let row = &doc["items"][index];
+            frappe_js_truthy(&row["has_serial_no"]) || frappe_js_truthy(&row["has_batch_no"])
+        });
         match result {
-            Ok(doc) => {
-                let row = &doc["items"][index];
-                let select = item_changed && (frappe_js_truthy(&row["has_serial_no"]) || frappe_js_truthy(&row["has_batch_no"]));
-                show_transaction_item_result(app, state, desk, doc, None, None);
-                if select { stock_selector::open(app, state, desk, index); }
-            }
+            Ok(doc) => show_transaction_item_result(app, state, desk, doc, None, None),
             Err(error) => show_alert(error, "red"),
+        }
+        if select {
+            stock_selector::open(app, state, desk, index);
         }
     });
 }
