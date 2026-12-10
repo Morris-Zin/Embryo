@@ -959,25 +959,20 @@ pub fn append_sle_batch(
     user: &str,
     rows: &[SleInsert],
 ) {
+    let Some(first) = rows.first() else { return };
     let mut now_lit = String::with_capacity(28);
     push_sql_datetime(&mut now_lit, now);
     let mut user_lit = String::with_capacity(user.len() + 4);
     push_sql_str(&mut user_lit, user);
-    let first_date_lit = rows.first().map(|r| {
-        let mut lit = String::with_capacity(12);
-        push_sql_date(&mut lit, r.posting_date);
-        (r.posting_date, lit)
-    });
-    let first_time_lit = rows.first().map(|r| {
-        let mut lit = String::with_capacity(17);
-        push_sql_time(&mut lit, r.posting_time);
-        (r.posting_time, lit)
-    });
-    let first_datetime_lit = rows.first().map(|r| {
-        let mut lit = String::with_capacity(30);
-        push_sql_datetime(&mut lit, r.posting_datetime);
-        (r.posting_datetime, lit)
-    });
+    let append_posting_time = |sql: &mut String, row: &SleInsert| {
+        push_sql_date(sql, row.posting_date);
+        sql.push(',');
+        push_sql_time(sql, row.posting_time);
+        sql.push(',');
+        push_sql_datetime(sql, row.posting_datetime);
+    };
+    let mut first_posting_time = String::with_capacity(64);
+    append_posting_time(&mut first_posting_time, first);
 
     for chunk in rows.chunks(BATCH_INSERT_CHUNK) {
         let _ = write!(
@@ -1011,28 +1006,13 @@ pub fn append_sle_batch(
             sql.push(',');
             push_sql_str(sql, &r.warehouse);
             sql.push(',');
-            if let Some((date, lit)) = &first_date_lit
-                && *date == r.posting_date
+            if first.posting_date == r.posting_date
+                && first.posting_time == r.posting_time
+                && first.posting_datetime == r.posting_datetime
             {
-                sql.push_str(lit);
+                sql.push_str(&first_posting_time);
             } else {
-                push_sql_date(sql, r.posting_date);
-            }
-            sql.push(',');
-            if let Some((time, lit)) = &first_time_lit
-                && *time == r.posting_time
-            {
-                sql.push_str(lit);
-            } else {
-                push_sql_time(sql, r.posting_time);
-            }
-            sql.push(',');
-            if let Some((datetime, lit)) = &first_datetime_lit
-                && *datetime == r.posting_datetime
-            {
-                sql.push_str(lit);
-            } else {
-                push_sql_datetime(sql, r.posting_datetime);
+                append_posting_time(sql, r);
             }
             sql.push_str(",0,");
             push_sql_str(sql, &r.voucher_type);
