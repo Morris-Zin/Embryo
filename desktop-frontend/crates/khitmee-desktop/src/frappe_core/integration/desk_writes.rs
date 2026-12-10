@@ -50,6 +50,10 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if target == "Customer" && field == "credit_limits" {
+                super::party_groups::open_credit_prompt(&app, &state);
+                return;
+            }
             if super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str()) {
                 return;
             }
@@ -1365,6 +1369,7 @@ pub(super) fn choose_form_link(
         });
     let draft = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::party_groups::supplier_group_edited(doc, &key)
             || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
@@ -1452,6 +1457,10 @@ fn apply_edited_header(
     client: &ErpClient, boot: &Value, doc: &mut Value, key: &str,
     settings: &TransactionSettings<'_>, transaction_header: bool, company_defaults: bool,
 ) -> Result<Option<String>, String> {
+    if super::party_groups::supplier_group_edited(doc, key) {
+        super::party_groups::set_supplier_defaults(client, doc)?;
+        return Ok(None);
+    }
     match party_primary_link(doc, key) {
         Some(PartyPrimaryLink::Address) => {
             let html = match doc[key].as_str().filter(|value| !value.is_empty()) {
@@ -1546,6 +1555,7 @@ pub(crate) fn edit_transaction_header(
     let company_defaults = key == "company" && state.frappe_current_document.is_empty();
     let Some(mut doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
         transaction_header
+            || super::party_groups::supplier_group_edited(doc, key)
             || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
             || journal_entry::handles_header(doc, key)

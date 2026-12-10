@@ -686,11 +686,13 @@ impl ErpClient {
     }
 
     pub fn call_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
-        self.post_form_method("run_doc_method", &[
-            ("method", method),
-            ("docs", &doc.to_string()),
-            ("args", &args.to_string()),
-        ])
+        let doc = doc.to_string();
+        let args_json = args.to_string();
+        let mut form = vec![("method", method), ("docs", doc.as_str())];
+        if !args.is_null() {
+            form.push(("args", args_json.as_str()));
+        }
+        self.post_form_method("run_doc_method", &form)
     }
 
     pub fn process_transaction_item(
@@ -713,10 +715,7 @@ impl ErpClient {
     }
 
     pub fn apply_shipping_rule(&self, doc: &Value) -> WriteResult<Option<Value>> {
-        let payload = self.post_form_method("run_doc_method", &[
-            ("method", "apply_shipping_rule"),
-            ("docs", &doc.to_string()),
-        ])?;
+        let payload = self.call_document_method(doc, "apply_shipping_rule", &Value::Null)?;
         Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
     }
 
