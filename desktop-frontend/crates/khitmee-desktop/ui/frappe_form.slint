@@ -394,6 +394,7 @@ export struct PartyOverviewDetails {
     doc-types: [string],
     doc-type: string,
     outstanding-label: string,
+    actions: [FrappeFormPanelAction],
     charts: [ReportChartPlot],
     recent: [PartyRecentTransaction],
     recent-status: string,
@@ -931,7 +932,7 @@ export component FrappeFormView inherits Rectangle {
                     horizontal-alignment: overview ? center : left;
                     overflow: elide;
                 }
-                if !address && panel.kind != "items" && panel.kind != "party-overview" && panel.actions.length > 0: HorizontalLayout {
+                if !address && panel.kind != "items" && panel.actions.length > 0: HorizontalLayout {
                     x: overview ? (parent.width - self.width) / 2 : 0px;
                     y: overview ? 164px : parent.height - 36px;
                     width: min(parent.width, self.preferred-width); height: 27px;
@@ -942,68 +943,6 @@ export component FrappeFormView inherits Rectangle {
                         clicked => {
                             if action.document == "" { root.dashboard-create(action.target, action.field); }
                             else { root.link-opened(action.target, action.document); }
-                        }
-                    }
-                }
-                if panel.kind == "party-overview": VerticalLayout {
-                    y: 32px; width: parent.width; spacing: 6px; alignment: start;
-                    HorizontalLayout {
-                        height: 28px; spacing: 8px; alignment: start;
-                        if panel.party-overview.companies.length > 1: PageHeadMenu {
-                            text: panel.party-overview.company; accessible-name: "Company: " + self.text;
-                            items: panel.party-overview.companies; selected: self.text;
-                            picked(_, value) => { root.party-overview-changed("company", value); }
-                        }
-                        if panel.party-overview.periods.length > 0: PageHeadMenu {
-                            text: panel.party-overview.period; accessible-name: panel.party-overview.period-label + ": " + self.text;
-                            items: panel.party-overview.periods; selected: self.text;
-                            picked(_, value) => { root.party-overview-changed("period", value); }
-                        }
-                        if panel.party-overview.periods.length > 0: Text {
-                            text: panel.party-overview.period-range; color: Theme.text-muted; vertical-alignment: center;
-                        }
-                    }
-                    if panel.actions.length > 0: HorizontalLayout {
-                        height: 28px; spacing: 6px; alignment: start;
-                        for action in panel.actions: PageHeadButton {
-                            text: action.label;
-                            clicked => { root.dashboard-create(action.target, action.field); }
-                        }
-                    }
-                    for chart in panel.party-overview.charts: QueryReportChart {
-                        height: 280px;
-                        plot: chart;
-                    }
-                    HorizontalLayout {
-                        height: 28px;
-                        Text { text: "Recent Transactions"; color: Theme.text; vertical-alignment: center; }
-                        PageHeadMenu {
-                            text: panel.party-overview.doc-type; accessible-name: "Document Type: " + self.text;
-                            items: panel.party-overview.doc-types; selected: self.text;
-                            picked(_, value) => { root.party-overview-changed("doc_type", value); }
-                        }
-                    }
-                    if panel.party-overview.recent.length == 0: Text {
-                        height: 24px; text: panel.party-overview.recent-status; color: Theme.text-muted;
-                    }
-                    if panel.party-overview.recent.length > 0: HorizontalLayout {
-                        height: 24px; spacing: 8px;
-                        for label[index] in ["Document", "Type", "Date", "Status", "Amount", panel.party-overview.outstanding-label]: Text {
-                            horizontal-stretch: index < 2 ? 2 : 1;
-                            min-width: 0px; text: label; color: Theme.text-muted; overflow: elide;
-                        }
-                    }
-                    for row in panel.party-overview.recent: HorizontalLayout {
-                        height: 28px; spacing: 8px;
-                        PageHeadButton {
-                            horizontal-stretch: 2; preferred-width: 0px;
-                            text: row.name; plain: true;
-                            clicked => { root.link-opened(row.doctype, row.name); }
-                        }
-                        for cell[index] in [row.type-label, row.date, row.status, row.amount, row.outstanding]: Text {
-                            horizontal-stretch: index == 0 ? 2 : 1; min-width: 0px;
-                            color: row.status == "Overdue" && index == 4 ? Theme.danger-hover : Theme.text;
-                            text: cell; overflow: elide; vertical-alignment: center;
                         }
                     }
                 }
@@ -1048,6 +987,68 @@ export component FrappeFormView inherits Rectangle {
                                     root.party-card-action(action.target, action.document, choice);
                                 }
                             }
+                        }
+                    }
+                }
+                if panel.kind == "party-overview": VerticalLayout {
+                    y: 32px; width: parent.width; spacing: 6px; alignment: start;
+                    HorizontalLayout {
+                        height: 28px; spacing: 8px; alignment: start;
+                        if panel.party-overview.companies.length > 1: PageHeadMenu {
+                            text: panel.party-overview.company; accessible-name: "Company: " + self.text;
+                            items: panel.party-overview.companies; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("company", value); }
+                        }
+                        if panel.party-overview.periods.length > 0: PageHeadMenu {
+                            text: panel.party-overview.period; accessible-name: panel.party-overview.period-label + ": " + self.text;
+                            items: panel.party-overview.periods; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("period", value); }
+                        }
+                        if panel.party-overview.periods.length > 0: Text {
+                            text: panel.party-overview.period-range; color: Theme.text-muted; vertical-alignment: center;
+                        }
+                    }
+                    if panel.party-overview.actions.length > 0: HorizontalLayout {
+                        height: 28px; spacing: 6px; alignment: start;
+                        for action in panel.party-overview.actions: PageHeadButton {
+                            text: action.label;
+                            clicked => { root.dashboard-create(action.target, action.field); }
+                        }
+                    }
+                    for chart in panel.party-overview.charts: QueryReportChart {
+                        height: 280px;
+                        plot: chart;
+                    }
+                    HorizontalLayout {
+                        height: 28px;
+                        Text { text: "Recent Transactions"; color: Theme.text; vertical-alignment: center; }
+                        PageHeadMenu {
+                            text: panel.party-overview.doc-type; accessible-name: "Document Type: " + self.text;
+                            items: panel.party-overview.doc-types; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("doc_type", value); }
+                        }
+                    }
+                    if panel.party-overview.recent.length == 0: Text {
+                        height: 24px; text: panel.party-overview.recent-status; color: Theme.text-muted;
+                    }
+                    if panel.party-overview.recent.length > 0: HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        for label[index] in ["Document", "Type", "Date", "Status", "Amount", panel.party-overview.outstanding-label]: Text {
+                            horizontal-stretch: index < 2 ? 2 : 1;
+                            min-width: 0px; text: label; color: Theme.text-muted; overflow: elide;
+                        }
+                    }
+                    for row in panel.party-overview.recent: HorizontalLayout {
+                        height: 28px; spacing: 8px;
+                        PageHeadButton {
+                            horizontal-stretch: 2; preferred-width: 0px;
+                            text: row.name; plain: true;
+                            clicked => { root.link-opened(row.doctype, row.name); }
+                        }
+                        for cell[index] in [row.type-label, row.date, row.status, row.amount, row.outstanding]: Text {
+                            horizontal-stretch: index == 0 ? 2 : 1; min-width: 0px;
+                            color: row.status == "Overdue" && index == 4 ? Theme.danger-hover : Theme.text;
+                            text: cell; overflow: elide; vertical-alignment: center;
                         }
                     }
                 }

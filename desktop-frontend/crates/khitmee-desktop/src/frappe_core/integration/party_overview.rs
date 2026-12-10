@@ -111,114 +111,6 @@ pub(in crate::frappe_core) fn load(
     (companies, Some(overview))
 }
 
-impl Overview {
-    fn data_mut(&mut self, dataset: Dataset) -> &mut Value {
-        match dataset {
-            Dataset::Position => &mut self.sales,
-            Dataset::Balances => &mut self.balances,
-            Dataset::Recent => &mut self.recent,
-        }
-    }
-
-    pub(in crate::frappe_core) fn project(&self, doctype: &str, companies: Option<&Value>) -> PartyOverviewDetails {
-        let Some(party) = PartyOverview::for_doctype(doctype) else { return Default::default() };
-        let model = |values: &[&str]| slint_model(values.iter().map(|value| (*value).into()).collect());
-        let currency = self.sales["currency"].as_str().or_else(|| self.balances["currency"].as_str());
-        let defaults = crate::format::site_sysdefaults();
-        let money = |value: &Value| crate::frappe_report::format::value_as_f64(value)
-            .map(|value| crate::format::format_currency(value, currency, &defaults)).unwrap_or_default().into();
-        let rows = self.recent.as_array().into_iter().flatten().filter_map(|row| Some(PartyRecentTransaction {
-            name: row["name"].as_str()?.into(), doctype: row["doctype"].as_str()?.into(),
-            type_label: row["type_label"].as_str().unwrap_or_default().into(),
-            date: crate::format::format_date(row["date"].as_str().unwrap_or_default(), &defaults).into(),
-            status: row["status"].as_str().unwrap_or_default().into(), amount: money(&row["amount"]),
-            outstanding: if crate::frappe_report::format::value_as_f64(&row["outstanding"]).is_some_and(|value| value > 0.0) {
-                money(&row["outstanding"])
-            } else { "—".into() },
-        })).collect();
-        PartyOverviewDetails {
-            companies: slint_model(companies.and_then(Value::as_array).into_iter().flatten()
-                .filter_map(Value::as_str).map(Into::into).collect()),
-            company: self.company.as_str().into(), period: self.period.as_str().into(),
-            periods: if self.accounts { model(PERIODS) } else { Default::default() },
-            period_label: if doctype == "Customer" { "Sales Period" } else { "Purchase Period" }.into(),
-            period_range: period_range(&self.sales["period_range"]).into(),
-            doc_types: model(party.transaction_types()),
-            doc_type: if self.doc_type == "All" { "All Document Types" } else { &self.doc_type }.into(),
-            outstanding_label: party.balance_label.into(), recent: slint_model(rows),
-            recent_status: if self.recent.is_null() { "Loading recent transactions…" }
-                else { self.recent.as_str().unwrap_or("No transactions yet") }.into(),
-            charts: slint_model(self.charts(doctype)),
-        }
-    }
-
-    fn charts(&self, doctype: &str) -> Vec<ReportChartPlot> {
-        let trend = &self.sales["trend"]["points"];
-        let ageing = &self.balances["ageing"]["buckets"];
-        let mut charts = if doctype == "Customer" {
-            vec![
-                plot("Monthly Sales Trend", "line", trend, "month", &[("Net Sales", "value")]),
-                plot("Receivables Ageing", "bar", ageing, "label", &[("Outstanding", "value")]),
-            ]
-        } else {
-            let delivery = &self.sales["delivery"];
-            let slices = json!([
-                {"label": "On time", "value": delivery["on_time"]},
-                {"label": "Received late", "value": delivery["late"]},
-                {"label": "Overdue", "value": delivery["overdue"]},
-            ]);
-            vec![
-                plot("Purchases vs Payments", "bar", trend, "month", &[("Purchased", "purchased"), ("Paid", "paid")]),
-                plot("Payables Ageing", "bar", ageing, "label", &[("Outstanding", "value")]),
-                plot("Delivery Performance", "donut", &slices, "label", &[("Deliveries", "value")]),
-            ]
-        };
-        if doctype == "Customer" {
-            let n = |field: &Value| crate::frappe_report::format::value_as_f64(field).unwrap_or_default().max(0.0);
-            let used = n(&self.balances["credit"]["used"]);
-            let limit = n(&self.balances["credit"]["limit"]);
-            let receivable = n(&self.balances["outstanding"]["value"]).min(used);
-            let overdue = n(&self.balances["overdue"]["value"]).min(receivable);
-            if limit > 0.0 && !self.balances["credit"]["used"].is_null() {
-                let slices = json!([
-                    {"label": "Overdue", "value": overdue}, {"label": "Not due", "value": receivable - overdue},
-                    {"label": "Unbilled orders", "value": used - receivable}, {"label": "Available", "value": (limit - used).max(0.0)},
-                ]);
-                charts.push(plot("Credit Limit", "donut", &slices, "label", &[("Credit", "value")]));
-            }
-        }
-        charts.into_iter().flatten().collect()
-    }
-
-    pub(in crate::frappe_core) fn cards(&self, doctype: &str) -> Vec<(String, &'static str)> {
-        let Some(party) = PartyOverview::for_doctype(doctype) else { return Vec::new() };
-        [
-            (party.net_label, &self.sales["position"][party.net], party.analytics, &self.sales),
-            (party.balance_label, &self.balances["outstanding"], party.ledger, &self.balances),
-            ("Overdue", &self.balances["overdue"], party.ledger, &self.balances),
-            (party.advances_label, &self.balances["advances"], party.ledger, &self.balances),
-        ].into_iter().filter_map(|(label, card, report, source)| {
-            let value = crate::frappe_report::format::value_as_f64(card.get("value")?)?;
-            let currency = source["currency"].as_str().unwrap_or_default();
-            Some((format!("{label} {currency} {value:.0}"), report))
-        }).collect()
-    }
-
-    fn filters(&self, party: &PartyOverview, name: &str, report: &str) -> Option<serde_json::Map<String, Value>> {
-        let args = if report == party.analytics {
-            let range = &self.sales["period_range"];
-            json!({"tree_type": party.doctype, "entity": [name], "doc_type": party.invoice,
-                "company": self.company, "from_date": range["from_date"], "to_date": range["to_date"],
-                "value_quantity": "Value"})
-        } else if report == party.ledger {
-            json!({"party_type": party.doctype, "party": name, "company": self.company})
-        } else {
-            return None;
-        };
-        args.as_object().cloned()
-    }
-}
-
 fn period_range(range: &Value) -> String {
     let date = |field: &str| chrono::NaiveDate::parse_from_str(range[field].as_str()?, "%Y-%m-%d").ok();
     let (Some(from), Some(to)) = (date("from_date"), date("to_date")) else { return String::new() };
@@ -284,6 +176,116 @@ pub(super) fn change(app: &AppWindow, state: &mut PilotState, field: &str, value
         });
     }
     repaint_frappe_form(app, state);
+}
+
+impl Overview {
+    fn data_mut(&mut self, dataset: Dataset) -> &mut Value {
+        match dataset {
+            Dataset::Position => &mut self.sales,
+            Dataset::Balances => &mut self.balances,
+            Dataset::Recent => &mut self.recent,
+        }
+    }
+
+    pub(in crate::frappe_core) fn project(&self, doctype: &str, companies: Option<&Value>) -> PartyOverviewDetails {
+        let Some(party) = PartyOverview::for_doctype(doctype) else { return Default::default() };
+        let model = |values: &[&str]| slint_model(values.iter().map(|value| (*value).into()).collect());
+        let currency = self.sales["currency"].as_str().or_else(|| self.balances["currency"].as_str());
+        let defaults = crate::format::site_sysdefaults();
+        let money = |value: &Value| crate::frappe_report::format::value_as_f64(value)
+            .map(|value| crate::format::format_currency(value, currency, &defaults)).unwrap_or_default().into();
+        let rows = self.recent.as_array().into_iter().flatten().filter_map(|row| Some(PartyRecentTransaction {
+            name: row["name"].as_str()?.into(), doctype: row["doctype"].as_str()?.into(),
+            type_label: row["type_label"].as_str().unwrap_or_default().into(),
+            date: crate::format::format_date(row["date"].as_str().unwrap_or_default(), &defaults).into(),
+            status: row["status"].as_str().unwrap_or_default().into(), amount: money(&row["amount"]),
+            outstanding: if crate::frappe_report::format::value_as_f64(&row["outstanding"]).is_some_and(|value| value > 0.0) {
+                money(&row["outstanding"])
+            } else { "—".into() },
+        })).collect();
+        PartyOverviewDetails {
+            companies: slint_model(companies.and_then(Value::as_array).into_iter().flatten()
+                .filter_map(Value::as_str).map(Into::into).collect()),
+            company: self.company.as_str().into(), period: self.period.as_str().into(),
+            periods: if self.accounts { model(PERIODS) } else { Default::default() },
+            period_label: if doctype == "Customer" { "Sales Period" } else { "Purchase Period" }.into(),
+            period_range: period_range(&self.sales["period_range"]).into(),
+            doc_types: model(party.transaction_types()),
+            doc_type: if self.doc_type == "All" { "All Document Types" } else { &self.doc_type }.into(),
+            outstanding_label: party.balance_label.into(), recent: slint_model(rows),
+            recent_status: if self.recent.is_null() { "Loading recent transactions…" }
+                else { self.recent.as_str().unwrap_or("No transactions yet") }.into(),
+            charts: slint_model(self.charts(doctype)), actions: Default::default(),
+        }
+    }
+
+    fn charts(&self, doctype: &str) -> Vec<ReportChartPlot> {
+        let trend = &self.sales["trend"]["points"];
+        let ageing = &self.balances["ageing"]["buckets"];
+        let mut charts = if doctype == "Customer" {
+            vec![
+                plot("Monthly Sales Trend", "line", trend, "month", &[("Net Sales", "value")]),
+                plot("Receivables Ageing", "bar", ageing, "label", &[("Outstanding", "value")]),
+            ]
+        } else {
+            let delivery = &self.sales["delivery"];
+            let slices = json!([
+                {"label": "On time", "value": delivery["on_time"]},
+                {"label": "Received late", "value": delivery["late"]},
+                {"label": "Overdue", "value": delivery["overdue"]},
+            ]);
+            vec![
+                plot("Purchases vs Payments", "bar", trend, "month", &[("Purchased", "purchased"), ("Paid", "paid")]),
+                plot("Payables Ageing", "bar", ageing, "label", &[("Outstanding", "value")]),
+                plot("Delivery Performance", "donut", &slices, "label", &[("Deliveries", "value")]),
+            ]
+        };
+        if doctype == "Customer" {
+            let n = |field: &Value| crate::frappe_report::format::value_as_f64(field).unwrap_or_default().max(0.0);
+            let used = n(&self.balances["credit"]["used"]);
+            let limit = n(&self.balances["credit"]["limit"]);
+            let receivable = n(&self.balances["outstanding"]["value"]).min(used);
+            let overdue = n(&self.balances["overdue"]["value"]).min(receivable);
+            if limit > 0.0 && !self.balances["credit"]["used"].is_null() {
+                let slices = json!([
+                    {"label": "Overdue", "value": overdue}, {"label": "Not due", "value": receivable - overdue},
+                    {"label": "Unbilled orders", "value": used - receivable}, {"label": "Available", "value": (limit - used).max(0.0)},
+                ]);
+                charts.push(plot("Credit Limit", "donut", &slices, "label", &[("Credit", "value")]));
+            }
+        }
+        charts.into_iter().flatten().collect()
+    }
+}
+
+impl Overview {
+    pub(in crate::frappe_core) fn cards(&self, doctype: &str) -> Vec<(String, &'static str)> {
+        let Some(party) = PartyOverview::for_doctype(doctype) else { return Vec::new() };
+        [
+            (party.net_label, &self.sales["position"][party.net], party.analytics, &self.sales),
+            (party.balance_label, &self.balances["outstanding"], party.ledger, &self.balances),
+            ("Overdue", &self.balances["overdue"], party.ledger, &self.balances),
+            (party.advances_label, &self.balances["advances"], party.ledger, &self.balances),
+        ].into_iter().filter_map(|(label, card, report, source)| {
+            let value = crate::frappe_report::format::value_as_f64(card.get("value")?)?;
+            let currency = source["currency"].as_str().unwrap_or_default();
+            Some((format!("{label} {currency} {value:.0}"), report))
+        }).collect()
+    }
+
+    fn filters(&self, party: &PartyOverview, name: &str, report: &str) -> Option<serde_json::Map<String, Value>> {
+        let args = if report == party.analytics {
+            let range = &self.sales["period_range"];
+            json!({"tree_type": party.doctype, "entity": [name], "doc_type": party.invoice,
+                "company": self.company, "from_date": range["from_date"], "to_date": range["to_date"],
+                "value_quantity": "Value"})
+        } else if report == party.ledger {
+            json!({"party_type": party.doctype, "party": name, "company": self.company})
+        } else {
+            return None;
+        };
+        args.as_object().cloned()
+    }
 }
 
 pub(super) fn navigate(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, report: &str) {

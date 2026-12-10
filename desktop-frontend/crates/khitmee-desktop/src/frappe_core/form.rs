@@ -2600,9 +2600,10 @@ fn build_form_panels(
                 .map(|target| action(&format!("New {target}"), target, "", "")));
         }
         if let Some(overview) = &extras.party_overview {
-            let details = overview.project(doctype, extras.customer_companies.as_ref());
+            let mut details = overview.project(doctype, extras.customer_companies.as_ref());
+            details.actions = slint_model(actions);
             let height = 174.0 + 286.0 * details.charts.row_count() as f32 + 34.0 * details.recent.row_count() as f32;
-            push("party-overview", "Overview", "", actions, y, height);
+            push("party-overview", "Overview", "", Vec::new(), y, height);
             overview_details = Some(details);
             y += height;
         } else {
