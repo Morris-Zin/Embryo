@@ -390,6 +390,7 @@ export struct PartyOverviewDetails {
     period: string,
     periods: [string],
     period-label: string,
+    period-range: string,
     doc-types: [string],
     doc-type: string,
     outstanding-label: string,
@@ -958,6 +959,9 @@ export component FrappeFormView inherits Rectangle {
                             items: panel.party-overview.periods; selected: self.text;
                             picked(_, value) => { root.party-overview-changed("period", value); }
                         }
+                        if panel.party-overview.periods.length > 0: Text {
+                            text: panel.party-overview.period-range; color: Theme.text-muted; vertical-alignment: center;
+                        }
                     }
                     if panel.actions.length > 0: HorizontalLayout {
                         height: 28px; spacing: 6px; alignment: start;
@@ -998,7 +1002,7 @@ export component FrappeFormView inherits Rectangle {
                         }
                         for cell[index] in [row.type-label, row.date, row.status, row.amount, row.outstanding]: Text {
                             horizontal-stretch: index == 0 ? 2 : 1; min-width: 0px;
-                            color: row.status == "Overdue" && index == 4 ? Theme.danger : Theme.text;
+                            color: row.status == "Overdue" && index == 4 ? Theme.danger-hover : Theme.text;
                             text: cell; overflow: elide; vertical-alignment: center;
                         }
                     }

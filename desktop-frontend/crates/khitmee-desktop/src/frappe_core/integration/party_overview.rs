@@ -103,9 +103,8 @@ pub(in crate::frappe_core) fn load(
         .all(|doctype| frappe_boot_user_can(boot, "can_read", doctype));
     let mut overview = Overview { company: company.into(), period: PERIODS[0].into(), doc_type: "All".into(),
         accounts, sales: Value::Null, balances: Value::Null, recent: Value::Null };
-    let sales = party.fetch(client, name, &overview, Dataset::Position);
+    overview.sales = party.fetch(client, name, &overview, Dataset::Position);
     if accounts {
-        overview.sales = sales;
         overview.balances = party.fetch(client, name, &overview, Dataset::Balances);
     }
     overview.recent = party.fetch(client, name, &overview, Dataset::Recent);
@@ -143,6 +142,7 @@ impl Overview {
             company: self.company.as_str().into(), period: self.period.as_str().into(),
             periods: if self.accounts { model(PERIODS) } else { Default::default() },
             period_label: if doctype == "Customer" { "Sales Period" } else { "Purchase Period" }.into(),
+            period_range: period_range(&self.sales["period_range"]).into(),
             doc_types: model(party.transaction_types()),
             doc_type: if self.doc_type == "All" { "All Document Types" } else { &self.doc_type }.into(),
             outstanding_label: party.balance_label.into(), recent: slint_model(rows),
@@ -219,6 +219,14 @@ impl Overview {
     }
 }
 
+fn period_range(range: &Value) -> String {
+    let date = |field: &str| chrono::NaiveDate::parse_from_str(range[field].as_str()?, "%Y-%m-%d").ok();
+    let (Some(from), Some(to)) = (date("from_date"), date("to_date")) else { return String::new() };
+    use chrono::Datelike;
+    let from_format = if from.year() == to.year() { "%-d %b" } else { "%-d %b %Y" };
+    format!("{} – {}", from.format(from_format), to.format("%-d %b %Y"))
+}
+
 fn plot(title: &str, kind: &str, rows: &Value, x: &str, series: &[(&str, &str)]) -> Option<ReportChartPlot> {
     let rows = rows.as_array()?;
     let labels = rows.iter().map(|row| {
@@ -270,9 +278,7 @@ pub(super) fn change(app: &AppWindow, state: &mut PilotState, field: &str, value
         }, move |app, state, _, data| {
             if !state.desk_loads.form.is_current(form) { return; }
             if let Some(overview) = state.desk_loads.form_extras.as_mut().and_then(|extras| extras.party_overview.as_mut()) {
-                if !matches!(dataset, Dataset::Position) || overview.accounts {
-                    *overview.data_mut(dataset) = data;
-                }
+                *overview.data_mut(dataset) = data;
                 repaint_frappe_form(app, state);
             }
         });
