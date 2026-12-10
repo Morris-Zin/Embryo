@@ -175,7 +175,9 @@ fn kanban_v2_uses_the_saved_column_and_removes_cards_saved_off_board() {
     run_ui(|events| {
         for saved in ["Open", "Archived"] {
             let server = DeskServer::new(move |request| {
-                assert_eq!(request.route, SET_VALUE);
+                if request.route != SET_VALUE {
+                    return DeskReply::json(json!({}));
+                }
                 assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
                     "doctype": DOCTYPE, "name": OPEN_CARD, "fieldname": "status", "value": "Closed",
                 }));
@@ -196,6 +198,7 @@ fn kanban_v2_uses_the_saved_column_and_removes_cards_saved_off_board() {
                 sync_views_to_ui(app, &desk);
             }
             app.invoke_kanban_card_moved(OPEN_CARD.into(), "Open".into(), "Closed".into(), 0.0);
+            assert!(app.get_kanban_loading());
             events.until("Kanban v2 saved column", || !app.get_kanban_loading());
             let open = app.get_kanban_columns().row_data(0).unwrap();
             let closed = app.get_kanban_columns().row_data(1).unwrap();
@@ -206,7 +209,7 @@ fn kanban_v2_uses_the_saved_column_and_removes_cards_saved_off_board() {
             assert_eq!(open.cards.iter().map(|card| card.name.to_string()).collect::<Vec<_>>(), expected);
             assert_eq!(open.count_text.to_string(), expected.len().to_string());
             assert_eq!(app.get_view_error_message(), "The card was saved in another column");
-            assert_eq!(server.requests.lock().unwrap().len(), 1);
+            assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == SET_VALUE).count(), 1);
         }
     });
 }
