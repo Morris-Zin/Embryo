@@ -8,6 +8,8 @@ mod config;
 mod metrics;
 mod proxy;
 mod router;
+#[cfg(test)]
+mod router_bench;
 
 use std::net::SocketAddr;
 use std::str::FromStr;

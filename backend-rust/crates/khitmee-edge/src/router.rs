@@ -2,6 +2,7 @@
 //! streaming CSV download handler, fail-closed reverse-proxy fallback, and loopback
 //! internal parity endpoints for `khitmee-edge`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -283,20 +284,22 @@ pub fn extract_frappe_params(uri: &Uri, headers: &HeaderMap, body: &Bytes) -> Ma
     let mut params = Map::new();
 
     if let Some(q) = uri.query() {
-        for (k, v) in parse_urlencoded_pairs(q) {
-            params.insert(k, Value::String(v));
-        }
+        insert_urlencoded_params(q, &mut params);
     }
 
     if body.is_empty() {
         return params;
     }
 
-    let content_type = headers
+    let raw_content_type = headers
         .get(http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+        .unwrap_or("");
+    let content_type = if raw_content_type.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(raw_content_type.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(raw_content_type)
+    };
 
     if content_type.contains("application/json") || body.first().is_some_and(|&b| b == b'{') {
         if let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(body) {
@@ -309,29 +312,30 @@ pub fn extract_frappe_params(uri: &Uri, headers: &HeaderMap, body: &Bytes) -> Ma
 
     if content_type.contains("application/x-www-form-urlencoded") || content_type.is_empty() {
         if let Ok(text) = std::str::from_utf8(body) {
-            for (k, v) in parse_urlencoded_pairs(text) {
-                params.insert(k, Value::String(v));
-            }
+            insert_urlencoded_params(text, &mut params);
         }
     }
 
     params
 }
 
-fn parse_urlencoded_pairs(input: &str) -> Vec<(String, String)> {
-    input
-        .split('&')
-        .filter(|s| !s.is_empty())
-        .filter_map(|pair| {
-            let mut kv = pair.splitn(2, '=');
-            let k = url_decode(kv.next()?);
-            let v = url_decode(kv.next().unwrap_or(""));
-            Some((k, v))
-        })
-        .collect()
+fn insert_urlencoded_params(input: &str, params: &mut Map<String, Value>) {
+    for pair in input.split('&').filter(|s| !s.is_empty()) {
+        let mut kv = pair.splitn(2, '=');
+        let Some(raw_key) = kv.next() else {
+            continue;
+        };
+        let key = url_decode(raw_key);
+        let value = url_decode(kv.next().unwrap_or(""));
+        params.insert(key, Value::String(value));
+    }
 }
 
 fn url_decode(input: &str) -> String {
+    if !input.bytes().any(|b| matches!(b, b'%' | b'+')) {
+        return input.to_owned();
+    }
+
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -358,22 +362,42 @@ fn url_decode(input: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    match String::from_utf8(out) {
+        Ok(s) => s,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    }
 }
 
-fn param_str(params: &Map<String, Value>, key: &str) -> Option<String> {
+fn param_str_cow<'a>(params: &'a Map<String, Value>, key: &str) -> Option<Cow<'a, str>> {
     match params.get(key) {
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Number(n)) => Some(n.to_string()),
-        Some(Value::Bool(b)) => Some(if *b { "1" } else { "0" }.to_string()),
+        Some(Value::String(s)) => Some(Cow::Borrowed(s.as_str())),
+        Some(Value::Number(n)) => Some(Cow::Owned(n.to_string())),
+        Some(Value::Bool(b)) => Some(Cow::Borrowed(if *b { "1" } else { "0" })),
         _ => None,
     }
 }
 
+fn param_str(params: &Map<String, Value>, key: &str) -> Option<String> {
+    param_str_cow(params, key).map(Cow::into_owned)
+}
+
 fn param_nonempty_str(params: &Map<String, Value>, key: &str) -> Option<String> {
-    param_str(params, key)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    match param_str_cow(params, key)? {
+        Cow::Borrowed(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Cow::Owned(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.len() == s.len() {
+                Some(s)
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
+    }
 }
 
 fn param_truthy(params: &Map<String, Value>, key: &str) -> bool {
@@ -408,7 +432,7 @@ fn param_usize(params: &Map<String, Value>, key: &str, default: usize) -> usize 
 /// Mirrors Frappe `cint()`: trim, parse as integer, fall back to truncated finite float,
 /// invalid/missing -> 0. 0 maps to `default`; any other value is clamped to `1..=max`.
 fn frappe_page_size(params: &Map<String, Value>, key: &str, default: usize, max: usize) -> usize {
-    let raw = param_str(params, key).unwrap_or_default();
+    let raw = param_str_cow(params, key).unwrap_or(Cow::Borrowed(""));
     let trimmed = raw.trim();
     let value: i128 = match trimmed.parse::<i128>() {
         Ok(v) => v,
@@ -426,7 +450,7 @@ fn frappe_page_size(params: &Map<String, Value>, key: &str, default: usize, max:
 /// True when a raw parameter value is a non-empty string/number/bool WITHOUT trimming,
 /// since the catalog cache cannot reproduce SQL `LIKE`/collation semantics for any value.
 fn param_nonempty_untrimmed(params: &Map<String, Value>, key: &str) -> bool {
-    param_str(params, key).is_some_and(|s| !s.is_empty())
+    param_str_cow(params, key).is_some_and(|s| !s.is_empty())
 }
 
 /// True when any voucher identifier param is a string carrying leading/trailing whitespace.
@@ -450,19 +474,27 @@ fn has_noncanonical_voucher_identifier(params: &Map<String, Value>) -> bool {
 }
 
 /// Mirrors `frappe.parse_json()`: accepts already-parsed JSON Value OR JSON-encoded string.
-fn parse_json_value(val: Option<&Value>) -> Result<Value, EngineError> {
+fn parse_json_value_cow(val: Option<&Value>) -> Result<Cow<'_, Value>, EngineError> {
     match val {
-        None | Some(Value::Null) => Ok(Value::Null),
+        None | Some(Value::Null) => Ok(Cow::Owned(Value::Null)),
         Some(Value::String(s)) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
-                Ok(Value::Null)
+                Ok(Cow::Owned(Value::Null))
             } else {
                 serde_json::from_str(trimmed)
+                    .map(Cow::Owned)
                     .map_err(|e| EngineError::Validation(format!("Invalid JSON parameter: {e}")))
             }
         }
-        Some(other) => Ok(other.clone()),
+        Some(other) => Ok(Cow::Borrowed(other)),
+    }
+}
+
+fn parse_json_value(val: Option<&Value>) -> Result<Value, EngineError> {
+    match parse_json_value_cow(val)? {
+        Cow::Borrowed(v) => Ok(v.clone()),
+        Cow::Owned(v) => Ok(v),
     }
 }
 
@@ -502,7 +534,7 @@ fn validate_client_voucher_id(raw: &str) -> Result<String, EngineError> {
 }
 
 fn parse_voucher_items(val: Option<&Value>) -> Result<Vec<VoucherItemInput>, EngineError> {
-    let parsed = parse_json_value(val)?;
+    let parsed = parse_json_value_cow(val)?;
     let arr = parsed
         .as_array()
         .ok_or_else(|| EngineError::Validation("At least one item is required".to_string()))?;
@@ -556,7 +588,9 @@ fn parse_voucher_items(val: Option<&Value>) -> Result<Vec<VoucherItemInput>, Eng
     Ok(out)
 }
 
-fn parse_submit_sale(params: &Map<String, Value>) -> Result<SubmitSaleRequest, EngineError> {
+pub(crate) fn parse_submit_sale(
+    params: &Map<String, Value>,
+) -> Result<SubmitSaleRequest, EngineError> {
     let client_voucher_id = validate_client_voucher_id(
         &param_nonempty_str(params, "client_voucher_id")
             .ok_or_else(|| EngineError::Validation("client_voucher_id is required".to_string()))?,
@@ -715,20 +749,18 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
     let method = parts.method;
     let uri = parts.uri;
     let headers = parts.headers;
-    let path = uri.path().to_string();
+    let path = uri.path();
 
     let request_id = headers
         .get("x-k6-request-id")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+        .unwrap_or("");
     let endpoint_class = headers
         .get("x-k6-endpoint-class")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+        .unwrap_or("");
 
-    let route = classify_route(&method, &path);
+    let route = classify_route(&method, path);
     let body_bytes = match to_bytes(body, state.config.max_body_bytes).await {
         Ok(b) => b,
         Err(_) => {
@@ -1484,6 +1516,17 @@ mod tests {
     }
 
     #[test]
+    fn urlencoded_params_preserve_lossy_and_duplicate_semantics() {
+        let uri: Uri = "/api/method/x?dup=first&dup=last&bad=%ff%xx%25+&plus=a+b"
+            .parse()
+            .unwrap();
+        let params = extract_frappe_params(&uri, &HeaderMap::new(), &Bytes::new());
+        assert_eq!(params.get("dup").and_then(Value::as_str), Some("last"));
+        assert_eq!(params.get("bad").and_then(Value::as_str), Some("�%xx% "));
+        assert_eq!(params.get("plus").and_then(Value::as_str), Some("a b"));
+    }
+
+    #[test]
     fn frappe_error_status_codes_match_contract() {
         assert_eq!(csrf_error_response().status(), StatusCode::BAD_REQUEST);
         assert_eq!(
@@ -1525,10 +1568,25 @@ mod tests {
                     .unwrap_or("")
                     .to_string();
                 let echoed = String::from_utf8_lossy(&body).to_string();
+                let content_length = headers
+                    .get(http::header::CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let content_length_count = headers
+                    .get_all(http::header::CONTENT_LENGTH)
+                    .iter()
+                    .count();
                 (
                     StatusCode::OK,
                     [("set-cookie", "sid=mock-sid; Path=/")],
-                    Json(json!({"message": "Logged In", "site": site, "body": echoed})),
+                    Json(json!({
+                        "message": "Logged In",
+                        "site": site,
+                        "body": echoed,
+                        "content_length": content_length,
+                        "content_length_count": content_length_count,
+                    })),
                 )
             }),
         );
@@ -1558,7 +1616,7 @@ mod tests {
             scheduler_interval_secs: 60,
             parity_internal_enabled: true,
             parity_token: Some("secret-parity".to_string()),
-            max_body_bytes: 1024 * 1024,
+            max_body_bytes: 64,
             search_only: false,
         });
         let state = AppState {
@@ -1583,9 +1641,10 @@ mod tests {
             .method(Method::POST)
             .uri("/api/method/login")
             .header(http::header::CONTENT_TYPE, "application/json")
+            .header(http::header::CONTENT_LENGTH, "32")
             .body(Body::from(r#"{"usr":"cashier","pwd":"secret"}"#))
             .unwrap();
-        let resp = app.oneshot(req).await.unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()
@@ -1603,7 +1662,23 @@ mod tests {
         let parsed: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(parsed["site"], "bench-loadtest.localhost");
         assert_eq!(parsed["message"], "Logged In");
-        assert_eq!(state.metrics.snapshot().direct_proxy_total, 1);
+        assert_eq!(parsed["content_length"], "32");
+        assert_eq!(parsed["content_length_count"], 1);
+
+        let oversized = Request::builder()
+            .method(Method::POST)
+            .uri("/api/method/login")
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(vec![b'x'; 65]))
+            .unwrap();
+        let resp = app.oneshot(oversized).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let bytes = to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&bytes[..], b"Request body too large");
+
+        let snapshot = state.metrics.snapshot();
+        assert_eq!(snapshot.direct_proxy_total, 1);
+        assert_eq!(snapshot.errors_total, 1);
     }
 
     #[test]

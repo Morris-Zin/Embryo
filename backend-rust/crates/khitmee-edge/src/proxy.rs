@@ -8,11 +8,11 @@
 use axum::body::Body;
 use axum::response::Response;
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 
 fn is_hop_by_hop(name: &HeaderName) -> bool {
     matches!(
-        name.as_str().to_ascii_lowercase().as_str(),
+        name.as_str(),
         "connection"
             | "keep-alive"
             | "proxy-authenticate"
@@ -34,15 +34,12 @@ pub async fn forward_to_oracle(
     headers: &HeaderMap,
     body: Bytes,
 ) -> Response {
-    let path_and_query = uri
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or("/");
-    let target_url = format!("{oracle_base_url}{path_and_query}");
+    let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
+    let mut target_url = String::with_capacity(oracle_base_url.len() + path_and_query.len());
+    target_url.push_str(oracle_base_url);
+    target_url.push_str(path_and_query);
 
-    let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
-        .unwrap_or(reqwest::Method::GET);
-    let mut req_builder = client.request(req_method, &target_url);
+    let mut req_builder = client.request(method, &target_url);
 
     let mut has_site_header = false;
     for (name, value) in headers {
@@ -52,16 +49,9 @@ pub async fn forward_to_oracle(
         if name.as_str().eq_ignore_ascii_case("x-frappe-site-name") {
             has_site_header = true;
         }
-        if let (Ok(rn), Ok(rv)) = (
-            reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes()),
-            reqwest::header::HeaderValue::from_bytes(value.as_bytes()),
-        ) {
-            req_builder = req_builder.header(rn, rv);
-        }
+        req_builder = req_builder.header(name.clone(), value.clone());
     }
-    if !has_site_header
-        && let Ok(rv) = reqwest::header::HeaderValue::from_str(site_name)
-    {
+    if !has_site_header && let Ok(rv) = reqwest::header::HeaderValue::from_str(site_name) {
         req_builder = req_builder.header("X-Frappe-Site-Name", rv);
     }
 
@@ -71,15 +61,12 @@ pub async fn forward_to_oracle(
 
     match req_builder.send().await {
         Ok(upstream) => {
-            let status = StatusCode::from_u16(upstream.status().as_u16())
-                .unwrap_or(StatusCode::BAD_GATEWAY);
+            let status =
+                StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             let mut resp_builder = Response::builder().status(status);
             for (name, value) in upstream.headers() {
-                if let Ok(hn) = HeaderName::from_bytes(name.as_str().as_bytes())
-                    && !is_hop_by_hop(&hn)
-                    && let Ok(hv) = HeaderValue::from_bytes(value.as_bytes())
-                {
-                    resp_builder = resp_builder.header(hn, hv);
+                if !is_hop_by_hop(name) {
+                    resp_builder = resp_builder.header(name.clone(), value.clone());
                 }
             }
             resp_builder = resp_builder

@@ -122,6 +122,10 @@ pub fn is_unsafe_method(method: &Method) -> bool {
 }
 
 fn percent_decode(input: &str) -> String {
+    if !input.as_bytes().contains(&b'%') {
+        return input.to_owned();
+    }
+
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -138,7 +142,10 @@ fn percent_decode(input: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    match String::from_utf8(out) {
+        Ok(s) => s,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    }
 }
 
 /// Verify session, enabled user, CSRF token, roles, User Permissions, and DocShares
