@@ -2059,6 +2059,78 @@ fn promotions_add_update_and_remove_matching_free_rows_in_desk_flows() {
 }
 
 #[test]
+fn mapping_picker_searches_filters_pages_and_imports_selected_sources() {
+    run_ui(|events| {
+        const SEARCH: &str = "GET /api/method/frappe.desk.search.search_widget";
+        const MAP: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            route if route.starts_with(SEARCH) => {
+                let path = route.strip_prefix("GET ").unwrap();
+                let query = reqwest::Url::parse(&format!("http://localhost{path}")).unwrap();
+                let args: std::collections::HashMap<_, _> = query.query_pairs().collect();
+                assert_eq!(args["doctype"], "Quotation");
+                assert_eq!(args["as_dict"], "1");
+                assert_eq!(args["query_filters_as_dict"], "true");
+                assert_eq!(args["filter_fields"], r#"["party_name"]"#);
+                let party = if args["txt"] == "" { "Buyer" } else { "New Buyer" };
+                assert_eq!(serde_json::from_str::<Value>(&args["filters"]).unwrap(), json!([
+                    ["Quotation", "company", "=", "Test Company"],
+                    ["Quotation", "docstatus", "=", 1],
+                    ["Quotation", "status", "not in", ["Lost", "Ordered"]],
+                    ["Quotation", "party_name", "=", party],
+                ]));
+                let length = args["page_length"].parse::<usize>().unwrap();
+                assert!([25, 45].contains(&length));
+                let rows = (0..length).map(|i| json!({"name": format!("Q-{}{i:02}", args["txt"]),
+                    "party_name": party})).collect::<Vec<_>>();
+                DeskReply::json(json!({"message": rows}))
+            }
+            MAP => {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                assert_eq!(args["method"], "erpnext.selling.doctype.quotation.quotation.make_sales_order");
+                assert_eq!(args["source_names"], r#"["Q-00","Q-new25"]"#);
+                let target: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+                assert_eq!(target["company"], "Test Company");
+                DeskReply::json(json!({"message": {"doctype": "Sales Order",
+                    "name": "new-sales-order-1", "docstatus": 0, "__islocal": 1,
+                    "company": "Test Company", "items": [{"item_code": "Mapped Item"}]}}))
+            }
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Sales Order".into() });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Sales Order".into();
+            state.frappe_metadata.insert("Sales Order".into(), json!({"docs": [
+                {"name": "Sales Order", "doctype": "DocType", "fields": []}
+            ]}));
+            state.frappe_current_document.clear();
+            state.frappe_current_document_payload = Some(json!({"doctype": "Sales Order",
+                "name": "new-sales-order-1", "docstatus": 0, "company": "Test Company", "customer": "Buyer"}));
+        }
+        let app = &fixture.app;
+        app.invoke_frappe_source_event("open".into(), "Quotation".into(), "".into());
+        events.until_with_timers("initial 20 sources", || app.get_frappe_source_rows().row_count() == 20);
+        assert!(app.get_frappe_source_more());
+        assert_eq!(app.get_frappe_source_fields().row_data(0).unwrap().value, "Buyer");
+        app.invoke_frappe_source_event("check".into(), "Q-00".into(), "1".into());
+        app.invoke_frappe_source_event("filter".into(), "party_name".into(), "New Buyer".into());
+        app.invoke_frappe_source_event("search".into(), "".into(), "new".into());
+        events.until_with_timers("filtered page and retained selection", || app.get_frappe_source_rows().row_count() == 21);
+        assert!(app.get_frappe_source_rows().row_data(0).unwrap().checked);
+        app.invoke_frappe_source_event("more".into(), "".into(), "".into());
+        events.until_with_timers("40 filtered rows plus checked source", || app.get_frappe_source_rows().row_count() == 41);
+        app.invoke_frappe_source_event("check".into(), "Q-new25".into(), "1".into());
+        app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
+        events.until_with_timers("mapped draft is displayed", || {
+            fixture.state.borrow().frappe_current_document_payload.as_ref()
+                .is_some_and(|doc| doc["items"][0]["item_code"] == "Mapped Item")
+        });
+        assert!(fixture.state.borrow().frappe_form_dirty);
+    });
+}
+
+#[test]
 fn item_connections_create_transactions_with_the_triggered_item_row() {
     run_ui(|events| {
         const RUN: &str = "POST /api/method/run_doc_method";

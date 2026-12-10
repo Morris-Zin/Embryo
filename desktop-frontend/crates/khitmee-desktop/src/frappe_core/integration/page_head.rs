@@ -797,13 +797,23 @@ pub(super) fn item_source(
     name: &str,
     quantity: &str,
 ) {
+    let name = name.trim();
+    if !name.is_empty() {
+        map_item_sources(app, state, desk, source, &[name.to_owned()], quantity);
+    }
+}
+
+pub(super) fn map_item_sources(
+    app: &AppWindow,
+    state: &mut PilotState,
+    desk: &mut FullDeskControllers,
+    source: &str,
+    names: &[String],
+    quantity: &str,
+) {
     let Route::NewForm { doctype } = desk.router.current() else {
         return;
     };
-    let name = name.trim();
-    if name.is_empty() {
-        return;
-    }
     let Some(method) = item_source_method(doctype, source) else {
         return;
     };
@@ -816,6 +826,7 @@ pub(super) fn item_source(
         desk_writes::remove_untouched_starter_row(&mut draft, "items", child);
     }
     if source == "Product Bundle" {
+        let Some(name) = names.first() else { return };
         let Ok(quantity) = quantity.trim().parse::<f64>() else {
             show_alert("Enter a valid quantity.", "red");
             return;
@@ -874,7 +885,7 @@ pub(super) fn item_source(
         return;
     }
     let mut args = json!({
-        "method": method, "source_names": json!([name]).to_string(), "target_doc": draft.to_string(),
+        "method": method, "source_names": json!(names).to_string(), "target_doc": draft.to_string(),
     });
     match (target.as_str(), source) {
         ("Delivery Note", "Sales Order") => args["args"] = DELIVERY_NOTE_RESERVATION_ARGS.into(),
