@@ -1642,6 +1642,9 @@ pub(crate) fn edit_transaction_header(
     app: &AppWindow, state: &PilotState, desk: &FullDeskControllers,
     key: &str, fieldtype: &str, text: &str,
 ) -> bool {
+    if key == "is_fixed_asset" && active_frappe_doctype(state) == "Item" {
+        return edit_item_fixed_asset(app, state, desk, fieldtype, text);
+    }
     if super::item_opening::valuation_edited(app, state, desk, key, text) {
         return true;
     }
@@ -1711,6 +1714,46 @@ pub(crate) fn edit_transaction_header(
             }
         }
     });
+    true
+}
+
+pub(in crate::frappe_core) fn item_asset_series(client: &ErpClient) -> Result<Option<String>, String> {
+    client.post_method("erpnext.stock.doctype.item.item.get_asset_naming_series", &serde_json::json!({}))
+        .map(|value| value.as_str().filter(|series| !series.is_empty()).map(str::to_owned))
+        .map_err(|error| friendly_message(error.as_ref()))
+}
+
+fn edit_item_fixed_asset(
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, fieldtype: &str, text: &str,
+) -> bool {
+    let Some(mut doc) = state.frappe_current_document_payload.clone() else { return false };
+    if app.get_frappe_form_busy() || !set_edited_field(&mut doc, "is_fixed_asset", fieldtype, text) {
+        return true;
+    }
+    let Some(client) = state.erp_client.clone() else { return false };
+    doc["has_serial_no"] = serde_json::json!(0);
+    doc["has_batch_no"] = serde_json::json!(0);
+    doc["__unsaved"] = serde_json::json!(1);
+    spawn_form_operation(app, desk, move || (doc, item_asset_series(&client)),
+        |app, state, _, (mut doc, result)| {
+            if let Ok(series) = &result {
+                let fixed = value_is_truthy(doc.get("is_fixed_asset"));
+                if fixed && value_is_truthy(doc.get("is_stock_item")) {
+                    super::super::form::clear_item_tracking(&mut doc);
+                }
+                doc["is_stock_item"] = serde_json::json!(i32::from(!fixed));
+                if let Some(series) = series {
+                    state.desk_loads.form_extras.get_or_insert_with(Default::default)
+                        .item_asset_naming_series = Some(series.clone());
+                }
+            }
+            state.frappe_current_document_payload = Some(doc);
+            state.frappe_form_dirty = true;
+            repaint_frappe_form(app, state);
+            if let Err(error) = result {
+                show_frappe_form_error(app, "Load asset naming series", &error);
+            }
+        });
     true
 }
 
