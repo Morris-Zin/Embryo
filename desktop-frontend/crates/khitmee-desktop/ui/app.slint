@@ -59,6 +59,8 @@ export component AppWindow inherits Window {
     in property <bool> frappe-source-filter-open;
     in property <[string]> frappe-source-filter-fields;
     in property <[string]> frappe-source-custom-filters;
+    in property <string> frappe-source-child-type;
+    in property <bool> frappe-source-can-merge-taxes;
     callback frappe-source-event(string, string, string);
     in property <bool> frappe-form-create-primary;
     in property <bool> frappe-form-new;
@@ -1016,6 +1018,8 @@ export component AppWindow inherits Window {
         source-filter-open: root.frappe-source-filter-open;
         source-filter-fields: root.frappe-source-filter-fields;
         source-custom-filters: root.frappe-source-custom-filters;
+        source-child-type: root.frappe-source-child-type;
+        source-can-merge-taxes: root.frappe-source-can-merge-taxes;
         source-event(action, key, value) => { root.frappe-source-event(action, key, value); }
         create-primary: root.frappe-form-create-primary;
         new-document: root.frappe-form-new;
