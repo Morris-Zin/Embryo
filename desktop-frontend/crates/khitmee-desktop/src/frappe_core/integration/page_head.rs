@@ -800,6 +800,7 @@ pub(super) fn create_from_transaction(
         }
         return true;
     }
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false };
     let (endpoint, args) = match (source, target) {
         ("Sales Invoice" | "Purchase Invoice", "Payment Entry") => (
             "erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry",
@@ -813,22 +814,67 @@ pub(super) fn create_from_transaction(
             let Some(method) = item_source_method(target, source) else {
                 return false;
             };
-            let mut args = json!({"method": method, "source_name": name});
-            if (source, target) == ("Sales Order", "Delivery Note") {
-                args["args"] = DELIVERY_NOTE_RESERVATION_ARGS.into();
-            }
-            ("frappe.model.mapper.make_mapped_doc", args)
+            (MAPPED_DOC, mapped_doc_args(method, &name, &selected_children(app, doc)))
         }
         _ => return false,
     };
-    if name.is_empty() || !state.frappe_current_document_payload.as_ref()
-        .is_some_and(|doc| doc["docstatus"] == 1)
-    {
+    if name.is_empty() || doc["docstatus"] != 1 {
         show_alert(format!("Submit the {source} before creating a {target}."), "orange");
         return true;
     }
-    fetch_draft(app, state, desk, target, endpoint, args);
+    if endpoint == MAPPED_DOC && state.frappe_form_dirty {
+        show_alert("You have unsaved changes in this form. Please save before you continue.", "orange");
+        return true;
+    }
+    if (source, target) == ("Sales Order", "Delivery Note") {
+        open_delivery_note(app, state, desk, args);
+    } else {
+        fetch_draft(app, state, desk, target, endpoint, args);
+    }
     true
+}
+
+fn open_delivery_note(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
+    args: Value,
+) {
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
+    let mut dates = Vec::new();
+    for date in items(doc).filter_map(|row| row["delivery_date"].as_str()) {
+        if !dates.contains(&date) { dates.push(date); }
+    }
+    if dates.len() < 2 || selected_children(app, doc)["items"].as_array().is_some_and(|rows| !rows.is_empty()) {
+        send_delivery_note(app, state, desk, args, Vec::new());
+        return;
+    }
+    let today = crate::frappe_views::calendar::tape_clock()
+        .map_or_else(|| Local::now().date_naive(), |(date, _)| date);
+    let fields = dates.into_iter().map(|date| FrappeDialogField {
+        key: date.into(), label: date.into(), fieldtype: "Check".into(),
+        checked: chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok_and(|date| date <= today),
+        ..Default::default()
+    }).collect();
+    app.set_delivery_date_fields(slint_model(fields));
+    app.set_delivery_date_dialog_open(true);
+}
+
+pub(super) fn confirm_delivery_note(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    if !app.get_delivery_date_dialog_open() { return }
+    app.set_delivery_date_dialog_open(false);
+    let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| {
+        doc["doctype"] == "Sales Order" && doc["docstatus"] == 1 && !state.frappe_form_dirty
+    }) else { return };
+    let Some(method) = item_source_method("Delivery Note", "Sales Order") else { return };
+    let args = mapped_doc_args(method, &state.frappe_current_document, &selected_children(app, doc));
+    let dates = app.get_delivery_date_fields().iter().filter(|field| field.checked)
+        .map(|field| field.key.to_string()).collect();
+    send_delivery_note(app, state, desk, args, dates);
+}
+
+fn send_delivery_note(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
+    mut args: Value, dates: Vec<String>,
+) {
+    args["args"] = json!({"delivery_dates": dates, "for_reserved_stock": true}).to_string().into();
+    fetch_draft(app, state, desk, "Delivery Note", MAPPED_DOC, args);
 }
 
 pub(super) fn make_purchase_return(
@@ -1073,6 +1119,61 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn sales_order_delivery_note_uses_selected_delivery_dates_and_opens_draft() {
+        const MAPPER: &str = "POST /api/method/frappe.model.mapper.make_mapped_doc";
+
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                MAPPER => DeskReply::json(json!({"message": {
+                    "doctype": "Delivery Note", "name": "new-delivery-note-1",
+                    "docstatus": 0, "__islocal": 1, "customer": "Test Customer",
+                }})),
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Sales Order".into(), name: "SO-1".into(),
+            });
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Sales Order".into(), "Delivery Note".into()];
+                state.frappe_current_document = "SO-1".into();
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Sales Order", "name": "SO-1", "docstatus": 1,
+                    "items": [
+                        {"name": "row-1", "delivery_date": "2000-01-01"},
+                        {"name": "row-2", "delivery_date": "2099-01-01"},
+                    ],
+                }));
+                state.frappe_form_dirty = true;
+            }
+            app.invoke_frappe_action_selected("Delivery Note".into());
+            assert!(!app.get_delivery_date_dialog_open());
+            assert!(server.requests.lock().unwrap().iter().all(|request| request.route != MAPPER));
+            fixture.state.borrow_mut().frappe_form_dirty = false;
+            app.invoke_frappe_action_selected("Delivery Note".into());
+            assert!(app.get_delivery_date_dialog_open());
+            assert!(app.get_delivery_date_fields().row_data(0).unwrap().checked);
+            assert!(!app.get_delivery_date_fields().row_data(1).unwrap().checked);
+            app.invoke_delivery_date_toggled("2099-01-01".into(), true);
+            app.invoke_delivery_date_confirmed();
+            events.until("mapped Delivery Note", || {
+                fixture.state.borrow().frappe_current_document_payload.as_ref()
+                    .is_some_and(|doc| doc["name"] == "new-delivery-note-1" && doc["customer"] == "Test Customer")
+            });
+            assert!(fixture.state.borrow().frappe_form_dirty);
+            assert_eq!(fixture.desk.borrow().router.current(), &Route::NewForm { doctype: "Delivery Note".into() });
+            let requests = server.requests.lock().unwrap();
+            let request = requests.iter().find(|request| request.route == MAPPER).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                "method": "erpnext.selling.doctype.sales_order.sales_order.make_delivery_note",
+                "source_name": "SO-1", "selected_children": "{}",
+                "args": r#"{"delivery_dates":["2000-01-01","2099-01-01"],"for_reserved_stock":true}"#,
+            }));
+        });
+    }
 
     #[test]
     fn landed_cost_voucher_uses_the_submitted_purchase_document() {
