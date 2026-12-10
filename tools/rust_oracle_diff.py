@@ -1627,10 +1627,12 @@ def run_inside_container(args: argparse.Namespace) -> int:
 
 			# Direct transfer case
 			t0 = time.monotonic()
-			transfer_items = perf_parity.choose_sale_inputs(frappe, dist1, args.seed + 200, lines=3, override=False)["items"]
+			transfer_items = perf_parity.choose_sale_inputs(frappe, dist1, args.seed + 200, lines=args.transfer_lines, override=False)["items"]
 			transfer_inputs = {"source": dist1, "target": shop2, "items": transfer_items}
 			t_pairs = perf_parity.transfer_pairs(transfer_inputs)
 			t_vid = f"rustdiff-transfer-{args.seed}"
+			if args.transfer_lines != 3:
+				t_vid += f"-{args.transfer_lines}L"
 			t_idem = idempotency_key("transfer", t_vid, user=frappe.session.user)
 			posting_date = str(frappe.utils.nowdate())
 			year = posting_date[:4]
@@ -1734,7 +1736,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 			report["cases"].append(
 				{
 					"section": "voucher",
-					"case": "direct_transfer_3L",
+					"case": f"direct_transfer_{len(transfer_items)}L",
 					"handled_by": t_handled,
 					"fallback_reason": t_fallback_reason,
 					"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
@@ -2151,6 +2153,8 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 		str(args.seed),
 		"--sizes",
 		args.sizes,
+		"--transfer-lines",
+		str(args.transfer_lines),
 		"--gp-window",
 		args.gp_window,
 		"--report-session-mode",
@@ -2230,6 +2234,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser.add_argument("--allow-writes", action="store_true", help="Required for --mode live-http on disposable fixtures")
 	parser.add_argument("--sections", nargs="+", choices=ALL_SECTIONS, default=list(DEFAULT_SECTIONS))
 	parser.add_argument("--sizes", default="10,50,200", help="Comma-separated sale line counts (default: 10,50,200)")
+	parser.add_argument("--transfer-lines", type=int, default=3, help="Direct transfer line count on the 200-item fixture (default: 3)")
 	parser.add_argument("--gp-window", choices=("1d", "30d"), default="1d", help="Gross Profit window (default: 1d for ~10s fast loop)")
 	parser.add_argument("--report-session-mode", choices=("reuse", "fresh-per-case"), default="reuse",
 		help="Keep the production-like reused session by default. Fresh-per-case is an attribution control, not sustained-session evidence.")
@@ -2242,7 +2247,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser.add_argument("--require-rust-handled", action="store_true", help="Require native handling on every requested data case, including reports; permission-denial probes are not native parity claims")
 	parser.add_argument("--json-out", default="")
 	parser.add_argument("--inside-container", action="store_true", help=argparse.SUPPRESS)
-	return parser.parse_args(argv)
+	args = parser.parse_args(argv)
+	if not 1 <= args.transfer_lines <= 200:
+		parser.error("--transfer-lines must be between 1 and 200")
+	return args
 
 
 def main(argv: list[str] | None = None) -> int:
