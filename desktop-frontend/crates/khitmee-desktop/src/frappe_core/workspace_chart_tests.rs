@@ -70,18 +70,28 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         let server = DeskServer::new(|request| match request.route.as_str() {
             "POST /api/method/frappe.desk.form.load.getdoc" => DeskReply::json(json!({"docs": [{
                 "name": "Activity", "chart_name": "Activity", "type": "Bar", "chart_type": "Report",
-                "report_name": "Task Activity", "use_report_chart": 1
+                "report_name": "Task Activity", "use_report_chart": 1,
+                "x_field": "day", "y_axis": [{"y_field": "tasks"}]
             }]})),
-            "POST /api/method/frappe.desk.query_report.get_script" => DeskReply::json(json!({"message": {"filters": [
-                {"fieldname": "status", "fieldtype": "Data", "label": "Status", "reqd": 1},
-                {"fieldname": "scope", "fieldtype": "Data", "hidden": 1}
-            ]}})),
+            "POST /api/method/frappe.desk.query_report.get_script" => DeskReply::json(json!({"message": {"script": r#"
+                frappe.query_reports['Task Activity'] = { filters: [
+                    {fieldname: "status", fieldtype: "Data", label: "Status", reqd: 1},
+                    {fieldname: "scope", fieldtype: "Data", hidden: 1},
+                    {fieldname: "based_on", fieldtype: "Select", default: "Item",
+                        dashboard_config: {read_only: 1}}
+                ] };
+            "#}})),
             route if route.starts_with("GET /api/method/frappe.desk.reportview.get_list?") => DeskReply::json(json!({
                 "message": [{"chart_config": json!({"Activity": {"timespan": "Last Year", "filters": {"status": "Open", "scope": "Accounts", "obsolete": "inactive"}}}).to_string()}]
             })),
-            RUN => DeskReply::json(json!({"message": {"chart": {"data": {
-                "labels": ["Monday"], "datasets": [{"name": "Tasks", "values": [8]}]
-            }}}})),
+            RUN => DeskReply::json(json!({"message": {
+                "chart": null,
+                "columns": [
+                    {"fieldname": "day", "label": "Day"},
+                    {"fieldname": "tasks", "label": "Tasks", "fieldtype": "Int"}
+                ],
+                "result": [["Monday", 8], ["Tuesday", 3], ["Total", 11]], "add_total_row": 1,
+            }})),
             _ => DeskReply::json(json!({"message": {}})),
         });
         let fixture = DeskFixture::signed_in(&server.url, Route::Home { workspace: "Desk Fixture".into() });
@@ -92,12 +102,23 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         fixture.app.invoke_workspace_chart_filters("Activity".into());
         events.until("chart filter dialog", || fixture.app.get_workspace_chart_filter_title() == "Set Filters for Activity");
         use slint::Model;
-        assert_eq!(fixture.app.get_workspace_chart_filter_fields().row_count(), 1);
-        assert_eq!(fixture.app.get_workspace_chart_filter_fields().row_data(0).unwrap().value, "Open");
+        let fields = fixture.app.get_workspace_chart_filter_fields();
+        assert_eq!(fields.row_count(), 2);
+        assert_eq!(fields.row_data(0).unwrap().value, "Open");
+        let based_on = fields.row_data(1).unwrap();
+        assert_eq!(based_on.value, "Item");
+        assert!(based_on.read_only);
+        fixture.app.invoke_workspace_chart_filter_edit("based_on".into(), "Customer".into());
         fixture.app.invoke_workspace_chart_filter_edit("status".into(), "Closed".into());
         fixture.app.invoke_workspace_chart_filter_save();
         events.until("refreshed chart", || fixture.desk.borrow().workspace.workspace.current_page.as_ref()
-            .is_some_and(|page| page.charts[0].series_values == [8.0]));
+            .is_some_and(|page| page.charts[0].series_values == [8.0, 3.0]));
+        {
+            let desk = fixture.desk.borrow();
+            let chart = &desk.workspace.workspace.current_page.as_ref().unwrap().charts[0];
+            assert_eq!(chart.series_labels, ["Monday", "Tuesday"]);
+            assert_eq!(chart.series_name, "Tasks");
+        }
         let requests = server.requests.lock().unwrap();
         let settings = requests.iter()
             .find(|request| request.route.starts_with("GET /api/method/frappe.desk.reportview.get_list?"))
@@ -110,14 +131,14 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect());
         let save = requests.iter().position(|request| request.route == SAVE).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&requests[save].body).unwrap(), json!({
-            "reset": 0, "chart_name": "Activity", "config": {"timespan": "Last Year", "filters": {"status": "Closed", "scope": "Accounts"}}
+            "reset": 0, "chart_name": "Activity", "config": {"timespan": "Last Year", "filters": {"status": "Closed", "scope": "Accounts", "based_on": "Item"}}
         }));
         assert_eq!(requests[save + 1].route, RUN);
         assert_eq!(serde_json::from_str::<Value>(&requests[save + 1].body).unwrap(), json!({
-            "report_name": "Task Activity", "ignore_prepared_report": 1, "filters": {"status": "Closed", "scope": "Accounts"}
+            "report_name": "Task Activity", "ignore_prepared_report": 1, "filters": {"status": "Closed", "scope": "Accounts", "based_on": "Item"}
         }));
         assert_eq!(fixture.desk.borrow().workspace.workspace.current_page.as_ref().unwrap().charts[0].effective_filters,
-            json!({"status": "Closed", "scope": "Accounts"}));
+            json!({"status": "Closed", "scope": "Accounts", "based_on": "Item"}));
     });
 }
 

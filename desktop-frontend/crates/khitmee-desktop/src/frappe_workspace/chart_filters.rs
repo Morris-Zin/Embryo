@@ -1,6 +1,6 @@
 use crate::frappe_write::state::{coerce_field_json_value, json_value_to_display_string, DialogFieldSpec};
 use khitmee_erp::{
-    report::{dashboard_filter_definitions, parse_query_report_response},
+    report::{dashboard_filter_definitions, parse_query_report_response, DashboardFilterDef},
     views::parse_dashboard_chart_response,
     workspace::{WorkspaceChart, WorkspaceChartSource},
     ErpClient, ErpResult,
@@ -42,16 +42,16 @@ impl ChartFilterDialog {
         };
         let mut values = config.get("filters").unwrap_or(effective_filters).as_object().cloned().unwrap_or_default();
         let mut definitions = dashboard_filter_definitions(&bundle, boot);
-        definitions.retain(|def| !matches!(def.fieldtype.as_str(), "Section Break" | "Column Break" | "Break"));
-        values.retain(|key, _| definitions.iter().any(|def| def.fieldname == *key));
-        let fields = definitions.into_iter().filter_map(|def| {
+        definitions.retain(|def| !matches!(def.filter.fieldtype.as_str(), "Section Break" | "Column Break" | "Break"));
+        values.retain(|key, _| definitions.iter().any(|def| def.filter.fieldname == *key));
+        let fields = definitions.into_iter().filter_map(|DashboardFilterDef { filter: def, read_only }| {
                 let value = values.entry(def.fieldname.clone()).or_insert_with(|| coerce_field_json_value(&def.fieldtype, &def.default_value));
                 (!def.hidden).then(|| DialogFieldSpec {
                     key: def.fieldname, label: def.label, fieldtype: def.fieldtype,
                     options: def.options, required: def.mandatory,
                     value: json_value_to_display_string(Some(value)),
                     checked: crate::frappe_core::boot::frappe_boolish(Some(value)),
-                    read_only: false, description: String::new(),
+                    read_only, description: String::new(),
                 })
             }).collect();
         Ok(Self { name, user, doc, config, has_settings: settings.is_some(), values, fields })
@@ -60,7 +60,7 @@ impl ChartFilterDialog {
     pub(crate) fn name(&self) -> &str { &self.name }
 
     pub(crate) fn edit(&mut self, key: &str, value: &str) {
-        let Some(field) = self.fields.iter_mut().find(|field| field.key == key) else { return; };
+        let Some(field) = self.fields.iter_mut().find(|field| field.key == key && !field.read_only) else { return; };
         field.value = value.into();
         let value = match field.fieldtype.as_str() {
             "MultiSelect" | "MultiSelectList" => serde_json::from_str::<Vec<String>>(value).map_or_else(
@@ -104,7 +104,9 @@ pub(super) fn fetch_filtered_chart(client: &ErpClient, doc: &Value, config: &Val
         let result = client.post_method("frappe.desk.query_report.run", &json!({
             "report_name": report_name, "filters": filters, "ignore_prepared_report": 1,
         }))?;
-        if crate::frappe_core::boot::frappe_boolish(doc.get("use_report_chart")) && result.get("chart").is_some() {
+        if crate::frappe_core::boot::frappe_boolish(doc.get("use_report_chart"))
+            && result.get("chart").is_some_and(Value::is_object)
+        {
             return Ok(result["chart"]["data"].clone());
         }
         let result = parse_query_report_response(report_name, &result);
