@@ -5,7 +5,7 @@
 
 use crate::rounding::{clean_zero, flt};
 use chrono::NaiveDate;
-use khitmee_proto::{EngineError, RoundingMethod};
+use khitmee_proto::{EngineError, EngineOutcome, FallbackReason, RoundingMethod};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 
@@ -668,6 +668,22 @@ pub fn build_transfer_gl(spec: &TransferGlSpec) -> Result<Vec<PendingGlEntry>, E
     Ok(gl)
 }
 
+pub(crate) fn build_native_transfer_gl(
+    spec: &TransferGlSpec,
+) -> Result<EngineOutcome<Vec<PendingGlEntry>>, EngineError> {
+    let entries = build_transfer_gl(spec)?;
+    if spec.source_warehouse_account != spec.target_warehouse_account
+        && entries
+            .iter()
+            .any(|row| row.account == spec.stock_adjustment_account)
+    {
+        return Ok(EngineOutcome::Fallback(
+            FallbackReason::TransferAdjustmentAccountOrder,
+        ));
+    }
+    Ok(EngineOutcome::Handled(entries))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,6 +816,10 @@ mod tests {
         assert_eq!(gl[0].against, "Stock Adjustment - KMD");
         assert_eq!(gl[1].account, "Stock - Dist Hub 1 - KMD");
         assert_eq!(gl[1].credit, dec("40.00"));
+        assert!(matches!(
+            build_native_transfer_gl(&spec).unwrap(),
+            EngineOutcome::Handled(_)
+        ));
         assert_eq!(gl[1].against, "Stock Adjustment - KMD");
     }
 
@@ -835,6 +855,21 @@ mod tests {
         assert_eq!(gl[2].account, "Stock Adjustment - KMD");
         assert_eq!(gl[2].credit, dec("0.01"));
         assert_eq!(gl[2].against, "Stock - Shop 2 - KMD");
+        assert!(matches!(
+            build_native_transfer_gl(&spec).unwrap(),
+            EngineOutcome::Fallback(FallbackReason::TransferAdjustmentAccountOrder)
+        ));
+        let mut reversed = spec;
+        reversed.rows[0].in_stock_value_difference = dec("0.73");
+        assert!(matches!(
+            build_native_transfer_gl(&reversed).unwrap(),
+            EngineOutcome::Fallback(FallbackReason::TransferAdjustmentAccountOrder)
+        ));
+        reversed.target_warehouse_account = reversed.source_warehouse_account.clone();
+        assert!(matches!(
+            build_native_transfer_gl(&reversed).unwrap(),
+            EngineOutcome::Handled(entries) if entries.len() == 2
+        ));
     }
 
     #[test]

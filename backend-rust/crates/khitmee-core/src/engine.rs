@@ -19,7 +19,7 @@ use crate::{
     },
     gl_ple::{
         SaleGlLine, SaleGlSpec, TransferGlRow, TransferGlSpec, build_sale_gl_and_ple,
-        build_transfer_gl,
+        build_native_transfer_gl,
     },
     rounding::{
         clean_zero, decimal_to_clean_f64, flt, python_round_f64,
@@ -1250,7 +1250,13 @@ impl DirectLedgerEngine {
             rounding_method: rm,
             rows: gl_rows,
         };
-        let mut pending_gl = build_transfer_gl(&gl_spec_proto)?;
+        let mut pending_gl = match build_native_transfer_gl(&gl_spec_proto)? {
+            EngineOutcome::Handled(entries) => entries,
+            EngineOutcome::Fallback(reason) => {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::Fallback(reason));
+            }
+        };
 
         // RTT #3: Allocate `tabSeries` ID for Stock Entry ONLY in ONE `raw_sql` roundtrip!
         let series_id = allocate_single_series_raw(&mut tx, &ste_prefix).await?;
