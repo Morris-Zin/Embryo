@@ -1,11 +1,4 @@
-//! Compact, version-validated in-memory `CustomerArena` (<100 KiB for 500–2,000 customers).
-//!
-//! Turns `search_customers` and `get_counter_context` customer pagination into ~0.01–0.02 ms
-//! in-memory scans with ZERO `tabCustomer` filesort or row-transfer overhead, while remaining
-//! 100% zero-stale by validating `(COUNT(*), MAX(modified))` on every read (or piggybacking
-//! the watermark check inside `get_counter_context`'s single `UNION ALL` query!).
-
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use khitmee_proto::EngineError;
 use khitmee_proto::wire::{CustomerRowDto, SearchCustomersResponse};
@@ -32,8 +25,6 @@ pub struct CustomerSourceRow {
 
 #[derive(Debug, Clone, Copy)]
 struct CompactCustomerEntry {
-    filter_mask: u64,
-    bigram_mask: u32,
     group_idx: u16,
     territory_idx: u16,
 }
@@ -55,13 +46,11 @@ const COMPRESSED_STRING_BLOCK_LEN: usize = 32;
 const INDEXED_ASCII_BYTE_KINDS: usize = 36;
 
 impl CompressedStringColumn {
-    fn build<'a>(values: impl IntoIterator<Item = &'a str>) -> Self {
-        let values: Vec<&str> = values.into_iter().collect();
-        let mut pool =
-            String::with_capacity(values.iter().map(|value| value.len()).sum::<usize>() / 2);
+    fn build<'a>(values: impl ExactSizeIterator<Item = &'a str> + Clone) -> Self {
+        let mut pool = String::with_capacity(values.clone().map(str::len).sum::<usize>() / 2);
         let mut entries = Vec::with_capacity(values.len());
         let mut previous = "";
-        for (index, value) in values.iter().copied().enumerate() {
+        for (index, value) in values.enumerate() {
             let value = truncated_pool_str(value);
             let prefix_len = if index % COMPRESSED_STRING_BLOCK_LEN == 0 {
                 0
@@ -118,7 +107,47 @@ pub struct CustomerArena {
     groups: Vec<Box<str>>,
     territories: Vec<Box<str>>,
     entries: Vec<CompactCustomerEntry>,
+    search_index: OnceLock<CustomerSearchIndex>,
+}
+
+#[derive(Debug)]
+struct CustomerSearchIndex {
     ascii_byte_rows: Vec<u64>,
+    ngrams: Vec<u64>,
+    bigrams: Vec<u32>,
+}
+
+impl CustomerSearchIndex {
+    fn build(names: &CompressedStringColumn) -> Self {
+        let len = names.entries.len();
+        let words = len.div_ceil(64);
+        let mut ascii_byte_rows = vec![0; INDEXED_ASCII_BYTE_KINDS * words];
+        let mut ngrams = Vec::with_capacity(len);
+        let mut bigrams = Vec::with_capacity(len);
+        let mut name = String::new();
+        let mut previous = usize::MAX;
+        for row in 0..len {
+            names.materialize_into(row, &mut name, &mut previous);
+            let folded = fold_text(&name);
+            let folded = truncated_pool_str(&folded);
+            for byte in folded.bytes() {
+                if let Some(index) = indexed_ascii_byte(byte) {
+                    ascii_byte_rows[index * words + row / 64] |= 1 << (row % 64);
+                }
+            }
+            ngrams.push(ngram_mask(folded));
+            bigrams.push(bigram_mask32(folded));
+        }
+        Self {
+            ascii_byte_rows,
+            ngrams,
+            bigrams,
+        }
+    }
+
+    fn may_match(&self, row: usize, ngrams: u64, bigrams: u32) -> bool {
+        self.ngrams[row] & ngrams == ngrams && self.bigrams[row] & bigrams == bigrams
+    }
 }
 
 impl CustomerArena {
@@ -134,8 +163,6 @@ impl CustomerArena {
         let mut groups: Vec<Box<str>> = Vec::new();
         let mut territories: Vec<Box<str>> = Vec::new();
         let mut entries = Vec::with_capacity(rows.len());
-        let row_words = rows.len().div_ceil(64);
-        let mut ascii_byte_rows = vec![0u64; INDEXED_ASCII_BYTE_KINDS * row_words];
 
         let intern_opt = |table: &mut Vec<Box<str>>, val: Option<&str>| -> u16 {
             let Some(s) = val else {
@@ -151,28 +178,11 @@ impl CustomerArena {
             idx
         };
 
-        for (row_index, row) in rows.into_iter().enumerate() {
-            let cname = if row.customer_name.is_empty() {
-                row.name.as_str()
-            } else {
-                row.customer_name.as_str()
-            };
-            let folded = fold_text(cname);
-            let folded = truncated_pool_str(&folded);
-            for &byte in folded.as_bytes() {
-                if let Some(byte_index) = indexed_ascii_byte(byte) {
-                    ascii_byte_rows[byte_index * row_words + row_index / 64] |=
-                        1u64 << (row_index % 64);
-                }
-            }
-            let filter_mask = ngram_mask(folded);
-            let bigram_mask = bigram_mask32(folded);
+        for row in rows {
             let group_idx = intern_opt(&mut groups, row.customer_group.as_deref());
             let territory_idx = intern_opt(&mut territories, row.territory.as_deref());
 
             entries.push(CompactCustomerEntry {
-                filter_mask,
-                bigram_mask,
                 group_idx,
                 territory_idx,
             });
@@ -181,7 +191,6 @@ impl CustomerArena {
         groups.shrink_to_fit();
         territories.shrink_to_fit();
         entries.shrink_to_fit();
-        ascii_byte_rows.shrink_to_fit();
 
         Self {
             watermark,
@@ -190,7 +199,7 @@ impl CustomerArena {
             groups,
             territories,
             entries,
-            ascii_byte_rows,
+            search_index: OnceLock::new(),
         }
     }
 
@@ -232,6 +241,7 @@ impl CustomerArena {
 
     fn indexed_ascii_page(
         &self,
+        search_index: &CustomerSearchIndex,
         indexed_mask: u64,
         needle: &str,
         needle_mask: u64,
@@ -254,7 +264,7 @@ impl CustomerArena {
             let mut remaining_indexed = indexed_mask;
             while remaining_indexed != 0 && bits != 0 {
                 let byte_index = remaining_indexed.trailing_zeros() as usize;
-                bits &= self.ascii_byte_rows[byte_index * row_words + word_index];
+                bits &= search_index.ascii_byte_rows[byte_index * row_words + word_index];
                 remaining_indexed &= remaining_indexed - 1;
             }
             while bits != 0 {
@@ -266,9 +276,7 @@ impl CustomerArena {
                 }
                 let entry = &self.entries[index];
                 if !exact_indexed {
-                    if entry.filter_mask & needle_mask != needle_mask
-                        || entry.bigram_mask & needle_bigram_mask != needle_bigram_mask
-                    {
+                    if !search_index.may_match(index, needle_mask, needle_bigram_mask) {
                         continue;
                     }
                     self.customer_names
@@ -353,6 +361,9 @@ impl CustomerArena {
         if needle.is_empty() {
             return self.unfiltered_page(start, page_length);
         }
+        let search_index = self
+            .search_index
+            .get_or_init(|| CustomerSearchIndex::build(&self.customer_names));
         let indexed_mask = indexed_ascii_byte_mask(&needle);
         if indexed_mask != 0 && (needle.len() == 1 || indexed_mask.count_ones() > 1) {
             let (needle_mask, needle_bigram_mask) = if needle.len() == 1 {
@@ -361,6 +372,7 @@ impl CustomerArena {
                 (ngram_mask(&needle), bigram_mask32(&needle))
             };
             return self.indexed_ascii_page(
+                search_index,
                 indexed_mask,
                 &needle,
                 needle_mask,
@@ -380,9 +392,7 @@ impl CustomerArena {
         let mut cname_state = usize::MAX;
         let mut name_state = usize::MAX;
         for (index, entry) in self.entries.iter().enumerate() {
-            if entry.filter_mask & needle_mask != needle_mask
-                || entry.bigram_mask & needle_bigram_mask != needle_bigram_mask
-            {
+            if !search_index.may_match(index, needle_mask, needle_bigram_mask) {
                 continue;
             }
             self.customer_names
@@ -420,7 +430,11 @@ impl CustomerArena {
             + table_bytes(&self.groups)
             + table_bytes(&self.territories)
             + self.entries.capacity() * std::mem::size_of::<CompactCustomerEntry>()
-            + self.ascii_byte_rows.capacity() * std::mem::size_of::<u64>()
+            + self.search_index.get().map_or(0, |idx| {
+                (idx.ascii_byte_rows.capacity() + idx.ngrams.capacity())
+                    * std::mem::size_of::<u64>()
+                    + idx.bigrams.capacity() * std::mem::size_of::<u32>()
+            })
     }
 }
 
@@ -1164,7 +1178,13 @@ mod tests {
         };
         let arena = CustomerArena::build(realistic_customers(2_000), Some(watermark.clone()));
         assert_eq!(arena.watermark.as_ref(), Some(&watermark));
-        assert_eq!(std::mem::size_of::<CompactCustomerEntry>(), 16);
+        arena.search_page(None, 0, 50);
+        assert!(arena.search_index.get().is_none());
+        let pagination_bytes = arena.estimated_memory_bytes();
+        arena.search_page(Some("mart"), 0, 50);
+        assert!(arena.search_index.get().is_some());
+        assert!(pagination_bytes < arena.estimated_memory_bytes());
+        assert_eq!(std::mem::size_of::<CompactCustomerEntry>(), 4);
         assert_eq!(std::mem::size_of::<CompressedStringEntry>(), 8);
         let bytes = arena.estimated_memory_bytes();
         println!(
@@ -1227,6 +1247,7 @@ mod tests {
     fn customer_arena_perf_probe() {
         let rows = realistic_customers(2_000);
         let arena = CustomerArena::build(rows.clone(), None);
+        let pagination_bytes = arena.estimated_memory_bytes();
         let baseline = BaselineCustomerArena::build(rows);
         let cases = [
             ("unfiltered_first_page", None, 0usize, 50usize, 1_000usize),
@@ -1266,6 +1287,7 @@ mod tests {
             serde_json::json!({
                 "catalog_len": arena.len(),
                 "baseline_estimated_memory_bytes": baseline.estimated_memory_bytes(),
+                "pagination_estimated_memory_bytes": pagination_bytes,
                 "optimized_estimated_memory_bytes": arena.estimated_memory_bytes(),
                 "results": results,
             })
