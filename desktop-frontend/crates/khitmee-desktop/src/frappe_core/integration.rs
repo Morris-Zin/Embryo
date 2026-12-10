@@ -8,12 +8,29 @@ mod desk_services;
 pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
+mod item_transactions;
 mod link_queries;
+pub(super) mod item_opening;
+#[cfg(test)]
+mod item_opening_tests;
+pub(super) mod item_prices;
+#[cfg(test)]
+mod item_price_tests;
 mod stock_entry;
+mod master_fields;
+#[cfg(test)]
+mod master_link_tests;
+pub(super) mod item_stock;
+#[cfg(test)]
+mod item_stock_tests;
 mod journal_entry;
 mod stock_warehouses;
+mod source_picker;
 pub(super) mod payment_outstanding;
 pub(super) mod party_cards;
+pub(super) mod party_groups;
+#[cfg(test)]
+mod master_group_tests;
 pub(super) mod update_items;
 
 use crate::frappe_core::{
@@ -1256,6 +1273,8 @@ pub struct FullDeskControllers {
     pub report: ReportController,
     pub write: FrappeWriteController,
     update_items: Option<update_items::UpdateItems>,
+    source_picker: Option<source_picker::SourcePicker>,
+    source_search: RouteGeneration,
     pub views: FrappeViewsController,
     report_window: std::cell::Cell<(usize, usize)>,
     pub active_doctype: String,
@@ -1323,6 +1342,8 @@ impl FullDeskControllers {
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
             update_items: None,
+            source_picker: None,
+            source_search: RouteGeneration::default(),
             views: FrappeViewsController::new("Sales Invoice", today),
             report_window: std::cell::Cell::new((0, 24)),
             active_doctype: "Sales Invoice".to_owned(),
@@ -2056,6 +2077,10 @@ impl FormView {
 }
 
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+    app.set_item_stock_dialog_open(false);
+    app.set_item_valuation_cancel_value("".into());
+    app.set_item_opening_stock_open(false);
+    app.set_customer_credit_open(false);
     desk.form_draft.open();
     desk.uncommitted_tax_account = None;
     desk.pending_tax_accounts.clear();
@@ -2080,6 +2105,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
     update_items::close(app, desk);
+    source_picker::close(app, desk);
     app.set_link_popup_open(false);
     app.set_child_modal_open(false);
 }
@@ -2089,7 +2115,11 @@ fn reactive_modal_field<'a>(
 ) -> Option<(&'a serde_json::Value, &'a crate::frappe_write::state::DialogFieldSpec)> {
     let modal = &desk.write.state.child_row_modal;
     let doc = state.frappe_current_document_payload.as_ref()?;
-    if !modal.open || modal.read_only || !(stock_entry::handles(doc, &modal.table_fieldname, key) || journal_entry::handles(doc, &modal.table_fieldname, key) || (doc["doctype"] == "Stock Entry" && modal.table_fieldname == "items" && matches!(key, "s_warehouse" | "t_warehouse"))) {
+    let table = &modal.table_fieldname;
+    let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
+        || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
+    if !modal.open || modal.read_only || !reactive {
         return None;
     }
     let field = modal.fields.iter().find(|field| field.key == key && !field.read_only)?;
@@ -3220,6 +3250,9 @@ pub fn bind_full_desk_callbacks(
     desk_services::bind(app, state, desk);
     sidebar::bind(app, state, desk);
     desk_writes::bind_dashboard(app, state, desk);
+    item_stock::bind(app, state, desk);
+    item_opening::bind(app, state, desk);
+    party_groups::bind_credit_prompt(app, state, desk);
     party_cards::bind(app, state, desk);
     app.on_shell_navigate_back({
         let app = app.as_weak();
@@ -3362,6 +3395,15 @@ pub fn bind_full_desk_callbacks(
                 page_head::action(&app, &mut state.borrow_mut(), &mut desk.borrow_mut(), action.as_str());
             }
         }
+    });
+    app.on_frappe_source_event({
+        let app = app.as_weak();
+        let state = state.clone();
+        let desk = desk.clone();
+        move |action, key, value| source_picker::event(
+            &app.unwrap(), &mut state.borrow_mut(), &mut desk.borrow_mut(),
+            action.as_str(), key.as_str(), value.as_str(),
+        )
     });
     app.on_frappe_form_source_picked({
         let app = app.as_weak();
@@ -4203,7 +4245,9 @@ pub fn bind_full_desk_callbacks(
             let target = desk_ref.write.state.link_popup.target_doctype.clone();
             let grid_cell = desk_ref.write.state.link_popup.grid_cell.clone();
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
-                if desk_ref.update_items.is_some() {
+                if app.get_item_stock_dialog_open() && key == item_stock::TARGET {
+                    item_stock::select_target(&app, chosen.into());
+                } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,
                         &state.borrow(),
@@ -4376,6 +4420,10 @@ pub fn bind_full_desk_callbacks(
                 }
                 return;
             }
+            let modal = &desk_ref.write.state.child_row_modal;
+            let was_inclusive = state_ref.frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                khitmee_erp::write_path::value_is_truthy(doc["taxes"][modal.row_index].get("included_in_print_rate"))
+            });
             let updated = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.edit_child_row_field(doc, key.as_str(), val.as_str()));
             if updated {
@@ -4394,12 +4442,12 @@ pub fn bind_full_desk_callbacks(
                 });
             }
             let modal = &desk_ref.write.state.child_row_modal;
-            if modal.open && !modal.read_only && modal.table_fieldname == "taxes"
+            if updated && modal.open && !modal.read_only && modal.table_fieldname == "taxes"
                 && matches!(key.as_str(), "charge_type" | "included_in_print_rate")
             {
                 let index = modal.row_index;
                 if key == "included_in_print_rate" {
-                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index);
+                    desk_writes::refresh_transaction_inclusive_tax(&app, &mut state_ref, index, was_inclusive);
                 } else {
                     desk_writes::apply_tax_charge_type(&app, &mut state_ref, index);
                 }
@@ -4563,15 +4611,16 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
-                .map(|(_, meta)| meta);
-            let key = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let table = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+            let meta = desk_writes::grid_fields(&state_ref, &table).map(|(_, meta)| meta);
             let deleted = state_ref.frappe_current_document_payload.as_mut().is_some_and(|doc|
                 desk_ref.write.delete_child_row_in_modal(doc, meta.as_ref()));
             if deleted {
-                desk_writes::refresh_journal_totals(&mut state_ref, &key);
+                desk_writes::refresh_journal_totals(&mut state_ref, &table);
             }
-            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None) {
+            if deleted && !desk_writes::refresh_tax_modal_totals(&app, &mut state_ref, &mut desk_ref, None)
+                && !desk_writes::refresh_shipping_after_item_removal(&app, &mut state_ref, &desk_ref, &table)
+            {
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -5094,19 +5143,35 @@ pub fn bind_full_desk_callbacks(
             sync_views_to_ui(&app.unwrap(), &desk);
         }
     });
+    let kanban_midpoints = Rc::new(RefCell::new(std::collections::HashMap::new()));
+    app.on_kanban_card_positioned({
+        let midpoints = kanban_midpoints.clone();
+        move |column, card, midpoint| {
+            midpoints.borrow_mut().insert((column as usize, card as usize), midpoint);
+        }
+    });
     app.on_kanban_card_moved({
         let app = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move |name, from_col, to_col| {
+        move |name, from_col, to_col, y| {
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if desk_ref.views.kanban.loading {
                 return;
             }
+            let slot = {
+                let midpoints = kanban_midpoints.borrow();
+                desk_ref.views.kanban.columns.iter().enumerate()
+                    .find(|(_, lane)| lane.name == to_col.as_str())
+                    .map_or(0, |(index, lane)| lane.cards.iter().enumerate()
+                        .filter(|(_, card)| card.name != name.as_str())
+                        .take_while(|(card, _)| midpoints.get(&(index, *card)).is_some_and(|midpoint| y >= *midpoint))
+                        .count())
+            };
             queue_view_work(&app, &mut state_ref, &mut desk_ref, move |views, client| {
-                let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str());
+                let _ = views.move_kanban_card(Some(client), name.as_str(), from_col.as_str(), to_col.as_str(), slot);
             });
         }
     });
