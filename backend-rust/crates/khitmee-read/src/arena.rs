@@ -92,6 +92,42 @@ struct ExactBarcodeEntry {
     item_idx: u32,
 }
 
+type SearchFilter = [u64; 4];
+
+#[derive(Debug, Default)]
+struct RankCache {
+    by_limit: HashMap<usize, HashMap<Box<str>, Arc<[u32]>>>,
+    len: usize,
+}
+
+impl RankCache {
+    fn get(&self, term: &str, limit: usize) -> Option<Arc<[u32]>> {
+        self.by_limit
+            .get(&limit)
+            .and_then(|by_term| by_term.get(term))
+            .cloned()
+    }
+
+    fn insert(&mut self, term: &str, limit: usize, value: Arc<[u32]>) {
+        if self.len >= 128 {
+            self.by_limit.clear();
+            self.len = 0;
+        }
+        let by_term = self.by_limit.entry(limit).or_default();
+        if !by_term.contains_key(term) {
+            self.len += 1;
+        }
+        by_term.insert(term.into(), value);
+    }
+}
+
+#[derive(Debug)]
+struct SearchFilterIndex {
+    words: Vec<u64>,
+    blocks: usize,
+    feature_counts: [u32; 256],
+}
+
 /// Immutable, `Arc`-shared compact catalog snapshot.
 #[derive(Debug)]
 pub struct CatalogArena {
@@ -114,8 +150,9 @@ pub struct CatalogArena {
     seps: Option<(char, char)>,
     search_blob: String,
     search_starts: Vec<u32>,
+    search_filter_index: SearchFilterIndex,
     fallback_entries: Vec<FallbackSearchEntry>,
-    rank_cache: std::sync::Mutex<HashMap<(String, usize), Arc<[u32]>>>,
+    rank_cache: std::sync::Mutex<RankCache>,
 }
 
 struct StringInterner {
@@ -284,12 +321,14 @@ impl CatalogArena {
             _ => None,
         };
 
-        let (search_blob, search_starts, fallback_entries) =
+        let (search_blob, search_starts, search_filter_index, fallback_entries) =
             if let Some((prefix_sep, sub_sep)) = seps {
                 let mut s_blob = String::with_capacity(entries.len() * 56);
                 let mut s_starts = Vec::with_capacity(entries.len());
+                let mut s_filter_index = SearchFilterIndex::for_item_count(entries.len());
 
-                for (pf, sf) in &prepared {
+                for (item_idx, (pf, sf)) in prepared.iter().enumerate() {
+                    s_filter_index.push(item_idx, &search_filter_for_fields(sf));
                     s_starts.push(s_blob.len() as u32);
                     // Prefix-searchable fields: [f_name, f_item_name, f_item_group, f_brand]
                     for field in pf {
@@ -310,7 +349,7 @@ impl CatalogArena {
                     s_blob.push(sub_sep);
                 }
                 s_blob.shrink_to_fit();
-                (s_blob, s_starts, Vec::new())
+                (s_blob, s_starts, s_filter_index, Vec::new())
             } else {
                 let fallback = prepared
                     .into_iter()
@@ -319,7 +358,7 @@ impl CatalogArena {
                         search_folded,
                     })
                     .collect();
-                (String::new(), Vec::new(), fallback)
+                (String::new(), Vec::new(), SearchFilterIndex::empty(), fallback)
             };
 
         string_pool.shrink_to_fit();
@@ -343,8 +382,9 @@ impl CatalogArena {
             seps,
             search_blob,
             search_starts,
+            search_filter_index,
             fallback_entries,
-            rank_cache: std::sync::Mutex::new(HashMap::new()),
+            rank_cache: std::sync::Mutex::new(RankCache::default()),
         }
     }
 
@@ -531,18 +571,48 @@ impl CatalogArena {
             };
 
             let mut prefix_matches = 0usize;
-            for idx in iter_blob_hits(&self.search_blob, &self.search_starts, prefix_needle) {
-                if prefix_matches >= limit {
-                    break;
+            let query_filter = search_filter_for_query(folded_term);
+            let mut substring_candidates: Vec<u32> = Vec::with_capacity(cap.min(64));
+            let (feature_indices, feature_len) = self.search_filter_index.sorted_features(&query_filter);
+            'scan_blocks: for block in 0..self.search_filter_index.blocks {
+                let mut matches = self.search_filter_index.matching_word(
+                    block,
+                    &feature_indices[..feature_len],
+                );
+                while matches != 0 {
+                    let bit = matches.trailing_zeros() as usize;
+                    matches &= matches - 1;
+                    let item_idx = block * 64 + bit;
+                    if item_idx >= self.entries.len() {
+                        continue;
+                    }
+                    if prefix_matches >= limit
+                        && ordered.len() + substring_candidates.len() >= cap
+                    {
+                        break 'scan_blocks;
+                    }
+                    let start = self.search_starts[item_idx] as usize;
+                    let end = self
+                        .search_starts
+                        .get(item_idx + 1)
+                        .map(|&v| v as usize)
+                        .unwrap_or(self.search_blob.len());
+                    let segment = &self.search_blob[start..end];
+                    let idx = item_idx as u32;
+                    if prefix_matches < limit && segment.contains(prefix_needle) {
+                        if !contains_idx(idx, &ordered, &seen_large) {
+                            prefix_matches += 1;
+                        }
+                        add(idx, &mut ordered, &mut seen_large);
+                    } else if substring_candidates.len() < cap
+                        && !contains_idx(idx, &ordered, &seen_large)
+                        && segment.contains(folded_term)
+                    {
+                        substring_candidates.push(idx);
+                    }
                 }
-                if !contains_idx(idx, &ordered, &seen_large) {
-                    prefix_matches += 1;
-                }
-                add(idx, &mut ordered, &mut seen_large);
             }
-
-            // Tier 3: Substring match on `(name, item_code, item_name, item_group, brand, barcode_text)` up to `cap`.
-            for idx in iter_blob_hits(&self.search_blob, &self.search_starts, folded_term) {
+            for idx in substring_candidates {
                 if ordered.len() >= cap {
                     break;
                 }
@@ -592,20 +662,16 @@ impl CatalogArena {
             return self.ranked_indices(term, limit).into();
         }
 
-        let key = (term.to_string(), limit);
         if let Ok(guard) = self.rank_cache.try_lock()
-            && let Some(hit) = guard.get(&key)
+            && let Some(hit) = guard.get(term, limit)
         {
-            return hit.clone();
+            return hit;
         }
 
         let computed: Arc<[u32]> = self.ranked_indices(term, limit).into();
 
         if let Ok(mut guard) = self.rank_cache.try_lock() {
-            if guard.len() >= 128 {
-                guard.clear();
-            }
-            guard.insert(key, computed.clone());
+            guard.insert(term, limit, computed.clone());
         }
         computed
     }
@@ -660,6 +726,113 @@ impl CatalogArena {
             + self.exact_barcodes.capacity() * std::mem::size_of::<ExactBarcodeEntry>()
             + self.search_blob.capacity()
             + self.search_starts.capacity() * std::mem::size_of::<u32>()
+            + self.search_filter_index.words.capacity() * std::mem::size_of::<u64>()
+    }
+}
+
+#[inline]
+fn search_filter_hash(bytes: &[u8], seed: u64) -> u64 {
+    let mut hash = seed;
+    for &byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+    }
+    hash ^ (hash >> 32)
+}
+
+#[inline]
+fn set_search_filter_bit(filter: &mut SearchFilter, hash: u64) {
+    let bit = (hash as usize) & 255;
+    filter[bit / 64] |= 1u64 << (bit % 64);
+}
+
+fn add_search_filter_bytes(filter: &mut SearchFilter, bytes: &[u8]) {
+    for &byte in bytes {
+        let byte_slice = [byte];
+        set_search_filter_bit(filter, search_filter_hash(&byte_slice, 0x243f6a8885a308d3));
+        set_search_filter_bit(filter, search_filter_hash(&byte_slice, 0x13198a2e03707344));
+    }
+    for bigram in bytes.windows(2) {
+        set_search_filter_bit(filter, search_filter_hash(bigram, 0xcbf29ce484222325));
+        set_search_filter_bit(filter, search_filter_hash(bigram, 0x9e3779b97f4a7c15));
+    }
+    for trigram in bytes.windows(3) {
+        set_search_filter_bit(filter, search_filter_hash(trigram, 0x51633e2d1b55a7f9));
+    }
+}
+
+fn search_filter_for_fields(fields: &[Box<str>; 6]) -> SearchFilter {
+    let mut filter = [0u64; 4];
+    for field in fields {
+        add_search_filter_bytes(&mut filter, field.as_bytes());
+    }
+    filter
+}
+
+fn search_filter_for_query(folded_term: &str) -> SearchFilter {
+    let mut filter = [0u64; 4];
+    add_search_filter_bytes(&mut filter, folded_term.as_bytes());
+    filter
+}
+
+impl SearchFilterIndex {
+    fn empty() -> Self {
+        Self {
+            words: Vec::new(),
+            blocks: 0,
+            feature_counts: [0; 256],
+        }
+    }
+
+    fn for_item_count(len: usize) -> Self {
+        let blocks = len.div_ceil(64);
+        Self {
+            words: vec![0u64; 256 * blocks],
+            blocks,
+            feature_counts: [0; 256],
+        }
+    }
+
+    fn push(&mut self, item_idx: usize, filter: &SearchFilter) {
+        let block = item_idx / 64;
+        let item_bit = 1u64 << (item_idx % 64);
+        for (word_idx, &word) in filter.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let feature = word_idx * 64 + bit;
+                self.words[feature * self.blocks + block] |= item_bit;
+                self.feature_counts[feature] += 1;
+            }
+        }
+    }
+
+    fn sorted_features(&self, filter: &SearchFilter) -> ([u8; 256], usize) {
+        let mut features = [0u8; 256];
+        let mut len = 0usize;
+        for (word_idx, &word) in filter.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                features[len] = (word_idx * 64 + bit) as u8;
+                len += 1;
+            }
+        }
+        features[..len].sort_unstable_by_key(|&feature| self.feature_counts[feature as usize]);
+        (features, len)
+    }
+
+    #[inline]
+    fn matching_word(&self, block: usize, features: &[u8]) -> u64 {
+        let mut word = u64::MAX;
+        for &feature in features {
+            word &= self.words[feature as usize * self.blocks + block];
+            if word == 0 {
+                break;
+            }
+        }
+        word
     }
 }
 
@@ -681,44 +854,6 @@ fn slice_pool(pool: &str, off: u32, len: u16) -> &str {
     let start = off as usize;
     let end = start + len as usize;
     &pool[start..end]
-}
-
-/// Iterator over item indices whose flat-blob segment contains `needle`.
-/// Matches `khitmee_ops.api.search._iter_hits` (`bisect_right` + jump to next item's start).
-fn iter_blob_hits<'a>(blob: &'a str, starts: &'a [u32], needle: &'a str) -> BlobHitIter<'a> {
-    BlobHitIter {
-        blob,
-        starts,
-        needle,
-        pos: 0,
-    }
-}
-
-struct BlobHitIter<'a> {
-    blob: &'a str,
-    starts: &'a [u32],
-    needle: &'a str,
-    pos: usize,
-}
-
-impl Iterator for BlobHitIter<'_> {
-    type Item = u32;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.needle.is_empty() || self.starts.is_empty() || self.pos >= self.blob.len() {
-            return None;
-        }
-        let rel_hit = self.blob[self.pos..].find(self.needle)?;
-        let abs_hit = self.pos + rel_hit;
-        // bisect_right(starts, abs_hit) - 1
-        let item_idx = self.starts.partition_point(|&s| (s as usize) <= abs_hit) - 1;
-        self.pos = self
-            .starts
-            .get(item_idx + 1)
-            .map(|&v| v as usize)
-            .unwrap_or(self.blob.len());
-        Some(item_idx as u32)
-    }
 }
 
 /// Thread-safe, version-validated catalog cache with single-flight rebuild and atomic `Arc` swap.
@@ -1000,6 +1135,79 @@ mod tests {
         }
     }
 
+    fn naive_ranked_item_codes(rows: &[CatalogSourceRow], term: &str, limit: usize) -> Vec<String> {
+        let mut exact_barcode_map: HashMap<String, String> = HashMap::new();
+        let mut entries = Vec::new();
+        for r in rows {
+            let mut bcs: Vec<&str> = r.barcode_text.split_whitespace().collect();
+            if !r.barcode.is_empty() && !bcs.contains(&r.barcode.as_str()) {
+                bcs.insert(0, r.barcode.as_str());
+            }
+            for bc in bcs {
+                let f = fold_text(bc);
+                if !f.is_empty() {
+                    exact_barcode_map.entry(f).or_insert_with(|| r.name.clone());
+                }
+            }
+            entries.push((
+                r.name.clone(),
+                [
+                    fold_text(&r.name),
+                    fold_text(&r.item_name),
+                    fold_text(&r.item_group),
+                    fold_text(&r.brand),
+                ],
+                [
+                    fold_text(&r.name),
+                    fold_text(&r.item_code),
+                    fold_text(&r.item_name),
+                    fold_text(&r.item_group),
+                    fold_text(&r.brand),
+                    fold_text(&r.barcode_text),
+                ],
+            ));
+        }
+        let folded = fold_text(term);
+        let cap = (limit * 4).max(limit);
+        if folded.is_empty() {
+            return entries.into_iter().take(cap).map(|e| e.0).collect();
+        }
+        let mut ordered = Vec::new();
+        let mut seen = HashSet::new();
+        if let Some(code) = exact_barcode_map.get(&folded)
+            && ordered.len() < cap
+            && seen.insert(code.clone())
+        {
+            ordered.push(code.clone());
+        }
+        let mut prefix_matches = 0;
+        for (name, pf, _) in &entries {
+            if prefix_matches >= limit {
+                break;
+            }
+            if pf.iter().any(|v| v.starts_with(&folded)) {
+                if !seen.contains(name) {
+                    prefix_matches += 1;
+                }
+                if ordered.len() < cap && seen.insert(name.clone()) {
+                    ordered.push(name.clone());
+                }
+            }
+        }
+        for (name, _, sf) in &entries {
+            if ordered.len() >= cap {
+                break;
+            }
+            if sf.iter().any(|v| v.contains(&folded))
+                && ordered.len() < cap
+                && seen.insert(name.clone())
+            {
+                ordered.push(name.clone());
+            }
+        }
+        ordered
+    }
+
     #[test]
     fn ranking_is_exact_barcode_then_prefix_then_substring() {
         let arena = CatalogArena::build(
@@ -1145,6 +1353,132 @@ mod tests {
         assert_eq!(arena_20k.ranked_item_codes("885000019999", 5), vec!["KM-19999"]);
     }
 
+
+    #[test]
+    fn bloom_prefix_tier_checks_later_fields_after_inner_substring_hit() {
+        let arena = CatalogArena::build(
+            vec![
+                row("A-ZQ-EARLY", "plain", "G", "B", "", ""),
+                row("B-ZQ-TARGET", "q target", "G", "B", "", ""),
+            ],
+            None,
+        );
+        assert_eq!(arena.ranked_item_codes("q", 1), vec!["B-ZQ-TARGET", "A-ZQ-EARLY"]);
+    }
+
+    #[test]
+    fn bloom_exact_barcode_prefix_duplicate_does_not_consume_prefix_limit() {
+        let rows = vec![
+            row("A-EXACT", "q exact", "G", "B", "q", "q"),
+            row("B-SUB", "xxq", "G", "B", "", ""),
+            row("C-PREFIX", "q one", "G", "B", "", ""),
+            row("D-PREFIX", "q two", "G", "B", "", ""),
+        ];
+        let arena = CatalogArena::build(rows.clone(), None);
+        assert_eq!(
+            arena.ranked_item_codes("q", 2),
+            vec!["A-EXACT", "C-PREFIX", "D-PREFIX", "B-SUB"]
+        );
+        assert_eq!(
+            arena.ranked_item_codes("q", 2),
+            naive_ranked_item_codes(&rows, "q", 2)
+        );
+    }
+    #[test]
+    fn bloom_ranking_matches_naive_loop_across_generated_differential_corpus() {
+        let groups = ["Beverages", "Snacks", "Baby Care", "Household", "Personal Care"];
+        let brands = ["Phsar Select", "Angkor Best", "Golden Star", "Royal Choice", "Khit Me"];
+        let rows: Vec<CatalogSourceRow> = (0..180usize)
+            .map(|i| {
+                let name = format!("D-{i:05}");
+                let item_code = if i % 11 == 0 {
+                    format!("ALT-{i:05}")
+                } else {
+                    name.clone()
+                };
+                let mut item_name = format!(
+                    "{} {} {i:05}",
+                    brands[i % brands.len()],
+                    groups[(i + 1) % groups.len()]
+                );
+                if i % 13 == 0 {
+                    item_name.push_str(" မြန်မာ");
+                }
+                if i % 17 == 0 {
+                    item_name.push_str(" Éclair");
+                }
+                if i % 19 == 0 {
+                    item_name.push_str(" カタカナ");
+                }
+                if i % 23 == 0 {
+                    item_name.push_str(" 10%_special");
+                }
+                let barcode = if i % 7 == 0 {
+                    String::new()
+                } else {
+                    format!("98{i:010}")
+                };
+                let barcode_text = match i % 9 {
+                    0 => format!("{barcode} XBC{:03}", i % 97),
+                    1 => format!("OMITTED{:05}", i),
+                    2 => String::new(),
+                    _ => barcode.clone(),
+                };
+                CatalogSourceRow {
+                    name,
+                    item_code,
+                    item_name,
+                    stock_uom: "Nos".to_string(),
+                    item_group: groups[(i + 2) % groups.len()].to_string(),
+                    brand: brands[(i + 3) % brands.len()].to_string(),
+                    barcode,
+                    barcode_text,
+                    uom_conversions: Vec::new(),
+                }
+            })
+            .collect();
+        let arena = CatalogArena::build(rows.clone(), None);
+        assert!(arena.sep().is_some());
+
+        let mut terms = vec![
+            "".to_string(),
+            "d".to_string(),
+            "d-".to_string(),
+            "00".to_string(),
+            "00042".to_string(),
+            "phsar select".to_string(),
+            "beverage".to_string(),
+            "eclair".to_string(),
+            "éclair".to_string(),
+            "မြန်မာ".to_string(),
+            "၀၀၀၄၂".to_string(),
+            "カタカナ".to_string(),
+            "かたかな".to_string(),
+            "10%_".to_string(),
+            "%".to_string(),
+            "_".to_string(),
+            "zz-no-hit".to_string(),
+            "omitted00001".to_string(),
+            "xbc".to_string(),
+            "alt-00000".to_string(),
+        ];
+        for i in (0..rows.len()).step_by(23) {
+            terms.push(format!("{i:05}"));
+            terms.push(format!("alt-{i:05}"));
+            terms.push(format!("98{i:010}"));
+        }
+
+        for term in terms {
+            for limit in [1, 2, 5, 15, 25] {
+                assert_eq!(
+                    arena.ranked_item_codes(&term, limit),
+                    naive_ranked_item_codes(&rows, &term, limit),
+                    "mismatch for term={term:?} limit={limit}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn store_invalidation_clears_cached_snapshot() {
         let arena = CatalogArena::build(
@@ -1159,78 +1493,6 @@ mod tests {
 
     #[test]
     fn dual_separator_unified_blob_matches_naive_loop_differential_corpus() {
-        // Independent naive loop oracle matching `test_search_unit.py::legacy_ranked_item_codes`.
-        fn naive_rank(rows: &[CatalogSourceRow], term: &str, limit: usize) -> Vec<String> {
-            let mut exact_barcode_map: HashMap<String, String> = HashMap::new();
-            let mut entries = Vec::new();
-            for r in rows {
-                let mut bcs: Vec<&str> = r.barcode_text.split_whitespace().collect();
-                if !r.barcode.is_empty() && !bcs.contains(&r.barcode.as_str()) {
-                    bcs.insert(0, r.barcode.as_str());
-                }
-                for bc in bcs {
-                    let f = fold_text(bc);
-                    if !f.is_empty() {
-                        exact_barcode_map.entry(f).or_insert_with(|| r.name.clone());
-                    }
-                }
-                entries.push((
-                    r.name.clone(),
-                    [
-                        fold_text(&r.name),
-                        fold_text(&r.item_name),
-                        fold_text(&r.item_group),
-                        fold_text(&r.brand),
-                    ],
-                    [
-                        fold_text(&r.name),
-                        fold_text(&r.item_code),
-                        fold_text(&r.item_name),
-                        fold_text(&r.item_group),
-                        fold_text(&r.brand),
-                        fold_text(&r.barcode_text),
-                    ],
-                ));
-            }
-            let folded = fold_text(term);
-            let cap = (limit * 4).max(limit);
-            if folded.is_empty() {
-                return entries.into_iter().take(cap).map(|e| e.0).collect();
-            }
-            let mut ordered = Vec::new();
-            let mut seen = HashSet::new();
-            if let Some(code) = exact_barcode_map.get(&folded) {
-                if ordered.len() < cap && seen.insert(code.clone()) {
-                    ordered.push(code.clone());
-                }
-            }
-            let mut prefix_matches = 0;
-            for (name, pf, _) in &entries {
-                if prefix_matches >= limit {
-                    break;
-                }
-                if pf.iter().any(|v| v.starts_with(&folded)) {
-                    if !seen.contains(name) {
-                        prefix_matches += 1;
-                    }
-                    if ordered.len() < cap && seen.insert(name.clone()) {
-                        ordered.push(name.clone());
-                    }
-                }
-            }
-            for (name, _, sf) in &entries {
-                if ordered.len() >= cap {
-                    break;
-                }
-                if sf.iter().any(|v| v.contains(&folded)) {
-                    if ordered.len() < cap && seen.insert(name.clone()) {
-                        ordered.push(name.clone());
-                    }
-                }
-            }
-            ordered
-        }
-
         let rows = vec![
             CatalogSourceRow {
                 name: "I-01".into(),
@@ -1285,7 +1547,7 @@ mod tests {
             for limit in [1, 2, 5, 15] {
                 assert_eq!(
                     arena.ranked_item_codes(term, limit),
-                    naive_rank(&rows, term, limit),
+                    naive_ranked_item_codes(&rows, term, limit),
                     "mismatch for term={term:?} limit={limit}"
                 );
             }
