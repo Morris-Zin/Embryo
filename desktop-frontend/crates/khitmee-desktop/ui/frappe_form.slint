@@ -1496,7 +1496,13 @@ export component FrappeFormView inherits Rectangle {
                     for field in root.source-fields: VerticalLayout {
                         spacing: 4px;
                         Text { text: field.label; color: Theme.text; }
-                        field-input := DialogTextField {
+                        if field.fieldtype == "Select": Select {
+                            model: field.select-options;
+                            selected-index: field.select-index;
+                            accessible-name: field.label;
+                            selected(value) => { root.source-event("filter", field.key, value); }
+                        }
+                        if field.fieldtype != "Select": DialogTextField {
                             text: field.value;
                             accessible-name: field.label;
                             placeholder-text: field.fieldtype == "Date" ? "YYYY-MM-DD" : "";
