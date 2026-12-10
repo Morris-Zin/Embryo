@@ -27,7 +27,7 @@ fn single_string(value: &Value) -> Option<&str> {
     }
 }
 
-fn user_default(value: &Value) -> Option<&str> {
+pub(super) fn user_default(value: &Value) -> Option<&str> {
     string(
         value
             .as_array()

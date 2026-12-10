@@ -547,6 +547,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> title: "New " + root.doctype;
     in property <string> primary-label: "Save";
     in property <bool> selection-dialog: false;
+    in property <string> description: "";
     in property <string> error-message: "";
     in property <bool> busy: false;
     callback field-edited(string, string);
@@ -631,6 +632,14 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+
+            if root.description != "": Text {
+                text: root.description;
+                color: FrappeTokens.description-text;
+                font-family: Design.font-family;
+                font-size: 13px;
+                wrap: word-wrap;
             }
 
             Flickable {
