@@ -1219,7 +1219,7 @@ pub(super) fn start_link_search(
     }
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
-    let attribute = super::item_variants::is_attribute_search(desk, target).then(|| key.to_owned());
+    let attribute = super::item_variants::is_attribute_search(desk, key, target).then(|| key.to_owned());
     let update_items = desk.update_items.as_ref();
     let options = desk.source_picker.as_ref()
         .and_then(|picker| picker.link_options(key, state.frappe_current_document_payload.as_ref()?))

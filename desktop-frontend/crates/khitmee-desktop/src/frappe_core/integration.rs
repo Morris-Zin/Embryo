@@ -4368,6 +4368,13 @@ pub fn bind_full_desk_callbacks(
             if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
                 stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
             }
+            if item_variants::is_attribute_search(&desk_ref, key.as_str(), "Item Attribute Value") {
+                let state_ref = state.borrow();
+                if let Some(client) = state_ref.erp_client.clone() {
+                    desk_writes::start_link_search(&app, &mut desk_ref, client, key.as_str(),
+                        key.as_str(), "Item Attribute Value", val.as_str(), &state_ref, None);
+                }
+            }
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });

@@ -25,6 +25,11 @@ fn variant_actions_send_desk_arguments_and_open_the_result() {
     run_ui(|events| {
         let server = DeskServer::new(|request| {
             match request.route.as_str() {
+                "POST /api/method/erpnext.stock.doctype.item.item.get_item_attribute" => {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args, json!({"parent":"Color", "attribute_value":"Blue"}));
+                    DeskReply::json(json!({"message":[{"attribute_value":"Blue"}]}))
+                }
                 "POST /api/method/erpnext.controllers.item_variant.get_variant" => {
                     let args: Value = serde_json::from_str(&request.body).unwrap();
                     assert_eq!(args, json!({"template":"SHIRT", "args":{"Color":"Blue", "use_template_image":1}}));
@@ -44,6 +49,9 @@ fn variant_actions_send_desk_arguments_and_open_the_result() {
         app.invoke_frappe_action_selected("Single Variant".into());
         assert!(app.get_quick_entry_open());
         app.invoke_quick_entry_field_edited("Color".into(), "Blue".into());
+        events.until("attribute suggestions", || server.requests.lock().unwrap().iter().any(|request| {
+            request.route.ends_with(".get_item_attribute")
+        }));
         app.invoke_quick_entry_field_edited("use_template_image".into(), "1".into());
         app.invoke_quick_entry_save_clicked();
         events.until("created variant draft", || fixture.state.borrow().frappe_current_document.is_empty());

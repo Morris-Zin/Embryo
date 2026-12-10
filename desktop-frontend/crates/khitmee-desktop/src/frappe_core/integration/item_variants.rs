@@ -18,7 +18,7 @@ pub(super) struct VariantDialog {
 }
 
 pub(in crate::frappe_core) fn create_labels(doc: &Value) -> &'static [&'static str] {
-    if !frappe_boolish(doc.get("has_variants")) {
+    if frappe_truthy(doc.get("__islocal")) || !frappe_boolish(doc.get("has_variants")) {
         &[]
     } else if doc["variant_based_on"] == "Item Attribute" {
         &["Single Variant", "Multiple Variants"]
@@ -175,23 +175,22 @@ pub(super) fn edited(desk: &mut FullDeskControllers) {
         prompt.primary_action = "Create".into();
         return;
     }
-    let count = selections(&dialog.values, &prompt.draft_doc).ok()
-        .and_then(|values| {
-            let fields = values.as_object()?.values();
-            (fields.len() != 0).then(|| fields.map(|values| values.as_array().unwrap().len())
-                .fold(1usize, usize::saturating_mul))
-        });
-    prompt.primary_action = match count {
-        Some(1) => "Make 1 Variant".into(),
-        Some(count) => format!("Make {count} Variants"),
-        None => "Create Variants".into(),
+    prompt.primary_action = match selections(&dialog.values, &prompt.draft_doc) {
+        Ok(values) if values.as_object().is_some_and(Map::is_empty) => "Create Variants".into(),
+        Ok(values) => {
+            let count = values.as_object().into_iter().flat_map(Map::values)
+                .filter_map(Value::as_array).map(Vec::len).fold(1usize, usize::saturating_mul);
+            if count == 1 { "Make 1 Variant".into() } else { format!("Make {count} Variants") }
+        }
+        Err(_) => "Validate Values".into(),
     };
 }
 
-pub(super) fn is_attribute_search(desk: &FullDeskControllers, target: &str) -> bool {
+pub(super) fn is_attribute_search(desk: &FullDeskControllers, key: &str, target: &str) -> bool {
     target == "Item Attribute Value" && desk.item_variant_dialog.as_ref()
         .is_some_and(|dialog| dialog.kind == VariantKind::Single)
         && desk.write.state.quick_entry.open
+        && desk.write.state.quick_entry.fields.iter().any(|field| field.key == key && field.options == target)
 }
 
 pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) -> bool {
@@ -273,7 +272,10 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
                 super::desk_writes::open_new_form(app, state, desk, "Item".into(), Some(draft));
             }
             Ok(result) if kind == VariantKind::Manufacturer && result["doctype"] == "Item" => {
-                if let Some(name) = result["name"].as_str() { open_item(app, state, desk, name.into()); }
+                match result["name"].as_str().filter(|name| !name.is_empty()) {
+                    Some(name) => open_item(app, state, desk, name.into()),
+                    None => { prompt_error(app, desk, "Desk did not return an Item Variant."); }
+                }
             }
             Ok(_) => { prompt_error(app, desk, "Desk did not return an Item Variant."); }
             Err(error) => { prompt_error(app, desk, &error); }
