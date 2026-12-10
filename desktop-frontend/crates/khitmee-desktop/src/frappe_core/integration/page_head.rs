@@ -10,6 +10,7 @@ pub(super) const MAPPED_DOC: &str = "frappe.model.mapper.make_mapped_doc";
 const REQUEST_STOCK_ENTRY: &str = "erpnext.stock.doctype.material_request.material_request.make_stock_entry";
 const REQUEST_TRANSIT: &str = "erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry";
 const REQUEST_WORK_ORDERS: &str = "erpnext.stock.doctype.material_request.material_request.raise_work_orders";
+pub(super) const EXPIRED_BATCHES: &str = "Expired Batches";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::frappe_core) enum ActionGroup {
@@ -911,15 +912,30 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
             ("Purchase Order", "erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_invoice"),
             ("Purchase Receipt", "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice"),
         ],
+        "Stock Entry" => &[
+            ("Transit Entry", "erpnext.stock.doctype.stock_entry.stock_entry.make_stock_in_entry"),
+            ("Purchase Invoice", "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_stock_entry"),
+            ("Material Request", REQUEST_STOCK_ENTRY),
+            (EXPIRED_BATCHES, "erpnext.stock.doctype.stock_entry.stock_entry.get_expired_batch_items"),
+        ],
         _ => &[],
     }
 }
 
 pub(in crate::frappe_core) fn item_source_visible(source: &str, doc: &Value, boot: Option<&Value>) -> bool {
     match (doc["doctype"].as_str(), source) {
+        (Some("Stock Entry"), _) => !frappe_truthy(doc.get("subcontracting_inward_order"))
+            && (source != EXPIRED_BATCHES || doc["purpose"] == "Material Issue"),
         (_, "Opportunity") => frappe_boot_user_can(boot, "can_read", source),
         (Some("Sales Invoice"), source) => source == "Delivery Note" || !frappe_truthy(doc.get("is_return")),
         _ => true,
+    }
+}
+
+pub(super) fn item_source_doctype(source: &str) -> &str {
+    match source {
+        "Transit Entry" => "Stock Entry",
+        _ => source,
     }
 }
 
@@ -1071,7 +1087,9 @@ pub(super) fn item_source(
     quantity: &str,
 ) {
     let name = name.trim();
-    if !name.is_empty() {
+    if source == EXPIRED_BATCHES {
+        map_item_sources(app, state, desk, source, &[], quantity, None);
+    } else if !name.is_empty() {
         map_item_sources(app, state, desk, source, &[name.to_owned()], quantity, None);
     }
 }
@@ -1085,7 +1103,7 @@ pub(super) fn map_item_sources(
     quantity: &str,
     mapping_args: Option<&Value>,
 ) {
-    if names.is_empty() {
+    if names.is_empty() && source != EXPIRED_BATCHES {
         return;
     }
     let (doctype, name) = match desk.router.current() {
@@ -1100,13 +1118,41 @@ pub(super) fn map_item_sources(
         .filter(|draft| {
             draft["docstatus"] == 0 && draft["doctype"] == doctype.as_str()
                 && name.is_none_or(|name| draft["name"] == name)
+                && item_source_visible(source, draft, state.frappe_boot.as_ref())
         })
     else {
         return;
     };
     let target = doctype.clone();
     let items_meta = desk_writes::grid_fields(state, "items");
-    if let Some((_, child)) = &items_meta {
+    if source == EXPIRED_BATCHES {
+        load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
+            let rows = client.post_method(method, &json!({}))
+                .map_err(|error| friendly_message(error.as_ref()))?;
+            let rows = rows.as_array().ok_or_else(|| "ERPNext did not return expired batch items.".to_owned())?;
+            let child = items_meta.as_ref().map(|(_, child)| child);
+            draft["items"] = json!([]);
+            for row in rows {
+                let index = add_child_row(&mut draft, "items", "Stock Entry Detail", child);
+                let detail = &mut draft["items"][index];
+                for (field, source) in [("item_code", "item"), ("s_warehouse", "warehouse"),
+                    ("qty", "qty"), ("transfer_qty", "qty"), ("uom", "stock_uom"), ("batch_no", "batch_no")]
+                {
+                    detail[field] = row[source].clone();
+                }
+                detail["conversion_factor"] = json!(1);
+            }
+            Ok(DraftOutcome::Mapped(draft, Vec::new()))
+        });
+        return;
+    }
+    if target == "Stock Entry" {
+        if let Some(items) = draft["items"].as_array_mut().filter(|items| {
+            items.first().is_some_and(|row| !frappe_truthy(row.get("item_code")))
+        }) {
+            items.remove(0);
+        }
+    } else if let Some((_, child)) = &items_meta {
         desk_writes::remove_untouched_starter_row(&mut draft, "items", child);
     }
     if source == "Product Bundle" {
@@ -1174,6 +1220,7 @@ pub(super) fn map_item_sources(
     if let Some(mapping_args) = mapping_args {
         args["args"] = mapping_args.to_string().into();
     }
+    let source = item_source_doctype(source);
     let source_field = items_meta.as_ref().and_then(|(_, child)| {
         crate::frappe_core::boot::frappe_fields(child).iter().rev()
             .find(|field| field["options"] == source)?["fieldname"].as_str().map(str::to_owned)
@@ -1358,6 +1405,114 @@ fn saved_mapped_draft_name(response: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use super::super::desktop_test_support::{DeskFixture, DeskReply, DeskServer, run_ui};
+
+    #[test]
+    fn stock_entry_item_sources_send_desk_mappers_and_update_the_draft() {
+        const MAP: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        run_ui(|events| {
+            for (label, mapper) in [
+                ("Purchase Invoice", "erpnext.accounts.doctype.purchase_invoice.purchase_invoice.make_stock_entry"),
+                ("Material Request", "erpnext.stock.doctype.material_request.material_request.make_stock_entry"),
+                ("Transit Entry", "erpnext.stock.doctype.stock_entry.stock_entry.make_stock_in_entry"),
+            ] {
+                let name = "STE-1";
+                let draft = json!({"doctype": "Stock Entry", "name": name, "docstatus": 0,
+                    "company": "Example", "purpose": "Material Transfer", "items": [
+                        {"name": "empty", "qty": 1}, {"name": "detail", "item_code": "EXISTING"}
+                    ]});
+                let mut mapped = draft.clone();
+                mapped["items"] = json!([{"item_code": "EXISTING"}, {"item_code": "MAPPED", "qty": 4}]);
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    MAP => DeskReply::json(json!({"message": mapped})),
+                    route if route.starts_with("GET /api/method/frappe.desk.search.search_widget?") =>
+                        DeskReply::json(json!({"message": [{"name": "SOURCE-1"}, {"name": "SOURCE-2"}]})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: "Stock Entry".into(), name: name.into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Stock Entry".into()];
+                    state.frappe_current_document = name.into();
+                    state.frappe_current_document_payload = Some(draft.clone());
+                    state.frappe_metadata.insert("Stock Entry".into(), json!({"docs": [
+                        {"doctype": "DocType", "name": "Stock Entry", "fields": []}
+                    ]}));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                let actions = app.get_frappe_form_source_actions();
+                assert!((0..actions.row_count()).any(|i| actions.row_data(i).unwrap() == label));
+                app.invoke_frappe_source_event("open".into(), label.into(), "".into());
+                events.until_with_timers(&format!("{label} source results"), || app.get_frappe_source_rows().row_count() == 2);
+                for name in ["SOURCE-1", "SOURCE-2"] {
+                    app.invoke_frappe_source_event("check".into(), name.into(), "1".into());
+                }
+                app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
+                events.until("mapped Stock Entry", || fixture.state.borrow().frappe_current_document_payload
+                    .as_ref().is_some_and(|doc| doc["items"][1]["item_code"] == "MAPPED"));
+                let requests = server.requests.lock().unwrap();
+                let search = requests.iter().find_map(|request| request.route.strip_prefix("GET /api/method/frappe.desk.search.search_widget?")).unwrap();
+                let url = reqwest::Url::parse(&format!("http://example.test/?{search}")).unwrap();
+                let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                let filters: Value = serde_json::from_str(&query["filters"]).unwrap();
+                let expected = match label {
+                    "Material Request" => json!([[label,"docstatus","=",1],[label,"material_request_type","in",["Material Transfer","Material Issue","Customer Provided"]],[label,"status","not in",["Transferred","Issued","Cancelled","Stopped"]],[label,"material_request_type","=","Material Transfer"]]),
+                    "Transit Entry" => json!([["Stock Entry","docstatus","=",1],["Stock Entry","purpose","=","Material Transfer"],["Stock Entry","add_to_transit","=",1],["Stock Entry","per_transferred","<",100],["Stock Entry","stock_entry_type","=","Material Transfer"],["Stock Entry","purpose","=","Material Transfer"],["Stock Entry","add_to_transit","=",1]]),
+                    _ => json!([[label,"docstatus","=",1]]),
+                };
+                assert_eq!(filters, expected);
+                assert_eq!(query["doctype"], item_source_doctype(label));
+                let request = requests.iter().find(|request| request.route == MAP).unwrap();
+                let mut expected = draft;
+                expected["items"].as_array_mut().unwrap().remove(0);
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                    "method": mapper, "source_names": "[\"SOURCE-1\",\"SOURCE-2\"]", "target_doc": expected.to_string()
+                }));
+                assert!(fixture.state.borrow().frappe_form_dirty);
+                assert!(matches!(fixture.desk.borrow().router.current(), Route::Form { name, .. } if name == "STE-1"));
+            }
+        });
+    }
+
+    #[test]
+    fn stock_entry_item_sources_expired_batches_replace_rows() {
+        const EXPIRED: &str = "POST /api/method/erpnext.stock.doctype.stock_entry.stock_entry.get_expired_batch_items";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                EXPIRED => DeskReply::json(json!({"message": [
+                    {"item": "EXPIRED", "warehouse": "Main", "stock_uom": "Nos", "qty": 3, "batch_no": "B1"}
+                ]})),
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Stock Entry".into() });
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Stock Entry".into()];
+                state.frappe_current_document = "new-stock-entry-1".into();
+                state.frappe_current_document_payload = Some(json!({"doctype": "Stock Entry",
+                    "name": "new-stock-entry-1", "__islocal": 1, "docstatus": 0, "purpose": "Material Issue",
+                    "items": [{"item_code": "OLD"}]}));
+            }
+            fixture.app.invoke_frappe_source_event("open".into(), "Expired Batches".into(), "".into());
+            events.until("expired batch rows", || fixture.state.borrow().frappe_current_document_payload
+                .as_ref().is_some_and(|doc| doc["items"][0]["item_code"] == "EXPIRED"));
+            let state = fixture.state.borrow();
+            let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            for (field, value) in json!({"item_code": "EXPIRED", "s_warehouse": "Main", "uom": "Nos",
+                "qty": 3, "transfer_qty": 3, "conversion_factor": 1, "batch_no": "B1"}).as_object().unwrap()
+            {
+                assert_eq!(rows[0][field], *value);
+            }
+            let requests = server.requests.lock().unwrap();
+            let request = requests.iter().find(|request| request.route == EXPIRED).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({}));
+            assert!(state.frappe_form_dirty);
+        });
+    }
 
     #[test]
     fn item_mapping_shows_feedback_for_a_fully_imported_source() {
