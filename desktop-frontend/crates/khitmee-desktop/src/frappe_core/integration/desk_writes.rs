@@ -60,7 +60,9 @@ pub(super) fn bind_dashboard(
                 super::party_groups::open_credit_prompt(&app, &state);
                 return;
             }
-            if super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str()) {
+            if super::item_transactions::create(&app, &state, &desk, target.as_str())
+                || super::page_head::create_from_transaction(&app, &mut state, &mut desk, target.as_str())
+            {
                 return;
             }
             let name = state.frappe_current_document.clone();
