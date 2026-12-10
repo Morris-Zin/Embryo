@@ -3,7 +3,7 @@ import { PageTitle, PageHeadButton, PageHeadMenu } from "page_head.slint";
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
 import { ActionHitTarget, Button, IconButton, Checkbox, DeskFieldBoundary, DeskFormFieldPaint, EmptyState, Select } from "design-system.slint";
-import { FrappeConfirmDialog, FrappeEmailDialog } from "frappe_dialogs.slint";
+import { DialogTextField, FrappeConfirmDialog, FrappeDialogField, FrappeEmailDialog } from "frappe_dialogs.slint";
 import { ScrollView } from "std-widgets.slint";
 import { DeskPageHead } from "generated/desk_chrome.slint";
 import { DeskInputAccessibility } from "generated/desk_controls.slint";
@@ -140,6 +140,7 @@ component FormTextArea inherits DeskInputAccessibility {
 }
 
 component FormFieldControl inherits Rectangle {
+    in property <bool> journal-entry: false;
     in property <bool> commit-on-blur: false;
     callback pending-payment-edit(string, string);
     callback payment-edit-finished(string);
@@ -333,7 +334,8 @@ component FormFieldControl inherits Rectangle {
     if field.fieldtype == "Button": Button {
         x: 0px; y: 0px; width: max(88px, field.label.character-count * 8px + Theme.spacing-5);
         text: field.label; variant: "secondary";
-        enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders");
+        enabled: !root.busy && !field.read-only && (field.key == "get_outstanding_invoices" || field.key == "get_outstanding_orders"
+            || (root.journal-entry && (field.key == "get_balance" || field.key == "get_balance_for_periodic_accounting")));
         clicked => { root.button-pressed(field.key); }
     }
 }
@@ -454,7 +456,22 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> save-failed;
     in property <bool> new-document;
     in property <bool> compact-head: false;
-    property <string> source-type;
+    in-out property <string> source-type;
+    in property <bool> source-direct;
+    in property <[FrappeDialogField]> source-fields;
+    in property <[FrappeDialogField]> source-rows;
+    in property <bool> source-more;
+    in property <bool> source-filter-open;
+    in property <[string]> source-filter-fields;
+    in property <[string]> source-custom-filters;
+    in property <string> source-child-type;
+    in property <bool> source-can-merge-taxes;
+    property <bool> source-lookup: root.source-type != "" && root.source-type != "Product Bundle" && root.source-type != "Timesheet" && !root.source-direct;
+    callback source-event(string, string, string);
+    function close-source() {
+        if root.source-lookup { root.source-event("close", "", ""); }
+        root.source-type = "";
+    }
     property <string> source-name;
     property <string> source-quantity;
     callback source-picked(string, string, string);
@@ -734,12 +751,12 @@ export component FrappeFormView inherits Rectangle {
                 text: "Get Items From";
                 items: root.source-actions;
                 picked(index, name) => {
-                    if name == "Bill of Materials" {
-                        root.action-selected(name);
-                    } else {
+                    root.source-name = "";
+                    root.source-quantity = "1";
+                    if name == "Product Bundle" {
                         root.source-type = name;
-                        root.source-name = "";
-                        root.source-quantity = "1";
+                    } else {
+                        root.source-event("open", name, "");
                     }
                 }
             }
@@ -995,6 +1012,7 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for field in root.fields: FormFieldControl {
+                journal-entry: root.doctype-title == "Journal Entry";
                 commit-on-blur: root.doctype-title == "Payment Entry" &&
                     (field.key == "paid_amount" || field.key == "received_amount" ||
                      field.key == "source_exchange_rate" || field.key == "target_exchange_rate");
@@ -1448,14 +1466,14 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    if root.source-type != "": Rectangle {
+    if root.source-type != "" && !root.source-direct: Rectangle {
         width: root.width;
         height: root.height;
         background: Theme.overlay;
-        TouchArea { clicked => { root.source-type = ""; } }
+        TouchArea { clicked => { root.close-source(); } }
         Rectangle {
-            width: min(420px, parent.width - 32px);
-            height: root.source-type == "Product Bundle" ? 210px : 144px;
+            width: min(root.source-lookup ? 720px : 420px, parent.width - 32px);
+            height: root.source-lookup ? min(480px, parent.height - 84px) : root.source-type == "Product Bundle" ? 210px : 144px;
             background: Theme.surface;
             border-radius: 8px;
             x: (parent.width - self.width) / 2;
@@ -1463,8 +1481,92 @@ export component FrappeFormView inherits Rectangle {
             VerticalLayout {
                 padding: 16px;
                 spacing: 8px;
-                PageTitle { text: "Get Items From " + root.source-type; }
-                input := FormLineInput {
+                PageTitle { text: root.source-lookup ? "Select " + root.source-type : "Get Items From " + root.source-type; }
+                if root.source-lookup: HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Name"; color: Theme.text; }
+                        FormLineInput {
+                            text <=> root.source-name;
+                            accessible-label: "Name";
+                            edited(value) => { root.source-event("search", "", value); }
+                        }
+                    }
+                    for field in root.source-fields: VerticalLayout {
+                        spacing: 4px;
+                        Text { text: field.label; color: Theme.text; }
+                        field-input := DialogTextField {
+                            text: field.value;
+                            accessible-name: field.label;
+                            placeholder-text: field.fieldtype == "Date" ? "YYYY-MM-DD" : "";
+                            show-search-affordance: field.fieldtype == "Link" && field.options != "" && !field.read-only;
+                            read-only: field.read-only;
+                            edited(value) => { root.source-event("filter", field.key, value); }
+                            search-triggered => { root.source-event("link", field.key, self.text); }
+                        }
+                    }
+                }
+                if root.source-lookup: HorizontalLayout {
+                    PageHeadButton {
+                        text: root.source-filter-open ? "Hide Filters" : "Filters";
+                        clicked => { root.source-event("filter-group", "", ""); }
+                    }
+                }
+                if root.source-lookup && root.source-filter-open: HorizontalLayout {
+                    spacing: 8px;
+                    Select {
+                        model: root.source-filter-fields;
+                        accessible-name: "Filter field";
+                        selected(value) => { root.source-event("filter-column", "", value); }
+                    }
+                    Select {
+                        width: 106px;
+                        model: ["=", "!=", "<", "<=", ">", ">=", "like", "not like", "in", "not in", "between", "is"];
+                        selected-index: 0;
+                        accessible-name: "Filter operator";
+                        selected(value) => { root.source-event("filter-operator", "", value); }
+                    }
+                    DialogTextField {
+                        accessible-name: "Filter value";
+                        placeholder-text: "Filter value";
+                        edited(value) => { root.source-event("filter-value", "", value); }
+                        accepted(_) => { root.source-event("filter-add", "", ""); }
+                    }
+                    PageHeadButton { text: "Add Filter"; clicked => { root.source-event("filter-add", "", ""); } }
+                }
+                if root.source-lookup && root.source-custom-filters.length > 0: ScrollView {
+                    height: min(root.source-custom-filters.length * 32px, 72px);
+                    VerticalLayout {
+                        for filter[index] in root.source-custom-filters: HorizontalLayout {
+                            Text { text: filter; color: Theme.text; vertical-alignment: center; }
+                            PageHeadButton { text: "Remove"; clicked => { root.source-event("filter-remove", "\{index}", ""); } }
+                        }
+                    }
+                }
+                if root.source-lookup && root.source-child-type != "": Checkbox {
+                    text: "Select " + root.source-child-type;
+                    toggled(checked) => { root.source-event("children", "", checked ? "1" : "0"); }
+                }
+                if root.source-lookup: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        for row in root.source-rows: Checkbox {
+                            text: row.label;
+                            accessible-name: row.key;
+                            checked: row.checked;
+                            toggled(checked) => { root.source-event("check", row.key, checked ? "1" : "0"); }
+                        }
+                    }
+                }
+                if root.source-lookup && root.source-more: HorizontalLayout {
+                    PageHeadButton { text: "More"; clicked => { root.source-event("more", "", ""); } }
+                }
+                if root.source-lookup && root.source-can-merge-taxes: Checkbox {
+                    text: "Merge taxes from multiple documents";
+                    toggled(checked) => { root.source-event("merge-taxes", "", checked ? "1" : "0"); }
+                }
+                if !root.source-lookup: FormLineInput {
                     text <=> root.source-name;
                     accessible-label: root.source-type + " ID";
                     accepted(_) => { root.submit-source(); }
@@ -1481,12 +1583,15 @@ export component FrappeFormView inherits Rectangle {
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
-                    PageHeadButton { text: "Close"; clicked => { root.source-type = ""; } }
+                    PageHeadButton { text: "Close"; clicked => { root.close-source(); } }
                     PageHeadButton {
                         text: "Get Items";
                         primary: true;
-                        enabled: root.source-name != "";
-                        clicked => { root.submit-source(); }
+                        enabled: root.source-lookup || root.source-name != "";
+                        clicked => {
+                            if root.source-lookup { root.source-event("submit", "", ""); }
+                            else { root.submit-source(); }
+                        }
                     }
                 }
             }
