@@ -285,6 +285,16 @@ pub fn build_duplicated_doc(doc: &Value, no_copy_fields: &[String]) -> Value {
     for field in no_copy_fields {
         cloned.remove(field);
     }
+    if doctype == "Item" {
+        cloned.remove("__onload");
+        if let Some(code) = cloned.get("item_code").and_then(Value::as_str).map(str::to_owned) {
+            for field in ["item_name", "description"] {
+                if cloned.get(field).and_then(Value::as_str) == Some(code.as_str()) {
+                    cloned.insert(field.to_owned(), Value::Null);
+                }
+            }
+        }
+    }
     cloned.insert("doctype".to_owned(), Value::String(doctype.clone()));
     cloned.insert("name".to_owned(), Value::String(local_doc_name(&doctype, 1)));
     cloned.insert("docstatus".to_owned(), json!(0));
@@ -662,6 +672,39 @@ impl ErpClient {
         ])
     }
 
+    pub fn validate_form_link(&self, request: &Value, fields: &[&str]) -> WriteResult<Value> {
+        let args: Vec<_> = request.as_object().into_iter().flatten().map(|(key, value)| {
+            (key.as_str(), value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string()))
+        }).collect();
+        let fields_json = serde_json::to_string(fields)?;
+        let mut pairs: Vec<_> = args.iter().map(|(key, value)| (*key, value.as_str())).collect();
+        pairs.push(("docname", request["txt"].as_str().unwrap_or_default()));
+        pairs.push(("fields_to_fetch", &fields_json));
+        let method = "frappe.client.validate_link_and_fetch";
+        if fields.is_empty() {
+            self.get_method(method, &pairs)
+        } else {
+            self.post_form_method(method, &pairs)
+        }
+    }
+
+    pub fn update_draft_from_document_method(&self, doc: &Value, method: &str) -> WriteResult<Value> {
+        let result = self.post_form_method("run_doc_method", &[("method", method), ("docs", &doc.to_string()), ("args", "")])?;
+        result["docs"].as_array().into_iter().flatten().find(|record| {
+            record["doctype"] == doc["doctype"] && record["name"] == doc["name"]
+        }).cloned().ok_or_else(|| Box::new(ErpError(format!("{method} did not return the draft document"))).into())
+    }
+
+    pub fn call_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
+        let doc = doc.to_string();
+        let args_json = args.to_string();
+        let mut form = vec![("method", method), ("docs", doc.as_str())];
+        if !args.is_null() {
+            form.push(("args", args_json.as_str()));
+        }
+        self.post_form_method("run_doc_method", &form)
+    }
+
     pub fn process_transaction_item(
         &self,
         doc: &Value,
@@ -682,10 +725,7 @@ impl ErpClient {
     }
 
     pub fn apply_shipping_rule(&self, doc: &Value) -> WriteResult<Option<Value>> {
-        let payload = self.post_form_method("run_doc_method", &[
-            ("method", "apply_shipping_rule"),
-            ("docs", &doc.to_string()),
-        ])?;
+        let payload = self.call_document_method(doc, "apply_shipping_rule", &Value::Null)?;
         Ok(payload["docs"].as_array().and_then(|docs| docs.first()).cloned())
     }
 
