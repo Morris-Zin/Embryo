@@ -523,8 +523,15 @@ pub(super) fn form_action(
     desk: &mut FullDeskControllers,
     action: &str,
 ) {
+    if super::party_groups::invoke(app, state, desk, action) {
+        return;
+    }
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if doctype == "Item" && action == super::item_opening::OPENING {
+        super::item_opening::open(app, state, desk);
+        return;
+    }
     if let Some(mapped) = MAPPED_ACTIONS.iter().find(|mapped| mapped.source == doctype && mapped.label == action) {
         let Some(doc) = state.frappe_current_document_payload.as_ref() else {
             return;
@@ -546,6 +553,17 @@ pub(super) fn form_action(
             fetch_draft(app, state, desk, mapped.target, MAPPED_DOC, args);
         }
         return;
+    }
+    if doctype == "Journal Entry" {
+        let method = match action {
+            "get_balance" => Some("get_balance"),
+            "get_balance_for_periodic_accounting" => Some("get_balance_for_periodic_accounting"),
+            _ => None,
+        };
+        if let Some(method) = method {
+            desk_writes::journal_balance(app, state, desk, method);
+            return;
+        }
     }
     if doctype == "Payment Entry" && super::payment_outstanding::open(app, state, desk, action) {
         return;
@@ -840,7 +858,7 @@ pub(super) fn item_source(
     );
 }
 
-fn fetch_draft(
+pub(super) fn fetch_draft(
     app: &AppWindow,
     state: &mut PilotState,
     desk: &mut FullDeskControllers,

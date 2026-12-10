@@ -27,7 +27,7 @@ fn single_string(value: &Value) -> Option<&str> {
     }
 }
 
-fn user_default(value: &Value) -> Option<&str> {
+pub(super) fn user_default(value: &Value) -> Option<&str> {
     string(
         value
             .as_array()
@@ -308,6 +308,7 @@ pub(crate) fn apply_trigger(
     if field == "company" {
         doc["currency"] = json!(company_currency);
         if let Some(settings) = item_tax_settings {
+            super::transaction_triggers::refresh_company_shipping_address(client, doc, settings)?;
             super::transaction_triggers::update_document_item_tax_map(client, doc, settings)?;
         }
         let terms = if selling {
