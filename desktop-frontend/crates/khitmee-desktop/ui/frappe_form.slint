@@ -903,7 +903,7 @@ export component FrappeFormView inherits Rectangle {
                     horizontal-alignment: overview ? center : left;
                     overflow: elide;
                 }
-                if !address && panel.actions.length > 0: HorizontalLayout {
+                if !address && panel.kind != "items" && panel.actions.length > 0: HorizontalLayout {
                     x: overview ? (parent.width - self.width) / 2 : 0px;
                     y: overview ? 164px : parent.height - 36px;
                     width: min(parent.width, self.preferred-width); height: 27px;
@@ -911,6 +911,17 @@ export component FrappeFormView inherits Rectangle {
                     for action in panel.actions: FormPanelAction {
                         label: action.label;
                         icon: action.document == "" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
+                        clicked => {
+                            if action.document == "" { root.dashboard-create(action.target, action.field); }
+                            else { root.link-opened(action.target, action.document); }
+                        }
+                    }
+                }
+                if panel.kind == "items": VerticalLayout {
+                    y: 106px; spacing: 5px; alignment: start;
+                    for action in panel.actions: FormPanelAction {
+                        label: action.label;
+                        icon: action.label == "Add" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
                         clicked => {
                             if action.document == "" { root.dashboard-create(action.target, action.field); }
                             else { root.link-opened(action.target, action.document); }

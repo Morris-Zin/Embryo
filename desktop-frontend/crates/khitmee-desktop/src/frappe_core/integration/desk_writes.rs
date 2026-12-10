@@ -51,6 +51,13 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if field == "party_overview" {
+                super::party_overview::navigate(&app, &state, &mut desk, &target);
+                return;
+            }
+            if super::party_items::panel_action(&app, &mut state, &mut desk, target.as_str(), field.as_str()) {
+                return;
+            }
             if target == "Stock Entry" && super::item_stock::invoke(&app, &mut state, &mut desk, &field) {
                 return;
             }
@@ -1232,6 +1239,7 @@ pub(super) fn start_link_search(
         .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)))
         .or_else(|| stock_selector::link_options(state, quick, key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
+    let party_filters = super::party_items::search_filters(state, desk, key, target);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
         let page_length = state.frappe_boot.as_ref().and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
@@ -1308,7 +1316,12 @@ pub(super) fn start_link_search(
     let search = move || spawn_erp(
         weak,
         move || khitmee_erp::views::retry_when_busy(|| {
-            if let Some(options) = &options {
+            if let Some(filters) = &party_filters {
+                client.post_method("frappe.desk.search.search_link", &serde_json::json!({
+                    "doctype":target, "txt":query, "page_length":20,
+                    "query":super::party_items::ITEM_QUERY, "filters":filters,
+                })).map(|response| khitmee_erp::write_path::parse_link_search_results(&response))
+            } else if let Some(options) = &options {
                 client.post_method("frappe.desk.search.search_link", &serde_json::json!({
                     "doctype": target, "txt": query, "page_length": 20, "filters": options["filters"],
                     "query": options["query"],
