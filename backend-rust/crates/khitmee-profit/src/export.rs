@@ -29,10 +29,10 @@ use crate::authz::{
     compute_unrestricted_permission_fingerprint,
 };
 use crate::invoice_detail::{
-    InvoiceFilters, InvoiceLineOrder, InvoiceRenderedRow, LinkedReturnMode, RenderedRowKeyMode,
+    InvoiceFilters, InvoiceOutput, InvoiceRenderedRow, LinkedReturnMode,
     build_invoice_total_row, fetch_all_day_invoice_names, fetch_unabsorbed_phase0_linked_returns,
     parse_invoice_filters,
-    render_invoice_batch_with_options,
+    render_invoice_batch,
 };
 use crate::rounding::{
     SiteProfitFlags, format_python_float, load_site_profit_flags, resolve_site_now_fast, site_now,
@@ -1629,7 +1629,7 @@ async fn stream_export_batches_in_snapshot(
                     return Err(EngineError::Internal("export heartbeat lost".into()));
                 }
 
-                let rendered = match render_invoice_batch_with_options(
+                let rendered = match render_invoice_batch(
                     conn,
                     filters,
                     None,
@@ -1637,8 +1637,7 @@ async fn stream_export_batches_in_snapshot(
                     flags,
                     currency,
                     LinkedReturnMode::SkipCertifiedClean,
-                    InvoiceLineOrder::Export,
-                    RenderedRowKeyMode::ExportCsv,
+                    InvoiceOutput::ExportCsv,
                 )
                 .await?
                 {
@@ -1729,7 +1728,7 @@ async fn stream_export_batches_in_snapshot(
                     return Err(EngineError::Internal("export heartbeat lost".into()));
                 }
 
-                let rendered = match render_invoice_batch_with_options(
+                let rendered = match render_invoice_batch(
                     conn,
                     filters,
                     warehouse_scope.as_deref(),
@@ -1737,8 +1736,7 @@ async fn stream_export_batches_in_snapshot(
                     flags,
                     currency,
                     lr_mode,
-                    InvoiceLineOrder::Export,
-                    RenderedRowKeyMode::ExportCsv,
+                    InvoiceOutput::ExportCsv,
                 )
                 .await?
                 {
@@ -1786,7 +1784,7 @@ async fn stream_export_batches_in_snapshot(
             fetch_unabsorbed_phase0_linked_returns(conn, filters, warehouse_scope.as_deref())
                 .await?;
         for chunk in phase0_names.chunks(EXPORT_INVOICE_BATCH_SIZE) {
-            let rendered = match render_invoice_batch_with_options(
+            let rendered = match render_invoice_batch(
                 conn,
                 filters,
                 warehouse_scope.as_deref(),
@@ -1794,8 +1792,7 @@ async fn stream_export_batches_in_snapshot(
                 flags,
                 currency,
                 LinkedReturnMode::SkipCertifiedClean,
-                InvoiceLineOrder::Export,
-                RenderedRowKeyMode::ExportCsv,
+                InvoiceOutput::ExportCsv,
             )
             .await?
             {

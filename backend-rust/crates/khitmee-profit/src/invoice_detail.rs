@@ -1408,11 +1408,10 @@ impl InvoiceLineOrder {
     }
 }
 
-/// Controls whether report-only tree keys are populated on rendered child rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RenderedRowKeyMode {
+pub(crate) enum InvoiceOutput {
     ExportCsv,
-    ReportTree,
+    ReportTree(InvoiceLineOrder),
 }
 
 /// Linked-return handling mode for `render_invoice_batch_with_options`.
@@ -1447,7 +1446,6 @@ pub async fn render_clean_invoice_batch(
         currency,
         LinkedReturnMode::Reject,
         InvoiceLineOrder::ReportPage,
-        RenderedRowKeyMode::ReportTree,
     )
     .await
 }
@@ -1466,8 +1464,28 @@ pub async fn render_invoice_batch_with_options(
     currency: Option<&str>,
     linked_return_mode: LinkedReturnMode,
     invoice_line_order: InvoiceLineOrder,
-    tree_key_mode: RenderedRowKeyMode,
 ) -> Result<Result<Vec<InvoiceRenderedRow>, FallbackReason>, EngineError> {
+    render_invoice_batch(
+        conn, filters, warehouse_scope, invoice_names, flags, currency,
+        linked_return_mode, InvoiceOutput::ReportTree(invoice_line_order),
+    )
+    .await
+}
+
+pub(crate) async fn render_invoice_batch(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    warehouse_scope: Option<&[String]>,
+    invoice_names: &[String],
+    flags: &SiteProfitFlags,
+    currency: Option<&str>,
+    linked_return_mode: LinkedReturnMode,
+    output: InvoiceOutput,
+) -> Result<Result<Vec<InvoiceRenderedRow>, FallbackReason>, EngineError> {
+    let invoice_line_order = match output {
+        InvoiceOutput::ExportCsv => InvoiceLineOrder::Export,
+        InvoiceOutput::ReportTree(order) => order,
+    };
     if invoice_names.is_empty() {
         return Ok(Ok(Vec::new()));
     }
@@ -1818,7 +1836,7 @@ pub async fn render_invoice_batch_with_options(
     tie_pairs.extend(cross_voucher_ties);
 
     // Render each invoice in exact `invoice_names` order!
-    let include_tree_keys = matches!(tree_key_mode, RenderedRowKeyMode::ReportTree);
+    let include_tree_keys = matches!(output, InvoiceOutput::ReportTree(_));
     let mut rendered: Vec<InvoiceRenderedRow> = Vec::with_capacity(invoice_names.len() * 3);
     for inv_name in invoice_names {
         let Some(lines) = lines_by_invoice.get(inv_name.as_str()) else {
