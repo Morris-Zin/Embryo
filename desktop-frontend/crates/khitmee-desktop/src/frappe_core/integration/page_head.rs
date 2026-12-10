@@ -1265,7 +1265,13 @@ fn item_quantities<'a>(rows: impl Iterator<Item = &'a Value>) -> HashMap<&'a str
     let mut quantities = HashMap::new();
     for row in rows {
         if let Some(item) = row["item_code"].as_str() {
-            *quantities.entry(item).or_default() += number(&row["qty"]);
+            let stock_qty = crate::frappe_report::format::value_as_f64(&row["stock_qty"])
+                .filter(|qty| qty.is_finite()).unwrap_or_else(|| {
+                    let factor = crate::frappe_report::format::value_as_f64(&row["conversion_factor"])
+                        .filter(|factor| factor.is_finite() && *factor > 0.0).unwrap_or(1.0);
+                    number(&row["qty"]) * factor
+                });
+            *quantities.entry(item).or_default() += stock_qty;
         }
     }
     quantities
