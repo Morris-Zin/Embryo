@@ -470,6 +470,8 @@ fn edit_grid_field(
         edit_stock_entry_row(app, state, desk, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
         edit_journal_account(app, state, desk, row, field);
+    } else if item_uom_cell(doc, table_key, field) {
+        lookup_item_uom_factor(app, state, desk, row);
     } else if stock_warehouse_cell(doc, table_key, field) {
         edit_stock_warehouse(app, state, desk, row, field);
     } else if is_tax_account_edit(table_key, field) {
@@ -487,6 +489,43 @@ fn edit_grid_field(
         apply_tax_charge_type(app, state, row);
     }
     true
+}
+
+
+pub(super) fn item_uom_cell(doc: &Value, table: &str, field: &str) -> bool {
+    doc["doctype"] == "Item" && table == "uoms" && field == "uom"
+}
+
+fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
+    let Some(row) = doc["uoms"].get(index) else { return };
+    let Some(uom) = row["uom"].as_str().filter(|uom| !uom.is_empty()).map(str::to_owned) else { return };
+    let stock_uom = doc["stock_uom"].clone();
+    let args = serde_json::json!({"uom": uom, "stock_uom": stock_uom});
+    let cell = GridLinkCell {
+        table: "uoms".into(), index, name: row["name"].as_str().map(str::to_owned),
+        revision: crate::frappe_write::child_table::child_rows_revision(),
+    };
+    spawn_form_operation(app, desk, move || {
+        khitmee_erp::views::retry_when_busy(|| {
+            client.post_method("erpnext.stock.doctype.item.item.get_uom_conv_factor", &args)
+        })
+    }, move |app, state, desk, result| {
+        let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+        if doc["stock_uom"] != stock_uom || !cell.row(doc).is_some_and(|row| row["uom"] == uom) {
+            return;
+        }
+        match result {
+            Ok(factor) if frappe_js_truthy(&factor) => {
+                doc["uoms"][index]["conversion_factor"] = factor;
+                repaint_frappe_form(app, state);
+                refresh_grid_modal(app, state, desk, "uoms", index);
+            }
+            Ok(_) => {}
+            Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
+        }
+    });
 }
 
 pub(super) fn is_tax_account_edit(table: &str, field: &str) -> bool {
@@ -557,14 +596,14 @@ pub(super) fn edit_tax_account(app: &AppWindow, state: &mut PilotState, desk: &F
         }
         state.frappe_current_document_payload = Some(doc);
         repaint_frappe_form(app, state);
-        refresh_tax_modal(app, state, desk, index);
+        refresh_grid_modal(app, state, desk, "taxes", index);
     });
 }
 
-fn refresh_tax_modal(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, index: usize) {
+fn refresh_grid_modal(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, table: &str, index: usize) {
     let modal = &desk.write.state.child_row_modal;
-    if modal.open && modal.table_fieldname == "taxes" && modal.row_index == index {
-        let meta = grid_fields(state, "taxes").map(|(_, child)| child);
+    if modal.open && modal.table_fieldname == table && modal.row_index == index {
+        let meta = grid_fields(state, table).map(|(_, child)| child);
         if let Some(doc) = &state.frappe_current_document_payload {
             desk.write.navigate_child_row_in_modal(doc, index, meta.as_ref());
             sync_write_dialogs_to_ui(app, desk);
@@ -1321,9 +1360,11 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| journal_entry::handles(doc, &modal.table_fieldname, field));
     let stock_warehouse = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
+    let item_uom = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
     let master_item = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
-    if (tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
+    if (item_uom || tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {
@@ -1344,12 +1385,14 @@ pub(super) fn choose_child_link(
         edit_stock_entry_row(app, state, desk, modal.row_index, field);
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
+    } else if item_uom {
+        lookup_item_uom_factor(app, state, desk, modal.row_index);
     } else if stock_warehouse {
         edit_stock_warehouse(app, state, desk, modal.row_index, field);
     } else if tax_account {
         let index = modal.row_index;
         edit_tax_account(app, state, desk, index);
-        refresh_tax_modal(app, state, desk, index);
+        refresh_grid_modal(app, state, desk, "taxes", index);
     } else if field == "item_code" && !value.is_empty() {
         process_grid_item(app, state, desk, modal.table_fieldname.clone(), modal.row_index);
     } else if modal.table_fieldname == "items" && transaction_trigger_field(field) {
