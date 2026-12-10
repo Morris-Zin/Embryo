@@ -745,6 +745,12 @@ pub(super) fn form_action(
 
 pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static str, &'static str)] {
     match target {
+        "Quotation" => &[
+            ("Opportunity", "erpnext.crm.doctype.opportunity.opportunity.make_quotation"),
+        ],
+        "Material Request" => &[
+            ("Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_material_request"),
+        ],
         "Sales Order" => &[
             ("Quotation", "erpnext.selling.doctype.quotation.quotation.make_sales_order"),
         ],
@@ -773,6 +779,10 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
         ],
         _ => &[],
     }
+}
+
+pub(in crate::frappe_core) fn item_source_visible(source: &str, boot: Option<&Value>) -> bool {
+    source != "Opportunity" || frappe_boot_user_can(boot, "can_read", source)
 }
 
 /// The Create menu and Connections use the same server-side transaction mappers.

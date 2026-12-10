@@ -56,6 +56,9 @@ export component AppWindow inherits Window {
     in property <[FrappeDialogField]> frappe-source-fields;
     in property <[FrappeDialogField]> frappe-source-rows;
     in property <bool> frappe-source-more;
+    in property <bool> frappe-source-filter-open;
+    in property <[string]> frappe-source-filter-fields;
+    in property <[string]> frappe-source-custom-filters;
     in property <string> frappe-source-child-type;
     in property <bool> frappe-source-can-merge-taxes;
     callback frappe-source-event(string, string, string);
@@ -1012,6 +1015,9 @@ export component AppWindow inherits Window {
         source-fields: root.frappe-source-fields;
         source-rows: root.frappe-source-rows;
         source-more: root.frappe-source-more;
+        source-filter-open: root.frappe-source-filter-open;
+        source-filter-fields: root.frappe-source-filter-fields;
+        source-custom-filters: root.frappe-source-custom-filters;
         source-child-type: root.frappe-source-child-type;
         source-can-merge-taxes: root.frappe-source-can-merge-taxes;
         source-event(action, key, value) => { root.frappe-source-event(action, key, value); }
@@ -1630,7 +1636,7 @@ export component AppWindow inherits Window {
         cancelled => { if !root.frappe-form-busy { root.item-stock-dialog-open = false; } }
     }
     if root.link-popup-open: FrappeLinkAutocompletePopup {
-        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.item-stock-dialog-open;
+        property <bool> centered: root.quick-entry-open || root.child-modal-open || root.update-items-open || root.frappe-source-type != "" || root.item-stock-dialog-open;
         x: self.centered ? (parent.width - self.width) / 2 : clamp(root.link-popup-anchor-x, 8px, parent.width - self.width - 8px);
         y: self.centered ? max(16px, (parent.height - self.height) / 2)
             : (root.link-popup-anchor-y + self.height < parent.height

@@ -91,7 +91,7 @@ component DialogActionButton inherits Rectangle {
     }
 }
 
-component DialogTextField inherits Rectangle {
+export component DialogTextField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder-text: "";
     in property <string> accessible-name: "";

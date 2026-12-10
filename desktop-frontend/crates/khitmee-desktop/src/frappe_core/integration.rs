@@ -4247,6 +4247,8 @@ pub fn bind_full_desk_callbacks(
             if let Some((key, chosen)) = desk_ref.write.select_link_option(value.as_str()) {
                 if app.get_item_stock_dialog_open() && key == item_stock::TARGET {
                     item_stock::select_target(&app, chosen.into());
+                } else if desk_ref.source_picker.is_some() {
+                    source_picker::event(&app, &mut state.borrow_mut(), &mut desk_ref, "choose-link", &key, &chosen);
                 } else if desk_ref.update_items.is_some() {
                     update_items::edit(
                         &app,
