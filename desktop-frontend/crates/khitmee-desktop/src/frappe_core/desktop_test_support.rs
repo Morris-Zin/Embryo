@@ -43,6 +43,17 @@ impl EventLoopProxy for HeadlessPlatform {
 pub(super) struct UiEvents(mpsc::Receiver<UiEvent>);
 
 impl UiEvents {
+    pub fn until_with_timers(&self, label: &str, finished: impl Fn() -> bool) {
+        let deadline = Instant::now() + DESK_TEST_TIMEOUT;
+        while !finished() {
+            assert!(Instant::now() < deadline, "waiting for {label}: timed out");
+            slint::platform::update_timers_and_animations();
+            if let Ok(event) = self.0.recv_timeout(Duration::from_millis(10)) {
+                event();
+            }
+        }
+    }
+
     pub fn until(&self, label: &str, finished: impl Fn() -> bool) {
         let deadline = Instant::now() + DESK_TEST_TIMEOUT;
         while !finished() {
