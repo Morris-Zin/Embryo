@@ -57,7 +57,7 @@ pub(in crate::frappe_core) fn panels(
     let mut panels = Vec::new();
     let mut push = |title: &str, description: &str, actions| {
         panels.push(FrappeFormPanel { kind: "stock-levels".into(), title: title.into(),
-            description: description.into(), actions: slint_model(actions), y, height: 100.0 });
+            description: description.into(), actions: slint_model(actions), y, height: 100.0, ..Default::default() });
         y += 100.0;
     };
     if rows.is_empty() {

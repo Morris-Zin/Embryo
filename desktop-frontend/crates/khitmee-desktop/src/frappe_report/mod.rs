@@ -1,6 +1,6 @@
 pub mod export;
 pub mod format;
-mod chart;
+pub(crate) mod chart;
 mod chart_selection;
 mod dashboard_actions;
 pub(crate) use chart_selection::{ChartSelection, CHART_TYPES};

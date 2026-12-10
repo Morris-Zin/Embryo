@@ -43,6 +43,10 @@ pub(super) fn bind_dashboard(
             open_filtered_list(&app, &mut state, &mut desk, target.as_str(), filters);
         }
     });
+    app.on_frappe_party_overview_changed({
+        let (app, state) = (app.as_weak(), state.clone());
+        move |field, value| super::party_overview::change(&app.unwrap(), &mut state.borrow_mut(), &field, &value)
+    });
     app.on_frappe_dashboard_create({
         let app = app.as_weak();
         let state = state.clone();
