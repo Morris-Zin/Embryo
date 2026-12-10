@@ -1212,7 +1212,7 @@ pub(super) fn start_link_search(
     let quick = &desk.write.state.quick_entry;
     let update_items = desk.update_items.as_ref();
     let options = update_items.and_then(|dialog| dialog.search_options(key))
-        .or_else(|| desk.source_picker.as_ref()?.link_options(key))
+        .or_else(|| desk.source_picker.as_ref()?.link_options(key, state.frappe_current_document_payload.as_ref()?))
         .or_else(|| {
             let doc = state.frappe_current_document_payload.as_ref()?;
             (app.get_request_transit_open() && key == "in_transit_warehouse").then(|| serde_json::json!({

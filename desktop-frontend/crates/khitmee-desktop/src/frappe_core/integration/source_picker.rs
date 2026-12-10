@@ -2,6 +2,9 @@ use super::*;
 use khitmee_erp::write_path::extract_doctype_meta;
 use serde_json::{Value, json};
 
+mod imports;
+use imports::ItemImport;
+
 const PAGE: usize = 20;
 const SEARCH: &str = "frappe.desk.search.search_widget";
 const REQUEST_PURPOSES: [&str; 3] = ["Material Transfer", "Material Issue", "Customer Provided"];
@@ -51,6 +54,7 @@ impl ChildSource {
 #[derive(Default)]
 pub(super) struct SourcePicker {
     source: String,
+    direct: Option<ItemImport>,
     term: String,
     fields: Vec<FrappeDialogField>,
     filters: Vec<Value>,
@@ -72,6 +76,9 @@ pub(super) struct SourcePicker {
 
 impl SourcePicker {
     fn new(source: &str, target: &Value) -> Self {
+        if let Some(direct) = ItemImport::for_source(source) {
+            return Self { source: source.into(), direct: Some(direct), fields: direct.fields(target), ..Default::default() };
+        }
         let doctype = page_head::item_source_doctype(source);
         let text = |key: &str| target[key].as_str().unwrap_or_default();
         let company = ("company", "=", target["company"].clone());
@@ -200,9 +207,9 @@ impl SourcePicker {
         }
     }
 
-    pub(super) fn link_options(&self, key: &str) -> Option<Value> {
+    pub(super) fn link_options(&self, key: &str, doc: &Value) -> Option<Value> {
         self.fields.iter().any(|field| field.key == key && field.fieldtype == "Link" && !field.read_only)
-            .then(|| json!({}))
+            .then(|| self.direct.map_or_else(|| json!({}), |direct| direct.link_options(key, doc)))
     }
 
     fn show_filter_columns(&mut self, app: &AppWindow, metadata: &Value) {
@@ -296,6 +303,7 @@ pub(super) fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
         sync_write_dialogs_to_ui(app, desk);
     }
     app.set_frappe_source_type("".into());
+    app.set_frappe_source_direct(false);
     app.set_frappe_source_filter_open(false);
     app.set_frappe_source_filter_fields(Default::default());
     app.set_frappe_source_custom_filters(Default::default());
@@ -325,6 +333,8 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         {
             picker.merge_taxes = Some(false);
         }
+        let direct = picker.direct.is_some();
+        app.set_frappe_source_direct(direct);
         app.set_frappe_source_child_type(picker.child.map(|child| child.doctype).unwrap_or_default().into());
         app.set_frappe_source_can_merge_taxes(picker.merge_taxes.is_some());
         app.set_frappe_source_type(key.into());
@@ -332,6 +342,7 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         app.set_frappe_source_more(false);
         picker.show_rows(app);
         desk.source_picker = Some(picker);
+        if direct { return; }
         return search(app, state, desk, false);
     }
     let Some(picker) = desk.source_picker.as_mut() else { return };
@@ -376,16 +387,18 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         "link" => {
             let Some(field) = picker.fields.iter().find(|field| field.key == key && field.fieldtype == "Link" && !field.read_only).cloned() else { return };
             let Some(client) = state.erp_client.clone() else { return };
-            return desk_writes::start_link_search(app, desk, client, key, field.label.as_str(), field.options.as_str(), value, state, None);
+            let term = if value.is_empty() { field.value.as_str() } else { value };
+            return desk_writes::start_link_search(app, desk, client, key, field.label.as_str(), field.options.as_str(), term, state, None);
         }
         "filter" | "choose-link" => {
-            if let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) {
-                if field.fieldtype == "Select" {
-                    let Some(index) = field.select_options.iter().position(|option| option == value) else { return };
-                    field.select_index = index as i32;
-                }
-                field.value = value.into();
+            let Some(field) = picker.fields.iter_mut().find(|field| field.key == key && !field.read_only) else { return };
+            if field.fieldtype == "Select" {
+                let Some(index) = field.select_options.iter().position(|option| option == value) else { return };
+                field.select_index = index as i32;
             }
+            field.value = value.into();
+            let checkbox = field.fieldtype == "Check";
+            field.checked = checkbox && value == "1";
             if key == "material_request_type" {
                 picker.fields.retain(|field| field.key != "customer");
                 if value == REQUEST_PURPOSES[2] {
@@ -395,7 +408,7 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
                     });
                 }
             }
-            if action == "choose-link" || key == "material_request_type" {
+            if action == "choose-link" || checkbox || key == "material_request_type" {
                 app.set_frappe_source_fields(slint_model(picker.fields.clone()));
             }
         }
@@ -429,6 +442,12 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
             return picker.show_rows(app);
         }
         "submit" => {
+            if let Some(direct) = picker.direct {
+                if let Some(field) = picker.fields.iter().find(|field| field.required && field.value.trim().is_empty()) {
+                    return show_alert(format!("{} is required.", field.label), "orange");
+                }
+                return direct.submit(app, state, desk);
+            }
             if let Some(field) = picker.fields.iter().find(|field| field.required && field.value.is_empty()) {
                 return show_alert(format!("{} is required.", field.label), "orange");
             }
@@ -447,7 +466,7 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
         }
         _ => return,
     }
-    search(app, state, desk, action != "more");
+    if picker.direct.is_none() { search(app, state, desk, action != "more"); }
 }
 
 fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, debounce: bool) {

@@ -457,6 +457,7 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> new-document;
     in property <bool> compact-head: false;
     in-out property <string> source-type;
+    in property <bool> source-direct;
     in property <[FrappeDialogField]> source-fields;
     in property <[FrappeDialogField]> source-rows;
     in property <bool> source-more;
@@ -465,7 +466,7 @@ export component FrappeFormView inherits Rectangle {
     in property <[string]> source-custom-filters;
     in property <string> source-child-type;
     in property <bool> source-can-merge-taxes;
-    property <bool> source-lookup: root.source-type != "" && root.source-type != "Product Bundle" && root.source-type != "Timesheet";
+    property <bool> source-lookup: root.source-type != "" && root.source-type != "Product Bundle" && root.source-type != "Timesheet" && !root.source-direct;
     callback source-event(string, string, string);
     function close-source() {
         if root.source-lookup { root.source-event("close", "", ""); }
@@ -752,7 +753,7 @@ export component FrappeFormView inherits Rectangle {
                 picked(index, name) => {
                     root.source-name = "";
                     root.source-quantity = "1";
-                    if name == "Product Bundle" || name == "Timesheet" {
+                    if name == "Product Bundle" {
                         root.source-type = name;
                     } else {
                         root.source-event("open", name, "");
@@ -1465,7 +1466,7 @@ export component FrappeFormView inherits Rectangle {
         }
     }
 
-    if root.source-type != "": Rectangle {
+    if root.source-type != "" && !root.source-direct: Rectangle {
         width: root.width;
         height: root.height;
         background: Theme.overlay;

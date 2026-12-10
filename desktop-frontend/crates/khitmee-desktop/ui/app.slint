@@ -53,6 +53,7 @@ export component AppWindow inherits Window {
     in property <[string]> frappe-form-status-actions;
     in property <[string]> frappe-form-source-actions;
     in-out property <string> frappe-source-type;
+    in property <bool> frappe-source-direct;
     in property <[FrappeDialogField]> frappe-source-fields;
     in property <[FrappeDialogField]> frappe-source-rows;
     in property <bool> frappe-source-more;
@@ -765,9 +766,11 @@ export component AppWindow inherits Window {
             if event.text == Key.Escape {
                 if root.awesomebar-open { root.awesomebar-close-requested(); return accept; }
                 if root.link-popup-open { root.link-popup-dismissed(); return accept; }
+                if root.frappe-source-direct { root.frappe-source-event("close", "", ""); return accept; }
                 if root.request-transit-open { root.request-transit-event("close", ""); return accept; }
                 if root.comment-panel-open { root.comment-panel-open = false; return accept; }
             }
+            if root.frappe-source-direct { return reject; }
             if !event.modifiers.control || event.modifiers.alt || event.modifiers.meta { return reject; }
             if event.modifiers.shift {
                 if !root.awesomebar-open && (event.text == "r" || event.text == "R") {
@@ -1020,6 +1023,7 @@ export component AppWindow inherits Window {
         status-actions: root.frappe-form-status-actions;
         source-actions: root.frappe-form-source-actions;
         source-type <=> root.frappe-source-type;
+        source-direct: root.frappe-source-direct;
         source-fields: root.frappe-source-fields;
         source-rows: root.frappe-source-rows;
         source-more: root.frappe-source-more;
@@ -1627,6 +1631,20 @@ export component AppWindow inherits Window {
         cancel-label: "No";
         confirmed(kind) => { root.update-items-submit(true); }
         cancelled => { root.update-items-confirm = false; }
+    }
+
+    if root.frappe-source-direct: FrappeQuickEntryDialog {
+        width: parent.width; height: parent.height;
+        open: true;
+        title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : "Get Items from BOM";
+        primary-label: root.frappe-source-type == "Timesheet" ? "Get Timesheets" : "Get Items";
+        selection-dialog: true;
+        busy: root.frappe-form-busy;
+        fields: root.frappe-source-fields;
+        field-edited(key, value) => { root.frappe-source-event("filter", key, value); }
+        link-search-requested(key, target) => { root.frappe-source-event("link", key, ""); }
+        save-clicked => { root.frappe-source-event("submit", "", ""); }
+        cancelled => { root.frappe-source-event("close", "", ""); }
     }
 
     if root.request-transit-open: FrappeQuickEntryDialog {
