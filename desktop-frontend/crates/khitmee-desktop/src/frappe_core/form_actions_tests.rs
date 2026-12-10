@@ -2337,12 +2337,37 @@ fn mapping_picker_imports_only_selected_child_rows() {
         const MAP: &str = "POST /api/method/frappe.model.mapper.map_docs";
         let server = DeskServer::new(|request| match request.route.as_str() {
             route if route.starts_with("GET /api/method/frappe.desk.search.search_widget") => {
-                DeskReply::json(json!({"message": [{"name": "Q-1"}, {"name": "Q-2"}]}))
+                let url = reqwest::Url::parse(&format!("http://fixture/?{}", route.split_once('?').unwrap().1)).unwrap();
+                let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                let limit = query["page_length"].parse::<usize>().unwrap();
+                let names = if query["filters"].contains("New Buyer") {
+                    vec![json!({"name": "Q-filtered"})]
+                } else if query["filter_fields"] != r#"["name"]"# || query["txt"] == "filtered" {
+                    vec![json!({"name": "Q-1"}), json!({"name": "Q-2"})]
+                } else {
+                    (1..=limit).map(|index| json!({"name": format!("Q-{index}")})).collect()
+                };
+                DeskReply::json(json!({"message": names}))
             }
-            CHILDREN if request.body.contains("Quotation Item") => DeskReply::json(json!({"message": [
-                {"name": "ROW-1", "parent": "Q-1", "item_code": "Item 1", "qty": 7},
-                {"name": "ROW-2", "parent": "Q-1", "item_code": "Item 2", "qty": 4},
-            ]})),
+            CHILDREN if request.body.contains("Quotation Item") => {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                let filters: Value = serde_json::from_str(args["filters"].as_str().unwrap()).unwrap();
+                let names = filters[1][2].as_array().unwrap();
+                assert_eq!(filters[0], json!(["parentfield", "=", "items"]));
+                let mut rows = vec![json!({"name": "ROW-1", "parent": "Q-1", "item_code": "Item 1", "qty": 7})];
+                if names == &[json!("Q-filtered")] {
+                    rows = vec![json!({"name": "ROW-filtered", "parent": "Q-filtered", "item_code": "Filtered", "qty": 1})];
+                }
+                if names.len() >= 25 {
+                    rows.push(json!({"name": "ROW-2", "parent": "Q-1", "item_code": "Item 2", "qty": 4}));
+                }
+                if names.contains(&json!("Q-30")) {
+                    assert_eq!(names.len(), 45);
+                    assert_eq!(args["limit_page_length"], 45);
+                    rows.push(json!({"name": "ROW-30", "parent": "Q-30", "item_code": "Item 30", "qty": 2}));
+                }
+                DeskReply::json(json!({"message": rows}))
+            }
             MAP => DeskReply::json(json!({"message": {"doctype": "Sales Order",
                 "name": "new-sales-order-1", "docstatus": 0, "__islocal": 1,
                 "items": [{"item_code": "Item 2", "qty": 4}]}})),
@@ -2367,6 +2392,18 @@ fn mapping_picker_imports_only_selected_child_rows() {
         events.until_with_timers("item choices", || app.get_frappe_source_rows().row_data(1)
             .is_some_and(|row| row.key == "ROW-2" && row.label.contains("Item 2")));
         app.invoke_frappe_source_event("check".into(), "ROW-2".into(), "1".into());
+        assert!(app.get_frappe_source_more());
+        app.invoke_frappe_source_event("more".into(), "".into(), "".into());
+        events.until_with_timers("child on the next parent page", || app.get_frappe_source_rows().iter()
+            .any(|row| row.key == "ROW-30"));
+        assert!(app.get_frappe_source_rows().iter().any(|row| row.key == "ROW-2" && row.checked));
+        app.invoke_frappe_source_event("check".into(), "ROW-30".into(), "1".into());
+        app.invoke_frappe_source_event("search".into(), "".into(), "filtered".into());
+        events.until_with_timers("filtered child list", || !app.get_frappe_source_more());
+        app.invoke_frappe_source_event("filter".into(), "party_name".into(), "New Buyer".into());
+        events.until_with_timers("updated parent filter", || app.get_frappe_source_rows().iter()
+            .any(|row| row.key == "ROW-filtered"));
+        assert!(app.get_frappe_source_rows().iter().any(|row| row.key == "ROW-30" && row.checked));
         app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
         events.until_with_timers("specific mapped row", || {
             fixture.state.borrow().frappe_current_document_payload.as_ref()
@@ -2381,15 +2418,18 @@ fn mapping_picker_imports_only_selected_child_rows() {
         assert!(query.contains("doctype=Quotation"));
         assert_eq!(serde_json::from_str::<Value>(&child.body).unwrap(), json!({
             "doctype": "Quotation Item", "parent": "Quotation",
-            "filters": r#"[["parentfield","=","items"],["parent","in",["Q-1","Q-2"]]]"#,
+            "filters": json!([["parentfield", "=", "items"], ["parent", "in",
+                (1..=25).map(|index| format!("Q-{index}")).collect::<Vec<_>>(),
+            ]]).to_string(),
             "fields": r#"["name","parent","item_code","item_name","qty","rate","amount"]"#,
             "order_by": "parent", "limit_page_length": 25,
         }));
         let mapper = requests.iter().find(|request| request.route == MAP).unwrap();
         let payload: Value = serde_json::from_str(&mapper.body).unwrap();
-        assert_eq!(payload["source_names"], r#"["Q-1"]"#);
+        assert_eq!(payload["source_names"], r#"["Q-1","Q-30"]"#);
         assert_eq!(serde_json::from_str::<Value>(payload["args"].as_str().unwrap()).unwrap(), json!({
-            "party_name": "Buyer", "allow_child_item_selection": 1, "filtered_children": ["ROW-2"],
+            "party_name": "New Buyer", "allow_child_item_selection": 1,
+            "filtered_children": ["ROW-2", "ROW-30"], "search_term": "filtered",
         }));
     });
 }

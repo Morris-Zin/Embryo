@@ -1631,10 +1631,14 @@ mod tests {
                 SOURCE => {
                     let args: Value = serde_json::from_str(&request.body).unwrap();
                     assert_eq!(args["doctype"], "Purchase Order");
-                    let mut rows = vec![json!({"item_code": "Widget", "qty": 3})];
-                    if args["name"] == "PO-2" {
-                        rows.push(json!({"item_code": "Widget", "qty": 3}));
-                    }
+                    let rows = match args["name"].as_str().unwrap() {
+                        "PO-1" => vec![json!({"item_code": "Widget", "qty": 3, "stock_qty": 12})],
+                        "PO-2" => vec![
+                            json!({"item_code": "Widget", "qty": 3, "conversion_factor": 2}),
+                            json!({"item_code": "Widget", "qty": 3, "conversion_factor": 2}),
+                        ],
+                        _ => vec![json!({"item_code": "Widget", "qty": 3, "conversion_factor": 2})],
+                    };
                     DeskReply::json(json!({"docs": [{
                         "doctype": "Purchase Order", "name": args["name"], "items": rows,
                     }]}))
@@ -1660,10 +1664,10 @@ mod tests {
                 state.frappe_current_document_payload = Some(json!({
                     "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
                     "items": [
-                        {"item_code": "Widget", "qty": 1, "purchase_order": "PO-1"},
-                        {"item_code": "Widget", "qty": 2, "purchase_order": "PO-1"},
-                        {"item_code": "Widget", "qty": 3, "purchase_order": "PO-2"},
-                        {"item_code": "Widget", "qty": 3, "purchase_order": "PO-3"},
+                        {"item_code": "Widget", "qty": 1, "conversion_factor": 6, "purchase_order": "PO-1"},
+                        {"item_code": "Widget", "qty": 1, "conversion_factor": 6, "purchase_order": "PO-1"},
+                        {"item_code": "Widget", "qty": 6, "purchase_order": "PO-2"},
+                        {"item_code": "Widget", "qty": 1, "stock_qty": 6, "purchase_order": "PO-3"},
                     ],
                 }));
                 state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
