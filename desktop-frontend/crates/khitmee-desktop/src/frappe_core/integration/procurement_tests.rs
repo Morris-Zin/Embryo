@@ -95,7 +95,9 @@ fn procurement_split_invalidates_cached_reads_after_leaving_the_form() {
         let server = DeskServer::new(|request| match request.route.as_str() {
             "POST /api/method/erpnext.stock.doctype.material_request.material_request.get_item_default_suppliers" => {
                 DeskReply::json(json!({"message": [{"material_request_item": "LINE-1",
-                    "item_code": "PART", "pending_qty": 3, "supplier": "Vendor"}]}))
+                    "item_code": "PART", "pending_qty": 3, "supplier": "Vendor"},
+                    {"material_request_item": "LINE-2", "item_code": "OTHER", "pending_qty": 1, "supplier": "Other Vendor"}
+                ]}))
             }
             "POST /api/method/erpnext.stock.doctype.material_request.material_request.make_purchase_orders_by_supplier" => {
                 assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
@@ -112,6 +114,7 @@ fn procurement_split_invalidates_cached_reads_after_leaving_the_form() {
         let app = &fixture.app;
         app.invoke_frappe_action_selected("Subcontracted Purchase Order".into());
         events.until("supplier split", || app.get_procurement_dialog_open());
+        app.invoke_procurement_event("edit".into(), "check:1".into(), "0".into());
         let before = fixture.state.borrow().desk_loads.write_revision;
         app.invoke_procurement_event("submit".into(), "".into(), "".into());
         assert!(app.get_procurement_dialog_busy());
