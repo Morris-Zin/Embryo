@@ -99,6 +99,7 @@ pub(crate) struct DeskLoads {
     pub(super) report_columns: std::collections::VecDeque<(Route, Vec<crate::frappe_report::GridColumnDto>)>,
     pub(super) form: RouteGeneration,
     party_overview: [RouteGeneration; 3],
+    party_overview_open: RouteGeneration,
     pub(super) tree_search: RouteGeneration,
     pub(super) tree_search_requested: bool,
     pub(super) write_revision: u64,

@@ -3,12 +3,23 @@ use crate::{ReportChartPlot, ReportChartSample};
 use khitmee_erp::report::ReportChart;
 
 pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
+    project_formatted(chart, short_number, short_number, |value| value.to_string())
+}
+
+pub(crate) fn project_formatted(
+    chart: &ReportChart,
+    axis: impl Fn(f64) -> String,
+    value: impl Fn(f64) -> String,
+    detail: impl Fn(f64) -> String,
+) -> ReportChartPlot {
     let slots = chart.labels.len();
     let kind = match chart.chart_type.as_str() {
-        "pie" => return circular_plot(chart, "Pie"),
-        "donut" => return circular_plot(chart, "Donut"),
-        "percentage" => return circular_plot(chart, "Percentage"),
+        "pie" => return circular_plot(chart, "Pie", value, detail),
+        "donut" => return circular_plot(chart, "Donut", value, detail),
+        "percentage" => return circular_plot(chart, "Percentage", value, detail),
         "line" => "Line",
+        "area" => "Area",
+        "horizontal-bar" => "Horizontal Bar",
         _ => "Bar",
     };
     let (low, high) = chart.datasets.iter().flat_map(|series| series.values.iter().take(slots))
@@ -19,14 +30,15 @@ pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
     for (index, dataset) in chart.datasets.iter().enumerate() {
         let mut previous_ratio = 0.0;
         let name = if dataset.name.is_empty() { format!("Series {}", index + 1) } else { dataset.name.clone() };
-        for (slot, (label, value)) in chart.labels.iter().zip(&dataset.values).enumerate() {
-            let ratio = (value - low) / range;
+        for (slot, (label, amount)) in chart.labels.iter().zip(&dataset.values).enumerate() {
+            let ratio = (amount - low) / range;
+            let formatted = value(*amount);
             samples.push(ReportChartSample {
                 slot: slot as i32,
                 series: index as i32,
                 label: label.as_str().into(),
-                value: short_number(*value).into(),
-                detail: format!("{label} · {name} · {value}").into(),
+                detail: format!("{label} · {name} · {}", detail(*amount)).into(),
+                value: formatted.into(),
                 ratio: ratio as f32,
                 previous_ratio,
                 start: 0.0,
@@ -36,7 +48,7 @@ pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
         }
         series.push(name.into());
     }
-    let ticks = (0..=4).map(|index| short_number(low + range * index as f64 / 4.0).into()).collect();
+    let ticks = (0..=4).map(|index| axis(low + range * index as f64 / 4.0).into()).collect();
     ReportChartPlot {
         kind: kind.into(),
         title: chart.title.as_str().into(),
@@ -46,6 +58,7 @@ pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
         labels: slint_model(chart.labels.iter().map(|label| label.as_str().into()).collect()),
         samples: slint_model(samples),
         series: slint_model(series),
+        ..Default::default()
     }
 }
 
@@ -58,7 +71,7 @@ fn chart_colors(chart: &ReportChart) -> slint::ModelRc<slint::Color> {
     }).collect())
 }
 
-fn circular_plot(chart: &ReportChart, kind: &str) -> ReportChartPlot {
+fn circular_plot(chart: &ReportChart, kind: &str, format: impl Fn(f64) -> String, detail: impl Fn(f64) -> String) -> ReportChartPlot {
     let slices: Vec<_> = chart.labels.iter().enumerate().filter_map(|(slot, label)| {
         let value = chart.datasets.iter().filter_map(|series| series.values.get(slot)).sum::<f64>();
         (value >= 0.0).then_some((label, value))
@@ -68,11 +81,12 @@ fn circular_plot(chart: &ReportChart, kind: &str) -> ReportChartPlot {
     let samples = slices.iter().enumerate().map(|(slot, (label, value))| {
         let start = if total > 0.0 { (sum / total) as f32 } else { 0.0 };
         sum += value;
+        let formatted = format(*value);
         ReportChartSample {
             slot: slot as i32,
             label: label.as_str().into(),
-            value: short_number(*value).into(),
-            detail: format!("{label} · {value}").into(),
+            detail: format!("{label} · {}", detail(*value)).into(),
+            value: formatted.into(),
             start,
             end: if total > 0.0 { (sum / total) as f32 } else { 0.0 },
             ..Default::default()
