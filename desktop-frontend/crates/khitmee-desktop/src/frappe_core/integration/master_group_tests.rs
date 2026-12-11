@@ -108,7 +108,7 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
             } else {
                 doc["credit_limits"][0]["credit_limit"].as_f64().unwrap()
             };
-            if amount == 800.0 {
+            if amount == 1800.0 {
                 doc.as_object_mut().unwrap().remove("__unsaved");
                 DeskReply::json(json!({"docs": [doc]}))
             } else {
@@ -128,11 +128,15 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
         open();
         assert!(app.get_customer_credit_open());
         assert_eq!(amount(), "500");
-        app.invoke_customer_credit_edited("credit_limit".into(), "500x".into());
-        app.invoke_customer_credit_save();
-        assert!(app.get_customer_credit_open());
-        assert_eq!(app.get_customer_credit_error(), "Enter a valid credit limit.");
-        assert!(!server.requests.lock().unwrap().iter().any(|req| req.route == SAVE));
+        for invalid in ["500x", "NaN", "Infinity", "-inf", "1e999"] {
+            app.invoke_customer_credit_edited("credit_limit".into(), invalid.into());
+            app.invoke_customer_credit_save();
+            assert!(app.get_customer_credit_open());
+            assert_eq!(amount(), invalid);
+            assert_eq!(app.get_customer_credit_error(), "Enter a valid credit limit.");
+            assert_eq!(limits(), json!([{"company": "Company A", "credit_limit": 500}]));
+            assert!(!server.requests.lock().unwrap().iter().any(|req| req.route == SAVE));
+        }
         app.invoke_customer_credit_edited("credit_limit".into(), "900".into());
         app.invoke_customer_credit_save();
         events.until("failed credit limit save", || !app.get_frappe_form_busy());
@@ -150,10 +154,10 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
 
         open();
         app.invoke_customer_credit_edited("company".into(), "Company B".into());
-        app.invoke_customer_credit_edited("credit_limit".into(), "800".into());
+        app.invoke_customer_credit_edited("credit_limit".into(), " 1,800 ".into());
         app.invoke_customer_credit_save();
         events.until("saved credit limit", || !app.get_frappe_form_busy());
-        assert_eq!(limits()[1]["credit_limit"].as_f64(), Some(800.0));
+        assert_eq!(limits()[1]["credit_limit"].as_f64(), Some(1800.0));
         assert!(!fixture.state.borrow().frappe_form_dirty);
         assert_eq!(app.get_frappe_banner_text(), "Credit limit updated");
         assert_eq!(server.requests.lock().unwrap().iter().filter(|req| req.route == SAVE).count(), 3);

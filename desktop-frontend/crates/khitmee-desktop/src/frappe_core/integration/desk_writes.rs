@@ -123,6 +123,7 @@ fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
     app.get_frappe_form_busy()
         || !app.get_frappe_show_primary_action()
         || doc["docstatus"].as_i64().unwrap_or(0) != 0
+        || super::journal_actions::reversal_field_locked(doc, table["fieldname"].as_str().unwrap_or_default())
         || value_is_truthy(table.get("read_only"))
 }
 
@@ -210,17 +211,20 @@ pub(super) fn bind_grid(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
-            let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
+            let PilotState { frappe_boot, frappe_current_document_payload, .. } = &mut *state;
+            let Some(doc) = frappe_current_document_payload.as_mut() else { return };
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
             super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
-                journal_entry::initialize_account(doc, index);
+                journal_entry::initialize_account(doc, index, frappe_boot.as_ref());
                 refresh_journal_totals(&mut state, key.as_str());
             } else if key == "items" && doc["doctype"] == "Stock Entry" {
                 stock_warehouses::inherit_row_defaults(doc, index);
+                stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
             }
             state.frappe_form_dirty = true;
             let name = state.frappe_current_document.clone();
@@ -278,6 +282,7 @@ pub(super) fn bind_grid(
             let mut draft = original.clone();
             let child_doctype = table["options"].as_str().unwrap_or_default();
             let fields = frappe_fields(&child);
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
             remove_untouched_starter_row(&mut draft, key.as_str(), &child);
             let mut item_rows = Vec::new();
             for row in rows {
@@ -285,6 +290,7 @@ pub(super) fn bind_grid(
                 super::master_fields::initialize_child(&mut draft, key.as_str(), index);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
+                    stock_entry::inherit_tracking_preference(&mut draft["items"][index], legacy_tracking);
                 }
                 for (field, value) in row {
                     let fieldtype = fields.iter().find(|definition| definition["fieldname"] == field.as_str())
@@ -295,7 +301,7 @@ pub(super) fn bind_grid(
                     }
                 }
             }
-            let stock_items = stock_entry::handles(&draft, key.as_str(), "item_code");
+            let stock_items = !upload && stock_entry::handles(&draft, key.as_str(), "item_code");
             if !item_rows.is_empty() && (stock_items || transaction_item_doctype(active_frappe_doctype(&state))) {
                 let Some(client) = state.erp_client.clone() else { return false };
                 let original = original.clone();
@@ -506,6 +512,14 @@ pub(super) fn item_uom_cell(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == "Item" && table == "uoms" && field == "uom"
 }
 
+fn project_item_uom_field(app: &AppWindow, key: &str, value: &str) {
+    let fields = app.get_child_modal_fields();
+    if let Some((index, mut field)) = fields.iter().enumerate().find(|(_, field)| field.key == key) {
+        field.value = value.into();
+        fields.set_row_data(index, field);
+    }
+}
+
 fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize) {
     let Some(client) = state.erp_client.clone() else { return };
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
@@ -517,24 +531,50 @@ fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskCo
         table: "uoms".into(), index, name: row["name"].as_str().map(str::to_owned),
         revision: crate::frappe_write::child_table::child_rows_revision(),
     };
+    if desk.form_draft.pending.get() {
+        let mut pending = desk.pending_item_uoms.borrow_mut();
+        if !pending.contains(&cell) {
+            pending.push_back(cell);
+        }
+        return;
+    }
+    let original_factor = row["conversion_factor"].clone();
+    app.set_item_uom_lookup_pending(true);
     spawn_form_operation(app, desk, move || {
         khitmee_erp::views::retry_when_busy(|| {
             client.post_method("erpnext.stock.doctype.item.item.get_uom_conv_factor", &args)
         })
     }, move |app, state, desk, result| {
-        let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
-        if doc["stock_uom"] != stock_uom || !cell.row(doc).is_some_and(|row| row["uom"] == uom) {
-            return;
-        }
-        match result {
-            Ok(factor) if frappe_js_truthy(&factor) => {
-                doc["uoms"][index]["conversion_factor"] = factor;
-                repaint_frappe_form(app, state);
-                refresh_grid_modal(app, state, desk, "uoms", index);
+        if let Some(doc) = state.frappe_current_document_payload.as_mut().filter(|doc| {
+            doc["stock_uom"] == stock_uom && cell.row(doc)
+                .is_some_and(|row| row["uom"] == uom && row["conversion_factor"] == original_factor)
+        }) {
+            match result {
+                Ok(factor) if frappe_js_truthy(&factor) => {
+                    let modal = &mut desk.write.state.child_row_modal;
+                    if modal.open && modal.table_fieldname == "uoms" && modal.row_index == index {
+                        if let Some(field) = modal.fields.iter().find(|field| field.key == "uom") {
+                            project_item_uom_field(app, "uom", &field.value);
+                        }
+                        if let Some(field) = modal.fields.iter_mut().find(|field| field.key == "conversion_factor") {
+                            field.value = crate::frappe_write::state::json_value_to_display_string(Some(&factor));
+                            project_item_uom_field(app, "conversion_factor", &field.value);
+                        }
+                    }
+                    doc["uoms"][index]["conversion_factor"] = factor;
+                    repaint_frappe_form(app, state);
+                }
+                Ok(_) => {}
+                Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
             }
-            Ok(_) => {}
-            Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
         }
+        while !desk.form_draft.pending.get() {
+            let Some(cell) = desk.pending_item_uoms.borrow_mut().pop_front() else { break; };
+            if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some() {
+                lookup_item_uom_factor(app, state, desk, cell.index);
+            }
+        }
+        app.set_item_uom_lookup_pending(desk.form_draft.pending.get());
     });
 }
 
@@ -1238,7 +1278,8 @@ pub(super) fn start_link_search(
             }))
         })
         .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)))
-        .or_else(|| stock_selector::link_options(state, quick, key));
+        .or_else(|| stock_selector::link_options(state, quick, key))
+        .or_else(|| super::journal_actions::link_options(state, quick, key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let party_filters = super::party_items::search_filters(state, desk, key, target);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
@@ -1363,14 +1404,15 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
+            let quality_link = super::stock_production::quality_link_seed(&state.borrow(), &desk).is_some();
             app.set_link_popup_allow_create(!app.get_item_stock_dialog_open()
                 && desk.source_picker.is_none()
                 && desk.procurement_dialog.is_none()
                 && !app.get_request_transit_open()
                 && desk.update_items.is_none()
                 && !desk.write.state.quick_entry.open
-                && !desk.write.state.child_row_modal.open
-                && desk.write.state.link_popup.grid_cell.is_none()
+                && (quality_link || (!desk.write.state.child_row_modal.open
+                    && desk.write.state.link_popup.grid_cell.is_none()))
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
                     &desk.write.state.link_popup.target_doctype));
             sync_write_dialogs_to_ui(&app, &desk);
@@ -1411,9 +1453,10 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
     let item_uom = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
-    let master_item = state.frappe_current_document_payload.as_ref()
-        .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
-    if (item_uom || tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
+    if app.get_frappe_form_busy()
+        && (tax_account || stock_item || journal_account || stock_warehouse
+            || item_uom && !app.get_item_uom_lookup_pending())
+    {
         return;
     }
     if tax_account {
@@ -1435,6 +1478,7 @@ pub(super) fn choose_child_link(
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
     } else if item_uom {
+        project_item_uom_field(app, "uom", value);
         lookup_item_uom_factor(app, state, desk, modal.row_index);
     } else if stock_warehouse {
         edit_stock_warehouse(app, state, desk, modal.row_index, field);
@@ -1496,6 +1540,7 @@ pub(super) fn choose_form_link(
             || super::party_groups::supplier_group_edited(doc, &key)
             || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
+            || super::stock_manufacturing::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
@@ -1646,6 +1691,10 @@ fn apply_edited_header(
         journal_entry::edit_header(client, doc, key, settings)?;
         return Ok(None);
     }
+    if super::stock_manufacturing::handles(doc, key) {
+        super::stock_manufacturing::edit_header(client, doc, key)?;
+        return Ok(None);
+    }
     if transaction_header && key == "shipping_rule" {
         return Ok(transaction_triggers::apply_shipping_rule(client, doc, settings));
     }
@@ -1696,19 +1745,24 @@ fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControll
     let defaults = state.sysdefaults.clone();
     let boot = state.frappe_boot.clone();
     let metadata = state.frappe_metadata.get("Stock Entry").cloned();
+    let selector_enabled = !boot.as_ref().is_some_and(|boot|
+        frappe_js_truthy(&boot["sysdefaults"]["disable_serial_no_and_batch_selector"]));
     let input = input.to_owned();
     spawn_form_operation(app, desk, move || {
         let settings = TransactionSettings { defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref() };
         let precision = settings.precision(&doc);
-        stock_entry::scan(&client, &mut doc, &input, child.as_ref(), &precision).map(|message| (doc, message))
-    }, move |app, state, _, result| {
+        stock_entry::scan(&client, &mut doc, &input, child.as_ref(), &precision).map(|outcome| (doc, outcome))
+    }, move |app, state, desk, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
         match result {
-            Ok((doc, message)) => {
+            Ok((doc, outcome)) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
                 repaint_frappe_form(app, state);
-                show_alert(message, "green");
+                show_alert(outcome.message, "green");
+                if let Some(index) = outcome.selector_row.filter(|_| selector_enabled) {
+                    stock_selector::open(app, state, desk, index);
+                }
             }
             Err(error) => show_alert(error, "red"),
         }
@@ -1745,6 +1799,7 @@ pub(crate) fn edit_transaction_header(
             || super::party_groups::supplier_group_edited(doc, key)
             || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
+            || super::stock_manufacturing::handles(doc, key)
             || journal_entry::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
@@ -1903,8 +1958,15 @@ pub(super) fn open_new_form(
     state: &mut PilotState,
     desk: &mut FullDeskControllers,
     doctype: String,
-    draft: Option<Value>,
+    mut draft: Option<Value>,
 ) {
+    if doctype == "Stock Entry" && stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref()) {
+        if let Some(items) = draft.as_mut().and_then(|doc| doc["items"].as_array_mut()) {
+            for row in items {
+                stock_entry::inherit_tracking_preference(row, true);
+            }
+        }
+    }
     navigate_route(app, state, desk, Route::NewForm { doctype: doctype.clone() });
     state.frappe_current_document.clear();
     state.frappe_current_document_payload = Some(draft.unwrap_or_else(|| {
