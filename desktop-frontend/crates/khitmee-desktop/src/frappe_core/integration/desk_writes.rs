@@ -123,6 +123,7 @@ fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
     app.get_frappe_form_busy()
         || !app.get_frappe_show_primary_action()
         || doc["docstatus"].as_i64().unwrap_or(0) != 0
+        || super::journal_actions::reversal_field_locked(doc, table["fieldname"].as_str().unwrap_or_default())
         || value_is_truthy(table.get("read_only"))
 }
 
@@ -210,14 +211,15 @@ pub(super) fn bind_grid(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
-            let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+            let PilotState { frappe_boot, frappe_current_document_payload, .. } = &mut *state;
+            let Some(doc) = frappe_current_document_payload.as_mut() else { return };
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
             super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
-                journal_entry::initialize_account(doc, index);
+                journal_entry::initialize_account(doc, index, frappe_boot.as_ref());
                 refresh_journal_totals(&mut state, key.as_str());
             } else if key == "items" && doc["doctype"] == "Stock Entry" {
                 stock_warehouses::inherit_row_defaults(doc, index);
@@ -1272,7 +1274,8 @@ pub(super) fn start_link_search(
             }))
         })
         .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)))
-        .or_else(|| stock_selector::link_options(state, quick, key));
+        .or_else(|| stock_selector::link_options(state, quick, key))
+        .or_else(|| super::journal_actions::link_options(state, quick, key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let party_filters = super::party_items::search_filters(state, desk, key, target);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
