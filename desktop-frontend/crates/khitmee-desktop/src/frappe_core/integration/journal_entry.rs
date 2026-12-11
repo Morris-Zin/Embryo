@@ -474,9 +474,11 @@ mod tests {
                 let mut state = fixture.state.borrow_mut();
                 let fields = &mut state.frappe_metadata.get_mut("Journal Entry").unwrap()["docs"][1]["fields"];
                 fields.as_array_mut().unwrap().extend([
-                    json!({"fieldname":"debit_in_account_currency","fieldtype":"Currency","label":"Debit","in_list_view":1}),
+                    json!({"fieldname":"debit_in_account_currency","fieldtype":"Currency","label":"Debit","in_list_view":1,
+                        "options":"account_currency"}),
                     json!({"fieldname":"exchange_rate","fieldtype":"Float","label":"Exchange Rate"}),
                 ]);
+                state.sysdefaults.default_currency = "MMK".into();
                 state.frappe_current_document_payload.as_mut().unwrap()["multi_currency"] = json!(0);
                 crate::frappe_core::form::repaint_frappe_form(app, &mut state);
             }

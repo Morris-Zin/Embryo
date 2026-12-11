@@ -1547,7 +1547,7 @@ pub(crate) fn append_frappe_child_table(
         let mut column_x = grid_x;
         let grid_end = child_x + child_width - 30.0;
         for (_, label, numeric, fieldtype, _, column_width, reqd, _, options, _) in &in_list {
-            let label = if fieldtype == "Currency" && !options.is_empty() {
+            let label = if journal_meta.is_none() && fieldtype == "Currency" && !options.is_empty() {
                 let (code, _) = currency(document, options);
                 if code.is_empty() { label.clone() } else { format!("{label} ({code})") }
             } else {
