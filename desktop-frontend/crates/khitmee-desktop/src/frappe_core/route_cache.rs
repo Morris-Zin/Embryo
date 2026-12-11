@@ -3,7 +3,7 @@ use crate::{runtime::spawn_erp_background, AppWindow};
 use khitmee_erp::views::retry_when_busy;
 use khitmee_erp::{ErpClient, ErpResult};
 use khitmee_erp::workspace::WorkspacePage;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slint::ComponentHandle;
 use std::collections::hash_map::DefaultHasher;
@@ -24,6 +24,51 @@ fn cache_path(client: &ErpClient, category: &str, name: &str) -> Option<PathBuf>
     let mut key = DefaultHasher::new();
     (client.base_url(), client.username(), name).hash(&mut key);
     Some(local.join(category).join(format!("{:016x}.json", key.finish())))
+}
+
+pub(super) fn boot_path(client: &ErpClient) -> Option<PathBuf> {
+    cache_path(client, "boot-cache-v1", "boot")
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedBoot {
+    session: String,
+    csrf_token: String,
+    boot: Value,
+}
+
+fn session_key(client: &ErpClient) -> Option<String> {
+    let mut key = DefaultHasher::new();
+    client.session_sid()?.hash(&mut key);
+    Some(format!("{:016x}", key.finish()))
+}
+
+/// Returns the boot cached for this site, user and session, restoring its CSRF token.
+pub(super) fn cached_boot(client: &ErpClient, path: Option<PathBuf>) -> Option<Value> {
+    let entry: CachedBoot = serde_json::from_slice(&fs::read(path?).ok()?).ok()?;
+    let user = entry.boot.pointer("/user/name").and_then(Value::as_str);
+    if entry.session != session_key(client)? || entry.csrf_token.is_empty() || !entry.boot.is_object()
+        || user.is_some_and(|user| user != client.username())
+    {
+        return None;
+    }
+    client.set_csrf_token(entry.csrf_token);
+    Some(entry.boot)
+}
+
+pub(super) fn fetch_boot(client: &ErpClient, path: Option<PathBuf>) -> Option<Value> {
+    let html = retry_when_busy(|| client.app_html()).ok()?;
+    let boot = super::boot::frappe_extract_boot(&html)?;
+    if let (Some(path), Some(session), Some(csrf_token)) = (path, session_key(client), client.csrf_token()) {
+        write_cache(path, &CachedBoot { session, csrf_token, boot: boot.clone() });
+    }
+    Some(boot)
+}
+
+pub(super) fn forget_boot(client: &ErpClient) {
+    if let Some(path) = boot_path(client) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn metadata_path(client: &ErpClient, doctype: &str) -> Option<PathBuf> {

@@ -16,6 +16,8 @@ pub(super) mod party_overview;
 mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
+mod boot_cache_tests;
+#[cfg(test)]
 mod item_opening_tests;
 pub(super) mod item_prices;
 #[cfg(test)]
@@ -238,17 +240,49 @@ pub(crate) struct AuthenticatedSession {
     client: ErpClient,
     session: SessionInfo,
     boot: Option<serde_json::Value>,
+    cached_boot: bool,
 }
 
 impl AuthenticatedSession {
     pub(crate) fn load(client: ErpClient, session: SessionInfo, defer_defaults: bool) -> Self {
-        let boot = khitmee_erp::views::retry_when_busy(|| client.app_html()).ok()
-            .and_then(|html| crate::frappe_core::boot::frappe_extract_boot(&html));
+        Self::load_with_cache(client, session, defer_defaults, super::route_cache::boot_path)
+    }
+
+    fn load_with_cache(
+        client: ErpClient,
+        session: SessionInfo,
+        defer_defaults: bool,
+        boot_path: impl Fn(&ErpClient) -> Option<std::path::PathBuf>,
+    ) -> Self {
+        let cached = super::route_cache::cached_boot(&client, boot_path(&client));
+        let cached_boot = cached.is_some();
+        let boot = cached.or_else(|| super::route_cache::fetch_boot(&client, boot_path(&client)));
         if !defer_defaults {
             client.system_defaults();
         }
-        Self { client, session, boot }
+        Self { client, session, boot, cached_boot }
     }
+}
+
+fn revalidate_boot(app: &AppWindow, client: ErpClient, stale: serde_json::Value) {
+    crate::runtime::spawn_erp_background(app.as_weak(), move || {
+        let fresh = super::route_cache::fetch_boot(&client, super::route_cache::boot_path(&client));
+        (client, fresh)
+    }, move |app, (client, fresh)| {
+        let Some(fresh) = fresh.filter(|fresh| *fresh != stale) else { return };
+        let Some((state, desk)) = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone()) else { return };
+        {
+            let mut state = state.borrow_mut();
+            let same_session = state.erp_client.as_ref().is_some_and(|current| {
+                current.base_url() == client.base_url() && current.username() == client.username()
+            });
+            if !same_session || state.frappe_boot.as_ref() != Some(&stale) {
+                return;
+            }
+            state.frappe_boot = Some(fresh);
+        }
+        let _ = start_sidebar_async(&app, &desk);
+    });
 }
 
 pub(crate) const DEFAULT_FRAPPE_DOCTYPE: &str = "Sales Invoice";
@@ -1507,7 +1541,8 @@ fn start_login_async(
 pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: AuthenticatedSession) {
     let context = WORKSPACE_ASYNC_CONTEXT.with(|slot| slot.borrow().clone());
     if let Some((state, desk)) = context {
-        let AuthenticatedSession { client, session, boot } = authenticated;
+        let AuthenticatedSession { client, session, boot, cached_boot } = authenticated;
+        let stale = boot.clone().filter(|_| cached_boot).map(|boot| (client.clone(), boot));
         state.borrow_mut().frappe_boot = boot;
         {
             let mut desk_ref = desk.borrow_mut();
@@ -1516,6 +1551,9 @@ pub(crate) fn attach_restored_session(app: &AppWindow, authenticated: Authentica
             sync_login_to_ui(app, &desk_ref);
         }
         finish_authenticated_navigation(app, &state, &desk);
+        if let Some((client, boot)) = stale {
+            revalidate_boot(app, client, boot);
+        }
     }
 }
 
@@ -1810,7 +1848,11 @@ fn handle_workspace_async_message(
                 if !desk_ref.login_generation.is_current(generation) {
                     return;
                 }
+                let mut stale = None;
                 let result = result.map(|authenticated| {
+                    if authenticated.cached_boot {
+                        stale = authenticated.boot.clone().map(|boot| (authenticated.client.clone(), boot));
+                    }
                     state.borrow_mut().frappe_boot = authenticated.boot;
                     (authenticated.client, authenticated.session)
                 });
@@ -1818,11 +1860,14 @@ fn handle_workspace_async_message(
                     .workspace
                     .finish_login(result, &username, remember_server);
                 sync_login_to_ui(app, &desk_ref);
-                outcome
+                outcome.map(|_| stale)
             };
             app.set_startup_connecting(false);
-            if outcome.is_ok() {
+            if let Ok(stale) = outcome {
                 finish_authenticated_navigation(app, state, desk);
+                if let Some((client, boot)) = stale {
+                    revalidate_boot(app, client, boot);
+                }
             } else {
                 app.set_current_screen(8);
             }
@@ -3671,6 +3716,9 @@ pub fn bind_full_desk_callbacks(
             desk_ref.write.state.confirm_dialog.close();
             if let Err(error) = crate::app_state::delete_stored_session(desk_ref.session_store.as_ref()) {
                 app.set_status_text(error.into());
+            }
+            if let Some(client) = desk_ref.workspace.client() {
+                super::route_cache::forget_boot(client);
             }
             let _ = desk_ref.workspace.logout();
             desk_ref.sidebar_pending = false;
