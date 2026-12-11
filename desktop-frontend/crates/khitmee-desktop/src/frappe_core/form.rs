@@ -2342,7 +2342,7 @@ pub(crate) fn refresh_frappe_form_with_document(
         return;
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
-    let refresh_journal = doctype == "Journal Entry" && (loaded.is_none() || !state.frappe_form_dirty);
+    let refresh_journal = doctype == "Journal Entry" && (!matching || !state.frappe_form_dirty);
     let draft_before_load = (loaded.is_some() || refresh_journal).then(|| state.frappe_current_document_payload.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
