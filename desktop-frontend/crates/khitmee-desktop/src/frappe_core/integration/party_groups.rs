@@ -89,7 +89,7 @@ fn credit_value(doc: &Value, company: &str) -> SharedString {
     value.to_string().into()
 }
 
-pub(super) fn open_credit_prompt(app: &AppWindow, state: &PilotState) {
+pub(super) fn open_credit_prompt(app: &AppWindow, state: &PilotState, company: &str) {
     let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| doc["doctype"] == "Customer") else { return; };
     if app.get_frappe_form_busy() || state.frappe_current_document.is_empty() {
         return;
@@ -98,22 +98,10 @@ pub(super) fn open_credit_prompt(app: &AppWindow, state: &PilotState) {
         show_frappe_form_error(app, CREDIT_ACTION, DIRTY_CUSTOMER);
         return;
     }
-    let Some(companies) = state.desk_loads.form_extras.as_ref()
-        .and_then(|extras| extras.customer_companies.as_ref())
-        .and_then(Value::as_array)
-    else { return; };
-    let companies = companies.iter().filter_map(|row| nonempty(row).or_else(|| nonempty(&row["company"])))
-        .map(SharedString::from).collect::<Vec<_>>();
-    let selected_company = state.desk_loads.form_extras.as_ref()
-        .and_then(|extras| extras.party_overview.as_ref())
-        .map(|overview| overview.company.as_str());
-    let index = companies.iter().position(|company| Some(company.as_str()) == selected_company).unwrap_or(0);
-    let Some(company) = companies.get(index).cloned() else { return; };
+    app.set_customer_credit_company(company.into());
     app.set_customer_credit_fields(slint_model(vec![
-        FrappeDialogField { key: "company".into(), label: "Company".into(), fieldtype: "Select".into(),
-            select_options: slint_model(companies), select_index: index as i32, value: company.clone(), ..Default::default() },
         FrappeDialogField { key: "credit_limit".into(), label: "Credit Limit".into(), fieldtype: "Currency".into(),
-            value: credit_value(doc, &company), ..Default::default() },
+            value: credit_value(doc, company), ..Default::default() },
     ]));
     app.set_customer_credit_error("".into());
     app.set_customer_credit_open(true);
@@ -123,24 +111,16 @@ pub(super) fn bind_credit_prompt(
     app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
     let weak = app.as_weak();
-    let edit_state = state.clone();
     app.on_customer_credit_edited(move |key, value| {
         let app = weak.unwrap();
         let fields = app.get_customer_credit_fields();
-        let (Some(mut company), Some(mut amount)) = (fields.row_data(0), fields.row_data(1)) else { return; };
-        app.set_customer_credit_error("".into());
-        if key == "company" {
-            let Some(index) = company.select_options.iter().position(|entry| entry == value) else { return; };
-            let state = edit_state.borrow();
-            let Some(doc) = state.frappe_current_document_payload.as_ref() else { return; };
-            company.select_index = index as i32;
-            company.value = value;
-            amount.value = credit_value(doc, &company.value);
-            fields.set_row_data(0, company);
-        } else if key == "credit_limit" {
-            amount.value = value;
+        if key == "credit_limit" {
+            if let Some(mut amount) = fields.row_data(0) {
+                amount.value = value;
+                fields.set_row_data(0, amount);
+                app.set_customer_credit_error("".into());
+            }
         }
-        fields.set_row_data(1, amount);
     });
     let weak = app.as_weak();
     let state = state.clone();
@@ -164,7 +144,8 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
         .filter(|doc| doc["doctype"] == "Customer" && doc["name"] == name).cloned()
     else { return; };
     let fields = app.get_customer_credit_fields();
-    let (Some(company), Some(amount)) = (fields.row_data(0), fields.row_data(1)) else { return; };
+    let company = app.get_customer_credit_company();
+    let Some(amount) = fields.row_data(0) else { return; };
     let entered = amount.value.trim();
     let limit = if entered.is_empty() { Some(0.0) } else { parse_dialog_number(entered) };
     let Some(limit) = limit else {
@@ -173,9 +154,9 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
     };
     let Some(client) = state.erp_client.clone() else { return; };
     app.set_customer_credit_open(false);
-    let index = credit_row(&doc, &company.value)
+    let index = credit_row(&doc, &company)
         .unwrap_or_else(|| add_child_row(&mut doc, "credit_limits", "Customer Credit Limit", None));
-    doc["credit_limits"][index]["company"] = company.value.as_str().into();
+    doc["credit_limits"][index]["company"] = company.as_str().into();
     doc["credit_limits"][index]["credit_limit"] = limit.into();
     doc["__unsaved"] = 1.into();
     spawn_form_write(app, desk, move || {

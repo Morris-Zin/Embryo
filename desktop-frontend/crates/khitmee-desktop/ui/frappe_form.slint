@@ -396,6 +396,20 @@ export struct PartyOverviewCard {
     loading: bool,
 }
 
+export struct PartyOverviewChart {
+    title: string,
+    subtitle: string,
+    action: string,
+    target: string,
+    note: string,
+    center: string,
+    body-height: length,
+    status: string,
+    loading: bool,
+    error: bool,
+    plot: ReportChartPlot,
+}
+
 export struct PartyOverviewDetails {
     companies: [string],
     show-company: bool,
@@ -407,12 +421,11 @@ export struct PartyOverviewDetails {
     doc-types: [string],
     doc-type: string,
     outstanding-label: string,
-    actions: [FrappeFormPanelAction],
     position: [PartyOverviewCard],
     pipeline: [PartyOverviewCard],
     pipeline-status: string,
     pipeline-note: string,
-    charts: [ReportChartPlot],
+    charts: [PartyOverviewChart],
     recent: [PartyRecentTransaction],
     recent-status: string,
 }
@@ -1064,16 +1077,33 @@ export component FrappeFormView inherits Rectangle {
                             clicked => { root.dashboard-create(stat.target, "party_overview"); }
                         }
                     }
-                    if panel.party-overview.actions.length > 0: HorizontalLayout {
-                        height: 28px; spacing: 6px; alignment: start;
-                        for action in panel.party-overview.actions: PageHeadButton {
-                            text: action.label;
-                            clicked => { root.dashboard-create(action.target, action.field); }
+                    for chart in panel.party-overview.charts: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            height: 28px;
+                            Text { text: chart.title; color: Theme.text; vertical-alignment: center; }
+                            if chart.action != "": PageHeadButton {
+                                text: chart.action; plain: true;
+                                clicked => { root.dashboard-create(chart.target, "party_overview_chart"); }
+                            }
                         }
-                    }
-                    for chart in panel.party-overview.charts: QueryReportChart {
-                        height: 280px;
-                        plot: chart;
+                        if chart.subtitle != "": Text { height: 18px; text: chart.subtitle; color: Theme.text-muted; }
+                        if chart.plot.kind != "": QueryReportChart {
+                            height: chart.body-height;
+                            plot: chart.plot;
+                            opacity: chart.loading ? 0.6 : 1;
+                            accessible-description: chart.loading ? "Loading…" : "";
+                        }
+                        if chart.status != "": Text {
+                            height: chart.body-height;
+                            text: chart.status; color: chart.error ? Theme.danger-hover : Theme.text-muted;
+                            horizontal-alignment: center; vertical-alignment: center;
+                            accessible-role: text;
+                        }
+                        if chart.note != "": Text {
+                            height: 22px; text: chart.note; color: chart.error ? Theme.danger-hover : Theme.text-muted;
+                            horizontal-alignment: center;
+                        }
                     }
                     Text { height: 22px; text: "Open Pipeline"; color: Theme.text; }
                     if panel.party-overview.pipeline-status != "": Text {

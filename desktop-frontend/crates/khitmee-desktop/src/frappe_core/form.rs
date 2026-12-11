@@ -2627,13 +2627,14 @@ fn build_form_panels(
         };
         if let Some(overview) = &extras.party_overview {
             let name = doc["name"].as_str().unwrap_or_default();
-            let mut details = overview.project(doctype, name, extras.customer_companies.as_ref(), boot);
-            if doctype == "Customer" && can_write {
-                details.actions = slint_model(vec![action("Set Credit Limit", "Customer", "credit_limits", "")]);
-            }
+            let details = overview.project(doctype, name, extras.customer_companies.as_ref(), boot, can_write);
+            let chart_height: f32 = details.charts.iter().map(|chart| {
+                chart.body_height + 38.0 + if chart.subtitle.is_empty() { 0.0 } else { 22.0 }
+                    + if chart.note.is_empty() { 0.0 } else { 26.0 }
+            }).sum();
             let height = 282.0 + if details.position.row_count() > 0 { 80.0 } else { 0.0 }
                 + if details.pipeline_note.is_empty() { 0.0 } else { 26.0 }
-                + 286.0 * details.charts.row_count() as f32 + 34.0 * details.recent.row_count() as f32;
+                + chart_height + 34.0 * details.recent.row_count() as f32;
             push("party-overview", "Overview", "", Vec::new(), y, height);
             overview_details = Some(details);
             y += height;
