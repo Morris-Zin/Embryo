@@ -377,6 +377,7 @@ export component AppWindow inherits Window {
     in property <string> payment-outstanding-action;
     in property <bool> unreconcile-open;
     in property <[UnreconcileRow]> unreconcile-rows;
+    in property <bool> unreconcile-all-checked;
     callback unreconcile-event(string, int);
     in property <bool> update-items-open;
     in property <[UpdateItemsRow]> update-items-rows;
@@ -1648,6 +1649,7 @@ export component AppWindow inherits Window {
     if root.unreconcile-open: UnreconcileDialog {
         width: parent.width; height: parent.height;
         rows: root.unreconcile-rows;
+        all-checked: root.unreconcile-all-checked;
         event(action, index) => { root.unreconcile-event(action, index); }
     }
     if root.update-items-open: UpdateItemsDialog {

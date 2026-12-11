@@ -92,6 +92,7 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
 
 pub(super) fn close(app: &AppWindow) {
     app.set_unreconcile_rows(Default::default());
+    app.set_unreconcile_all_checked(false);
     app.set_unreconcile_open(false);
 }
 
@@ -104,11 +105,17 @@ pub(super) fn bind(app: &AppWindow) {
             "submit" => submit(&app, state, desk),
             "toggle" => {
                 let rows = app.get_unreconcile_rows();
-                let index = index as usize;
-                if let Some(mut row) = rows.row_data(index) {
+                if index == -1 {
+                    let checked = !app.get_unreconcile_all_checked();
+                    for (index, mut row) in rows.iter().enumerate() {
+                        row.checked = checked;
+                        rows.set_row_data(index, row);
+                    }
+                } else if let Some(mut row) = rows.row_data(index as usize) {
                     row.checked = !row.checked;
-                    rows.set_row_data(index, row);
+                    rows.set_row_data(index as usize, row);
                 }
+                app.set_unreconcile_all_checked(rows.iter().all(|row| row.checked));
             }
             _ => (),
         });
@@ -177,8 +184,9 @@ mod tests {
                 assert!(app.get_unreconcile_open());
                 assert!(!unlinked.load(Ordering::Relaxed));
                 app.set_frappe_message_open(false);
-                app.invoke_unreconcile_event("toggle".into(), 0);
-                assert!(app.get_unreconcile_rows().row_data(0).unwrap().checked);
+                app.invoke_unreconcile_event("toggle".into(), -1);
+                assert!(app.get_unreconcile_rows().iter().all(|row| row.checked));
+                app.invoke_unreconcile_event("toggle".into(), 1);
                 app.invoke_unreconcile_event("submit".into(), -1);
                 events.until("unlinked voucher", || fixture.state.borrow().frappe_current_document_payload
                     .as_ref().is_some_and(|doc| doc["outstanding_amount"] == 85) && !visible());

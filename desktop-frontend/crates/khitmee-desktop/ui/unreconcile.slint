@@ -24,6 +24,7 @@ component AllocationCells inherits HorizontalLayout {
 
 export component UnreconcileDialog inherits Rectangle {
     in property <[UnreconcileRow]> rows;
+    in property <bool> all-checked;
     callback event(string, int);
     background: Design.text.with-alpha(0.35);
     TouchArea { clicked => { root.event("close", -1); } }
@@ -45,7 +46,8 @@ export component UnreconcileDialog inherits Rectangle {
                 Text { text: "UnReconcile Allocations"; color: FrappeTokens.text-strong; font-size: 17px; font-weight: 600; }
                 HorizontalLayout {
                     height: 24px; spacing: 8px;
-                    Rectangle { width: 28px; }
+                    DeskCheck { width: 28px; checked: root.all-checked; enabled: root.rows.length > 0;
+                        accessible-name: "Select all allocations"; toggled => { root.event("toggle", -1); } }
                     AllocationCells { header: true; columns: ["Company", "Voucher Type", "Voucher No", "Allocated Amount"]; }
                 }
                 Flickable {
