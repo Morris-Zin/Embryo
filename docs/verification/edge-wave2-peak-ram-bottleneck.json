@@ -1,0 +1,552 @@
+{
+  "aggregate": {
+    "backend_rss_peak_mib_median": 293.988,
+    "edge_rss_peak_mib_median": 63.957,
+    "run_count": 1,
+    "total_rss_peak_mib_max": 755.781,
+    "total_rss_peak_mib_median": 755.781,
+    "total_rss_peak_mib_min": 755.781,
+    "total_rss_steady_pre_median_mib_median": 656.676
+  },
+  "baseline_commit": "eaca07fcbb05d30ebe78a614663a2cc697a0e304",
+  "baseline_edge_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+  "commands": [
+    "flock /tmp/khitmee-wave2-heavy.lock bash perf-suite/scripts/wave2_peak_ram_measure.sh baseline khitmee-edge-base 18130",
+    "python3 tools/edge_memory_probe.py --base-url http://127.0.0.1:18130 --site bench-loadtest.localhost --manifest /var/tmp/khitmee-w2-peak-ram-sites/bench-loadtest.localhost/private/files/seed_manifest.json --sample-interval 0.05"
+  ],
+  "database_status": {
+    "after": {
+      "COM_COMMIT": 1558.0,
+      "COM_ROLLBACK": 257.0,
+      "CREATED_TMP_DISK_TABLES": 1711.0,
+      "CREATED_TMP_TABLES": 8460.0,
+      "INNODB_BUFFER_POOL_PAGES_DATA": 4570.0,
+      "INNODB_BUFFER_POOL_PAGES_DIRTY": 1551.0,
+      "INNODB_BUFFER_POOL_PAGES_FREE": 1506.0,
+      "INNODB_BUFFER_POOL_PAGES_TOTAL": 6084.0,
+      "INNODB_BUFFER_POOL_READS": 4646395.0,
+      "INNODB_BUFFER_POOL_READ_REQUESTS": 78785973.0,
+      "INNODB_DATA_FSYNCS": 18762.0,
+      "INNODB_ROW_LOCK_TIME": 60973.0,
+      "INNODB_ROW_LOCK_WAITS": 772.0,
+      "MAX_USED_CONNECTIONS": 12.0,
+      "QUESTIONS": 123327.0,
+      "SLOW_QUERIES": 45.0,
+      "THREADS_CONNECTED": 11.0
+    },
+    "before": {
+      "COM_COMMIT": 105.0,
+      "COM_ROLLBACK": 52.0,
+      "CREATED_TMP_DISK_TABLES": 128.0,
+      "CREATED_TMP_TABLES": 268.0,
+      "INNODB_BUFFER_POOL_PAGES_DATA": 4781.0,
+      "INNODB_BUFFER_POOL_PAGES_DIRTY": 397.0,
+      "INNODB_BUFFER_POOL_PAGES_FREE": 1303.0,
+      "INNODB_BUFFER_POOL_PAGES_TOTAL": 6084.0,
+      "INNODB_BUFFER_POOL_READS": 15727.0,
+      "INNODB_BUFFER_POOL_READ_REQUESTS": 38926.0,
+      "INNODB_DATA_FSYNCS": 178.0,
+      "INNODB_ROW_LOCK_TIME": 0.0,
+      "INNODB_ROW_LOCK_WAITS": 0.0,
+      "MAX_USED_CONNECTIONS": 4.0,
+      "QUESTIONS": 2418.0,
+      "SLOW_QUERIES": 0.0,
+      "THREADS_CONNECTED": 4.0
+    },
+    "delta": {
+      "COM_COMMIT": 1453.0,
+      "COM_ROLLBACK": 205.0,
+      "CREATED_TMP_DISK_TABLES": 1583.0,
+      "CREATED_TMP_TABLES": 8192.0,
+      "INNODB_BUFFER_POOL_PAGES_DATA": -211.0,
+      "INNODB_BUFFER_POOL_PAGES_DIRTY": 1154.0,
+      "INNODB_BUFFER_POOL_PAGES_FREE": 203.0,
+      "INNODB_BUFFER_POOL_PAGES_TOTAL": 0.0,
+      "INNODB_BUFFER_POOL_READS": 4630668.0,
+      "INNODB_BUFFER_POOL_READ_REQUESTS": 78747047.0,
+      "INNODB_DATA_FSYNCS": 18584.0,
+      "INNODB_ROW_LOCK_TIME": 60973.0,
+      "INNODB_ROW_LOCK_WAITS": 772.0,
+      "MAX_USED_CONNECTIONS": 8.0,
+      "QUESTIONS": 120909.0,
+      "SLOW_QUERIES": 45.0,
+      "THREADS_CONNECTED": 7.0
+    }
+  },
+  "fixture": {
+    "cgroup_boundary": {
+      "cpu_max": "200000 100000",
+      "memory_max_bytes": 2147483648,
+      "memory_swap_max_bytes": 0
+    },
+    "cgroup_parent": "khitmeew2peakram.slice",
+    "export_segment_cache": "private khitmee_profit_segments directory moved aside before the run so the measured full-year export is cold",
+    "private_database_volume": "khitmee-w2-peak-ram-db-data",
+    "private_stack_prefix": "khitmee-w2-peak-ram-",
+    "seasonal_actors": "fixture cashier, two summary readers, and export requester; credentials supplied from the operator actor file without recording secrets",
+    "site": "bench-loadtest.localhost"
+  },
+  "materiality": {
+    "decision": "material-positive: Python fallback reports saturated the 256 MiB backend cgroup, caused repeated worker OOM kills, and accounted for well over 15% of whole-stack RSS at the sampled peak; MariaDB also saturated its 384 MiB service envelope",
+    "projection_before_implementation": "not yet implemented; eliminating Python row buffering/fallback report residency is projected to remove a component larger than 10% of the whole-stack sampled peak, but paired A/B proof is still required",
+    "threshold": "the changed component must account for at least 15% of the objective metric under this workload, or evidence must project at least a 10% improvement"
+  },
+  "objective": "Reduce whole-process peak resident memory of the Rust Edge process and the whole 2 vCPU / 2 GiB stack during a concurrent mixed workload.",
+  "phase_attribution": {
+    "export_download": {
+      "containers": {
+        "khitmee-w2-peak-ram-backend": {
+          "rss_max": 0.0,
+          "rss_median": 0.0
+        },
+        "khitmee-w2-peak-ram-db": {
+          "rss_max": 333.195,
+          "rss_median": 333.195
+        },
+        "khitmee-w2-peak-ram-edge": {
+          "rss_max": 53.309,
+          "rss_median": 53.309
+        },
+        "khitmee-w2-peak-ram-frontend": {
+          "rss_max": 17.98,
+          "rss_median": 17.98
+        },
+        "khitmee-w2-peak-ram-redis-cache": {
+          "rss_max": 27.34,
+          "rss_median": 27.34
+        },
+        "khitmee-w2-peak-ram-redis-queue": {
+          "rss_max": 23.172,
+          "rss_median": 23.172
+        }
+      },
+      "end": 760.275,
+      "sample_count": 11,
+      "slice_current_max": 548.555,
+      "slice_current_median": 548.555,
+      "start": 759.754,
+      "total_rss_max": 454.996,
+      "total_rss_median": 454.996
+    },
+    "export_generation": {
+      "containers": {
+        "khitmee-w2-peak-ram-backend": {
+          "rss_max": 293.988,
+          "rss_median": 150.873
+        },
+        "khitmee-w2-peak-ram-db": {
+          "rss_max": 356.832,
+          "rss_median": 328.926
+        },
+        "khitmee-w2-peak-ram-edge": {
+          "rss_max": 63.957,
+          "rss_median": 49.938
+        },
+        "khitmee-w2-peak-ram-frontend": {
+          "rss_max": 18.07,
+          "rss_median": 18.055
+        },
+        "khitmee-w2-peak-ram-redis-cache": {
+          "rss_max": 27.34,
+          "rss_median": 27.32
+        },
+        "khitmee-w2-peak-ram-redis-queue": {
+          "rss_max": 23.215,
+          "rss_median": 23.215
+        }
+      },
+      "end": 759.754,
+      "sample_count": 14818,
+      "slice_current_max": 889.391,
+      "slice_current_median": 695.676,
+      "start": 18.01,
+      "total_rss_max": 755.781,
+      "total_rss_median": 599.219
+    },
+    "post_export": {
+      "containers": {
+        "khitmee-w2-peak-ram-backend": {
+          "rss_max": 0.0,
+          "rss_median": 0.0
+        },
+        "khitmee-w2-peak-ram-db": {
+          "rss_max": 333.234,
+          "rss_median": 329.867
+        },
+        "khitmee-w2-peak-ram-edge": {
+          "rss_max": 53.352,
+          "rss_median": 53.352
+        },
+        "khitmee-w2-peak-ram-frontend": {
+          "rss_max": 17.98,
+          "rss_median": 17.98
+        },
+        "khitmee-w2-peak-ram-redis-cache": {
+          "rss_max": 27.34,
+          "rss_median": 27.34
+        },
+        "khitmee-w2-peak-ram-redis-queue": {
+          "rss_max": 23.172,
+          "rss_median": 23.172
+        }
+      },
+      "end": 786.965,
+      "sample_count": 533,
+      "slice_current_max": 550.379,
+      "slice_current_median": 544.008,
+      "start": 760.275,
+      "total_rss_max": 455.035,
+      "total_rss_median": 451.711
+    },
+    "pre_export": {
+      "containers": {
+        "khitmee-w2-peak-ram-backend": {
+          "rss_max": 285.039,
+          "rss_median": 240.344
+        },
+        "khitmee-w2-peak-ram-db": {
+          "rss_max": 314.406,
+          "rss_median": 312.504
+        },
+        "khitmee-w2-peak-ram-edge": {
+          "rss_max": 35.43,
+          "rss_median": 35.367
+        },
+        "khitmee-w2-peak-ram-frontend": {
+          "rss_max": 17.973,
+          "rss_median": 17.938
+        },
+        "khitmee-w2-peak-ram-redis-cache": {
+          "rss_max": 27.273,
+          "rss_median": 27.273
+        },
+        "khitmee-w2-peak-ram-redis-queue": {
+          "rss_max": 23.215,
+          "rss_median": 23.215
+        }
+      },
+      "end": 18.01,
+      "sample_count": 301,
+      "slice_current_max": 797.199,
+      "slice_current_median": 771.191,
+      "start": 3.0,
+      "total_rss_max": 701.508,
+      "total_rss_median": 656.676
+    }
+  },
+  "runs": [
+    {
+      "active_request_classes_at_slice_peak": [
+        "customer_search",
+        "gp_summary",
+        "sale_20",
+        "sale_200"
+      ],
+      "active_request_classes_at_total_rss_peak": [
+        "customer_search",
+        "gp_summary",
+        "sale_20",
+        "sale_200"
+      ],
+      "client_users": [
+        "cashier@seasonal.invalid",
+        "cashier@seasonal.invalid",
+        "cashier@seasonal.invalid",
+        "cashier@seasonal.invalid",
+        "cashier@seasonal.invalid",
+        "cashier@seasonal.invalid",
+        "Administrator",
+        "Administrator",
+        "Administrator"
+      ],
+      "containers": [
+        {
+          "active_request_classes_at_own_peak": [
+            "customer_search",
+            "export_poll",
+            "gp_summary",
+            "sale_200"
+          ],
+          "anon_at_peak_mib": 332.906,
+          "anon_max_sampled_mib": 332.918,
+          "cgroup_current_max_sampled_mib": 384.0,
+          "cgroup_memory_peak_end_mib": 384.0,
+          "child_rss_at_peak_mib": 0.0,
+          "container": "khitmee-w2-peak-ram-db",
+          "file_cache_at_peak_mib": 0.316,
+          "file_cache_max_sampled_mib": 142.133,
+          "kernel_at_peak_mib": 3.223,
+          "processes_at_rss_peak": 1,
+          "root_rss_at_peak_mib": 356.832,
+          "rss_at_total_peak_mib": 344.355,
+          "rss_delta_mib": 44.328,
+          "rss_peak_at_seconds": 569.369,
+          "rss_peak_mib": 356.832,
+          "rss_steady_pre_median_mib": 312.504,
+          "share_of_total_peak_percent": 47.21
+        },
+        {
+          "active_request_classes_at_own_peak": [
+            "customer_search",
+            "export_enqueue",
+            "gp_summary",
+            "sale_200",
+            "sale_3"
+          ],
+          "anon_at_peak_mib": 252.938,
+          "anon_max_sampled_mib": 253.637,
+          "cgroup_current_max_sampled_mib": 256.453,
+          "cgroup_memory_peak_end_mib": null,
+          "child_rss_at_peak_mib": 267.902,
+          "container": "khitmee-w2-peak-ram-backend",
+          "file_cache_at_peak_mib": 0.152,
+          "file_cache_max_sampled_mib": 29.898,
+          "kernel_at_peak_mib": 2.266,
+          "processes_at_rss_peak": 2,
+          "root_rss_at_peak_mib": 26.086,
+          "rss_at_total_peak_mib": 291.309,
+          "rss_delta_mib": 53.645,
+          "rss_peak_at_seconds": 19.6,
+          "rss_peak_mib": 293.988,
+          "rss_steady_pre_median_mib": 240.344,
+          "share_of_total_peak_percent": 38.9
+        },
+        {
+          "active_request_classes_at_own_peak": [
+            "customer_search",
+            "gp_summary",
+            "sale_200"
+          ],
+          "anon_at_peak_mib": 44.312,
+          "anon_max_sampled_mib": 44.707,
+          "cgroup_current_max_sampled_mib": 128.004,
+          "cgroup_memory_peak_end_mib": 128.004,
+          "child_rss_at_peak_mib": 12.629,
+          "container": "khitmee-w2-peak-ram-edge",
+          "file_cache_at_peak_mib": 69.734,
+          "file_cache_max_sampled_mib": 81.379,
+          "kernel_at_peak_mib": 3.246,
+          "processes_at_rss_peak": 2,
+          "root_rss_at_peak_mib": 51.328,
+          "rss_at_total_peak_mib": 51.562,
+          "rss_delta_mib": 28.59,
+          "rss_peak_at_seconds": 446.483,
+          "rss_peak_mib": 63.957,
+          "rss_steady_pre_median_mib": 35.367,
+          "share_of_total_peak_percent": 8.46
+        },
+        {
+          "active_request_classes_at_own_peak": [
+            "gp_summary",
+            "item_search",
+            "sale_20",
+            "sale_200",
+            "sale_3"
+          ],
+          "anon_at_peak_mib": 9.379,
+          "anon_max_sampled_mib": 9.379,
+          "cgroup_current_max_sampled_mib": 16.473,
+          "cgroup_memory_peak_end_mib": 16.473,
+          "child_rss_at_peak_mib": 0.0,
+          "container": "khitmee-w2-peak-ram-redis-cache",
+          "file_cache_at_peak_mib": 4.605,
+          "file_cache_max_sampled_mib": 4.605,
+          "kernel_at_peak_mib": 0.617,
+          "processes_at_rss_peak": 1,
+          "root_rss_at_peak_mib": 28.133,
+          "rss_at_total_peak_mib": 27.32,
+          "rss_delta_mib": 0.859,
+          "rss_peak_at_seconds": 0.0,
+          "rss_peak_mib": 28.133,
+          "rss_steady_pre_median_mib": 27.273,
+          "share_of_total_peak_percent": 3.72
+        },
+        {
+          "active_request_classes_at_own_peak": [
+            "gp_summary",
+            "item_search",
+            "sale_20",
+            "sale_200",
+            "sale_3"
+          ],
+          "anon_at_peak_mib": 4.605,
+          "anon_max_sampled_mib": 4.605,
+          "cgroup_current_max_sampled_mib": 6.188,
+          "cgroup_memory_peak_end_mib": 8.156,
+          "child_rss_at_peak_mib": 0.0,
+          "container": "khitmee-w2-peak-ram-redis-queue",
+          "file_cache_at_peak_mib": 0.0,
+          "file_cache_max_sampled_mib": 0.0,
+          "kernel_at_peak_mib": 0.586,
+          "processes_at_rss_peak": 1,
+          "root_rss_at_peak_mib": 23.215,
+          "rss_at_total_peak_mib": 23.215,
+          "rss_delta_mib": 0.0,
+          "rss_peak_at_seconds": 0.0,
+          "rss_peak_mib": 23.215,
+          "rss_steady_pre_median_mib": 23.215,
+          "share_of_total_peak_percent": 3.07
+        },
+        {
+          "active_request_classes_at_own_peak": [
+            "customer_search",
+            "gp_summary",
+            "sale_20",
+            "sale_200",
+            "sale_3"
+          ],
+          "anon_at_peak_mib": 3.293,
+          "anon_max_sampled_mib": 3.324,
+          "cgroup_current_max_sampled_mib": 5.637,
+          "cgroup_memory_peak_end_mib": 5.906,
+          "child_rss_at_peak_mib": 14.816,
+          "container": "khitmee-w2-peak-ram-frontend",
+          "file_cache_at_peak_mib": 0.098,
+          "file_cache_max_sampled_mib": 0.098,
+          "kernel_at_peak_mib": 0.781,
+          "processes_at_rss_peak": 3,
+          "root_rss_at_peak_mib": 3.254,
+          "rss_at_total_peak_mib": 18.02,
+          "rss_delta_mib": 0.133,
+          "rss_peak_at_seconds": 394.983,
+          "rss_peak_mib": 18.07,
+          "rss_steady_pre_median_mib": 17.938,
+          "share_of_total_peak_percent": 2.39
+        }
+      ],
+      "duration_seconds": 786.965,
+      "edge_metrics_after": {
+        "avg_latency_ms": 2735.721,
+        "direct_proxy_total": 0,
+        "errors_total": 253,
+        "fallback_proxy_total": 254,
+        "fallback_reasons": {
+          "negative_stock_or_zero_balance": 112,
+          "unsupported_endpoint": 142
+        },
+        "handled_endpoints": {
+          "download_export": 1,
+          "enqueue_export": 1,
+          "search_customers": 56,
+          "search_items": 168,
+          "submit_sale": 1321
+        },
+        "handled_fastpath_total": 1547,
+        "in_flight": 28,
+        "requests_total": 2054,
+        "scheduler_ticks_total": 14
+      },
+      "edge_metrics_before": {
+        "avg_latency_ms": 0.0,
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 0,
+        "fallback_reasons": {},
+        "handled_endpoints": {},
+        "handled_fastpath_total": 0,
+        "in_flight": 0,
+        "requests_total": 0,
+        "scheduler_ticks_total": 1
+      },
+      "event_counts": {
+        "customer_search": 168,
+        "export_download": 1,
+        "export_enqueue": 2,
+        "export_poll": 253,
+        "gp_summary": 56,
+        "item_search": 168,
+        "sale": 1433
+      },
+      "event_duration_median_seconds": {
+        "customer_search": 2.505677094501152,
+        "export_download": 0.5207761409983505,
+        "export_enqueue": 116.91445132700028,
+        "export_poll": 0.004567347990814596,
+        "gp_summary": 25.37048119999963,
+        "item_search": 0.01514967799448641,
+        "sale": 0.05175915500149131
+      },
+      "event_duration_p95_seconds": {
+        "customer_search": 30.031293442996684,
+        "export_download": 0.5207761409983505,
+        "export_enqueue": 233.82890265400056,
+        "export_poll": 0.008905862996471114,
+        "gp_summary": 53.243861971001024,
+        "item_search": 0.04673913599981461,
+        "sale": 16.19190675599384
+      },
+      "event_errors": {
+        "customer_search": 88,
+        "gp_summary": 56,
+        "sale": 112
+      },
+      "export": {
+        "bytes": 211340076,
+        "deduplicated": false,
+        "download_duration": 0.5207761409983505,
+        "duration": 742.2649179039872,
+        "export_log_name": "8693damnea",
+        "generation_duration": 741.7441417629889,
+        "ok": true,
+        "pinned_baseline": {
+          "byte_identical": true,
+          "bytes": 211340076,
+          "rows": 1346850,
+          "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"
+        },
+        "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"
+      },
+      "label": "baseline2",
+      "sample_count": 15724,
+      "sample_interval_seconds": 0.05,
+      "sampler_errors": [],
+      "slice_current_max_at_seconds": 490.533,
+      "slice_current_max_sampled_mib": 889.391,
+      "summary_path": "/var/tmp/khitmee-w2-peak-ram-results/baseline2-summary.json",
+      "summary_sha256": "2fb180beb070edcf26b94bbdb00936bd5a29ac6b198d9baba5987830c042f529",
+      "total_cgroup_current_max_sampled_mib": 792.418,
+      "total_rss_peak_at_seconds": 494.183,
+      "total_rss_peak_mib": 755.781,
+      "total_rss_steady_pre_median_mib": 656.676,
+      "workload": {
+        "cashier_basket_pattern_per_worker": [
+          3,
+          3,
+          3,
+          20,
+          3,
+          3,
+          20,
+          3,
+          3,
+          200
+        ],
+        "cashier_workers": 4,
+        "closed_loop": true,
+        "export_filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Invoice",
+          "to_date": "2026-11-26"
+        },
+        "post_export_seconds": 12.0,
+        "pre_export_seconds": 18.0,
+        "sample_interval_seconds": 0.05,
+        "search_workers": 2,
+        "summary_filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-01-01",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "summary_readers": 2
+      }
+    }
+  ],
+  "schema": "edge-wave2-peak-ram-bottleneck-v1",
+  "tooling_sha256": {
+    "perf-suite/scripts/wave2_peak_ram_measure.sh": "3103f96aa21cf6a9b97e7a7cfe93bf45c2b9dcb030c1fea79de7a1c3264245c1",
+    "perf-suite/scripts/wave2_peak_ram_stack.sh": "81494d6f430e0dc1d12f0f65c52495bad8a62082c3cc9c7f8b1933778344cddd",
+    "tools/edge_memory_probe.py": "55d4b1458b0449d4f919859ece07299fdd1d3091c6920e359171d44e19632552"
+  }
+}
