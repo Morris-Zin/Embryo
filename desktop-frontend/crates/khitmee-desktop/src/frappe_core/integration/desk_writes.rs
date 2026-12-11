@@ -122,6 +122,30 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
         table["cannot_delete_rows"] = 1.into();
     }
     let mut child = extract_doctype_meta(payload, table["options"].as_str()?)?;
+    if let Some(doc) = &state.frappe_current_document_payload {
+        journal_entry::account_fields(doc, key, &mut child);
+    }
+    if doctype == "Item" && key == "attributes" {
+        let locked = state.frappe_current_document_payload.as_ref()
+            .is_some_and(|doc| super::super::form::item_variant_attributes_locked(doc, key));
+        if let Some(value) = child["fields"].as_array_mut().into_iter().flatten()
+            .find(|field| field["fieldname"] == "attribute_value")
+        {
+            value["hidden"] = serde_json::json!(!locked);
+        }
+    }
+    if doctype == "Item Variant Settings" && key == "fields" {
+        if let Some(meta) = state.desk_loads.form_extras.as_ref().and_then(|extras| extras.variant_settings_item_meta.as_ref()) {
+            let doc = state.frappe_current_document_payload.as_ref()?;
+            let options = super::item_variants::copy_field_options(meta, doc);
+            if let Some(field) = child["fields"].as_array_mut().into_iter().flatten()
+                .find(|field| field["fieldname"] == "field_name")
+            {
+                field["fieldtype"] = "Select".into();
+                field["options"] = options.join("\n").into();
+            }
+        }
+    }
     if doctype == "Stock Entry" && key == "additional_costs" {
         if let Some(currency) = state.frappe_current_document_payload.as_ref()
             .and_then(|doc| super::super::boot::frappe_company_currency(state.frappe_boot.as_ref(), doc))
@@ -145,6 +169,7 @@ fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
         || !app.get_frappe_show_primary_action() && !reconciliation_editable
         || doc["docstatus"].as_i64().unwrap_or(0) != 0
         || super::journal_actions::reversal_field_locked(doc, table["fieldname"].as_str().unwrap_or_default())
+        || super::super::form::item_variant_attributes_locked(doc, table["fieldname"].as_str().unwrap_or_default())
         || value_is_truthy(table.get("read_only"))
 }
 
@@ -1049,7 +1074,7 @@ fn edit_stock_entry_row(
             Err(error) => show_alert(error, "red"),
         }
         if select {
-            stock_selector::open(app, state, desk, index);
+            stock_selector::open(app, state, desk, index, false);
         }
     });
 }
@@ -1077,8 +1102,17 @@ pub(super) fn journal_balance(app: &AppWindow, state: &PilotState, desk: &FullDe
         let precision = settings.precision(&draft);
         journal_entry::update_totals(&mut draft, &precision);
     }
-    spawn_form_operation(app, desk, move || client.update_draft_from_document_method(&draft, method)
-        .map_err(|error| friendly_message(error.as_ref())), move |app, state, _, result| {
+    spawn_form_operation(app, desk, move || {
+        if method != "get_outstanding_invoices" {
+            return client.update_draft_from_document_method(&draft, method)
+                .map_err(|error| friendly_message(error.as_ref()));
+        }
+        let result = client.call_document_method(&draft, method, &Value::Null)
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        result["docs"].as_array().into_iter().flatten().find(|doc| {
+            doc["doctype"] == draft["doctype"] && doc["name"] == draft["name"]
+        }).cloned().ok_or_else(|| "Get Outstanding Invoices did not return the draft document".into())
+    }, move |app, state, _, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
         match result {
             Ok(doc) => {
@@ -1086,7 +1120,7 @@ pub(super) fn journal_balance(app: &AppWindow, state: &PilotState, desk: &FullDe
                 state.frappe_form_dirty = true;
                 repaint_frappe_form(app, state);
             }
-            Err(error) => show_frappe_form_error(app, "Get Balance", &error),
+            Err(error) => show_frappe_form_error(app, "Journal Entry", &error),
         }
     });
 }
@@ -1824,7 +1858,7 @@ fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControll
                 repaint_frappe_form(app, state);
                 show_alert(outcome.message, "green");
                 if let Some(index) = outcome.selector_row.filter(|_| selector_enabled) {
-                    stock_selector::open(app, state, desk, index);
+                    stock_selector::open(app, state, desk, index, false);
                 }
             }
             Err(error) => show_alert(error, "red"),
