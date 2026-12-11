@@ -1,8 +1,3 @@
-//! Bounded admission lanes for Python Oracle work whose resident memory scales with concurrency.
-//!
-//! A lane is deliberately independent for each Oracle class so memory-heavy reports cannot
-//! consume cashier-write capacity and a future stock-write lane cannot starve either class.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
