@@ -62,8 +62,12 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
                         "company":"Co","party_type":"Customer","party":"C-1",(ACCOUNT):"Debtors"}}));
                     json!({"message":"JOB-1"})
                 }
-                SEARCH => {
-                    let search = form(&request.body);
+                route if route.starts_with("GET /api/method/frappe.desk.search.search_link?") => {
+                    let search = form(route.split_once('?').unwrap().1);
+                    if search["link_fieldname"] == "party" {
+                        assert_eq!(search["doctype"], "Customer");
+                        return DeskReply::json(json!({"message":[{"value":"C-1","description":""}]}));
+                    }
                     let filters: Value = serde_json::from_str(&search["filters"]).unwrap();
                     match search["link_fieldname"].as_str() {
                         "party_type" => assert_eq!(filters, json!({"name":["in",["Customer","Employee","Supplier"]]})),
@@ -72,6 +76,13 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
                         other => panic!("Unexpected Link search {other}"),
                     }
                     json!({"message":[{"value":"Match","description":""}]})
+                }
+                "POST /api/method/frappe.client.validate_link_and_fetch" => {
+                    let args = form(&request.body);
+                    assert_eq!(args["doctype"], "Customer");
+                    assert_eq!(args["docname"], "C-1");
+                    assert_eq!(args["reference_doctype"], DOCTYPE);
+                    json!({"message":{"name":"C-1"}})
                 }
                 _ => json!({}),
             };
@@ -87,7 +98,9 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
         assert_eq!(doc()["invoices"], json!([]));
         assert!(!app.get_frappe_show_primary_action());
         assert!(edit("party_type", "Customer"));
-        assert!(edit("party", "C-1"));
+        app.invoke_frappe_link_search("party".into(), "Party".into(), "Customer".into(), "".into());
+        events.until("party search result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
+        app.invoke_link_popup_option_selected("C-1".into());
         events.until("running reconciliation job", || app.get_frappe_banner_text().contains("JOB-1"));
         assert_eq!(doc()["default_advance_account"], "Advances");
         assert_eq!(app.get_frappe_form_custom_buttons().iter().collect::<Vec<_>>(), [SharedString::from(FETCH)]);

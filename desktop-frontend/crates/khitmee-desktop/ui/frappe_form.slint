@@ -142,7 +142,7 @@ component FormTextArea inherits DeskInputAccessibility {
 
 component FormFieldControl inherits Rectangle {
     in property <bool> stock-scan: false;
-    in property <bool> stock-finished-quantity: false;
+    in property <bool> commit-field-on-blur: false;
     in property <bool> journal-entry: false;
     in property <bool> commit-on-blur: false;
     callback pending-payment-edit(string, string);
@@ -284,14 +284,14 @@ component FormFieldControl inherits Rectangle {
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
-            commit-on-blur: root.commit-on-blur || root.stock-scan || root.stock-finished-quantity;
+            commit-on-blur: root.commit-on-blur || root.stock-scan || root.commit-field-on-blur;
             pending-edited(value) => { if root.commit-on-blur { root.pending-payment-edit(field.key, value); } }
             edit-finished => {
                 if root.stock-scan {
                     let barcode = self.text;
                     self.text = "";
                     if barcode != "" { root.field-edited(field.key, barcode); }
-                } else if root.stock-finished-quantity {
+                } else if root.commit-field-on-blur {
                     if self.text != field.value { root.field-edited(field.key, self.text); }
                 } else {
                     root.payment-edit-finished(field.key);
@@ -1147,7 +1147,10 @@ export component FrappeFormView inherits Rectangle {
             }
             for field in root.fields: FormFieldControl {
                 stock-scan: root.doctype-title == "Stock Entry" && field.key == "scan_barcode";
-                stock-finished-quantity: root.doctype-title == "Stock Entry" && field.key == "fg_completed_qty";
+                commit-field-on-blur:
+                    (root.doctype-title == "Stock Entry" && field.key == "fg_completed_qty")
+                    || (root.doctype-title == "Payment Reconciliation" &&
+                        (field.key == "invoice_name" || field.key == "payment_name"));
                 journal-entry: root.doctype-title == "Journal Entry";
                 commit-on-blur: root.doctype-title == "Payment Entry" &&
                     (field.key == "paid_amount" || field.key == "received_amount" ||
