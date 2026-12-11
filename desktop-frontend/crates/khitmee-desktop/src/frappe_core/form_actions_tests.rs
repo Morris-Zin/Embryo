@@ -2830,7 +2830,7 @@ fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
                 assert_eq!(args["docname"], "Size");
                 assert_eq!(args["reference_doctype"], "Item Variant Attribute");
                 assert_eq!(serde_json::from_str::<Value>(&args["fields_to_fetch"]).unwrap(),
-                    json!(["numeric_values", "from_range", "to_range", "increment"]));
+                    json!(["numeric_values", "from_range", "to_range", "increment", "disabled"]));
                 return DeskReply::json(json!({"message": {"name":"Size", "numeric_values":1, "from_range":1, "to_range":4, "increment":1}}));
             }
             DeskReply::json(json!({}))

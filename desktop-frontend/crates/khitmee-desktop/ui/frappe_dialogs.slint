@@ -668,7 +668,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             color: FrappeTokens.text;
                             font-family: Design.font-family;
                             font-size: 12px;
-                            font-weight: 500;
+                            font-weight: field.fieldtype == "Section Break" ? 600 : 500;
                             overflow: elide;
                         }
 
@@ -742,7 +742,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             clicked => { root.field-committed(field.key); }
                         }
 
-                        if field.fieldtype != "Button" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype != "Button" && field.fieldtype != "Section Break" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;

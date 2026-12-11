@@ -843,6 +843,18 @@ pub(crate) fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json
     visible
 }
 
+fn form_field_hidden(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if doc["doctype"] == "Item" && field["fieldname"] == "attributes" {
+        return doc["variant_based_on"] != "Item Attribute"
+            || !(frappe_truthy(doc.get("variant_of")) || frappe_truthy(doc.get("has_variants")));
+    }
+    frappe_boolish(field.get("hidden"))
+}
+
+pub(super) fn item_variant_attributes_locked(doc: &serde_json::Value, table: &str) -> bool {
+    table == "attributes" && doc["doctype"] == "Item" && frappe_truthy(doc.get("variant_of"))
+}
+
 pub(crate) fn frappe_field_supported(fieldtype: &str) -> bool {
     matches!(
         fieldtype,
@@ -1068,7 +1080,7 @@ pub(crate) fn frappe_tab_has_visible_content(fields: &[serde_json::Value], tab_i
         if matches!(fieldtype, "Column Break" | "Fold" | "Page Break") {
             continue;
         }
-        if section_hidden || frappe_boolish(field.get("hidden")) || frappe_field_js_hidden(field, hidden_fields) || !frappe_depends_visible(field, document) {
+        if section_hidden || form_field_hidden(field, document) || frappe_field_js_hidden(field, hidden_fields) || !frappe_depends_visible(field, document) {
             continue;
         }
         if matches!(fieldtype, "Table" | "Table MultiSelect") || frappe_field_supported(fieldtype) {
@@ -1424,6 +1436,7 @@ pub(crate) fn append_frappe_child_table(
         .and_then(|value| value.as_str())
         .unwrap_or("items");
     let table_read_only = form_read_only || frappe_boolish(table.get("read_only"))
+        || item_variant_attributes_locked(document, table_fieldname)
         || super::integration::journal_actions::reversal_field_locked(document, table_fieldname);
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
@@ -1436,6 +1449,9 @@ pub(crate) fn append_frappe_child_table(
         let in_list = frappe_fields(child_meta)
             .iter()
             .filter(|field| {
+                if document["doctype"] == "Item" && table_fieldname == "attributes" && field["fieldname"] == "attribute_value" {
+                    return item_variant_attributes_locked(document, table_fieldname);
+                }
                 !frappe_boolish(field.get("hidden"))
                     && field
                         .get("fieldname")
@@ -1804,7 +1820,7 @@ pub(crate) fn frappe_build_tab_layouts(
             let table_section_hidden = current_section
                 .as_ref()
                 .is_some_and(|section| frappe_boolish(section.get("hidden")) || !frappe_depends_visible(section, &document));
-            if !empty_read_only_table && !table_section_hidden && !frappe_boolish(field.get("hidden")) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
+            if !empty_read_only_table && !table_section_hidden && !form_field_hidden(&field, document) && !frappe_field_js_hidden(&field, Some(&form_js_hidden_fields)) && frappe_depends_visible(&field, &document) {
                 current_table.push(field.clone());
             }
             continue;
@@ -1942,6 +1958,9 @@ pub(crate) fn edit_frappe_form_field(
         }
         (Some("Customer"), "loyalty_program") if frappe_truthy(doc.get(key)) => {
             doc["loyalty_program_tier"] = serde_json::Value::Null;
+        }
+        (Some("Item Attribute"), "numeric_values") if frappe_truthy(doc.get(key)) => {
+            doc["item_attribute_values"] = serde_json::json!([]);
         }
         _ => {}
     }
@@ -2256,6 +2275,7 @@ pub(super) struct FormExtras {
     pub(super) party_specific_items: Option<serde_json::Value>,
     pub(super) party_rule_list: super::integration::party_items::RuleList,
     pub(super) item_asset_naming_series: Option<String>,
+    pub(super) variant_settings_item_meta: Option<serde_json::Value>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
@@ -2394,7 +2414,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 let load = || {
                     if target == payment_reconciliation::DOCTYPE {
                         client.load_single_doc(&target).map(|bundle| bundle.doc)
-                    } else if target == "Sales Order" {
+                    } else if matches!(target.as_str(), "Sales Order" | "Item Variant Settings") {
                         client.load_doc_with_info(&target, &name).map(|bundle| bundle.doc)
                     } else {
                         client.get_document(&target, &name)
@@ -2547,8 +2567,16 @@ fn load_deferred_form_data(
     let Some(meta) = frappe_root_meta(&metadata, &doctype) else { return };
     let boot = state.frappe_boot.clone();
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
+    let settings_item_meta = (doctype == "Item Variant Settings").then(||
+        state.frappe_metadata.get("Item").and_then(|payload| frappe_root_meta(payload, "Item"))
+    ).flatten();
     super::integration::spawn_desk_background(app, &state.desk_loads.form, move || {
         let mut extras = extras;
+        if doctype == "Item Variant Settings" {
+            extras.variant_settings_item_meta = settings_item_meta.or_else(|| {
+                frappe_root_meta(&client.doctype_metadata("Item").ok()?, "Item")
+            });
+        }
         let hide_empty = hide_empty.or_else(|| {
             let settings = client.get_document("System Settings", "System Settings").ok()?;
             settings.get("hide_empty_read_only_fields").map(|value| frappe_boolish(Some(value)))
@@ -3268,6 +3296,9 @@ fn apply_frappe_form(
             .into_iter().flatten().copied().map(SharedString::from),
     ).collect();
 
+    let variant_views = (doctype == "Item" && !is_unsaved_new
+        && !super::integration::item_variants::create_labels(document).is_empty())
+        .then_some(super::integration::item_variants::VIEW_LABELS).into_iter().flatten();
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
     let custom_buttons: &[&str] = if doctype == "Item" && !is_unsaved_new && can("can_create") {
@@ -3286,7 +3317,7 @@ fn apply_frappe_form(
             .chain(payment_reconciliation::buttons(document).into_iter().map(SharedString::from))
             .collect(),
     ));
-    app.set_frappe_form_view_actions(slint_model(view_actions.iter().copied()
+    app.set_frappe_form_view_actions(slint_model(view_actions.iter().chain(variant_views).copied()
         .chain(super::integration::page_head::can_view_received_stock_entries(document)
             .then_some(super::integration::page_head::RECEIVED_STOCK_ENTRIES))
         .map(SharedString::from).collect()));
@@ -3359,7 +3390,7 @@ fn apply_frappe_form(
     app.set_frappe_show_form_sidebar(!single_column_form && !is_unsaved_new);
     let mut tabs: Vec<FrappeFormTab> = Vec::new();
     let is_visible = |field: &serde_json::Value| {
-        !frappe_boolish(field.get("hidden"))
+        !form_field_hidden(field, document)
             && !frappe_field_js_hidden(field, Some(&form_js_hidden_fields))
             && frappe_depends_visible(field, &document)
     };
