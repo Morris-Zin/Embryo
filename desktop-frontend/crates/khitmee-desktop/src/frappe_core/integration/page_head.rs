@@ -770,6 +770,7 @@ pub(super) fn form_action(
         if super::journal_actions::invoke(app, state, desk, action) {
             return;
         }
+        let Some(doc) = state.frappe_current_document_payload.as_ref() else { return; };
         if action == "Ledger" && matches!(doc["docstatus"].as_i64(), Some(1 | 2)) {
             let modified_date = doc["modified"].as_str().and_then(|modified| modified.get(..10));
             report(app, state, desk, "General Ledger", json!({

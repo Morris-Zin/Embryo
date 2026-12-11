@@ -2,6 +2,7 @@ use super::{friendly_message, ErpClient};
 use crate::frappe_core::boot::frappe_company_currency;
 use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
 use crate::frappe_core::transaction_totals::{rounded_field, TransactionPrecision, TransactionSettings};
+use khitmee_erp::views::retry_when_busy;
 use serde_json::{json, Value};
 
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
@@ -55,7 +56,7 @@ pub(super) fn edit_account(
             if let Some(rate) = row.get("exchange_rate") {
                 args["exchange_rate"] = rate.clone();
             }
-            let mut details = client.post_method(ACCOUNT_DETAILS, &args)
+            let mut details = retry_when_busy(|| client.post_method(ACCOUNT_DETAILS, &args))
                 .map_err(|error| friendly_message(error.as_ref()))?;
             let Some(fields) = details.as_object_mut().filter(|fields| !fields.is_empty()) else {
                 return Ok(());
@@ -126,7 +127,8 @@ pub(super) fn handles_header(doc: &Value, field: &str) -> bool {
 
 fn apply_company(client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>) -> Result<(), String> {
     doc["tax_withholding_entries"] = json!([]);
-    let Some(company) = doc["company"].as_str().filter(|value| !value.is_empty()) else { return Ok(()) };
+    let Some(company) = doc["company"].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
+    else { return Ok(()) };
     let cost_center = client.post_method("frappe.client.get_value", &json!({
         "doctype":"Company", "filters":{"name":company}, "fieldname":"cost_center",
     })).map_err(|error| friendly_message(error.as_ref()))?;
@@ -139,7 +141,7 @@ fn apply_company(client: &ErpClient, doc: &mut Value, settings: &TransactionSett
         .is_some_and(|meta| super::frappe_fields(&meta).iter().any(|field| field["fieldname"] == "letter_head"));
     if has_letter_head {
         let defaults = client.get_method("frappe.client.get_value", &[
-            ("doctype", "Company"), ("fieldname", "default_letter_head"), ("filters", company),
+            ("doctype", "Company"), ("fieldname", "default_letter_head"), ("filters", &company),
         ]).map_err(|error| friendly_message(error.as_ref()))?;
         if truthy(&defaults["default_letter_head"]) {
             doc["letter_head"] = defaults["default_letter_head"].clone();
@@ -435,10 +437,23 @@ mod tests {
             ]));
             assert_eq!(doc["letter_head"], "Other Letterhead");
             assert_eq!(doc["tax_withholding_entries"], json!([]));
+            drop(state);
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()
+                ["tax_withholding_entries"] = json!([{"taxable_amount":60}]);
+            assert!(desk_writes::edit_transaction_header(&fixture.app, &fixture.state.borrow(),
+                &fixture.desk.borrow(), "apply_tds", "Check", "1"));
+            events.until("journal apply withholding change", || !fixture.app.get_frappe_form_busy());
+            {
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc["apply_tds"], 1);
+                assert_eq!(doc["tax_withholding_entries"], json!([]));
+            }
             let requests = server.requests.lock().unwrap();
             let center = requests.iter().find(|req| req.route == CENTER).unwrap();
             assert_eq!(serde_json::from_str::<Value>(&center.body).unwrap(),
                 json!({"doctype":"Company","filters":{"name":"Other"},"fieldname":"cost_center"}));
+            assert_eq!(requests.iter().filter(|req| req.route == CENTER).count(), 1);
             assert_eq!(requests.iter().filter(|req| req.route == LETTER).count(), 1);
         });
     }
