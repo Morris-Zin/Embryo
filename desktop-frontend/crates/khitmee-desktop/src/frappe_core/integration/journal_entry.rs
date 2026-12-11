@@ -77,11 +77,8 @@ pub(super) fn edit_account(
                 account = result["account"].clone();
             }
         }
-        if doc["accounts"][index]["account"] != account {
-            doc["accounts"][index]["account"] = account;
-            return edit_account(client, doc, index, "account", settings);
-        }
-        return Ok(());
+        doc["accounts"][index]["account"] = account;
+        return edit_account(client, doc, index, "account", settings);
     }
     let row = &doc["accounts"][index];
     let currency = frappe_company_currency(settings.boot, doc).unwrap_or(&settings.defaults.default_currency);

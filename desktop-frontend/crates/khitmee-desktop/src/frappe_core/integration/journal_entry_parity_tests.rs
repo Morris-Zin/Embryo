@@ -91,14 +91,16 @@ fn selecting_bank_account_fetches_and_triggers_the_gl_account() {
         app.set_frappe_show_primary_action(true);
         app.invoke_frappe_grid_edit("accounts".into(), 0, "bank_account".into(), "BA-1".into());
         events.until("bank account fetched and projected", || fixture.state.borrow().desk_loads.form_enriched);
-        let state = fixture.state.borrow();
-        let row = &state.frappe_current_document_payload.as_ref().unwrap()["accounts"][0];
+        let document = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        let row = &document["accounts"][0];
         assert_eq!(row["account"], "Cash at Bank");
         assert_eq!(row["bank_account"], "BA-1");
         assert_eq!(row["debit"].as_f64(), Some(60.0));
+        app.invoke_frappe_grid_edit("accounts".into(), 0, "bank_account".into(), "BA-1".into());
+        events.until("bank account reselected", || !app.get_frappe_form_busy());
         let requests = server.requests.lock().unwrap();
         let requests: Vec<_> = requests.iter().filter(|request| matches!(request.route.as_str(), FETCH | ACCOUNT | RATE)).collect();
-        assert_eq!(requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(), [FETCH, ACCOUNT]);
+        assert_eq!(requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(), [FETCH, ACCOUNT, FETCH, ACCOUNT]);
         assert_eq!(form_args(&requests[0].body), HashMap::from([
             ("txt".into(),"BA-1".into()), ("docname".into(),"BA-1".into()), ("doctype".into(),"Bank Account".into()),
             ("reference_doctype".into(),"Journal Entry Account".into()), ("fields_to_fetch".into(),"[\"account\"]".into()),
