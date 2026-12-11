@@ -867,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn party_overview_supplier_delivery_links_to_the_scorecard() {
+    fn party_overview_supplier_charts_open_reports_and_scorecard() {
         use super::super::desktop_test_support::{run_ui, DeskFixture};
         run_ui(|_| {
             let server = DeskServer::new(|request| {
@@ -883,32 +883,42 @@ mod tests {
                             "points":[{"month":"2026-03-01","purchased":10000,"paid":5000}]},
                             "delivery":{"lines":4,"orders":2,"on_time":3,"late":0,"overdue":1,"scorecard":true}})
                     }
+                    route if route.ends_with("get_supplier_payables") => {
+                        assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"supplier":"Vendor","company":"West"}));
+                        json!({"ageing":{"total":100,"buckets":[{"label":"1–30","value":100}]}})
+                    }
                     route if route.ends_with("get_supplier_transactions") => json!([]),
                     _ => Value::Null,
                 };
                 DeskReply::json(json!({"message":payload}))
             });
-            let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Supplier".into(), name: "Vendor".into() });
-            {
-                let mut state = fixture.state.borrow_mut();
-                state.frappe_doctypes[0] = "Supplier".into();
-                state.frappe_current_document = "Vendor".into();
-                state.frappe_boot = Some(json!({"user":{"can_read":["Purchase Invoice","GL Entry"]}}));
-                let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Supplier", "Vendor", state.frappe_boot.as_ref(), None);
-                let details = overview.as_ref().unwrap().project("Supplier", "Vendor", None, state.frappe_boot.as_ref(), false);
-                let trend = details.charts.row_data(0).unwrap();
-                assert_eq!(trend.note, "Paid USD5 K of USD10 K invoiced · 50%");
-                assert_eq!(trend.plot.kind, "Bar");
-                let delivery = details.charts.row_data(1).unwrap();
-                assert_eq!(delivery.subtitle, "Across 2 purchase orders");
-                assert_eq!(delivery.plot.center, "4\ndeliveries");
-                assert_eq!(delivery.plot.categorical.iter().collect::<Vec<_>>(), [3, 2, 1]);
-                assert_eq!(delivery.action, "Scorecard");
-                fixture.app.set_frappe_form_panels(slint_model(vec![FrappeFormPanel { party_overview: details, ..Default::default() }]));
-                state.desk_loads.form_extras.get_or_insert_with(Default::default).party_overview = overview;
+            for (target, expected) in [
+                ("Supplier Scorecard", Route::Form { doctype: "Supplier Scorecard".into(), name: "Vendor".into() }),
+                ("Purchase Analytics", Route::Report { name: "Purchase Analytics".into() }),
+                ("Accounts Payable", Route::Report { name: "Accounts Payable".into() }),
+            ] {
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Supplier".into(), name: "Vendor".into() });
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes[0] = "Supplier".into();
+                    state.frappe_current_document = "Vendor".into();
+                    state.frappe_boot = Some(json!({"user":{"can_read":["Purchase Invoice","GL Entry"]}}));
+                    let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Supplier", "Vendor", state.frappe_boot.as_ref(), None);
+                    let details = overview.as_ref().unwrap().project("Supplier", "Vendor", None, state.frappe_boot.as_ref(), false);
+                    let trend = details.charts.row_data(0).unwrap();
+                    assert_eq!(trend.note, "Paid USD5 K of USD10 K invoiced · 50%");
+                    assert_eq!(trend.plot.kind, "Bar");
+                    let delivery = details.charts.row_data(2).unwrap();
+                    assert_eq!(delivery.subtitle, "Across 2 purchase orders");
+                    assert_eq!(delivery.plot.center, "4\ndeliveries");
+                    assert_eq!(delivery.plot.categorical.iter().collect::<Vec<_>>(), [3, 2, 1]);
+                    assert_eq!(delivery.action, "Scorecard");
+                    fixture.app.set_frappe_form_panels(slint_model(vec![FrappeFormPanel { party_overview: details, ..Default::default() }]));
+                    state.desk_loads.form_extras.get_or_insert_with(Default::default).party_overview = overview;
+                }
+                fixture.app.invoke_frappe_dashboard_create(target.into(), "party_overview_chart".into());
+                assert_eq!(fixture.desk.borrow().router.current(), &expected);
             }
-            fixture.app.invoke_frappe_dashboard_create("Supplier Scorecard".into(), "party_overview_chart".into());
-            assert_eq!(fixture.desk.borrow().router.current(), &Route::Form { doctype: "Supplier Scorecard".into(), name: "Vendor".into() });
         });
     }
 
