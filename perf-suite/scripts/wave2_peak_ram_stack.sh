@@ -134,7 +134,8 @@ EOF
     docker run -d --name "$NAME-db" --network "$NET" --network-alias db \
         --memory 384m --memory-swap 768m \
         --cgroup-parent "$CGROUP_PARENT" \
-        -e LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2 \
+        -e LD_PRELOAD=${PEAK_RAM_DB_LD_PRELOAD-/usr/lib/x86_64-linux-gnu/libjemalloc.so.2} \
+        ${PEAK_RAM_DB_MALLOC_CONF:+-e MALLOC_CONF=${PEAK_RAM_DB_MALLOC_CONF}} \
         -v "$DBVOL:/var/lib/mysql" \
         -v "$DBSOCK_ROOT:/run/mysqld" mariadb:11.8 \
         --socket=/run/mysqld/mysqld.sock \
@@ -142,7 +143,7 @@ EOF
         --collation-server=utf8mb4_unicode_ci \
         --skip-character-set-client-handshake \
         --innodb-snapshot-isolation=OFF \
-        --innodb-buffer-pool-size=96M \
+        --innodb-buffer-pool-size=${PEAK_RAM_DB_INNODB_BUFFER_POOL_SIZE:-96M} \
         --innodb-adaptive-hash-index=OFF \
         --innodb-log-file-size=128M \
         --innodb-buffer-pool-dump-pct=100 \
@@ -159,10 +160,10 @@ EOF
         --thread-cache-size=8 \
         --table-open-cache=150 \
         --table-definition-cache=150 \
-        --tmp-table-size=8M \
-        --max-heap-table-size=8M \
-        --sort-buffer-size=512K \
-        --join-buffer-size=256K \
+        --tmp-table-size=${PEAK_RAM_DB_TMP_TABLE_SIZE:-8M} \
+        --max-heap-table-size=${PEAK_RAM_DB_MAX_HEAP_TABLE_SIZE:-8M} \
+        --sort-buffer-size=${PEAK_RAM_DB_SORT_BUFFER_SIZE:-512K} \
+        --join-buffer-size=${PEAK_RAM_DB_JOIN_BUFFER_SIZE:-256K} \
         --innodb-lock-wait-timeout=20 \
         --performance-schema=OFF \
         --slow-query-log=ON \

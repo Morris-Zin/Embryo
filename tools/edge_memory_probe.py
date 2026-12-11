@@ -374,14 +374,14 @@ def summary_worker(index, client, events, stop_event):
         stop_event.wait(0.20)
 
 
-def perform_export(client, events, stop_after_seconds):
+def perform_export(client, events, stop_after_seconds, enqueue_timeout_seconds):
     result = {"ok": False}
     start = time.monotonic()
     try:
         response = client.post_json(
             "khitmee_ops.profit_summary.export_service.enqueue_profit_csv_export",
             {"filters": EXPORT_FILTERS},
-            timeout=300,
+            timeout=enqueue_timeout_seconds,
         )
         enqueue_end = time.monotonic()
         body = response.json() if response.content else {}
@@ -576,6 +576,7 @@ def main():
     parser.add_argument("--pre-export-seconds", type=float, default=18.0)
     parser.add_argument("--post-export-seconds", type=float, default=12.0)
     parser.add_argument("--export-timeout-seconds", type=float, default=720.0)
+    parser.add_argument("--export-enqueue-timeout-seconds", type=float, default=300.0)
     parser.add_argument("--sample-interval", type=float, default=0.05)
     parser.add_argument("--containers", default="khitmee-w2-peak-ram-edge,khitmee-w2-peak-ram-backend,khitmee-w2-peak-ram-db,khitmee-w2-peak-ram-redis-cache,khitmee-w2-peak-ram-redis-queue,khitmee-w2-peak-ram-frontend")
     parser.add_argument("--cashier-user", default=os.environ.get("PERF_USER", "cashier@seasonal.invalid"))
@@ -643,7 +644,7 @@ def main():
         threads.append(thread)
     export_client = clients[-1]
     time.sleep(args.pre_export_seconds)
-    export_result = perform_export(export_client, events, args.export_timeout_seconds)
+    export_result = perform_export(export_client, events, args.export_timeout_seconds, args.export_enqueue_timeout_seconds)
     time.sleep(args.post_export_seconds)
     stop_event.set()
     for thread in threads:
@@ -667,6 +668,7 @@ def main():
         "summary_filters": SUMMARY_FILTERS_BASE,
         "export_filters": EXPORT_FILTERS,
         "pre_export_seconds": args.pre_export_seconds,
+        "export_enqueue_timeout_seconds": args.export_enqueue_timeout_seconds,
         "post_export_seconds": args.post_export_seconds,
         "sample_interval_seconds": args.sample_interval,
         "closed_loop": True,
