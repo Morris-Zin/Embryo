@@ -300,6 +300,8 @@ def abba_side_analysis(runs):
     return {
         "run_count": len(runs),
         "total_rss_peak_mib_median": median([run["total_rss_peak_mib"] for run in runs]),
+        "total_cgroup_current_max_sampled_mib_median": median([run["total_cgroup_current_max_sampled_mib"] for run in runs]),
+        "slice_current_max_sampled_mib_median": median([run["slice_current_max_sampled_mib"] for run in runs]),
         "total_rss_steady_pre_median_mib_median": median([run["total_rss_steady_pre_median_mib"] for run in runs]),
         "db_rss_peak_mib_median": median([component_container(run, "db").get("rss_peak_mib") for run in runs]),
         "backend_rss_peak_mib_median": median([component_container(run, "backend").get("rss_peak_mib") for run in runs]),
@@ -340,6 +342,8 @@ def abba_analysis(baseline_runs, candidate_runs):
     comparisons = {}
     for key in (
         "total_rss_peak_mib_median",
+        "total_cgroup_current_max_sampled_mib_median",
+        "slice_current_max_sampled_mib_median",
         "total_rss_steady_pre_median_mib_median",
         "db_rss_peak_mib_median",
         "backend_rss_peak_mib_median",
