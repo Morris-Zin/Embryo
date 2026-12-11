@@ -3195,7 +3195,11 @@ fn apply_frappe_form(
     }).chain(mapped(ActionGroup::Create))
         .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
             state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
-        .collect();
+        .chain(
+        (doctype == "Item" && !is_unsaved_new).then(|| super::integration::item_variants::create_labels(document))
+            .into_iter().flatten().copied().map(SharedString::from),
+    ).collect();
+
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
