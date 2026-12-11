@@ -549,6 +549,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <[FrappeDialogField]> fields: [];
     in property <string> title: "New " + root.doctype;
     in property <string> primary-label: "Save";
+    in property <bool> primary-enabled: true;
     in property <bool> selection-dialog: false;
     in property <string> secondary-label: root.selection-dialog ? "" : "Edit Full Form";
     in property <string> description: "";
@@ -738,7 +739,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
                             read-only: field.read-only;
-                            show-search-affordance: field.fieldtype == "Link";
+                            show-search-affordance: field.fieldtype == "Link" && !field.read-only;
                             edited(val) => { root.field-edited(field.key, val); }
                             accepted(_) => { root.field-committed(field.key); }
                             focus-lost(_) => { root.field-committed(field.key); }
@@ -773,7 +774,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     text: root.busy ? "Saving..." : root.primary-label;
                     width: root.primary-label == "Add Serial / Batch Bundle" ? 210px : root.selection-dialog ? 180px : 96px;
                     primary: true;
-                    enabled: !root.busy;
+                    enabled: !root.busy && root.primary-enabled;
                     clicked => { root.save-clicked(); }
                 }
             }
