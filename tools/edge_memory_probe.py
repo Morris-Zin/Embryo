@@ -27,6 +27,23 @@ SUMMARY_FILTERS_BASE = {
     "to_date": "2026-11-26",
     "include_returned_invoices": 1,
 }
+STOCK_BALANCE_FILTERS_BASE = {
+    "company": "Khit Me Distribution",
+    "from_date": "2026-01-01",
+    "to_date": "2026-11-26",
+}
+PYTHON_REPORT_WORKLOAD = [
+    {
+        "kind": "gp_invoice",
+        "report_name": "Gross Profit",
+        "filters": dict(SUMMARY_FILTERS_BASE, group_by="Invoice"),
+    },
+    {
+        "kind": "stock_balance",
+        "report_name": "Stock Balance",
+        "filters": STOCK_BALANCE_FILTERS_BASE,
+    },
+]
 PROTECTED_PORTS = {"18085", "18086"}
 
 
@@ -340,21 +357,18 @@ def search_worker(index, client, manifest, events, stop_event):
 
 
 def summary_worker(index, client, events, stop_event):
-    sequence = 0
+    spec = PYTHON_REPORT_WORKLOAD[index % len(PYTHON_REPORT_WORKLOAD)]
     while not stop_event.is_set():
-        group_by = "Warehouse" if (sequence + index) % 2 == 0 else "Monthly"
-        filters = dict(SUMMARY_FILTERS_BASE)
-        filters["group_by"] = group_by
         payload = {
-            "report_name": "Gross Profit",
-            "filters": json.dumps(filters, separators=(",", ":")),
+            "report_name": spec["report_name"],
+            "filters": json.dumps(spec["filters"], separators=(",", ":")),
             "ignore_prepared_report": 1,
         }
         start = time.monotonic()
         try:
             response = client.post_form("frappe.desk.query_report.run", payload, timeout=180)
             events.add(
-                "gp_summary",
+                spec["kind"],
                 start,
                 time.monotonic(),
                 response.ok,
@@ -362,15 +376,23 @@ def summary_worker(index, client, events, stop_event):
                 response.status_code,
                 response_size(response),
                 {
-                    "group_by": group_by,
+                    "report_name": spec["report_name"],
+                    "group_by": spec["filters"].get("group_by"),
                     "edge_handler": response.headers.get("X-Khitmee-Edge-Handler"),
                     "admission_rejection": response.headers.get("X-Khitmee-Admission-Rejection"),
                     "retry_after": response.headers.get("Retry-After"),
                 },
             )
         except requests.RequestException as exc:
-            events.add("gp_summary", start, time.monotonic(), False, f"summary-{index}", type(exc).__name__, detail={"group_by": group_by})
-        sequence += 1
+            events.add(
+                spec["kind"],
+                start,
+                time.monotonic(),
+                False,
+                f"summary-{index}",
+                type(exc).__name__,
+                detail={"report_name": spec["report_name"], "group_by": spec["filters"].get("group_by")},
+            )
         stop_event.wait(0.20)
 
 
@@ -606,14 +628,13 @@ def main():
     clients = [ProbeClient(args.base_url, args.site, user, passwords[user]) for user in client_users]
     edge_metrics_before = fetch_json_url(args.edge_metrics_url)
     warmup = clients[-1]
-    for group_by in ("Warehouse", "Monthly"):
-        filters = dict(SUMMARY_FILTERS_BASE)
-        filters["group_by"] = group_by
-        filters["from_date"] = "2026-11-26"
-        filters["to_date"] = "2026-11-26"
+    for spec in PYTHON_REPORT_WORKLOAD:
+        filters = dict(spec["filters"])
+        filters["from_date"] = "2025-11-28"
+        filters["to_date"] = "2025-11-28"
         warmup.post_form(
             "frappe.desk.query_report.run",
-            {"report_name": "Gross Profit", "filters": json.dumps(filters), "ignore_prepared_report": 1},
+            {"report_name": spec["report_name"], "filters": json.dumps(filters), "ignore_prepared_report": 1},
             timeout=180,
         ).close()
     sampler = ContainerSampler(containers, args.sample_interval)
@@ -666,6 +687,7 @@ def main():
         "search_workers": args.searchers,
         "summary_readers": args.summary_readers,
         "summary_filters": SUMMARY_FILTERS_BASE,
+        "python_report_workload": PYTHON_REPORT_WORKLOAD,
         "export_filters": EXPORT_FILTERS,
         "pre_export_seconds": args.pre_export_seconds,
         "export_enqueue_timeout_seconds": args.export_enqueue_timeout_seconds,
