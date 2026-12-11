@@ -8,7 +8,11 @@ mod desk_services;
 pub(super) mod page_head;
 mod sidebar;
 pub(crate) mod desk_writes;
+pub(super) mod item_variants;
+pub(super) mod party_configuration;
 mod item_transactions;
+mod party_items;
+pub(super) mod party_overview;
 mod link_queries;
 pub(super) mod item_opening;
 #[cfg(test)]
@@ -1288,9 +1292,12 @@ pub struct FullDeskControllers {
     view_generation: RouteGeneration,
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
+    pending_item_uoms: RefCell<std::collections::VecDeque<crate::frappe_write::state::GridLinkCell>>,
     payment_schedules: Vec<serde_json::Value>,
     payment_allocate: Cell<Option<i64>>,
     payment_save_after_account: bool,
+    item_variant_dialog: Option<item_variants::VariantDialog>,
+    party_link_role: Option<party_configuration::PartyRole>,
     workspace_generation: RouteGeneration,
     workspace_request: Option<String>,
     pending_workspace_cards: Option<HashSet<usize>>,
@@ -1360,9 +1367,12 @@ impl FullDeskControllers {
             uncommitted_tax_account: None,
             pending_tax_accounts: Default::default(),
             pending_attachments: attachments::PendingAttachments::default(),
+            pending_item_uoms: Default::default(),
             payment_schedules: Vec::new(),
             payment_allocate: Cell::new(None),
             payment_save_after_account: false,
+            item_variant_dialog: None,
+            party_link_role: None,
             workspace_generation: RouteGeneration::default(),
             workspace_request: None,
             pending_workspace_cards: None,
@@ -2026,12 +2036,16 @@ fn install_workspace_async_context(
 struct FormDraft {
     id: u64,
     pending: Cell<bool>,
+    pending_item_stock: Cell<bool>,
+    pending_item_links: RefCell<std::collections::VecDeque<master_fields::PendingLink>>,
 }
 
 impl FormDraft {
     fn open(&mut self) {
         self.id = self.id.wrapping_add(1);
         self.pending.set(false);
+        self.pending_item_stock.set(false);
+        self.pending_item_links.get_mut().clear();
     }
 
     fn begin_operation(&self) -> bool {
@@ -2085,6 +2099,8 @@ impl FormView {
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     app.set_item_stock_dialog_open(false);
     app.set_item_valuation_cancel_value("".into());
+    app.set_item_uom_lookup_pending(false);
+    desk.pending_item_uoms.get_mut().clear();
     app.set_item_opening_stock_open(false);
     app.set_customer_credit_open(false);
     desk.form_draft.open();
@@ -2103,6 +2119,8 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     desk.payment_schedules.clear();
     desk.payment_allocate.set(None);
     desk.payment_save_after_account = false;
+    desk.item_variant_dialog = None;
+    desk.party_link_role = None;
     app.set_pending_payment_amount_edit(Default::default());
     app.set_payment_schedule_dialog_open(false);
     app.set_delivery_date_dialog_open(false);
@@ -2191,6 +2209,10 @@ fn spawn_form_job<T: Send + 'static>(
                 complete(&app, state, desk, result);
                 if view.is_current(desk, app.get_current_screen()) {
                     flush_pending_tax_accounts(&app, state, desk);
+                    master_fields::flush_pending_links(&app, state, desk);
+                    if !desk.form_draft.pending.get() && desk.form_draft.pending_item_stock.take() {
+                        item_stock::load_panel(&app, state, desk, 0);
+                    }
                 }
             }
         });
@@ -2673,6 +2695,8 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     ));
 
     app.set_quick_entry_open(ws.quick_entry.open);
+    app.set_quick_entry_prompt_title(ws.quick_entry.title.clone().into());
+    app.set_quick_entry_prompt_action(ws.quick_entry.primary_action.clone().into());
     app.set_quick_entry_doctype(ws.quick_entry.doctype.clone().into());
     app.set_quick_entry_error(ws.quick_entry.error_message.clone().into());
     app.set_quick_entry_busy(ws.quick_entry.busy);
@@ -2682,6 +2706,7 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 
     app.set_child_modal_open(ws.child_row_modal.open);
     app.set_child_modal_title(ws.child_row_modal.table_title.clone().into());
+    app.set_child_modal_table(ws.child_row_modal.table_fieldname.clone().into());
     app.set_child_modal_row_index(ws.child_row_modal.row_index as i32);
     app.set_child_modal_total_rows(ws.child_row_modal.total_rows as i32);
     app.set_child_modal_read_only(ws.child_row_modal.read_only);
@@ -3468,6 +3493,10 @@ pub fn bind_full_desk_callbacks(
                     }
                 }
                 "Reload" => desk_writes::reload_form(&app, &state_ref, &desk_ref),
+                "Single Variant" | "Multiple Variants" | "Variant" if doctype == "Item" =>
+                    item_variants::open(&app, &state_ref, &mut desk_ref, action.as_str()),
+                "Link with Customer" | "Link with Supplier" =>
+                    party_configuration::open(&app, &state_ref, &mut desk_ref, action.as_str()),
                 "Copy to Clipboard" => {
                     if let Some(document) = &state_ref.frappe_current_document_payload {
                         app.invoke_copy_form_to_clipboard(document.to_string().into());
@@ -4361,9 +4390,18 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
+            item_variants::edited(&mut desk_ref);
             if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
                 stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
             }
+            if item_variants::is_attribute_search(&desk_ref, key.as_str(), "Item Attribute Value") {
+                let state_ref = state.borrow();
+                if let Some(client) = state_ref.erp_client.clone() {
+                    desk_writes::start_link_search(&app, &mut desk_ref, client, key.as_str(),
+                        key.as_str(), "Item Attribute Value", val.as_str(), &state_ref, None);
+                }
+            }
+            party_items::edited(&mut desk_ref, key.as_str());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
     });
@@ -4401,6 +4439,15 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if item_variants::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
+            if party_items::submit(&app, &state.borrow(), &mut desk) {
+                return;
+            }
+            if party_configuration::submit(&app, &state.borrow(), &mut desk) {
+                return;
+            }
             if desk.write.state.quick_entry.doctype == stock_selector::TITLE {
                 stock_selector::submit(&app, &state.borrow(), &mut desk);
             } else if app.get_payment_outstanding_action().is_empty() {
@@ -4437,6 +4484,8 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             desk_ref.write.state.quick_entry.close();
+            desk_ref.item_variant_dialog = None;
+            desk_ref.party_link_role = None;
             app.set_payment_outstanding_action("".into());
             sync_write_dialogs_to_ui(&app, &desk_ref);
         }
@@ -4618,7 +4667,8 @@ pub fn bind_full_desk_callbacks(
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
             let modal = &desk.write.state.child_row_modal;
-            if !modal.open || modal.read_only || app.get_frappe_form_busy() {
+            let uom_lookup = app.get_item_uom_lookup_pending() && modal.table_fieldname == "uoms" && key == "uom";
+            if !modal.open || modal.read_only || (app.get_frappe_form_busy() && !uom_lookup) {
                 return;
             }
             let Some(field) = modal.fields.iter().find(|field| field.key == key.as_str()) else { return };
@@ -4829,6 +4879,9 @@ pub fn bind_full_desk_callbacks(
                 || !desk.write.state.confirm_dialog.open
                 || desk.write.state.confirm_dialog.kind != Some(kind)
             {
+                return;
+            }
+            if kind == ConfirmActionKind::Delete && party_items::remove(&app, &state, &mut desk) {
                 return;
             }
             let action = match kind {

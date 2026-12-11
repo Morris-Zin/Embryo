@@ -51,6 +51,13 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
+            if field == "party_overview" {
+                super::party_overview::navigate(&app, &state, &mut desk, &target);
+                return;
+            }
+            if super::party_items::panel_action(&app, &mut state, &mut desk, target.as_str(), field.as_str()) {
+                return;
+            }
             if target == "Stock Entry" && super::item_stock::invoke(&app, &mut state, &mut desk, &field) {
                 return;
             }
@@ -288,7 +295,7 @@ pub(super) fn bind_grid(
                     }
                 }
             }
-            let stock_items = stock_entry::handles(&draft, key.as_str(), "item_code");
+            let stock_items = !upload && stock_entry::handles(&draft, key.as_str(), "item_code");
             if !item_rows.is_empty() && (stock_items || transaction_item_doctype(active_frappe_doctype(&state))) {
                 let Some(client) = state.erp_client.clone() else { return false };
                 let original = original.clone();
@@ -499,6 +506,14 @@ pub(super) fn item_uom_cell(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == "Item" && table == "uoms" && field == "uom"
 }
 
+fn project_item_uom_field(app: &AppWindow, key: &str, value: &str) {
+    let fields = app.get_child_modal_fields();
+    if let Some((index, mut field)) = fields.iter().enumerate().find(|(_, field)| field.key == key) {
+        field.value = value.into();
+        fields.set_row_data(index, field);
+    }
+}
+
 fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize) {
     let Some(client) = state.erp_client.clone() else { return };
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return };
@@ -510,24 +525,50 @@ fn lookup_item_uom_factor(app: &AppWindow, state: &PilotState, desk: &FullDeskCo
         table: "uoms".into(), index, name: row["name"].as_str().map(str::to_owned),
         revision: crate::frappe_write::child_table::child_rows_revision(),
     };
+    if desk.form_draft.pending.get() {
+        let mut pending = desk.pending_item_uoms.borrow_mut();
+        if !pending.contains(&cell) {
+            pending.push_back(cell);
+        }
+        return;
+    }
+    let original_factor = row["conversion_factor"].clone();
+    app.set_item_uom_lookup_pending(true);
     spawn_form_operation(app, desk, move || {
         khitmee_erp::views::retry_when_busy(|| {
             client.post_method("erpnext.stock.doctype.item.item.get_uom_conv_factor", &args)
         })
     }, move |app, state, desk, result| {
-        let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
-        if doc["stock_uom"] != stock_uom || !cell.row(doc).is_some_and(|row| row["uom"] == uom) {
-            return;
-        }
-        match result {
-            Ok(factor) if frappe_js_truthy(&factor) => {
-                doc["uoms"][index]["conversion_factor"] = factor;
-                repaint_frappe_form(app, state);
-                refresh_grid_modal(app, state, desk, "uoms", index);
+        if let Some(doc) = state.frappe_current_document_payload.as_mut().filter(|doc| {
+            doc["stock_uom"] == stock_uom && cell.row(doc)
+                .is_some_and(|row| row["uom"] == uom && row["conversion_factor"] == original_factor)
+        }) {
+            match result {
+                Ok(factor) if frappe_js_truthy(&factor) => {
+                    let modal = &mut desk.write.state.child_row_modal;
+                    if modal.open && modal.table_fieldname == "uoms" && modal.row_index == index {
+                        if let Some(field) = modal.fields.iter().find(|field| field.key == "uom") {
+                            project_item_uom_field(app, "uom", &field.value);
+                        }
+                        if let Some(field) = modal.fields.iter_mut().find(|field| field.key == "conversion_factor") {
+                            field.value = crate::frappe_write::state::json_value_to_display_string(Some(&factor));
+                            project_item_uom_field(app, "conversion_factor", &field.value);
+                        }
+                    }
+                    doc["uoms"][index]["conversion_factor"] = factor;
+                    repaint_frappe_form(app, state);
+                }
+                Ok(_) => {}
+                Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
             }
-            Ok(_) => {}
-            Err(error) => show_alert(friendly_message(error.as_ref()), "red"),
         }
+        while !desk.form_draft.pending.get() {
+            let Some(cell) = desk.pending_item_uoms.borrow_mut().pop_front() else { break; };
+            if state.frappe_current_document_payload.as_ref().and_then(|doc| cell.row(doc)).is_some() {
+                lookup_item_uom_factor(app, state, desk, cell.index);
+            }
+        }
+        app.set_item_uom_lookup_pending(desk.form_draft.pending.get());
     });
 }
 
@@ -1219,6 +1260,7 @@ pub(super) fn start_link_search(
     }
     let doctype = active_frappe_doctype(state);
     let quick = &desk.write.state.quick_entry;
+    let attribute = super::item_variants::is_attribute_search(desk, key, target).then(|| key.to_owned());
     let update_items = desk.update_items.as_ref();
     let options = desk.source_picker.as_ref()
         .and_then(|picker| picker.link_options(key, state.frappe_current_document_payload.as_ref()?))
@@ -1232,6 +1274,7 @@ pub(super) fn start_link_search(
         .or_else(|| update_items.and_then(|dialog| dialog.search_options(key)))
         .or_else(|| stock_selector::link_options(state, quick, key));
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
+    let party_filters = super::party_items::search_filters(state, desk, key, target);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
     let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
         let page_length = state.frappe_boot.as_ref().and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
@@ -1308,7 +1351,21 @@ pub(super) fn start_link_search(
     let search = move || spawn_erp(
         weak,
         move || khitmee_erp::views::retry_when_busy(|| {
-            if let Some(options) = &options {
+            if let Some(attribute) = &attribute {
+                client.post_method("erpnext.stock.doctype.item.item.get_item_attribute",
+                    &serde_json::json!({"parent":attribute, "attribute_value":query})).map(|values| {
+                    values.as_array().into_iter().flatten().filter_map(|row| {
+                        Some(khitmee_erp::write_path::LinkSearchOption {
+                            value: row["attribute_value"].as_str()?.to_owned(), description: String::new(),
+                        })
+                    }).collect()
+                })
+            } else if let Some(filters) = &party_filters {
+                client.post_method("frappe.desk.search.search_link", &serde_json::json!({
+                    "doctype":target, "txt":query, "page_length":20,
+                    "query":super::party_items::ITEM_QUERY, "filters":filters,
+                })).map(|response| khitmee_erp::write_path::parse_link_search_results(&response))
+            } else if let Some(options) = &options {
                 client.post_method("frappe.desk.search.search_link", &serde_json::json!({
                     "doctype": target, "txt": query, "page_length": 20, "filters": options["filters"],
                     "query": options["query"],
@@ -1388,9 +1445,10 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
     let item_uom = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
-    let master_item = state.frappe_current_document_payload.as_ref()
-        .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
-    if (item_uom || tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
+    if app.get_frappe_form_busy()
+        && (tax_account || stock_item || journal_account || stock_warehouse
+            || item_uom && !app.get_item_uom_lookup_pending())
+    {
         return;
     }
     if tax_account {
@@ -1412,6 +1470,7 @@ pub(super) fn choose_child_link(
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
     } else if item_uom {
+        project_item_uom_field(app, "uom", value);
         lookup_item_uom_factor(app, state, desk, modal.row_index);
     } else if stock_warehouse {
         edit_stock_warehouse(app, state, desk, modal.row_index, field);

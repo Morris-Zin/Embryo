@@ -69,6 +69,7 @@ pub(super) struct SourcePicker {
     child_mode: bool,
     child_limit: usize,
     children: Vec<FrappeDialogField>,
+    selected_children: Vec<FrappeDialogField>,
     merge_taxes: Option<bool>,
     rows: Vec<FrappeDialogField>,
     selected: Vec<FrappeDialogField>,
@@ -267,20 +268,21 @@ impl SourcePicker {
     }
 
     fn show_rows(&self, app: &AppWindow) {
-        if self.child_mode {
-            app.set_frappe_source_rows(slint_model(self.children.clone()));
+        let (selected, rows) = if self.child_mode {
+            (&self.selected_children, &self.children)
         } else {
-            let rows = self.selected.iter().cloned().chain(self.rows.iter()
-                .filter(|row| !self.selected.iter().any(|selected| selected.key == row.key)).cloned()).collect();
-            app.set_frappe_source_rows(slint_model(rows));
-        }
+            (&self.selected, &self.rows)
+        };
+        let rows = selected.iter().cloned().chain(rows.iter()
+            .filter(|row| !selected.iter().any(|checked| checked.key == row.key)).cloned()).collect();
+        app.set_frappe_source_rows(slint_model(rows));
     }
 
     fn mapper_args(&self) -> Option<Value> {
         self.child?;
         let mut args = json!({
             "allow_child_item_selection": u8::from(self.child_mode),
-            "filtered_children": self.children.iter().filter(|row| row.checked)
+            "filtered_children": self.selected_children.iter().filter(|_| self.child_mode)
                 .map(|row| row.key.as_str()).collect::<Vec<_>>(),
         });
         for field in self.fields.iter().filter(|field| !field.value.is_empty()) {
@@ -413,7 +415,8 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
             }
         }
         "more" => {
-            if picker.child_mode { picker.child_limit += PAGE; } else { picker.limit += PAGE; }
+            picker.limit += PAGE;
+            if picker.child_mode { picker.child_limit += PAGE; }
         }
         "children" if picker.child.is_some() => {
             picker.child_mode = value == "1";
@@ -425,19 +428,21 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
             picker.merge_taxes = Some(value == "1");
             return;
         }
-        "check" if picker.child_mode => {
-            if let Some(row) = picker.children.iter_mut().find(|row| row.key == key) {
-                row.checked = value == "1";
-            }
-            return;
-        }
         "check" => {
-            picker.selected.retain(|row| row.key != key);
+            let (selected, rows) = if picker.child_mode {
+                (&mut picker.selected_children, &picker.children)
+            } else {
+                (&mut picker.selected, &picker.rows)
+            };
             if value == "1" {
-                if let Some(mut row) = picker.rows.iter().find(|row| row.key == key).cloned() {
-                    row.checked = true;
-                    picker.selected.push(row);
+                if !selected.iter().any(|row| row.key == key) {
+                    if let Some(mut row) = rows.iter().find(|row| row.key == key).cloned() {
+                        row.checked = true;
+                        selected.push(row);
+                    }
                 }
+            } else {
+                selected.retain(|row| row.key != key);
             }
             return picker.show_rows(app);
         }
@@ -452,7 +457,7 @@ pub(super) fn event(app: &AppWindow, state: &mut PilotState, desk: &mut FullDesk
                 return show_alert(format!("{} is required.", field.label), "orange");
             }
             let mut names = picker.selected.iter().map(|row| row.key.to_string()).collect::<Vec<_>>();
-            for row in picker.children.iter().filter(|row| row.checked) {
+            for row in picker.selected_children.iter().filter(|_| picker.child_mode) {
                 let parent = row.value.to_string();
                 if !names.contains(&parent) { names.push(parent); }
             }
@@ -503,9 +508,11 @@ fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, d
                 ("filter_fields", &field_args), ("page_length", &(limit + 5).to_string()),
                 ("query", query), ("query_filters_as_dict", "true"), ("as_dict", "1"),
             ])?;
+            let parent_more = parents.as_array().is_some_and(|rows| rows.len() > limit);
             match child {
-                Some(child) => child.fetch(&client, &source, parents, child_limit),
-                None => Ok(parents),
+                Some(child) => child.fetch(&client, &source, parents, child_limit)
+                    .map(|rows| (rows, parent_more)),
+                None => Ok((parents, parent_more)),
             }
         }, move |app, result| {
             with_desk_state(|_, desk| {
@@ -514,10 +521,10 @@ fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, d
                 }
                 let Some(picker) = desk.source_picker.as_mut() else { return };
                 match result {
-                    Ok(rows) => {
+                    Ok((rows, parent_more)) => {
                         let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
                         if let Some(child) = child {
-                            app.set_frappe_source_more(rows.len() > child_limit);
+                            app.set_frappe_source_more(parent_more || rows.len() > child_limit);
                             picker.children = rows.iter().take(child_limit).filter_map(|row| {
                                 let key = row["name"].as_str()?;
                                 let parent = row["parent"].as_str()?;
@@ -530,7 +537,7 @@ fn search(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, d
                             }).collect();
                             return picker.show_rows(&app);
                         }
-                        app.set_frappe_source_more(rows.len() > limit);
+                        app.set_frappe_source_more(parent_more);
                         picker.rows = rows.iter().take(limit).filter_map(|row| {
                             let key = row["name"].as_str()?;
                             let label = std::iter::once(key)
