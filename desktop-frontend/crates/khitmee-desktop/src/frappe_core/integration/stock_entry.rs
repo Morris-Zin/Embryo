@@ -1168,10 +1168,9 @@ mod tests {
                 fixture.app.invoke_frappe_grid_add("items".into());
                 assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"]
                     .as_array().unwrap().len(), if allowed { 2 } else { 1 });
-                if !allowed {
-                    assert!(server.requests.lock().unwrap().is_empty());
-                }
             }
+            assert!(server.requests.lock().unwrap().iter()
+                .all(|request| request.route != ITEM && !request.route.ends_with(".savedocs")));
         });
     }
 
