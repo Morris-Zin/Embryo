@@ -260,6 +260,43 @@ def admission_deltas(run):
 
 def abba_side_analysis(runs):
     report_events = {kind: median([run["event_counts"].get(kind, 0) for run in runs]) for kind in PYTHON_REPORT_KINDS}
+
+    def per_minute(kind):
+        return median([
+            run["event_counts"].get(kind, 0) / (run["duration_seconds"] / 60.0) if run["duration_seconds"] else None
+            for run in runs
+        ])
+
+    def error_rate(kind):
+        return median([
+            100.0 * run["event_errors"].get(kind, 0) / run["event_counts"][kind]
+            for run in runs
+            if run["event_counts"].get(kind)
+        ])
+
+    def infrastructure_errors(kind):
+        values = []
+        for run in runs:
+            count = sum(
+                row["count"]
+                for row in run[f"{kind}_status_counts"]
+                if not row["ok"] and row["status"] not in {"417"}
+            )
+            values.append(count)
+        return median(values)
+
+    def infrastructure_error_rate(kind):
+        values = []
+        for run in runs:
+            count = sum(
+                row["count"]
+                for row in run[f"{kind}_status_counts"]
+                if not row["ok"] and row["status"] not in {"417"}
+            )
+            if run["event_counts"].get(kind):
+                values.append(100.0 * count / run["event_counts"][kind])
+        return median(values)
+
     return {
         "run_count": len(runs),
         "total_rss_peak_mib_median": median([run["total_rss_peak_mib"] for run in runs]),
@@ -271,9 +308,16 @@ def abba_side_analysis(runs):
         "db_oom_kill_count_median": median([run["memory_events"]["db"]["delta"].get("oom_kill") for run in runs]),
         "sale_count_median": median([run["event_counts"].get("sale", 0) for run in runs]),
         "sale_error_count_median": median([run["event_errors"].get("sale", 0) for run in runs]),
+        "sale_per_minute_median": per_minute("sale"),
+        "sale_error_rate_percent_median": error_rate("sale"),
+        "sale_infrastructure_error_count_median": infrastructure_errors("sale"),
+        "sale_infrastructure_error_rate_percent_median": infrastructure_error_rate("sale"),
+        "sale_status_counts_merged": merged_status_counts(runs, "sale_status_counts"),
         "sale_p95_seconds_median": median([run["event_duration_p95_seconds"].get("sale") for run in runs]),
         "customer_search_count_median": median([run["event_counts"].get("customer_search", 0) for run in runs]),
         "customer_search_error_count_median": median([run["event_errors"].get("customer_search", 0) for run in runs]),
+        "customer_search_per_minute_median": per_minute("customer_search"),
+        "customer_search_error_rate_percent_median": error_rate("customer_search"),
         "python_report_counts_median": report_events,
         "python_report_status_counts_merged": merged_status_counts(runs, "python_report_status_counts"),
         "admission_deltas": [admission_deltas(run) for run in runs],
@@ -302,6 +346,12 @@ def abba_analysis(baseline_runs, candidate_runs):
         "edge_rss_peak_mib_median",
         "backend_oom_kill_count_median",
         "sale_p95_seconds_median",
+        "sale_per_minute_median",
+        "sale_error_rate_percent_median",
+        "sale_infrastructure_error_count_median",
+        "sale_infrastructure_error_rate_percent_median",
+        "customer_search_per_minute_median",
+        "customer_search_error_rate_percent_median",
     ):
         comparisons[key] = {
             "baseline": baseline[key],
