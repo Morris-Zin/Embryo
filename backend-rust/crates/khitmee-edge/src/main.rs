@@ -6,6 +6,7 @@
 mod auth;
 mod config;
 mod metrics;
+mod oracle_admission;
 mod proxy;
 mod router;
 #[cfg(test)]
@@ -28,6 +29,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::EdgeConfig;
 use crate::metrics::EdgeMetrics;
+use crate::oracle_admission::OracleAdmission;
 use crate::router::{AppState, build_router};
 
 async fn build_mysql_connect_options(config: &EdgeConfig) -> anyhow::Result<(MySqlConnectOptions, &'static str)> {
@@ -140,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
         profit,
         http_client,
         metrics,
+        oracle_admission: Arc::new(OracleAdmission::from_config(&config)),
         db_transport,
     };
 
@@ -266,6 +269,10 @@ mod tests {
             parity_token: None,
             max_body_bytes: 50 * 1024 * 1024,
             search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_admission_retry_after_secs: 5,
         };
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();
         assert_eq!(transport, "tcp");

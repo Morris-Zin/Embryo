@@ -34,6 +34,9 @@ use tokio_util::io::ReaderStream;
 use crate::auth::{AuthResolution, load_auth_context_for_user, resolve_auth_context};
 use crate::config::EdgeConfig;
 use crate::metrics::EdgeMetrics;
+use crate::oracle_admission::{
+    AdmissionRejection, OracleAdmission, OracleAdmissionClass, fallback_admission_class,
+};
 use crate::proxy::forward_to_oracle;
 
 #[derive(Clone)]
@@ -45,6 +48,7 @@ pub struct AppState {
     pub profit: Arc<dyn ProfitEngine>,
     pub http_client: reqwest::Client,
     pub metrics: Arc<EdgeMetrics>,
+    pub oracle_admission: Arc<OracleAdmission>,
     pub db_transport: &'static str,
 }
 
@@ -93,7 +97,14 @@ async fn healthz(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn metrics_handler(State(state): State<AppState>) -> Json<Value> {
-    Json(serde_json::to_value(state.metrics.snapshot()).unwrap_or_else(|_| json!({})))
+    let mut value = serde_json::to_value(state.metrics.snapshot()).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert(
+            "oracle_admission".to_string(),
+            serde_json::to_value(state.oracle_admission.snapshot()).unwrap_or_else(|_| json!({})),
+        );
+    }
+    Json(value)
 }
 
 // ---------------------------------------------------------------------------
@@ -784,6 +795,7 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
             &uri,
             &headers,
             body_bytes,
+            None,
         )
         .await;
         state
@@ -1154,6 +1166,23 @@ async fn proxy_fallback(
             .record_fallback(code, started.elapsed().as_micros() as u64);
         return (resp, "oracle-proxy", Some(code));
     }
+    let mut response_permit = None;
+    if let Some(class) = fallback_admission_class(uri.path()) {
+        match state.oracle_admission.acquire(class).await {
+            Ok(permit) => response_permit = Some(permit),
+            Err(rejection) => {
+                let resp = oracle_admission_rejection_response(
+                    class,
+                    &rejection,
+                    state.oracle_admission.retry_after_seconds(),
+                );
+                state
+                    .metrics
+                    .record_error(started.elapsed().as_micros() as u64);
+                return (resp, "edge-admission", Some(rejection_as_static(&rejection)));
+            }
+        }
+    }
     let mut resp = forward_to_oracle(
         &state.http_client,
         &state.config.oracle_url,
@@ -1162,6 +1191,7 @@ async fn proxy_fallback(
         uri,
         headers,
         body_bytes,
+        response_permit,
     )
     .await;
     if let Ok(hv) = HeaderValue::from_str(code) {
@@ -1176,6 +1206,37 @@ async fn proxy_fallback(
         .metrics
         .record_fallback(code, started.elapsed().as_micros() as u64);
     (resp, "oracle-proxy", Some(code))
+}
+
+fn rejection_as_static(rejection: &AdmissionRejection) -> &'static str {
+    match rejection {
+        AdmissionRejection::QueueFull => "oracle_admission_queue_full",
+        AdmissionRejection::QueueTimeout => "oracle_admission_queue_timeout",
+        AdmissionRejection::Closed => "oracle_admission_closed",
+    }
+}
+
+fn oracle_admission_rejection_response(
+    class: OracleAdmissionClass,
+    rejection: &AdmissionRejection,
+    retry_after_seconds: u64,
+) -> Response {
+    let retry_after = retry_after_seconds.to_string();
+    let body = serde_json::json!({
+        "exc_type": "ServiceUnavailable",
+        "exception": "Python fallback report capacity is busy; retry later",
+        "retry_after_seconds": retry_after_seconds,
+        "admission_class": class.as_str(),
+    });
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(http::header::RETRY_AFTER, retry_after.as_str())
+        .header("X-Khitmee-Admission-Class", class.as_str())
+        .header("X-Khitmee-Admission-Rejection", rejection.as_str())
+        .header("X-Khitmee-Edge-Handler", "edge-admission")
+        .body(Body::from(body.to_string()))
+        .unwrap()
 }
 
 fn parse_purchase_recovery_query(path: &str, params: &Map<String, Value>) -> PurchaseRecoveryQuery {
@@ -1618,8 +1679,13 @@ mod tests {
             parity_token: Some("secret-parity".to_string()),
             max_body_bytes: 64,
             search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
@@ -1739,8 +1805,13 @@ mod tests {
             parity_token: Some("secret-parity".to_string()),
             max_body_bytes: 1024 * 1024,
             search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
@@ -1888,8 +1959,13 @@ mod tests {
             parity_token: Some("test-parity".to_string()),
             max_body_bytes: 1024 * 1024,
             search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
@@ -1955,8 +2031,13 @@ mod tests {
             parity_token: None,
             max_body_bytes: 1024 * 1024,
             search_only: true,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 30,
+            oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
             config: cfg,
             pool: pool.clone(),
             ledger: Arc::new(DirectLedgerEngine::new(
@@ -2017,5 +2098,148 @@ mod tests {
         assert_eq!(parsed["db_ok"], false);
         assert_eq!(parsed["search_only"], true);
     }
+
+
+    #[tokio::test]
+    async fn python_report_fallbacks_are_serialized_bounded_and_byte_exact() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        use std::time::Duration;
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mock_oracle = Router::new().route(
+            "/api/method/frappe.desk.query_report.run",
+            axum_post({
+                let active = Arc::clone(&active);
+                let max_active = Arc::clone(&max_active);
+                move || {
+                    let active = Arc::clone(&active);
+                    let max_active = Arc::clone(&max_active);
+                    async move {
+                        let current = active.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                        max_active.fetch_max(current, AtomicOrdering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        active.fetch_sub(1, AtomicOrdering::SeqCst);
+                        (StatusCode::OK, "exact-report-body")
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock_oracle).await.unwrap();
+        });
+
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:3306/db")
+            .unwrap();
+        let cfg = Arc::new(EdgeConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
+            site_name: "bench-loadtest.localhost".to_string(),
+            db_name: "db".to_string(),
+            db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
+            redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
+            oracle_url: format!("http://{addr}"),
+            sites_dir: std::path::PathBuf::from("."),
+            db_pool_max: 4,
+            stock_lock_protocol: StockLockProtocol::Legacy,
+            ignore_csrf: false,
+            scheduler_enabled: false,
+            scheduler_interval_secs: 60,
+            parity_internal_enabled: false,
+            parity_token: None,
+            max_body_bytes: 1024 * 1024,
+            search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 2,
+            oracle_admission_retry_after_secs: 5,
+        });
+        let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
+            config: cfg,
+            pool: pool.clone(),
+            ledger: Arc::new(DirectLedgerEngine::new(
+                pool.clone(),
+                StockLockProtocol::Legacy,
+            )),
+            read: Arc::new(DirectReadEngine::new(pool.clone())),
+            profit: Arc::new(DirectProfitEngine::new(pool)),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
+        };
+
+        async fn invoke_report(
+            state: &AppState,
+            uri: &Uri,
+        ) -> (StatusCode, Option<String>, Option<String>, Bytes) {
+            let method = Method::POST;
+            let headers = HeaderMap::new();
+            let response = proxy_fallback(
+                state,
+                FallbackReason::UnsupportedEndpoint,
+                &method,
+                uri,
+                &headers,
+                Bytes::new(),
+                Instant::now(),
+            )
+            .await
+            .0;
+            let status = response.status();
+            let retry_after = response
+                .headers()
+                .get(http::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let rejection = response
+                .headers()
+                .get("x-khitmee-admission-rejection")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            (status, retry_after, rejection, body)
+        }
+
+        let uri: Uri = "/api/method/frappe.desk.query_report.run".parse().unwrap();
+        let (first, second, third) = tokio::join!(
+            invoke_report(&state, &uri),
+            invoke_report(&state, &uri),
+            invoke_report(&state, &uri)
+        );
+
+        let responses = vec![first, second, third];
+        let ok_count = responses
+            .iter()
+            .filter(|(status, _, _, _)| *status == StatusCode::OK)
+            .count();
+        assert_eq!(ok_count, 2);
+        let rejected = responses
+            .iter()
+            .find(|(status, _, _, _)| *status == StatusCode::SERVICE_UNAVAILABLE)
+            .expect("one bounded admission rejection");
+        assert_eq!(rejected.1.as_deref(), Some("5"));
+        assert_eq!(rejected.2.as_deref(), Some("queue_full"));
+
+        for (_status, _, _, body) in responses
+            .iter()
+            .filter(|(status, _, _, _)| *status == StatusCode::OK)
+        {
+            assert_eq!(&body[..], b"exact-report-body");
+        }
+        assert_eq!(max_active.load(AtomicOrdering::SeqCst), 1);
+
+        let snapshot = state.metrics.snapshot();
+        assert_eq!(snapshot.fallback_proxy_total, 2);
+        assert_eq!(snapshot.errors_total, 1);
+    }
+
 
 }
