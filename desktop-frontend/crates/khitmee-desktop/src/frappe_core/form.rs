@@ -1446,6 +1446,12 @@ pub(crate) fn append_frappe_child_table(
     let allow_bulk_edit = frappe_boolish(table.get("allow_bulk_edit"));
     let mut row_count = 0usize;
     if let Some(child_meta) = child_table_meta(metadata_payload, table) {
+        let journal_meta = (document["doctype"] == "Journal Entry" && table_fieldname == "accounts").then(|| {
+            let mut child = child_meta.clone();
+            super::integration::journal_entry::account_fields(document, table_fieldname, &mut child);
+            child
+        });
+        let child_meta = journal_meta.as_ref().unwrap_or(child_meta);
         let in_list = frappe_fields(child_meta)
             .iter()
             .filter(|field| {
@@ -1560,7 +1566,7 @@ pub(crate) fn append_frappe_child_table(
         let mut column_x = grid_x;
         let grid_end = child_x + child_width - 30.0;
         for (_, label, numeric, fieldtype, _, column_width, reqd, _, options, _) in &in_list {
-            let label = if fieldtype == "Currency" && !options.is_empty() {
+            let label = if journal_meta.is_none() && fieldtype == "Currency" && !options.is_empty() {
                 let (code, _) = currency(document, options);
                 if code.is_empty() { label.clone() } else { format!("{label} ({code})") }
             } else {
@@ -3245,6 +3251,7 @@ fn apply_frappe_form(
             ("Purchase Receipt", false, 1) => (&[], &["Landed Cost Voucher"], &[]),
             ("Purchase Invoice", false, 1) => (&[], &["Payment", "Payment Request", "Landed Cost Voucher"], &[]),
             ("Stock Entry", false, 1) => (&["Stock Ledger", "Accounting Ledger"], &[], &[]),
+            ("Journal Entry", false, 1 | 2) => (&["Ledger"], &[], &[]),
             ("Item", false, _) if
                 super::integration::page_head::stock_balance_filters(doctype, document_name, document, boot.as_ref()).is_some() =>
                 (&["Stock Balance", "Stock Ledger", "Stock Projected Qty"], &[], &[]),
