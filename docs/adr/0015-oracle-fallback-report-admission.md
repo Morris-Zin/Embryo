@@ -1,4 +1,4 @@
-# ADR 0013 — Bounded admission for Python fallback reports
+# ADR 0015 — Bounded admission for Python fallback reports
 
 Status: Proposed
 

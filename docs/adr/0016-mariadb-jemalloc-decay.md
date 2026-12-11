@@ -1,10 +1,10 @@
-# ADR 0014 — MariaDB jemalloc decay in the 384 MiB envelope
+# ADR 0016 — MariaDB jemalloc decay in the 384 MiB envelope
 
 Status: Proposed
 
 ## Context
 
-The wave-2 mixed workload runs MariaDB inside a 384 MiB cgroup against an approximately 8.2 GiB database working set. Phase 1 sampled MariaDB at a 356.832 MiB process-RSS peak, while MariaDB's own `MEMORY_USED` accounting after the admission candidate run was only 180.063 MB. Buffer-pool and per-connection settings therefore did not explain the resident-memory gap: the 96 MiB buffer pool still had free pages after the scan-heavy workload, at most 13 of 18 connections were used, and temporary-table memory growth was small. The gap was allocator-retained or fragmented memory. Cgroup `memory.current` also included reclaimable file cache and could saturate 384 MiB even when process RSS was lower, so cgroup current alone was not evidence of process-memory pressure.
+The wave-2 mixed workload runs MariaDB inside a 384 MiB cgroup against an approximately 8.2 GiB database working set. Phase 1 sampled MariaDB at a 356.832 MiB process-RSS peak, while MariaDB's own `MEMORY_USED` accounting after the admission candidate run was only 171.7 MiB. Buffer-pool and per-connection settings therefore did not explain the resident-memory gap: the 96 MiB buffer pool still had free pages after the scan-heavy workload, at most 13 of 18 connections were used, and temporary-table memory growth was small. The gap was allocator-retained or fragmented memory. Cgroup `memory.current` also included reclaimable file cache and could saturate 384 MiB even when process RSS was lower, so cgroup current alone was not evidence of process-memory pressure.
 
 ## Decision
 
