@@ -2118,6 +2118,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     state.frappe_section_overrides.clear();
     state.desk_loads.form.bump();
     state.desk_loads.form_feedback = None;
+    app.set_frappe_reconciliation_job("".into());
     desk.write.state.confirm_dialog.close();
     desk.write.state.quick_entry.close();
     desk.write.state.link_popup.dismiss();

@@ -584,6 +584,7 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> show-avatar;
     in property <bool> show-submit-banner;
     in property <string> banner-text: "";
+    in property <string> reconciliation-job: "";
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
@@ -841,15 +842,21 @@ export component FrappeFormView inherits Rectangle {
         interactive: self.content-height > self.height;
         Rectangle {
             x: 0px; y: 0px; width: root.main-width; height: root.banner-content-height;
-            background: Theme.info-soft;
+            background: root.reconciliation-job != "" ? Theme.warning-soft : Theme.info-soft;
             Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
             banner-copy := Text {
                 x: root.layout-x; width: root.layout-width; height: parent.height;
                 text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
                 accessible-role: text; accessible-label: self.text;
                 accessible-live-region: AccessibleLiveness.polite;
-                color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-14;
+                color: root.reconciliation-job != "" ? Theme.text : Theme.info;
+                font-family: Theme.font-family; font-size: Theme.font-size-14;
                 vertical-alignment: center; wrap: word-wrap; overflow: clip;
+            }
+            if root.reconciliation-job != "": ActionHitTarget {
+                x: banner-copy.x; width: banner-copy.width; height: banner-copy.height;
+                label: "Open Payment Reconciliation Job " + root.reconciliation-job;
+                activated => { root.action-selected("Open Reconciliation Job"); }
             }
         }
     }

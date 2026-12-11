@@ -115,6 +115,7 @@ pub(in crate::frappe_core) fn refresh(app: &AppWindow, state: &mut PilotState) {
     let Some(doc) = state.frappe_current_document_payload.clone().filter(|doc| doc["doctype"] == DOCTYPE) else { return };
     let Some(client) = state.erp_client.clone() else { return };
     let context = party_filter(&doc);
+    app.set_frappe_reconciliation_job("".into());
     set_form_feedback(app, state, "");
     spawn_desk_background(app, &state.desk_loads.reconciliation_refresh, move || {
         let dimensions = client.post_method(DIMENSIONS, &json!({"company": doc["company"]})).unwrap_or_default();
@@ -127,6 +128,7 @@ pub(in crate::frappe_core) fn refresh(app: &AppWindow, state: &mut PilotState) {
         if state.frappe_current_document_payload.as_ref().is_some_and(|doc| doc["doctype"] == DOCTYPE && party_filter(doc) == context) {
             state.desk_loads.reconciliation_dimensions = Some((context["company"].clone(), dimensions));
             if let Some(job) = job {
+                app.set_frappe_reconciliation_job(job.as_str().into());
                 set_form_feedback(app, state, &format!("Payment Reconciliation Job: {job} is running for this party. Can't reconcile now."));
             }
         }
@@ -167,7 +169,7 @@ pub(crate) fn edit_header(app: &AppWindow, state: &mut PilotState, desk: &FullDe
     true
 }
 
-fn message(app: &AppWindow, text: &str) {
+pub(super) fn message(app: &AppWindow, text: &str) {
     app.set_frappe_message_title("Message".into());
     app.set_frappe_message_text(text.into());
     app.set_frappe_message_open(true);
@@ -261,6 +263,16 @@ fn number(value: &Value) -> f64 {
 }
 
 pub(super) fn invoke(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, action: &str) -> bool {
+    if action == "Open Reconciliation Job" && active_frappe_doctype(state) == DOCTYPE {
+        let job = app.get_frappe_reconciliation_job();
+        if !job.is_empty() {
+            navigate_and_load(app, state, desk, Route::Form {
+                doctype: "Process Payment Reconciliation".into(),
+                name: job.to_string(),
+            });
+        }
+        return true;
+    }
     let doc = state.frappe_current_document_payload.as_ref().filter(|doc| doc["doctype"] == DOCTYPE && action == RECONCILE);
     if let Some(doc) = doc {
         let mut prompt = QuickEntryState { doctype: DIFFERENCE.into(), title: DIFFERENCE.into(),

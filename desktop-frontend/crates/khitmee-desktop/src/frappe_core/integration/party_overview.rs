@@ -323,7 +323,7 @@ fn open_reconciliation(
         Ok((document, feedback)) => {
             super::super::form::refresh_frappe_form_with_document(app, state, RECONCILIATION, Some(document));
             if let Some(message) = feedback {
-                show_alert(message, "orange");
+                super::payment_reconciliation::message(app, &message);
             }
         }
         Err(error) => show_frappe_form_error(app, RECONCILIATION, &friendly_message(error.as_ref())),
@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn party_overview_shortcut_loads_unreconciled_entries_for_the_selected_party() {
+    fn party_overview_shortcut_loads_payment_reconciliation_for_the_selected_party() {
         use super::super::desktop_test_support::{run_ui, DeskFixture};
         run_ui(|events| {
             const LOADER: &str = "POST /api/method/frappe.desk.form.load.getdoc";

@@ -41,8 +41,9 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
                         (ACCOUNT):"Old Account","invoices":[{}],"allocation":[{}]}]})
                 }
                 route if route.ends_with(DIMENSIONS) => {
-                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"company":"Co"}));
-                    json!({"message":[{"fieldname":"branch","filters":{"company":"Co","is_group":0}}]})
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert!(matches!(args["company"].as_str(), Some("Co" | "Other Co")));
+                    json!({"message":[{"fieldname":"branch","filters":{"company":args["company"],"is_group":0}}]})
                 }
                 route if route.ends_with("erpnext.accounts.party.get_party_account") => {
                     assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
@@ -100,6 +101,19 @@ fn payment_reconciliation_onload_link_queries_party_and_running_job() {
         assert_eq!(doc()["party"], "");
         assert_eq!(doc()[ACCOUNT], "");
         assert_eq!(doc()["allocation"], json!([]));
+        assert!(edit("company", "Other Co"));
+        assert_eq!(doc()["company"], "Other Co");
+        assert_eq!(doc()["party_type"], "Supplier");
+        events.until("new company dimensions", || fixture.state.borrow().desk_loads.reconciliation_dimensions
+            .as_ref().is_some_and(|(company, _)| company == "Other Co"));
+        assert!(edit("company", "Co"));
+        assert!(edit("party_type", "Customer"));
+        assert!(edit("party", "C-1"));
+        events.until("job link restored", || app.get_frappe_reconciliation_job() == "JOB-1");
+        app.invoke_frappe_action_selected("Open Reconciliation Job".into());
+        assert_eq!(fixture.desk.borrow().router.current(), &Route::Form {
+            doctype: "Process Payment Reconciliation".into(), name: "JOB-1".into(),
+        });
     });
 }
 
@@ -124,15 +138,24 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
                             assert_eq!(doc["payment_limit"], 25);
                             assert_eq!(doc["cost_center"], "Shop");
                             assert_eq!(doc["allocation"], json!([]));
+                            if doc["invoice_name"] == "I-absent" {
+                                doc["invoices"] = json!([]);
+                                doc["payments"] = json!([]);
+                                return DeskReply::json(json!({"docs":[doc]}));
+                            }
                             doc["invoices"] = json!([{"invoice_number":"I-1"},{"invoice_number":"I-2","name":"i2"}]);
                             doc["payments"] = json!([{"reference_name":"P-1","amount":60,"name":"p1"},{"reference_name":"P-2","amount":20}]);
                         }
                         "allocate_entries" => {
                             let args: Value = serde_json::from_str(&form["args"]).unwrap();
-                            assert_eq!(args["invoices"], json!([doc["invoices"][1]]));
-                            assert_eq!(args["payments"], json!([doc["payments"][0]]));
+                            if doc["invoices"][1]["__checked"] == 1 {
+                                assert_eq!(args["invoices"], json!([doc["invoices"][1]]));
+                                assert_eq!(args["payments"], json!([doc["payments"][0]]));
+                            } else {
+                                assert_eq!(args["invoices"], doc["invoices"]);
+                                assert_eq!(args["payments"], doc["payments"]);
+                            }
                             assert_eq!(serde_json::from_str::<Value>(&form["invoices"]).unwrap(), args["invoices"]);
-                            assert_eq!(doc["invoices"][1]["__checked"], 1);
                             doc["allocation"] = json!([{"name":"a1","reference_name":"P-1","invoice_number":"I-2",
                                 "amount":60,"allocated_amount":50,"difference_amount":0,"gain_loss_posting_date":"2026-01-02"}]);
                         }
@@ -175,15 +198,17 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
         }
         app.invoke_frappe_action_selected(FETCH.into());
         events.until("fetched entries", || app.get_frappe_form_custom_buttons().row_count() == 2);
+        app.invoke_frappe_action_selected(ALLOCATE.into());
+        events.until("default allocation", || app.get_frappe_form_custom_buttons().row_count() == 3);
         app.invoke_frappe_grid_select("invoices".into(), 1, true);
         app.invoke_frappe_grid_select("payments".into(), 0, true);
         app.invoke_frappe_action_selected(ALLOCATE.into());
-        events.until("allocated entries", || app.get_frappe_form_custom_buttons().row_count() == 3);
+        events.until("selected allocation", || !app.get_frappe_form_busy());
         assert!(app.get_frappe_child_tables().iter().all(|table| !table.show_add_row && !table.can_delete));
         app.invoke_frappe_grid_edit("allocation".into(), 0, "allocated_amount".into(), "40".into());
         events.until("allocation difference", || !app.get_frappe_form_busy());
         app.invoke_frappe_action_selected(RECONCILE.into());
-        assert_eq!(app.get_quick_entry_title(), DIFFERENCE);
+        assert_eq!(app.get_quick_entry_prompt_title(), DIFFERENCE);
         app.invoke_quick_entry_link_search_requested("difference_account:0".into(), "Account".into());
         events.until("difference account link", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
         app.invoke_link_popup_option_selected("FX".into());
@@ -195,5 +220,9 @@ fn payment_reconciliation_fetch_allocates_edits_and_posts() {
         assert_eq!(doc["invoices"], json!([{"invoice_number":"I-1"}]));
         assert_eq!(doc["payments"], json!([]));
         assert_eq!(doc["allocation"], json!([]));
+        app.set_frappe_message_open(false);
+        edit_header(app, &mut fixture.state.borrow_mut(), &fixture.desk.borrow(), "invoice_name", "Data", "I-absent");
+        events.until("no outstanding entries", || app.get_frappe_message_open());
+        assert_eq!(app.get_frappe_message_text(), "No Unreconciled Invoices and Payments found for this party and account");
     });
 }

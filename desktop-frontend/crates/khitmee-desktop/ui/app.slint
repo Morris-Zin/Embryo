@@ -250,6 +250,7 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-avatar: false;
     in property <bool> frappe-show-submit-banner: false;
     in property <string> frappe-banner-text: "";
+    in property <string> frappe-reconciliation-job: "";
     in property <[string]> frappe-form-tags: [];
     in-out property <string> frappe-comment-draft: "";
     in property <bool> frappe-form-busy: false;
@@ -1108,6 +1109,7 @@ export component AppWindow inherits Window {
         show-avatar: root.frappe-show-avatar;
         show-submit-banner: root.frappe-show-submit-banner;
         banner-text: root.frappe-banner-text;
+        reconciliation-job: root.frappe-reconciliation-job;
         tags: root.frappe-form-tags;
         comment-draft <=> root.frappe-comment-draft;
         collaboration-actions-enabled: true;
