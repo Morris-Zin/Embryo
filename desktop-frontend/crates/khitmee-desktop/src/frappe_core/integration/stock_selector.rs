@@ -674,7 +674,7 @@ pub(super) fn edit_full_form(app: &AppWindow, state: &mut PilotState, desk: &mut
     let prompt = &desk.write.state.quick_entry;
     let Some(selection) = selection(state, prompt) else { return };
     let doctype = "Serial and Batch Bundle";
-    let warehouse = selection.warehouse();
+    let warehouse = prompt.draft_doc["warehouse"].clone();
     desk.write.state.quick_entry.close();
     sync_write_dialogs_to_ui(app, desk);
     if let Some(name) = selection.row["serial_and_batch_bundle"].as_str().filter(|name| !name.is_empty()) {
