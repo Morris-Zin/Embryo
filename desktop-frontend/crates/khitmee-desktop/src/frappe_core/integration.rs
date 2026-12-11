@@ -23,7 +23,7 @@ mod item_price_tests;
 pub(super) mod stock_entry;
 pub(crate) mod stock_production;
 pub(super) mod stock_manufacturing;
-mod stock_selector;
+pub(crate) mod stock_selector;
 mod master_fields;
 #[cfg(test)]
 mod master_link_tests;
@@ -2706,7 +2706,9 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_quick_entry_error(ws.quick_entry.error_message.clone().into());
     app.set_quick_entry_busy(ws.quick_entry.busy);
     app.set_quick_entry_fields(slint_model(
-        ws.quick_entry.fields.iter().map(dialog_field_to_slint).collect(),
+        ws.quick_entry.fields.iter()
+            .filter(|field| stock_selector::visible(&ws.quick_entry, &field.key))
+            .map(dialog_field_to_slint).collect(),
     ));
 
     app.set_child_modal_open(ws.child_row_modal.open);
@@ -4401,6 +4403,7 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
+            stock_selector::edited(&mut desk_ref.write.state.quick_entry, key.as_str());
             item_variants::edited(&mut desk_ref);
             if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
                 stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
@@ -4623,10 +4626,12 @@ pub fn bind_full_desk_callbacks(
         let desk = desk.clone();
         move |key, value| {
             let mut desk = desk.borrow_mut();
-            if key == "add_serial_batch_bundle" && desk.write.state.child_row_modal.open
+            if matches!(key.as_str(), "add_serial_batch_bundle" | "pick_serial_and_batch" | "add_serial_batch_for_rejected_qty")
+                && desk.write.state.child_row_modal.open
                 && !desk.write.state.child_row_modal.read_only && desk.write.state.child_row_modal.table_fieldname == "items"
             {
-                stock_selector::open(&app.unwrap(), &state.borrow(), &desk, desk.write.state.child_row_modal.row_index);
+                stock_selector::open(&app.unwrap(), &state.borrow(), &desk, desk.write.state.child_row_modal.row_index,
+                    key == "add_serial_batch_for_rejected_qty");
                 return;
             }
             let changed = reactive_modal_field(&state.borrow(), &desk, key.as_str())
@@ -4726,7 +4731,7 @@ pub fn bind_full_desk_callbacks(
                 {
                     stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
                     desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc["items"][index], meta.as_ref());
+                        crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc["items"][index], meta.as_ref());
                 }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
@@ -4750,7 +4755,7 @@ pub fn bind_full_desk_callbacks(
                 {
                     stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
                     desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc["items"][index], meta.as_ref());
+                        crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc["items"][index], meta.as_ref());
                 }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }

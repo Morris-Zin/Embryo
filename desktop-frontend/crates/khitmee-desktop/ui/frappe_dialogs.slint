@@ -550,6 +550,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> title: "New " + root.doctype;
     in property <string> primary-label: "Save";
     in property <bool> primary-enabled: true;
+    in property <bool> stock-selector: false;
     in property <bool> selection-dialog: false;
     in property <string> secondary-label: root.selection-dialog ? "" : "Edit Full Form";
     in property <string> description: "";
@@ -621,16 +622,17 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             Rectangle { height: 1px; background: FrappeTokens.border; }
 
             if root.error-message != "": Rectangle {
-                height: 36px;
+                height: root.stock-selector ? max(36px, error-text.preferred-height + 12px) : 36px;
                 border-radius: 6px;
                 border-width: 1px;
                 border-color: Design.danger-border;
                 background: Design.danger-soft;
-                Text {
+                error-text := Text {
                     x: 10px;
                     width: parent.width - 20px;
                     height: parent.height;
                     text: root.error-message;
+                    wrap: root.stock-selector ? word-wrap : no-wrap;
                     color: Design.danger;
                     font-family: Design.font-family;
                     font-size: 12px;
@@ -661,7 +663,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     for field in root.fields: VerticalLayout {
                         spacing: 4px;
 
-                        if field.fieldtype != "Check": Text {
+                        if field.fieldtype != "Check" && field.fieldtype != "Button": Text {
                             text: field.label + (field.required ? " *" : "");
                             color: FrappeTokens.text;
                             font-family: Design.font-family;
@@ -734,7 +736,13 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             }
                         }
 
-                        if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype == "Button": DialogActionButton {
+                            text: field.label;
+                            enabled: !root.busy && !field.read-only;
+                            clicked => { root.field-committed(field.key); }
+                        }
+
+                        if field.fieldtype != "Button" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
@@ -772,7 +780,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
 
                 DialogActionButton {
                     text: root.busy ? "Saving..." : root.primary-label;
-                    width: root.primary-label == "Add Serial / Batch Bundle" ? 210px : root.selection-dialog ? 180px : 96px;
+                    width: root.stock-selector ? 220px : root.selection-dialog ? 180px : 96px;
                     primary: true;
                     enabled: !root.busy && root.primary-enabled;
                     clicked => { root.save-clicked(); }
@@ -908,7 +916,7 @@ export component FrappeChildRowModal inherits Rectangle {
                     for field in root.fields: VerticalLayout {
                         spacing: 4px;
 
-                        if field.fieldtype != "Check": Text {
+                        if field.fieldtype != "Check" && field.fieldtype != "Button": Text {
                             text: field.label + (field.required ? " *" : "");
                             color: FrappeTokens.text;
                             font-family: Design.font-family;
@@ -970,12 +978,12 @@ export component FrappeChildRowModal inherits Rectangle {
                             selected(value) => { root.field-edited(field.key, value); }
                         }
 
-                        if field.key == "add_serial_batch_bundle": DialogActionButton {
+                        if field.fieldtype == "Button": DialogActionButton {
                             text: field.label;
                             enabled: !root.read-only && !field.read-only;
                             clicked => { root.field-accepted(field.key, ""); }
                         }
-                        if field.key != "add_serial_batch_bundle" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
+                        if field.fieldtype != "Button" && field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
                             text: field.value;
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;

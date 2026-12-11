@@ -1021,7 +1021,7 @@ fn edit_stock_entry_row(
             Err(error) => show_alert(error, "red"),
         }
         if select {
-            stock_selector::open(app, state, desk, index);
+            stock_selector::open(app, state, desk, index, false);
         }
     });
 }
@@ -1769,7 +1769,7 @@ fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControll
                 repaint_frappe_form(app, state);
                 show_alert(outcome.message, "green");
                 if let Some(index) = outcome.selector_row.filter(|_| selector_enabled) {
-                    stock_selector::open(app, state, desk, index);
+                    stock_selector::open(app, state, desk, index, false);
                 }
             }
             Err(error) => show_alert(error, "red"),

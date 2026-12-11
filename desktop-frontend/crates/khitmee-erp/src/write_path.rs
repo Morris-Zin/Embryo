@@ -493,10 +493,15 @@ pub fn build_multipart_upload_body(
         body.extend_from_slice(b"\r\n");
     };
 
-    append_field("doctype", doctype);
-    append_field("docname", docname);
+    if !doctype.is_empty() { append_field("doctype", doctype); }
+    if !docname.is_empty() { append_field("docname", docname); }
     append_field("is_private", if is_private { "1" } else { "0" });
-    append_field("folder", "Home/Attachments");
+    if doctype.is_empty() {
+        append_field("folder", "Home");
+        append_field("total_file_size", &file_bytes.len().to_string());
+    } else {
+        append_field("folder", "Home/Attachments");
+    }
     if let Some(field) = fieldname.filter(|value| !value.trim().is_empty()) {
         append_field("fieldname", field);
     }

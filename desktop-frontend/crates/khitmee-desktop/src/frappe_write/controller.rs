@@ -203,7 +203,7 @@ impl FrappeWriteController {
         else {
             return false;
         };
-        let mut fields = extract_child_row_fields(row, child_meta);
+        let mut fields = extract_child_row_fields(doc, row, child_meta);
         if doc["doctype"] == "Stock Entry" && table_fieldname == "items"
             && !crate::frappe_core::integration::stock_production::inspection_field_visible(doc, row)
         {
