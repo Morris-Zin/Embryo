@@ -430,6 +430,7 @@ export component AppWindow inherits Window {
     callback item-opening-stock-save();
     callback item-opening-stock-full();
     in-out property <bool> customer-credit-open: false;
+    in property <string> customer-credit-company;
     in property <[FrappeDialogField]> customer-credit-fields: [];
     in property <string> customer-credit-error: "";
     callback customer-credit-edited(string, string);
@@ -1803,7 +1804,7 @@ export component AppWindow inherits Window {
         width: parent.width; height: parent.height;
         open: true;
         title: "Set Credit Limit";
-        description: "Set to 0 to use the Customer Group or Company credit limit, if set.";
+        description: "Applies to " + root.customer-credit-company + ". Set to 0 to use the Customer Group or Company credit limit, if set.";
         selection-dialog: true;
         fields: root.customer-credit-fields;
         error-message: root.customer-credit-error;

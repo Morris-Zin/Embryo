@@ -444,6 +444,49 @@ fn rejected_quantity_updates_received_quantities_without_repricing() {
 }
 
 #[test]
+fn repeated_comment_submission_while_pending_posts_once() {
+    use std::sync::mpsc;
+
+    run_ui(|events| {
+        let (post_started, wait_for_post) = mpsc::channel();
+        let (release_post, wait_for_release) = mpsc::channel();
+        let first_post = AtomicBool::new(true);
+        let server = DeskServer::new(move |request| match request.route.as_str() {
+            COMMENT => {
+                if first_post.swap(false, Ordering::Relaxed) {
+                    post_started.send(()).unwrap();
+                    wait_for_release.recv_timeout(DESK_TEST_TIMEOUT).unwrap();
+                }
+                DeskReply::json(json!({"message": {"name": "COMMENT-42"}}))
+            }
+            "GET /api/resource/ToDo/Task%20%2F%2042" => {
+                DeskReply::json(json!({"data": document()}))
+            }
+            _ => DeskReply::json(json!({"message": []})),
+        });
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        let text = "Checked the stock count";
+        app.set_frappe_comment_draft(text.into());
+
+        app.invoke_frappe_comment_submitted(text.into());
+        wait_for_post.recv_timeout(DESK_TEST_TIMEOUT).unwrap();
+        assert!(app.get_frappe_form_busy());
+        app.invoke_frappe_comment_submitted(text.into());
+        app.invoke_comment_panel_add_comment(text.into());
+        release_post.send(()).unwrap();
+
+        events.until("posted comment and refreshed form", || {
+            app.get_frappe_banner_text() == "Comment posted"
+                && fixture.state.borrow().desk_loads.form_enriched
+        });
+        assert!(app.get_frappe_comment_draft().is_empty());
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.iter().filter(|request| request.route == COMMENT).count(), 1);
+    });
+}
+
+#[test]
 fn sidebar_actions_write_the_active_document_and_show_feedback() {
     run_ui(|events| {
         let posted = AtomicBool::new(false);

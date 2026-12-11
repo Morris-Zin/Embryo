@@ -383,6 +383,7 @@ export struct PartyRecentTransaction {
     type-label: string,
     date: string,
     status: string,
+    status-theme: string,
     amount: string,
     outstanding: string,
 }
@@ -395,8 +396,23 @@ export struct PartyOverviewCard {
     loading: bool,
 }
 
+export struct PartyOverviewChart {
+    title: string,
+    subtitle: string,
+    action: string,
+    target: string,
+    note: string,
+    center: string,
+    body-height: length,
+    status: string,
+    loading: bool,
+    error: bool,
+    plot: ReportChartPlot,
+}
+
 export struct PartyOverviewDetails {
     companies: [string],
+    show-company: bool,
     company: string,
     period: string,
     periods: [string],
@@ -405,12 +421,11 @@ export struct PartyOverviewDetails {
     doc-types: [string],
     doc-type: string,
     outstanding-label: string,
-    actions: [FrappeFormPanelAction],
     position: [PartyOverviewCard],
     pipeline: [PartyOverviewCard],
     pipeline-status: string,
     pipeline-note: string,
-    charts: [ReportChartPlot],
+    charts: [PartyOverviewChart],
     recent: [PartyRecentTransaction],
     recent-status: string,
 }
@@ -1039,9 +1054,9 @@ export component FrappeFormView inherits Rectangle {
                 }
                 if panel.kind == "party-overview": VerticalLayout {
                     y: 32px; width: parent.width; spacing: 6px; alignment: start;
-                    if panel.party-overview.companies.length > 1 || panel.party-overview.periods.length > 0: HorizontalLayout {
+                    if panel.party-overview.show-company || panel.party-overview.periods.length > 0: HorizontalLayout {
                         height: 28px; spacing: 8px; alignment: start;
-                        if panel.party-overview.companies.length > 1: PageHeadMenu {
+                        if panel.party-overview.show-company: PageHeadMenu {
                             text: panel.party-overview.company; accessible-name: "Company: " + self.text;
                             items: panel.party-overview.companies; selected: self.text;
                             picked(index, value) => { root.party-overview-changed("company", value); }
@@ -1062,16 +1077,33 @@ export component FrappeFormView inherits Rectangle {
                             clicked => { root.dashboard-create(stat.target, "party_overview"); }
                         }
                     }
-                    if panel.party-overview.actions.length > 0: HorizontalLayout {
-                        height: 28px; spacing: 6px; alignment: start;
-                        for action in panel.party-overview.actions: PageHeadButton {
-                            text: action.label;
-                            clicked => { root.dashboard-create(action.target, action.field); }
+                    for chart in panel.party-overview.charts: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            height: 28px;
+                            Text { text: chart.title; color: Theme.text; vertical-alignment: center; }
+                            if chart.action != "": PageHeadButton {
+                                text: chart.action; plain: true;
+                                clicked => { root.dashboard-create(chart.target, "party_overview_chart"); }
+                            }
                         }
-                    }
-                    for chart in panel.party-overview.charts: QueryReportChart {
-                        height: 280px;
-                        plot: chart;
+                        if chart.subtitle != "": Text { height: 18px; text: chart.subtitle; color: Theme.text-muted; }
+                        if chart.plot.kind != "": QueryReportChart {
+                            height: chart.body-height;
+                            plot: chart.plot;
+                            opacity: chart.loading ? 0.6 : 1;
+                            accessible-description: chart.loading ? "Loading…" : "";
+                        }
+                        if chart.status != "": Text {
+                            height: chart.body-height;
+                            text: chart.status; color: chart.error ? Theme.danger-hover : Theme.text-muted;
+                            horizontal-alignment: center; vertical-alignment: center;
+                            accessible-role: text;
+                        }
+                        if chart.note != "": Text {
+                            height: 22px; text: chart.note; color: chart.error ? Theme.danger-hover : Theme.text-muted;
+                            horizontal-alignment: center;
+                        }
                     }
                     Text { height: 22px; text: "Open Pipeline"; color: Theme.text; }
                     if panel.party-overview.pipeline-status != "": Text {
@@ -1113,9 +1145,29 @@ export component FrappeFormView inherits Rectangle {
                             text: row.name; plain: true;
                             clicked => { root.link-opened(row.doctype, row.name); }
                         }
-                        for cell[index] in [row.type-label, row.date, row.status, row.amount, row.outstanding]: Text {
-                            horizontal-stretch: index == 0 ? 2 : 1; min-width: 0px;
-                            color: row.status == "Overdue" && index == 4 ? Theme.danger-hover : Theme.text;
+                        Text { horizontal-stretch: 2; min-width: 0px; text: row.type-label; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; min-width: 0px; text: row.date; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                        Rectangle {
+                            horizontal-stretch: 1; min-width: 0px;
+                            if row.status != "": Rectangle {
+                                height: 22px; y: (parent.height - self.height) / 2;
+                                width: min(parent.width, status-text.preferred-width + 12px);
+                                border-radius: 11px;
+                                background: row.status-theme == "green" ? Theme.success-soft : row.status-theme == "blue" ? Theme.info-soft :
+                                    row.status-theme == "orange" ? Theme.warning-soft : row.status-theme == "red" ? Theme.danger-soft : Theme.surface-muted;
+                                status-text := Text {
+                                    text: row.status; x: 6px; width: max(0px, parent.width - 12px); height: parent.height;
+                                    overflow: elide; vertical-alignment: center;
+                                    color: row.status-theme == "green" ? (Theme.dark ? #9be3b8 : #226344) :
+                                        row.status-theme == "blue" ? (Theme.dark ? #a5d2ff : #0e578e) :
+                                        row.status-theme == "orange" ? (Theme.dark ? #ffd38a : #7e4c00) :
+                                        row.status-theme == "red" ? Theme.danger-hover : Theme.text-muted;
+                                }
+                            }
+                        }
+                        for cell[index] in [row.amount, row.outstanding]: Text {
+                            horizontal-stretch: 1; min-width: 0px;
+                            color: row.status == "Overdue" && index == 1 && row.outstanding != "—" ? Theme.danger-hover : Theme.text;
                             text: cell; overflow: elide; vertical-alignment: center;
                         }
                     }
