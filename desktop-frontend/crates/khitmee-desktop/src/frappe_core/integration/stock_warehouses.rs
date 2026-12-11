@@ -1,4 +1,4 @@
-use super::{friendly_message, ErpClient};
+use super::{friendly_message, show_alert, AppWindow, ErpClient};
 use crate::frappe_core::list::{frappe_js_number as number, frappe_js_truthy as truthy};
 use crate::frappe_core::transaction_totals::{rounded_field, TransactionPrecision};
 use khitmee_erp::{views::retry_when_busy, write_path::local_doc_name};
@@ -7,7 +7,14 @@ use serde_json::{json, Value};
 pub(super) fn handles(doc: &Value, field: &str) -> bool {
     doc["doctype"] == "Stock Entry"
         && matches!(field, "stock_entry_type" | "from_warehouse" | "to_warehouse" | "add_to_transit"
-            | "outgoing_stock_entry" | "apply_putaway_rule")
+            | "outgoing_stock_entry" | "apply_putaway_rule" | "cost_center"
+            | "source_warehouse_address" | "target_warehouse_address")
+}
+
+pub(crate) fn restrict_row_add(doc: &Value, table: &str) -> bool {
+    doc["doctype"] == "Stock Entry" && table == "items" && truthy(&doc["subcontracting_inward_order"])
+        && matches!(doc["purpose"].as_str(), Some("Return Raw Material to Customer"
+            | "Subcontracting Return" | "Subcontracting Delivery"))
 }
 
 pub(super) fn inherit_row_defaults(doc: &mut Value, index: usize) {
@@ -45,7 +52,21 @@ pub(super) fn apply_header(
             doc["items"] = updated.get("items").cloned().unwrap_or_else(|| json!([]));
             return Ok(());
         }
-        "apply_putaway_rule" => return apply_putaway_rule(client, doc, precision),
+        "source_warehouse_address" | "target_warehouse_address" => {
+            let display = if field == "source_warehouse_address" { "source_address_display" } else { "target_address_display" };
+            return super::transaction_triggers::refresh_address_display(client, doc, field, display);
+        }
+        "cost_center" => {
+            let center = doc[field].clone();
+            if truthy(&center) {
+                for row in doc["items"].as_array_mut().into_iter().flatten() {
+                    if !truthy(&row[field]) {
+                        row[field] = center.clone();
+                    }
+                }
+            }
+            return Ok(());
+        }
         _ => {}
     }
     if field == "stock_entry_type" && &doc["purpose"] != previous_purpose {
@@ -107,24 +128,24 @@ pub(super) fn apply_header(
     Ok(())
 }
 
-fn apply_putaway_rule(
+pub(super) fn apply_putaway_rule(
     client: &ErpClient, doc: &mut Value, precision: &TransactionPrecision<'_>,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     if !truthy(&doc["apply_putaway_rule"]) {
-        return Ok(());
+        return Ok(Value::Null);
     }
     if !truthy(&doc["company"]) {
         return Err("Please select a Company first.".into());
     }
     if doc["items"].as_array().is_none_or(Vec::is_empty) {
-        return Ok(());
+        return Ok(Value::Null);
     }
-    let result = client.post_method(
+    let result = client.post_method_body(
         "erpnext.stock.doctype.putaway_rule.putaway_rule.apply_putaway_rule",
         &json!({"doctype":"Stock Entry", "items":doc["items"], "company":doc["company"],
             "sync":true, "purpose":doc["purpose"]}),
     ).map_err(|error| friendly_message(error.as_ref()))?;
-    let Some(rows) = result.as_array() else { return Ok(()) };
+    let Some(rows) = result["message"].as_array() else { return Ok(result) };
     doc["items"] = json!([]);
     for mut row in rows.iter().filter_map(Value::as_object).cloned() {
         row.remove("name");
@@ -134,7 +155,27 @@ fn apply_putaway_rule(
         child.insert("idx".into(), json!(index + 1));
         super::stock_entry::edit_row(client, doc, index, "qty", precision)?;
     }
-    Ok(())
+    Ok(result)
+}
+
+pub(super) fn show_putaway_feedback(app: &AppWindow, result: &Value) {
+    let Some(messages) = result["_server_messages"].as_str()
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok()) else { return };
+    for message in messages {
+        let message = message.as_str().and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or(message);
+        let Some(html) = message["message"].as_str() else { continue };
+        let text = html.lines().map(str::trim).collect::<String>()
+            .replace("<br>", "\n").replace("</td>", "    ")
+            .replace("</thead>", "\n").replace("</tr>", "\n");
+        let text = crate::frappe_report::format::strip_html_tags(&text);
+        if truthy(&message["alert"]) {
+            show_alert(text, message["indicator"].as_str().unwrap_or("blue"));
+        } else {
+            app.set_frappe_message_title(message["title"].as_str().unwrap_or("Message").into());
+            app.set_frappe_message_text(text.into());
+            app.set_frappe_message_open(true);
+        }
+    }
 }
 
 fn spread_warehouse(

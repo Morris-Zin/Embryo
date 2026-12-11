@@ -844,7 +844,7 @@ mod tests {
         run_ui(|events| {
             const PUTAWAY: &str = "POST /api/method/erpnext.stock.doctype.putaway_rule.putaway_rule.apply_putaway_rule";
             let server = DeskServer::new(|request| {
-                let message = if request.route == PUTAWAY {
+                if request.route == PUTAWAY {
                     let args: Value = serde_json::from_str(&request.body).unwrap();
                     let mut first = args["items"][0].clone();
                     first["qty"] = json!(1);
@@ -852,12 +852,17 @@ mod tests {
                     let mut second = first.clone();
                     second["qty"] = json!(2);
                     second["t_warehouse"] = json!("Bin B");
-                    json!([first, second])
-                } else { json!(4.5) };
-                DeskReply::json(json!({"message":message}))
+                    let warning = json!({"title":"Insufficient Capacity",
+                        "message":"Could not be accomodated:<br><br><table><thead><td>Item</td><td>Unassigned Qty</td></thead><td><a href='/app/item/SKU'>SKU</a></td><td><b>4</b></td></tr></table>"});
+                    let applied = json!({"message":"Applied putaway rules.","alert":1});
+                    return DeskReply::json(json!({"message":[first,second],
+                        "_server_messages":json!([warning.to_string(), applied.to_string()]).to_string()}));
+                }
+                DeskReply::json(json!({"message":4.5}))
             });
             let fixture = fixture(&server);
             let app = &fixture.app;
+            crate::runtime::services::alerts::install(app);
             for purpose in ["Material Transfer", "Material Receipt"] {
                 let original = {
                     let mut state = fixture.state.borrow_mut();
@@ -873,6 +878,11 @@ mod tests {
                 assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
                     &fixture.desk.borrow(), "apply_putaway_rule", "Check", "1"));
                 events.until("apply putaway rules", || !app.get_frappe_form_busy());
+                assert!(app.get_frappe_message_open());
+                assert_eq!(app.get_frappe_message_title(), "Insufficient Capacity");
+                assert!(app.get_frappe_message_text().contains("SKU    4"));
+                assert!(app.global::<crate::Theme>().get_desk_alerts().iter()
+                    .any(|alert| alert.text == "Applied putaway rules." && alert.kind == "info"));
                 let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
                 assert_eq!(doc["apply_putaway_rule"], 1);
                 let requests = server.requests.lock().unwrap();
@@ -898,6 +908,80 @@ mod tests {
                     }
                 }
             }
+        });
+    }
+
+    #[test]
+    fn stock_entry_warehouse_addresses_refresh_and_clear_independently() {
+        run_ui(|events| {
+            const DISPLAY: &str = "POST /api/method/frappe.contacts.doctype.address.address.get_address_display";
+            let server = DeskServer::new(|request| {
+                let message = if request.route == DISPLAY { json!("Warehouse<br>Yangon") }
+                    else { json!({"name":"Stores-Address"}) };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            for (field, display) in [("source_warehouse_address", "source_address_display"),
+                ("target_warehouse_address", "target_address_display")]
+            {
+                super::super::desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(),
+                    &fixture.desk.borrow(), field.into(), "Address".into(), "Stores-Address".into());
+                events.until("warehouse address display", || !fixture.app.get_frappe_form_busy());
+                assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()[display],
+                    "Warehouse<br>Yangon");
+                assert!(super::super::desk_writes::edit_transaction_header(&fixture.app, &fixture.state.borrow(),
+                    &fixture.desk.borrow(), field, "Link", ""));
+                events.until("clear warehouse address display", || !fixture.app.get_frappe_form_busy());
+                assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()[display], "");
+            }
+            let requests = server.requests.lock().unwrap();
+            let displays: Vec<Value> = requests.iter().filter(|request| request.route == DISPLAY)
+                .map(|request| serde_json::from_str(&request.body).unwrap()).collect();
+            assert_eq!(displays, vec![json!({"address_dict":"Stores-Address"}); 2]);
+        });
+    }
+
+    #[test]
+    fn stock_entry_header_cost_center_fills_only_blank_rows() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{"name":"Production"}})));
+            let fixture = fixture(&server);
+            fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["items"] =
+                json!([{"cost_center":"Existing"},{"cost_center":""},{}]);
+            super::super::desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(),
+                &fixture.desk.borrow(), "cost_center".into(), "Cost Center".into(), "Production".into());
+            events.until("copy cost center", || !fixture.app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["cost_center"], "Production");
+            assert_eq!(doc["items"], json!([{"cost_center":"Existing"},{"cost_center":"Production"},{"cost_center":"Production"}]));
+            let requests = server.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert!(requests[0].route.ends_with("validate_link_and_fetch"));
+            assert!(requests[0].body.contains("docname=Production"));
+        });
+    }
+
+    #[test]
+    fn stock_entry_subcontracting_inward_blocks_add_for_return_and_delivery() {
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":null})));
+            let fixture = fixture(&server);
+            for purpose in ["Return Raw Material to Customer", "Subcontracting Return", "Subcontracting Delivery", "Receive from Customer"] {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["subcontracting_inward_order"] = json!("SIO-1");
+                doc["purpose"] = json!(purpose);
+                crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+                drop(state);
+                let allowed = purpose == "Receive from Customer";
+                assert_eq!(fixture.app.get_frappe_child_tables().row_data(0).unwrap().show_add_row, allowed);
+                fixture.app.set_frappe_show_primary_action(true);
+                fixture.app.invoke_frappe_grid_add("items".into());
+                assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"]
+                    .as_array().unwrap().len(), if allowed { 2 } else { 1 });
+            }
+            assert!(server.requests.lock().unwrap().is_empty());
         });
     }
 

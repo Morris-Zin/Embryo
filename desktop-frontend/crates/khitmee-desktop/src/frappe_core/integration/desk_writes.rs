@@ -123,6 +123,9 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
     }
     let mut child = extract_doctype_meta(payload, table["options"].as_str()?)?;
     if let Some(doc) = &state.frappe_current_document_payload {
+        if stock_warehouses::restrict_row_add(doc, key) {
+            table["cannot_add_rows"] = 1.into();
+        }
         journal_entry::account_fields(doc, key, &mut child);
     }
     if doctype == "Item" && key == "attributes" {
@@ -1917,7 +1920,12 @@ pub(crate) fn edit_transaction_header(
             defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
             metadata: metadata.as_ref(),
         };
-        let warning = if stock_warehouses::handles(&doc, &key) {
+        let mut feedback = Value::Null;
+        let warning = if key == "apply_putaway_rule" && stock_warehouses::handles(&doc, &key) {
+            let precision = settings.precision(&doc);
+            feedback = stock_warehouses::apply_putaway_rule(&client, &mut doc, &precision)?;
+            None
+        } else if stock_warehouses::handles(&doc, &key) {
             let previous_purpose = doc["purpose"].clone();
             let precision = settings.precision(&doc);
             stock_warehouses::apply_header(&client, &mut doc, &key, &previous_purpose, &precision)?;
@@ -1925,17 +1933,18 @@ pub(crate) fn edit_transaction_header(
         } else {
             apply_edited_header(&client, &boot, &mut doc, &key, &settings, transaction_header, company_defaults)?
         };
-        Ok((doc, warning))
+        Ok((doc, warning, feedback))
     }, move |app, state, _, result| {
         match result {
-            Ok((doc, warning)) => {
+            Ok((doc, warning, feedback)) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
-                if shipping_rule || warning.is_some() {
+                if shipping_rule || warning.is_some() || !feedback.is_null() {
                     repaint_frappe_form(app, state);
                     if let Some(message) = warning {
                         show_transaction_header_warning(app, if shipping_rule { "shipping_rule" } else { "tax_category" }, &message);
                     }
+                    stock_warehouses::show_putaway_feedback(app, &feedback);
                 } else {
                     let name = state.frappe_current_document.clone();
                     refresh_frappe_form(app, state, &name);

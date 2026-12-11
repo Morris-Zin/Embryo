@@ -1441,7 +1441,8 @@ pub(crate) fn append_frappe_child_table(
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
     let fixed_rows = super::integration::payment_reconciliation::fixed_table(document, table_fieldname);
-    let allow_add = !fixed_rows && !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
+    let allow_add = !fixed_rows && !table_read_only && !frappe_boolish(table.get("cannot_add_rows"))
+        && !super::integration::stock_warehouses::restrict_row_add(document, table_fieldname);
     let selectable = !table_read_only;
     let allow_bulk_edit = frappe_boolish(table.get("allow_bulk_edit"));
     let mut row_count = 0usize;
