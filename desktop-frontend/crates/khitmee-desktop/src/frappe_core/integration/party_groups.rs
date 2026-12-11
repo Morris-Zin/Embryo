@@ -162,9 +162,7 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
     let fields = app.get_customer_credit_fields();
     let (Some(company), Some(amount)) = (fields.row_data(0), fields.row_data(1)) else { return; };
     let entered = amount.value.trim();
-    let limit = if entered.is_empty() { Some(0.0) } else {
-        value_as_f64(&Value::String(entered.to_owned())).filter(|value| value.is_finite())
-    };
+    let limit = if entered.is_empty() { Some(0.0) } else { parse_dialog_number(entered) };
     let Some(limit) = limit else {
         app.set_customer_credit_error("Enter a valid credit limit.".into());
         return;

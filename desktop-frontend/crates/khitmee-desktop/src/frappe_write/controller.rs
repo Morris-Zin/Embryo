@@ -203,7 +203,12 @@ impl FrappeWriteController {
         else {
             return false;
         };
-        let fields = extract_child_row_fields(row, child_meta);
+        let mut fields = extract_child_row_fields(row, child_meta);
+        if doc["doctype"] == "Stock Entry" && table_fieldname == "items"
+            && !crate::frappe_core::integration::stock_production::inspection_field_visible(doc, row)
+        {
+            fields.retain(|field| field.key != "quality_inspection");
+        }
         self.state.child_row_modal.open = true;
         self.state.child_row_modal.table_fieldname = table_fieldname.to_owned();
         self.state.child_row_modal.table_title = table_title.to_owned();

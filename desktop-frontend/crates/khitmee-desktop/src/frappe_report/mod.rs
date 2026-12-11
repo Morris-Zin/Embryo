@@ -223,6 +223,7 @@ pub struct ReportViewState {
     pub filters: Vec<FilterState>,
     pub result: Option<ReportResult>,
     result_filters: Value,
+    synchronous_prepared_result: bool,
     pub sort_column: Option<usize>,
     pub sort_ascending: bool,
     pub default_currency: String,
@@ -245,6 +246,7 @@ impl Default for ReportViewState {
             filters: Vec::new(),
             result: None,
             result_filters: Value::Null,
+            synchronous_prepared_result: false,
             sort_column: None,
             sort_ascending: true,
             default_currency: "MMK".to_owned(),
@@ -390,6 +392,7 @@ impl ReportController {
             self.state.builder_has_more = run.state.builder_has_more;
             self.apply_report_result(result);
             self.state.result_filters = run.state.result_filters;
+            self.state.synchronous_prepared_result = run.state.synchronous_prepared_result;
         }
         self.builder_group_dirty = run.builder_group_dirty;
         self.state.is_loading = false;
@@ -897,6 +900,8 @@ impl ReportController {
                     self.state.builder_has_more = result.rows.len() >= request.page_length;
                 }
                 self.apply_report_result(result);
+                self.state.synchronous_prepared_result = self.state.prepared_report
+                    && ignore_prepared_report && matches!(self.state.mode, ReportMode::QueryOrScript);
                 Ok(())
             }
             Err(err) => {
@@ -933,6 +938,7 @@ impl ReportController {
         self.state.status_message = result.message.clone();
         self.state.error_message = None;
         self.state.result_filters = self.filters_json();
+        self.state.synchronous_prepared_result = false;
         self.state.result = Some(result);
         if let Some(col_idx) = self.state.sort_column {
             self.sort_rows_in_place(col_idx, self.state.sort_ascending);
