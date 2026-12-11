@@ -4340,7 +4340,9 @@ pub fn bind_full_desk_callbacks(
                 } else if desk_ref.write.state.child_row_modal.open {
                     let mut state = state.borrow_mut();
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
-                } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "warehouse" {
+                } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE
+                    && (key == "warehouse" || key.starts_with("entry_"))
+                {
                     stock_selector::action(&app, &state.borrow(), &mut desk_ref, &key);
                 } else if stock_entry_actions::link_selected(&app, &state.borrow(), &mut desk_ref, &key, &chosen) {
                 } else if item_variants::is_attribute_search(&desk_ref, &key, &target) {
