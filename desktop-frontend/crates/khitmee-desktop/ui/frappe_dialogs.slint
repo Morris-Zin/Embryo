@@ -719,7 +719,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                         }
 
                         if field.fieldtype == "Select": Select {
-                            width: parent.width;
+                            horizontal-stretch: 1;
                             height: 32px;
                             model: field.select-options;
                             selected-index: field.select-index;
