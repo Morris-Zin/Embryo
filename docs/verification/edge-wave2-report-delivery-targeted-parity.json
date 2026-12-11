@@ -1,0 +1,546 @@
+{
+  "baseline_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+  "branch": "t3/edge-report-delivery-e2e",
+  "candidate_binary_sha256": "24acd9e0cc0cb6ed1759d86ff8203a69fd0d23cc552ec5f1f0fb6efebe1ba27e",
+  "candidate_commit": "8aa369c4",
+  "candidate_path": "candidate frontend nginx -> candidate edge unix socket -> shared MariaDB/backend; response required x-khitmee-handled-by=khitmee-edge",
+  "command": "python3 tools/report_delivery_oracle_compare.py --oracle-url http://127.0.0.1:18215 --candidate-url http://127.0.0.1:18213 --env-file /tmp/khitmee-w2-report-delivery/docker-env --out /tmp/khitmee-w2-report-delivery/final/oracle-compare-pure-python-final.json",
+  "comparison": "canonical JSON equality after removing only the inherently run-dependent execution_time field; result values, columns, row/column key order, top-level key order, and message key order all checked",
+  "created_utc": "2026-12-11T10:40:49.847589+00:00",
+  "oracle_path": "temporary nginx -> shared backend with X-Khitmee-Handled-By reentrant header, forcing the Python ERPNext oracle path",
+  "result": {
+    "cases": {
+      "monthly-1y-ret0": {
+        "candidate_bytes": 4008,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 59.070482006063685,
+        "candidate_rows": 14,
+        "candidate_sha256": "1bb5956b2c621d2e77ab5a49200e1324c448155e2fe0150c9c68b0583ee8de80",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Monthly",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 4005,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 3745.8612990012625,
+        "oracle_rows": 14,
+        "oracle_sha256": "55608e3cd82bb63269808ef6ceed981784d9a04f8eb20fae0c119ac70948a16d",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "monthly-1y-ret1": {
+        "candidate_bytes": 4008,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 523.7463580124313,
+        "candidate_rows": 14,
+        "candidate_sha256": "700745ebe3f62dbbe14d707d766550a7bab22e0a6e697124512886aa1a65ff96",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Monthly",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 4005,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 4269.706988998223,
+        "oracle_rows": 14,
+        "oracle_sha256": "3eb9163bf1980aa3c819976bcb94883329627376f22cb3d0e157cea6d8beb7b5",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "monthly-1y-ret1-shop1": {
+        "candidate_bytes": 3971,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 369.67579599877354,
+        "candidate_rows": 14,
+        "candidate_sha256": "c14f299e52c73bb4ec896e8ae7630b96ff7bd6bc3390d37b57713c50d1bfc5c1",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Monthly",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 3968,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 3663.309149007546,
+        "oracle_rows": 14,
+        "oracle_sha256": "740858bc9ee6bf9269bf95aa7f7e91b611e9784645eb68fb5a64879fbce59b2f",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "monthly-30d-ret0": {
+        "candidate_bytes": 1705,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 6.74701199750416,
+        "candidate_rows": 3,
+        "candidate_sha256": "77f4a45388fe78d0120928375d73704dfb845af87b7c64b38930bf0125170845",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-10-27",
+          "group_by": "Monthly",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 1702,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 312.47610598802567,
+        "oracle_rows": 3,
+        "oracle_sha256": "9a81d04c254bb171b3346809c782b6510cffd023e1123c20b204eca7ae4b102a",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "monthly-30d-ret1": {
+        "candidate_bytes": 1698,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 21.740551994298585,
+        "candidate_rows": 3,
+        "candidate_sha256": "f2ec89bc4685d27d3e1e1e8b8594b1a78e6ebf6a5d7e7c36f884ff32d7747dd0",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-10-27",
+          "group_by": "Monthly",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 1695,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 120.76852899917867,
+        "oracle_rows": 3,
+        "oracle_sha256": "d38ee710eb5db67dfe34f9ae0fb1d7058698aa3b45cc46a9f00fa6ae8b9862ef",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "warehouse-1y-ret0": {
+        "candidate_bytes": 2620,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 59.54648299666587,
+        "candidate_rows": 7,
+        "candidate_sha256": "6ced90b9fc8ffd799e0b157c44757125f2cbfc072d7d4118ebfa743f5c649d67",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 2617,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 3664.2285770067247,
+        "oracle_rows": 7,
+        "oracle_sha256": "5119d3acf2f7c1568d5ecd95be59367da1e864334746ed9bd6b4b0e4a4e47c2c",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "warehouse-1y-ret1": {
+        "candidate_bytes": 2624,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 572.7195110084722,
+        "candidate_rows": 7,
+        "candidate_sha256": "9d2cbe7cb1e49f8c70521665f23bdfe273cec86dceb7fdc3fec05e5c8a64e7b2",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 2621,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 4432.2254939907,
+        "oracle_rows": 7,
+        "oracle_sha256": "7079a1c7eebcc408c3c5736187a042490d51723ba76327ba969adf13c6802bd5",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "warehouse-1y-ret1-shop1": {
+        "candidate_bytes": 1524,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 384.83255900791846,
+        "candidate_rows": 2,
+        "candidate_sha256": "f7dd28b232fd38b3501935e874479a3e8fad1d85544f81c35295cb89438c1c61",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2025-11-27",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 1521,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 3718.207416997757,
+        "oracle_rows": 2,
+        "oracle_sha256": "4f288fcaa6aa6bcc51624e4880ec717d72d89ee293bd5feb2b49bffd19a5367c",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "warehouse-30d-ret0": {
+        "candidate_bytes": 2598,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 21.765215991763398,
+        "candidate_rows": 7,
+        "candidate_sha256": "07307d0acfe31ef1478e0fe4766ecf3867b3f27c5bf1460cb3bb3452a70948ef",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-10-27",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 2595,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 575.812205002876,
+        "oracle_rows": 7,
+        "oracle_sha256": "99efd1c3bde6a701079cdf3bd799421110865f72d50a412d57dc81e1cacada31",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      },
+      "warehouse-30d-ret1": {
+        "candidate_bytes": 2588,
+        "candidate_handled_by": "khitmee-edge",
+        "candidate_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "candidate_ms": 29.269796999869868,
+        "candidate_rows": 7,
+        "candidate_sha256": "7df0dbd1e2fc363301f5b33fbcab6cbf61fdaa92e97ce0ce49e16f81ef6b664b",
+        "canonical_equal_except_execution_time": true,
+        "column_key_order_equal": true,
+        "columns_equal": true,
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-10-27",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "message_key_order_equal": true,
+        "oracle_bytes": 2585,
+        "oracle_message_keys": [
+          "result",
+          "columns",
+          "message",
+          "chart",
+          "report_summary",
+          "skip_total_row",
+          "status",
+          "execution_time",
+          "add_total_row"
+        ],
+        "oracle_ms": 231.5779540076619,
+        "oracle_rows": 7,
+        "oracle_sha256": "4da158fcbdf19a9c64beae1ccb6cd17e7b2bce33ae0819e86622a82666812cc9",
+        "raw_equal": false,
+        "result_equal": true,
+        "result_key_order_equal": true,
+        "statuses": [
+          200,
+          200
+        ],
+        "top_key_order_equal": true
+      }
+    },
+    "summary": {
+      "all_candidate_native": true,
+      "all_canonical_equal_except_execution_time": true,
+      "all_columns_equal": true,
+      "all_key_orders_equal": true,
+      "all_results_equal": true,
+      "cases": 10
+    }
+  },
+  "schema": "edge-wave2-report-delivery-targeted-parity-v1"
+}
