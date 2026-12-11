@@ -104,39 +104,87 @@ pub(in crate::frappe_core) struct Overview {
     errors: [bool; 3],
 }
 
-pub(in crate::frappe_core) fn load(
+#[cfg(test)]
+fn load(
     client: &ErpClient, doctype: &str, name: &str, boot: Option<&Value>, current: Option<&Overview>,
 ) -> (Option<Value>, Option<Overview>) {
     let Some(party) = PartyOverview::for_doctype(doctype) else { return (None, None) };
-    let args = json!({(party.key): name});
-    let endpoint = |method: &str| format!("{}.{method}", party.prefix);
-    let pref = |field| -> Option<String> {
-        serde_json::from_slice(&std::fs::read(party.pref_path(client, field)?).ok()?).ok()
-    };
-    let preferred_company = current.map(|current| current.company.clone()).or_else(|| pref("company"));
-    let companies = Some(client.post_method(&endpoint(&format!("get_{}_companies", party.key)), &args).unwrap_or_default());
-    let company = companies.as_ref().and_then(Value::as_array).and_then(|companies| {
-        let default = boot.and_then(|boot| boot["user"]["defaults"].get("Company").or_else(|| boot["user"]["defaults"].get("company")));
-        let default = default.and_then(|value| value.as_array().and_then(|items| items.first()).or(Some(value)))
-            .and_then(Value::as_str);
-        preferred_company.as_deref().filter(|company| !company.is_empty()).or(default)
-            .filter(|default| companies.iter().any(|company| company == *default))
-            .or_else(|| companies.first().and_then(Value::as_str))
+    let companies = party.companies(client, name);
+    let overview = party.prepare(client, &companies, boot, current).map(|mut overview| {
+        for &dataset in overview.datasets() {
+            overview.finish(dataset, party.fetch(client, name, &overview, dataset));
+        }
+        overview
     });
-    let Some(company) = company else { return (companies, None) };
-    let accounts = [party.invoice, "GL Entry"].iter()
-        .all(|doctype| frappe_boot_user_can(boot, "can_read", doctype));
-    let period = current.map(|current| current.period.clone()).or_else(|| pref("period"))
-        .filter(|value| PERIODS.contains(&value.as_str())).unwrap_or_else(|| PERIODS[0].into());
-    let doc_type = current.map_or_else(|| "All".into(), |current| current.doc_type.clone());
-    let mut overview = Overview { company: company.into(), period, doc_type,
-        accounts, sales: Value::Null, balances: Value::Null, recent: Value::Null, loading: [false; 3], errors: [false; 3] };
-    overview.finish(Dataset::Position, party.fetch(client, name, &overview, Dataset::Position));
-    if accounts {
-        overview.finish(Dataset::Balances, party.fetch(client, name, &overview, Dataset::Balances));
+    (Some(companies), overview)
+}
+
+pub(in crate::frappe_core) fn show(app: &AppWindow, state: &mut PilotState) {
+    let Some(party) = PartyOverview::for_doctype(active_frappe_doctype(state)) else { return };
+    let Some(client) = state.erp_client.clone() else { return };
+    let name = state.frappe_current_document.clone();
+    let form = state.desk_loads.form.current();
+    let Some(extras) = state.desk_loads.form_extras.as_mut() else { return };
+    if name.is_empty() || extras.customer_companies.is_some() || extras.party_overview_request == Some(form)
+        || !app.get_frappe_form_panels().iter().any(|panel| matches!(panel.kind.as_str(), "overview" | "party-overview"))
+    {
+        return;
     }
-    overview.finish(Dataset::Recent, party.fetch(client, name, &overview, Dataset::Recent));
-    (companies, Some(overview))
+    extras.party_overview_request = Some(form);
+    let previous = extras.party_overview.clone();
+    let boot = state.frappe_boot.clone();
+    spawn_desk_background(app, &state.desk_loads.party_overview_open, move || {
+        let companies = party.companies(&client, &name);
+        let overview = party.prepare(&client, &companies, boot.as_ref(), previous.as_ref());
+        (party, companies, overview)
+    }, move |app, state, _, (party, companies, overview)| {
+        if !state.desk_loads.form.is_current(form) { return; }
+        let Some(extras) = state.desk_loads.form_extras.as_mut() else { return };
+        extras.customer_companies = Some(companies);
+        extras.party_overview = overview;
+        let datasets = extras.party_overview.as_ref().map_or(&[][..], Overview::datasets);
+        fetch_datasets(app, state, &party, datasets);
+    });
+}
+
+impl PartyOverview {
+    fn companies(&self, client: &ErpClient, name: &str) -> Value {
+        client.post_method(&format!("{}.get_{}_companies", self.prefix, self.key), &json!({(self.key): name}))
+            .unwrap_or_default()
+    }
+
+    fn prepare(&self, client: &ErpClient, companies: &Value, boot: Option<&Value>, current: Option<&Overview>) -> Option<Overview> {
+        let pref = |field| -> Option<String> {
+            serde_json::from_slice(&std::fs::read(self.pref_path(client, field)?).ok()?).ok()
+        };
+        let preferred_company = current.map(|current| current.company.clone()).or_else(|| pref("company"));
+        let company = companies.as_array().and_then(|companies| {
+            let default = boot.and_then(|boot| boot["user"]["defaults"].get("Company").or_else(|| boot["user"]["defaults"].get("company")));
+            let default = default.and_then(|value| value.as_array().and_then(|items| items.first()).or(Some(value)))
+                .and_then(Value::as_str);
+            preferred_company.as_deref().filter(|company| !company.is_empty()).or(default)
+                .filter(|default| companies.iter().any(|company| company == *default))
+                .or_else(|| companies.first().and_then(Value::as_str))
+        })?;
+        let accounts = [self.invoice, "GL Entry"].iter()
+            .all(|doctype| frappe_boot_user_can(boot, "can_read", doctype));
+        let period = current.map(|current| current.period.clone()).or_else(|| pref("period"))
+            .filter(|value| PERIODS.contains(&value.as_str())).unwrap_or_else(|| PERIODS[0].into());
+        let doc_type = current.map_or_else(|| "All".into(), |current| current.doc_type.clone());
+        Some(Overview { company: company.into(), period, doc_type,
+            accounts, sales: Value::Null, balances: Value::Null, recent: Value::Null, loading: [false; 3], errors: [false; 3] })
+    }
+}
+
+fn status_theme(status: &str) -> &'static str {
+    match status {
+        "Paid" | "Completed" => "green",
+        "Submitted" | "To Bill" => "blue",
+        "Unpaid" | "Partly Paid" | "Partly Billed" | "To Deliver" | "To Deliver and Bill"
+        | "To Receive" | "To Receive and Bill" | "To Pay" => "orange",
+        "Overdue" => "red",
+        _ => "gray",
+    }
 }
 
 fn period_range(range: &Value) -> String {
@@ -218,26 +266,37 @@ pub(super) fn change(app: &AppWindow, state: &mut PilotState, field: &str, value
             super::super::route_cache::write_cache(path, &value);
         }
     }
+    fetch_datasets(app, state, &party, datasets);
+}
+
+fn fetch_datasets(app: &AppWindow, state: &mut PilotState, party: &PartyOverview, datasets: &[Dataset]) {
+    let Some(client) = state.erp_client.clone() else { return };
     let form = state.desk_loads.form.current();
-    for &dataset in datasets {
-        *overview.data_mut(dataset) = Value::Null;
-        overview.loading[dataset as usize] = true;
-        let (client, overview, name) = (client.clone(), overview.clone(), state.frappe_current_document.clone());
-        let doctype = party.doctype;
-        spawn_desk_background(app, &state.desk_loads.party_overview[dataset as usize], move || {
-            PartyOverview::for_doctype(doctype).unwrap().fetch(&client, &name, &overview, dataset)
-        }, move |app, state, _, data| {
-            if !state.desk_loads.form.is_current(form) { return; }
-            if let Some(overview) = state.desk_loads.form_extras.as_mut().and_then(|extras| extras.party_overview.as_mut()) {
-                overview.finish(dataset, data);
-                repaint_frappe_form(app, state);
-            }
-        });
+    if let Some(overview) = state.desk_loads.form_extras.as_mut().and_then(|extras| extras.party_overview.as_mut()) {
+        for &dataset in datasets {
+            overview.loading[dataset as usize] = true;
+            let (client, overview, name) = (client.clone(), overview.clone(), state.frappe_current_document.clone());
+            let doctype = party.doctype;
+            spawn_desk_background(app, &state.desk_loads.party_overview[dataset as usize], move || {
+                PartyOverview::for_doctype(doctype).unwrap().fetch(&client, &name, &overview, dataset)
+            }, move |app, state, _, data| {
+                if !state.desk_loads.form.is_current(form) { return; }
+                if let Some(overview) = state.desk_loads.form_extras.as_mut().and_then(|extras| extras.party_overview.as_mut()) {
+                    overview.finish(dataset, data);
+                    repaint_frappe_form(app, state);
+                }
+            });
+        }
     }
     repaint_frappe_form(app, state);
 }
 
 impl Overview {
+    fn datasets(&self) -> &'static [Dataset] {
+        if self.accounts { &[Dataset::Position, Dataset::Balances, Dataset::Recent] }
+        else { &[Dataset::Position, Dataset::Recent] }
+    }
+
     fn pipeline(&self, party: &PartyOverview, name: &str, boot: Option<&Value>) -> Vec<(PartyOverviewCard, &'static str, Value)> {
         let company = &self.company;
         let pipeline = &self.sales["pipeline"];
@@ -323,7 +382,8 @@ impl Overview {
             name: row["name"].as_str()?.into(), doctype: row["doctype"].as_str()?.into(),
             type_label: row["type_label"].as_str().unwrap_or_default().into(),
             date: crate::format::format_date(row["date"].as_str().unwrap_or_default(), &defaults).into(),
-            status: row["status"].as_str().unwrap_or_default().into(), amount: money(&row["amount"]),
+            status: row["status"].as_str().unwrap_or_default().into(),
+            status_theme: status_theme(row["status"].as_str().unwrap_or_default()).into(), amount: money(&row["amount"]),
             outstanding: if crate::frappe_report::format::value_as_f64(&row["outstanding"]).is_some_and(|value| value > 0.0) {
                 money(&row["outstanding"])
             } else { "—".into() },
@@ -333,6 +393,8 @@ impl Overview {
             companies: slint_model(companies.and_then(Value::as_array).into_iter().flatten()
                 .filter_map(Value::as_str).map(Into::into).collect()),
             company: self.company.as_str().into(), period: self.period.as_str().into(),
+            show_company: boot.and_then(|boot| boot["docs"].as_array())
+                .into_iter().flatten().filter(|doc| doc["doctype"] == ":Company").count() != 1,
             periods: if self.accounts { model(PERIODS) } else { Default::default() },
             period_label: if doctype == "Customer" { "Sales Period" } else { "Purchase Period" }.into(),
             period_range: period_range(&self.sales["period_range"]).into(),
@@ -546,6 +608,86 @@ const RECONCILIATION: &str = "Payment Reconciliation";
 mod tests {
     use super::super::desktop_test_support::{DeskReply, DeskServer};
     use super::*;
+
+    #[test]
+    fn party_overview_loads_once_on_its_tab_and_uses_boot_company_count() {
+        use super::super::desktop_test_support::{run_ui, DeskFixture};
+        run_ui(|events| {
+            for (doctype, count) in [("Customer", 1), ("Supplier", 2), ("Supplier", 0)] {
+                let party = PartyOverview::for_doctype(doctype).unwrap();
+                let prefix = format!("POST /api/method/{}.", party.prefix);
+                let companies_route = format!("{prefix}get_{}_companies", party.key);
+                let recent_route = format!("{prefix}get_{}_transactions", party.key);
+                let overview_route = format!("{prefix}get_{}_overview", party.key);
+                let key = party.key;
+                let server = DeskServer::new(move |request| {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    let message = if request.route == companies_route {
+                        assert_eq!(args, json!({(key): "PARTY"}));
+                        json!(["West"])
+                    } else if request.route == recent_route {
+                        assert_eq!(args, json!({(key):"PARTY","company":"West","doc_type":"All","limit":10}));
+                        json!([{"doctype":"Payment Entry","name":"PAY-1","status":"Submitted"}])
+                    } else {
+                        assert_eq!(request.route, overview_route);
+                        assert_eq!(args, json!({(key):"PARTY","company":"West","period":"Current Fiscal Year"}));
+                        json!({"pipeline": {}})
+                    };
+                    DeskReply::json(json!({"message":message}))
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: doctype.into(), name: "PARTY".into() });
+                let select = |tab| {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_active_tab = tab;
+                    repaint_frappe_form(&fixture.app, &mut state);
+                };
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document = "PARTY".into();
+                    state.frappe_current_document_payload = Some(json!({"doctype":doctype,"name":"PARTY"}));
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs":[{"doctype":"DocType","name":doctype,"fields":[
+                        {"fieldname":"overview_tab","fieldtype":"Tab Break","label":"Overview"},
+                        {"fieldname":"overview_html","fieldtype":"HTML"},
+                        {"fieldname":"details_tab","fieldtype":"Tab Break","label":"Details"},
+                        {"fieldname":"party_name","fieldtype":"Data","label":"Name"}
+                    ]}]}));
+                    let docs: Vec<_> = (0..count).map(|i| json!({"doctype":":Company","name":format!("Company {i}")})).collect();
+                    state.frappe_boot = Some(json!({"docs":docs}));
+                    state.desk_loads.form_extras = Some(Default::default());
+                }
+                select(1);
+                assert_eq!(fixture.app.get_frappe_form_panels().row_count(), 0);
+                assert!(fixture.state.borrow().desk_loads.form_extras.as_ref().unwrap().party_overview_request.is_none());
+                assert!(server.requests.lock().unwrap().is_empty());
+                select(0);
+                events.until("recent transactions", || fixture.app.get_frappe_form_panels().row_data(0)
+                    .is_some_and(|panel| panel.party_overview.recent.row_count() == 1 && !panel.party_overview.pipeline_status.is_empty()));
+                let panel = fixture.app.get_frappe_form_panels().row_data(0).unwrap().party_overview;
+                assert_eq!(panel.show_company, count != 1);
+                assert_eq!(panel.companies.row_count(), 1);
+                assert_eq!(panel.recent.row_data(0).unwrap().status_theme, "blue");
+                select(1);
+                select(0);
+                assert_eq!(server.requests.lock().unwrap().len(), 3);
+            }
+        });
+    }
+
+    #[test]
+    fn party_recent_status_themes_match_desk() {
+        for (theme, statuses) in [
+            ("green", &["Paid", "Completed"][..]),
+            ("blue", &["Submitted", "To Bill"]),
+            ("orange", &["Unpaid", "Partly Paid", "Partly Billed", "To Deliver", "To Deliver and Bill",
+                "To Receive", "To Receive and Bill", "To Pay"]),
+            ("red", &["Overdue"]),
+            ("gray", &["Return", "Closed", "Draft", ""]),
+        ] {
+            for status in statuses {
+                assert_eq!(status_theme(status), theme, "{status}");
+            }
+        }
+    }
 
     #[test]
     fn party_overview_changes_company_period_and_recent_type_independently() {

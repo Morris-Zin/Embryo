@@ -2242,6 +2242,7 @@ pub(super) struct FormExtras {
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
+    pub(super) party_overview_request: Option<u64>,
     pub(super) customer_companies: Option<serde_json::Value>,
     pub(super) party_overview: Option<super::integration::party_overview::Overview>,
     pub(super) item_prices: Option<serde_json::Value>,
@@ -2486,13 +2487,12 @@ pub(crate) fn refresh_frappe_form_with_document(
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
-                let previous_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+                extras.party_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
                     .and_then(|current| current.party_overview.clone());
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
-                extras.party_overview = previous_overview;
                 if doctype == payment_reconciliation::DOCTYPE {
                     payment_reconciliation::refresh(app, state);
                     return;
@@ -2517,6 +2517,7 @@ pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doct
     {
         repaint_frappe_form(app, state);
     }
+    super::integration::party_overview::show(app, state);
     crate::runtime::perf_trace::data_applied(app.window());
     if state.desk_loads.form_enriched {
         return;
@@ -2564,6 +2565,9 @@ fn load_deferred_form_data(
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if let Some(current) = state.desk_loads.form_extras.as_ref() {
             extras.item_prices = current.item_prices.clone();
+            extras.party_overview_request = current.party_overview_request;
+            extras.customer_companies.clone_from(&current.customer_companies);
+            extras.party_overview.clone_from(&current.party_overview);
             extras.frequently_ordered_items.clone_from(&current.frequently_ordered_items);
             extras.party_specific_items.clone_from(&current.party_specific_items);
             extras.party_rule_list.clone_from(&current.party_rule_list);
@@ -2810,10 +2814,6 @@ fn load_form_extras(
             extras.avatar_bytes = client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default();
         }
         let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
-        if has_field("overview_html") {
-            (extras.customer_companies, extras.party_overview) =
-                super::integration::party_overview::load(client, doctype, name, boot, extras.party_overview.as_ref());
-        }
         if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
             extras.onload = client.load_doc_with_info(doctype, name).ok()
                 .and_then(|bundle| bundle.doc.get("__onload").cloned());
@@ -3012,6 +3012,7 @@ pub(crate) fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preser
     apply_frappe_form(app, state, &doctype, &document_name, &metadata_payload, &meta, &document, boot, &extras, preserve_editors);
     state.desk_loads.form_extras = Some(extras);
     state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
+    super::integration::party_overview::show(app, state);
 }
 
 // Asynchronous enrichment and checkbox edits can run while a field has focus.
