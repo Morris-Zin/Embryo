@@ -2666,7 +2666,11 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
             "When buying from this supplier, only these items can be selected."
         };
         let status = if rows.is_empty() {
-            "No limits set.".into()
+            if doctype == "Customer" {
+                "No limits set. Every item can be sold to this customer.".into()
+            } else {
+                "No limits set. Every item can be bought from this supplier.".into()
+            }
         } else if total == 0 {
             "No matching restrictions.".into()
         } else if visible.len() < total {
@@ -2674,7 +2678,7 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
         } else {
             String::new()
         };
-        let description = if status.is_empty() { context.into() } else { format!("{context}\n{status}") };
+        let mut names = Vec::new();
         let mut actions = Vec::new();
         let can = |permission| frappe_boot_user_can(boot, permission, "Party Specific Item");
         if can("can_create") {
@@ -2685,7 +2689,10 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
             let Some(value) = row["based_on_value"].as_str() else { continue };
             let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
             let label = row["item_name"].as_str().filter(|name| !name.is_empty()).unwrap_or(value);
-            actions.push(action(&format!("{kind}: {label}"), kind, "", value));
+            if !searchable {
+                names.push(format!("{kind}: {label}"));
+            }
+            actions.push(action(label, kind, "", value));
             if let Some(name) = row["name"].as_str() {
                 if kind != "Item" && frappe_truthy(row.get("item_count")) {
                     actions.push(action(&format!("View items in {label}"), "Party Specific Item", &format!("show:{name}"), ""));
@@ -2698,6 +2705,13 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
         if more {
             actions.push(action("Load More", "Party Specific Item", "more", ""));
         }
+        let description = if !names.is_empty() {
+            format!("{context}\n\n{}", names.join(", "))
+        } else if status.is_empty() {
+            context.into()
+        } else {
+            format!("{context}\n{status}")
+        };
         let offset = if searchable { 146.0 } else { 114.0 };
         let height = (offset + actions.len() as f32 * 32.0).max(250.0);
         let kind = if searchable { "party-item-rules-search" } else { "items" };
