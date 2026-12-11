@@ -6,7 +6,7 @@ import hashlib
 import json
 import statistics
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 MIB = 1024 * 1024
@@ -92,6 +92,34 @@ def fairness_counts(events, kind):
     ]
 
 
+def percentile(values, fraction):
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * fraction)))
+    return ordered[index]
+
+
+def sale_line_class_stats(events):
+    rows = [event for event in events if event.get("kind") == "sale" and event.get("line_count") is not None]
+    by_line_count = defaultdict(list)
+    for event in rows:
+        by_line_count[int(event["line_count"])].append(event)
+    result = {}
+    for line_count, group in sorted(by_line_count.items()):
+        durations = [event["end"] - event["start"] for event in group]
+        errors = sum(1 for event in group if not event.get("ok"))
+        infrastructure_errors = sum(1 for event in group if not event.get("ok") and str(event.get("status")) != "417")
+        result[str(line_count)] = {
+            "count": len(group),
+            "error_count": errors,
+            "infrastructure_error_count": infrastructure_errors,
+            "median_seconds": round(statistics.median(durations), 6),
+            "p95_seconds": round(percentile(durations, 0.95), 6),
+        }
+    return result
+
+
 def summarize_run(results_dir, label):
     summary_path = Path(results_dir) / f"{label}-summary.json"
     samples_path = Path(results_dir) / f"{label}-samples.json"
@@ -135,6 +163,7 @@ def summarize_run(results_dir, label):
         "python_report_status_counts": status_counts(samples["events"], PYTHON_REPORT_KINDS),
         "python_report_worker_fairness": fairness_counts(samples["events"], PYTHON_REPORT_KINDS),
         "sale_status_counts": status_counts(samples["events"], "sale"),
+        "sale_line_class": sale_line_class_stats(samples["events"]),
         "customer_search_status_counts": status_counts(samples["events"], "customer_search"),
     }
 
@@ -297,6 +326,14 @@ def abba_side_analysis(runs):
                 values.append(100.0 * count / run["event_counts"][kind])
         return median(values)
 
+    line_class = {}
+    for line_count in sorted({key for run in runs for key in run["sale_line_class"]}, key=int):
+        rows = [run["sale_line_class"][line_count] for run in runs if line_count in run["sale_line_class"]]
+        line_class[line_count] = {
+            key: median([row[key] for row in rows])
+            for key in ("count", "error_count", "infrastructure_error_count", "median_seconds", "p95_seconds")
+        }
+
     return {
         "run_count": len(runs),
         "total_rss_peak_mib_median": median([run["total_rss_peak_mib"] for run in runs]),
@@ -315,6 +352,7 @@ def abba_side_analysis(runs):
         "sale_infrastructure_error_count_median": infrastructure_errors("sale"),
         "sale_infrastructure_error_rate_percent_median": infrastructure_error_rate("sale"),
         "sale_status_counts_merged": merged_status_counts(runs, "sale_status_counts"),
+        "sale_line_class_median": line_class,
         "sale_p95_seconds_median": median([run["event_duration_p95_seconds"].get("sale") for run in runs]),
         "customer_search_count_median": median([run["event_counts"].get("customer_search", 0) for run in runs]),
         "customer_search_error_count_median": median([run["event_errors"].get("customer_search", 0) for run in runs]),
