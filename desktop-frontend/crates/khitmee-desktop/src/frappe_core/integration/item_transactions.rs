@@ -37,6 +37,8 @@ pub(super) fn create(
         let row_index = crate::frappe_write::child_table::add_child_row(&mut doc, "items", &child, child_meta.as_ref());
         if target == "Stock Entry" {
             super::stock_warehouses::inherit_row_defaults(&mut doc, row_index);
+            super::stock_entry::inherit_tracking_preference(&mut doc["items"][row_index],
+                super::stock_entry::legacy_tracking_preferred(Some(&boot)));
         }
         let row = &mut doc["items"][row_index];
         row["name"] = json!(local_doc_name(&child, row_index + 1));
