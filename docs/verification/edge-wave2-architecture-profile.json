@@ -1,0 +1,4024 @@
+{
+  "auth_and_session": {
+    "analyze_format_json": {
+      "query_block_r_total_time_ms": 0.033953565,
+      "query_optimization_r_total_time_ms": 0.449930368,
+      "sessions_access": "ref via sid, r_rows=1",
+      "user_access": "eq_ref PRIMARY, r_rows=1"
+    },
+    "design": "zero session/permission TTL caching; Administrator uses one indexed MariaDB round trip per request, non-admin users use two collapsed round trips; CSRF checked on unsafe methods",
+    "interpretation": "Auth is not a top measured bottleneck for Administrator warm reads; it is below the client timing noise floor, but it is an unavoidable per-request DB dependency and becomes relevant at very high read rates."
+  },
+  "binary_shas": {
+    "binary_mismatch_warning": "The live perf Edge is not the eaca07fc binary. Most importantly, the stale deployed binary served grouped Fast Gross Profit natively even when exact eaca07fc correctly fails closed for Set B. Deployed-arm measurements are used only for nginx hop overhead, not for correctness or architecture verdicts.",
+    "deployed_perf_edge_mtime_utc": "2026-12-07T05:21:43Z",
+    "deployed_perf_edge_sha256": "5fc93af51251c97623e36f6c968206ebd2090c28a4381cf389d85c8a196cc0ab",
+    "exact_baseline_eaca07fc_edge_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+    "exact_baseline_matches_wave1_receipt": true,
+    "rust_binary_stripped": true
+  },
+  "branch": "t3/edge-architecture-challenge",
+  "cold_cache": {
+    "deployed_first_after_invalidate_ms": 510.925,
+    "deployed_second_ms": 2.43,
+    "edge_internal_first_ms": 379.639,
+    "exact_guard_first_after_invalidate_ms": 380.208,
+    "exact_guard_second_ms": 3.249,
+    "note": "Catalog rebuild is a one-user-pays-all cost after invalidation/restart. The cost is real but bounded and infrequent for cashier item edits; it is not the top bottleneck."
+  },
+  "database_attribution": {
+    "global_status_delta_during_first_probe_shared_fixture": {
+      "Com_delete": 0,
+      "Com_insert": 154,
+      "Com_select": 4846,
+      "Com_update": 90,
+      "Created_tmp_disk_tables": 194,
+      "Created_tmp_tables": 775,
+      "Handler_read_key": 190605,
+      "Handler_read_next": 1763769,
+      "Handler_read_rnd_next": 712565,
+      "Innodb_row_lock_current_waits": 0,
+      "Innodb_row_lock_time": 0,
+      "Innodb_row_lock_waits": 0,
+      "Questions": 6384,
+      "Slow_queries": 24
+    },
+    "linked_return_explain": {
+      "interpretation": "The selective invoice index exists. The repeated cost is the architecture of re-scanning/joining all return line rows and feeding unbuffered Python row processing on every report request, not lock waiting.",
+      "sales_invoice_access": "range using khitmee_si_co_ds_ret_date(company,docstatus,is_return,posting_date,...), estimated rows 15156, Using where; Using index",
+      "sales_invoice_item_access": "ref using parent, estimated 2 rows per parent"
+    },
+    "slow_log_2026_12_11_0434_0439_utc": {
+      "entries": 28,
+      "lock_time_max_ms": 0.082,
+      "other_entry": "one accidental read-only analytical COUNT with missing selective access examined 151080599 rows in 13.339 s; not application traffic",
+      "python_gp_return_scan_count": 27,
+      "python_gp_return_scan_query_time_median_s": 3.272,
+      "python_gp_return_scan_query_time_range_s": [
+        3.075,
+        3.515
+      ],
+      "rows_examined_median": 25996,
+      "rows_sent_median": 18875
+    }
+  },
+  "edge_perf": {
+    "approx_cpu_cores": 0.186,
+    "approx_task_clock_seconds": 2.974874,
+    "children_summary": "40.03% of sampled call trees enter syscall handling; unix_stream_sendmsg wakeups account for about 16.9% and TCP writev/sendmsg about 7.4%. Rust function symbols are unavailable because the release binary is stripped.",
+    "duration_s": 16,
+    "interpretation": "At artificial sequential high rate, Edge CPU is dominated by transport/syscall and allocation overhead rather than domain computation. This matters for sustained high read rates but is not yet a proven user-visible bottleneck at the target voucher mix.",
+    "native_burst_requests": 6816,
+    "samples": 592,
+    "stripped_binary": true,
+    "top_self_symbols": [
+      {
+        "self_pct": 21.11,
+        "symbol": "kernel _raw_spin_unlock_irqrestore, mostly unix_stream_sendmsg/sock_def_readable wakeups"
+      },
+      {
+        "self_pct": 5.57,
+        "symbol": "libc malloc"
+      },
+      {
+        "self_pct": 1.35,
+        "symbol": "kernel _raw_spin_unlock_irq"
+      },
+      {
+        "self_pct": 1.18,
+        "symbol": "libc cfree"
+      }
+    ]
+  },
+  "environment": {
+    "backend": {
+      "gunicorn": "workers=1 threads=2 worker_class=gthread timeout=120 keepalive=65 max_requests=1500",
+      "python": "3.14.10"
+    },
+    "edge_deployed": {
+      "db_pool_max": 12,
+      "oracle_url": "http://backend:8000",
+      "proxy_reqwest_timeout_s": 125,
+      "scheduler_enabled": 1
+    },
+    "edge_exact_guard": {
+      "db_pool_max": 4,
+      "parity_internal_enabled": 1,
+      "scheduler_enabled": 0
+    },
+    "exact_baseline_edge": "127.0.0.1:18191, private container khitmee-w2-large-transfer-edge-guard started by another worker; read-only reuse only",
+    "foreign_load": "Other wave-2 agents were concurrently running private voucher/report containers and a sale-posting verification container. Medians are therefore diagnostic; no exclusive cpuset/cgroup envelope existed.",
+    "mariadb": {
+      "innodb_buffer_pool_bytes": 100663296,
+      "long_query_time_s": 1.0,
+      "max_connections": 18,
+      "performance_schema": "OFF",
+      "slow_query_log": "ON",
+      "version": "11.8.9-MariaDB-ubu2404-log"
+    },
+    "perf_site": "bench-loadtest.localhost",
+    "topology": "nginx 127.0.0.1:18086 -> deployed Edge unix socket /run/khitmee-sock/edge.sock or backend 172.20.0.2:8000 -> MariaDB 11.8.9 unix socket/redis",
+    "wsl": {
+      "available_mib_at_check": 4308,
+      "swap_used_mib": 357,
+      "total_mib": 7787
+    }
+  },
+  "export_wave1_evidence": {
+    "both_files_byte_compared_to_baseline": true,
+    "both_files_sha256_verified": true,
+    "cold": {
+      "arm": "cold",
+      "rows": 1346850,
+      "stream_ns": 481567035748
+    },
+    "measured_at": "1ae66107",
+    "oracle": {
+      "file_bytes": 211340076,
+      "pinned_python_sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+      "rows": 1346850
+    },
+    "warm": {
+      "arm": "warm",
+      "rows": 1346850,
+      "stream_ns": 1406871023
+    }
+  },
+  "fallback": {
+    "cost": {
+      "customer_pattern_edge_fallback_median_ms": 4.196,
+      "customer_pattern_proxy_added_ms": 1.424,
+      "customer_pattern_python_direct_median_ms": 2.772,
+      "gp_1y_edge_fallback_median_ms": 3444.021,
+      "gp_1y_proxy_added_ms": 150.832,
+      "gp_1y_python_warm_direct_median_ms": 3293.189,
+      "gp_30d_edge_fallback_median_ms": 41.213,
+      "gp_30d_python_warm_direct_median_ms": 40.579,
+      "unsupported_stock_gp_client_timeout_s": 15.015,
+      "unsupported_stock_gp_prior_edge_timeout_s": 125.003
+    },
+    "exact_guard_metrics_after_probe": {
+      "fallback_proxy_total": 37,
+      "fallback_reasons": {
+        "set_b_replay_required": 27,
+        "unsupported_endpoint": 10
+      },
+      "handled_fastpath_total": 47,
+      "note": "Probe-mix frequency, not production traffic mix.",
+      "requests_total": 84
+    },
+    "set_b_population": {
+      "clean_day_states": 709,
+      "days_in_1y": 365,
+      "distinct_candidate_dates_in_1y": 255,
+      "distinct_invoice_count_1y": 419,
+      "largest_clean_contiguous_gap_days": 5,
+      "reason_counts": {
+        "linked_return": 5,
+        "linked_return_original": 5,
+        "request_dependent_valuation": 410
+      },
+      "rows_total": 420,
+      "unprocessed_dirty_ranges": 0,
+      "window_30d_distinct_invoices": 39
+    },
+    "workload_conditioned_frequency": {
+      "customer_pattern_search": "100% fallback for any non-empty query by design",
+      "grouped_fast_gp_1y_window": "100% fallback in tested 2025-11-27..2026-11-26 window because 419 distinct Set B invoices exist",
+      "grouped_fast_gp_30d_window": "100% fallback in tested 2026-10-27..2026-11-26 window because 39 distinct Set B invoices exist",
+      "invoice_detail_page": "native in tested first page"
+    }
+  },
+  "generated_at": "2026-12-11T04:58:39.062775Z",
+  "measurement_class": "diagnostic shared-WSL measurement, not ADR-0004 qualification evidence",
+  "memory_split": [
+    {
+      "limit_mib": 1408,
+      "notes": "one worker, two gthreads; worker RSS 194.4 MiB plus master 21.9 MiB RSS by docker top",
+      "service": "backend Python/gunicorn",
+      "share_of_used_pct": 40.2,
+      "used_mib": 198.7
+    },
+    {
+      "limit_mib": 384,
+      "notes": "96 MiB InnoDB buffer pool, 18 max connections",
+      "service": "MariaDB",
+      "share_of_used_pct": 46.7,
+      "used_mib": 230.7
+    },
+    {
+      "limit_mib": 128,
+      "notes": "warm catalog/customer arenas",
+      "service": "deployed Edge",
+      "share_of_used_pct": 7.5,
+      "used_mib": 37.19
+    },
+    {
+      "limit_mib": 128,
+      "notes": "pool_max=4 diagnostic arm; not part of deployed fleet total",
+      "service": "exact baseline private Edge",
+      "share_of_used_pct": null,
+      "used_mib": 25.92
+    },
+    {
+      "limit_mib": 40,
+      "notes": "",
+      "service": "redis-cache",
+      "share_of_used_pct": 2.3,
+      "used_mib": 11.51
+    },
+    {
+      "limit_mib": 24,
+      "notes": "",
+      "service": "redis-queue",
+      "share_of_used_pct": 1.7,
+      "used_mib": 8.227
+    },
+    {
+      "limit_mib": 16,
+      "notes": "",
+      "service": "nginx frontend",
+      "share_of_used_pct": 0.8,
+      "used_mib": 4.066
+    }
+  ],
+  "memory_summary": {
+    "deployed_perf_configured_limit_mib_total": 1984,
+    "deployed_perf_used_mib_total": 494.78,
+    "dominant_consumers": "MariaDB and the retained Python Oracle are 86.9% of used service memory; Edge is 7.5%. Python is not removable while login, Desk, savedocs, unsupported reports and Set B fallback remain, but grouped-report fallback keeps it on a hot manager path."
+  },
+  "nginx_hop_attribution_deployed_arm": [
+    {
+      "case": "item_search_exact",
+      "edge_direct_median_ms": 1.833,
+      "nginx_added_ms": 0.092,
+      "nginx_median_ms": 1.925
+    },
+    {
+      "case": "item_search_miss",
+      "edge_direct_median_ms": 1.49,
+      "nginx_added_ms": 0.181,
+      "nginx_median_ms": 1.671
+    },
+    {
+      "case": "customer_page",
+      "edge_direct_median_ms": 0.71,
+      "nginx_added_ms": 0.159,
+      "nginx_median_ms": 0.869
+    },
+    {
+      "case": "counter_context",
+      "edge_direct_median_ms": 1.01,
+      "nginx_added_ms": 0.215,
+      "nginx_median_ms": 1.225
+    },
+    {
+      "case": "gp_30d_warehouse",
+      "edge_direct_median_ms": 4.967,
+      "nginx_added_ms": 0.118,
+      "nginx_median_ms": 5.085
+    },
+    {
+      "case": "gp_1y_warehouse",
+      "edge_direct_median_ms": 15.342,
+      "nginx_added_ms": 0.221,
+      "nginx_median_ms": 15.563
+    },
+    {
+      "case": "gp_1y_monthly",
+      "edge_direct_median_ms": 8.974,
+      "nginx_added_ms": 0.41,
+      "nginx_median_ms": 9.384
+    },
+    {
+      "case": "invoice_detail_1y_page1",
+      "edge_direct_median_ms": 5.36,
+      "nginx_added_ms": 0.487,
+      "nginx_median_ms": 5.847
+    }
+  ],
+  "objective": "architecture-challenge red-team whole-system profile",
+  "operational_anomalies": [
+    {
+      "anomaly": "deployed perf Edge binary mismatch",
+      "impact": "grouped reports incorrectly appear native/fast on the live nginx path; exact baseline falls back. All architecture verdicts use exact guard binary."
+    },
+    {
+      "anomaly": "nginx upstream_name says general on query-report lines",
+      "resolution": "not a routing bug: nginx-radical.conf.template sets $upstream_pool=general as a label but proxy_passes the location to http://edge-server over the Edge unix socket."
+    },
+    {
+      "anomaly": "tools/perf_bench_inner.py customer fallback probe uses q=Walk although Python API accepts query",
+      "impact": "the older warm-customer benchmark measured an ignored parameter/empty or unfiltered shape rather than the intended pattern-search fallback"
+    },
+    {
+      "anomaly": "existing export rows expired",
+      "impact": "no fresh export download could be measured without committing state to the shared fixture; wave-1 export timings carried as prior evidence"
+    }
+  ],
+  "probe_harness_hashes": {
+    "khitmee_arch_guard_probe.py_sha256": "653c6981d3175160219438c5e83f794f48b9b15ff6d83390d333d10881317bcd",
+    "khitmee_arch_probe.py_sha256": "ffe2100a25dbcf00e129f2ca1cebaea329ab183ae79fea1e04f65188268b43a1",
+    "khitmee_backend_report_probe.py_sha256": "c5526e7fdbf147d7434acef4fb5707c8b8010a48dde19c42be7b101e73bef64b"
+  },
+  "python_pyspy": {
+    "duration_s": 25,
+    "errors": 0,
+    "interpretation": "Fallback report time is dominated by database row production/fetching inside the single Python worker, not by JSON serialization or lock waits. Because samples span four always-active threads, percentages are wall-thread occupancy, not host CPU percent.",
+    "key_stacks_all_thread_sample_share": [
+      {
+        "pct": 9.76,
+        "stack": "frappe.desk.query_report.run -> Fast Gross Profit invoice detail"
+      },
+      {
+        "pct": 9.63,
+        "stack": "FastGrossProfitGenerator.get_returned_invoice_items -> _scoped_stock_linked_returns -> _iter_stock_linked_returns"
+      },
+      {
+        "pct": 9.41,
+        "stack": "MySQLdb CursorUseResultMixIn.fetchmany/BaseCursor._fetch_row"
+      },
+      {
+        "pct": 6.17,
+        "stack": "ERPNext GrossProfitGenerator.get_stock_ledger_entries/get_buying_amount -> Database.sql/MySQL execute"
+      }
+    ],
+    "rate_hz": 99,
+    "sample_count": 9896
+  },
+  "raw_commands": [
+    "python3 /mnt/c/Users/User/AppData/Local/Temp/khitmee_arch_probe.py --iterations 5 --output /tmp/khitmee-arch-probe.json",
+    "python3 /tmp/khitmee_arch_guard_probe.py  # exact-baseline arm 127.0.0.1:18191, output /tmp/khitmee-arch-guard.json",
+    "python3 /tmp/khitmee_backend_report_probe.py  # warm direct-Python report control, output /tmp/khitmee-backend-report-warm.json",
+    "sudo /tmp/khitmee-arch-venv/bin/py-spy record --pid <gunicorn-worker-pid> --duration 25 --rate 99 --threads --output /tmp/khitmee-backend-pyspy-flame.svg",
+    "sudo /usr/lib/linux-tools-6.8.0-155/perf record -o /tmp/khitmee-edge-guard-perf.data -F 199 -g -p <edge-guard-host-pid> -- sleep 16  # during 6,816 sequential native requests",
+    "sudo /usr/lib/linux-tools-6.8.0-155/perf report --stdio -i /tmp/khitmee-edge-guard-perf.data --no-children --percent-limit 0.3",
+    "docker logs khitmee-w2-large-transfer-edge-guard --since 25m | grep request_complete",
+    "docker logs khitmee-perf-frontend-1 --since 2026-12-11T04:12:50 --until 2026-12-11T04:13:35",
+    "mariadb ... SHOW GLOBAL STATUS WHERE Variable_name IN (Questions,Com_select,Com_insert,Com_update,Innodb_row_lock_waits,Innodb_row_lock_time,Handler_read_key,Handler_read_next,Handler_read_rnd_next,Created_tmp_tables,Created_tmp_disk_tables,Slow_queries)",
+    "mariadb ... ANALYZE FORMAT=JSON SELECT s.user,s.sessiondata,s.lastupdate,NOW(6),u.enabled FROM tabSessions s LEFT JOIN tabUser u ON u.name=s.user WHERE s.sid=<sha256 raw sid> AND s.status='Active' LIMIT 1",
+    "mariadb ... EXPLAIN SELECT si.name,sii.item_code,... FROM tabSalesInvoice JOIN tabSalesInvoiceItem ... WHERE docstatus=1 AND is_return=1 AND posting_date BETWEEN ... AND company=...",
+    "docker stats --no-stream <khitmee-perf containers>; docker top khitmee-perf-backend-1 -eo pid,rss,comm,args",
+    "curl -H 'X-Frappe-Site-Name: bench-loadtest.localhost' http://127.0.0.1:18191/metrics"
+  ],
+  "raw_probe_data": {
+    "backend_report_warm_control": {
+      "finished_at": "2026-12-11T04:38:43.322648Z",
+      "measurements": {
+        "gp_1y_monthly": {
+          "bytes": [
+            4005
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "python"
+          ],
+          "max_ms": 3304.135,
+          "median_ms": 3233.342,
+          "min_ms": 3157.268,
+          "n": 3,
+          "p95_ms": 3297.056,
+          "raw_samples": [
+            {
+              "bytes": 4005,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_1y_monthly-backend_direct_warm-0",
+              "status": 200,
+              "total_ms": 3157.2683669946855
+            },
+            {
+              "bytes": 4005,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_1y_monthly-backend_direct_warm-1",
+              "status": 200,
+              "total_ms": 3304.1352599975653
+            },
+            {
+              "bytes": 4005,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_1y_monthly-backend_direct_warm-2",
+              "status": 200,
+              "total_ms": 3233.341910003219
+            }
+          ],
+          "samples_ms": [
+            3157.268,
+            3304.135,
+            3233.342
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "gp_1y_warehouse": {
+          "bytes": [
+            2616,
+            2617
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "python"
+          ],
+          "max_ms": 3402.03,
+          "median_ms": 3293.189,
+          "min_ms": 3237.751,
+          "n": 3,
+          "p95_ms": 3391.146,
+          "raw_samples": [
+            {
+              "bytes": 2617,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_1y_warehouse-backend_direct_warm-0",
+              "status": 200,
+              "total_ms": 3402.029598990339
+            },
+            {
+              "bytes": 2616,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_1y_warehouse-backend_direct_warm-1",
+              "status": 200,
+              "total_ms": 3237.75062499044
+            },
+            {
+              "bytes": 2617,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_1y_warehouse-backend_direct_warm-2",
+              "status": 200,
+              "total_ms": 3293.189082003664
+            }
+          ],
+          "samples_ms": [
+            3402.03,
+            3237.751,
+            3293.189
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "gp_30d_warehouse": {
+          "bytes": [
+            2595
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "python"
+          ],
+          "max_ms": 361.688,
+          "median_ms": 40.579,
+          "min_ms": 40.027,
+          "n": 3,
+          "p95_ms": 329.577,
+          "raw_samples": [
+            {
+              "bytes": 2595,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_30d_warehouse-backend_direct_warm-0",
+              "status": 200,
+              "total_ms": 361.6884960065363
+            },
+            {
+              "bytes": 2595,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_30d_warehouse-backend_direct_warm-1",
+              "status": 200,
+              "total_ms": 40.02696499810554
+            },
+            {
+              "bytes": 2595,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-gp_30d_warehouse-backend_direct_warm-2",
+              "status": 200,
+              "total_ms": 40.57852599362377
+            }
+          ],
+          "samples_ms": [
+            361.688,
+            40.027,
+            40.579
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "invoice_detail_1y_page1": {
+          "bytes": [
+            27917,
+            27918
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "python"
+          ],
+          "max_ms": 3242.288,
+          "median_ms": 3225.433,
+          "min_ms": 3166.168,
+          "n": 3,
+          "p95_ms": 3240.602,
+          "raw_samples": [
+            {
+              "bytes": 27918,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-invoice_detail_1y_page1-backend_direct_warm-0",
+              "status": 200,
+              "total_ms": 3225.4326900001615
+            },
+            {
+              "bytes": 27917,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-invoice_detail_1y_page1-backend_direct_warm-1",
+              "status": 200,
+              "total_ms": 3166.167574003339
+            },
+            {
+              "bytes": 27918,
+              "fallback_reason": null,
+              "handler": "python",
+              "request_id": "arch-invoice_detail_1y_page1-backend_direct_warm-2",
+              "status": 200,
+              "total_ms": 3242.287817003671
+            }
+          ],
+          "samples_ms": [
+            3225.433,
+            3166.168,
+            3242.288
+          ],
+          "statuses": [
+            200
+          ]
+        }
+      },
+      "started_at": "2026-12-11T04:38:13.618375Z"
+    },
+    "deployed_edge_window_probe": {
+      "actor": "Administrator",
+      "auth_bootstrap": {
+        "bootstrap": {
+          "bytes": 0,
+          "csrf_found": false,
+          "status": 301,
+          "total_ms": 6.207
+        },
+        "login": {
+          "bytes": 70,
+          "status": 200,
+          "total_ms": 571.41
+        }
+      },
+      "burst": null,
+      "cold_catalog": {
+        "first_ms": 510.925,
+        "invalidate_status": 200,
+        "samples": [
+          {
+            "bytes": 167,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-cold-search-0",
+            "status": 200,
+            "total_ms": 510.925277005299
+          },
+          {
+            "bytes": 167,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-cold-search-1",
+            "status": 200,
+            "total_ms": 2.4300139921251684
+          }
+        ],
+        "second_ms": 2.43
+      },
+      "finished_at": "2026-12-11T04:13:26.112541Z",
+      "measurements": {
+        "counter_context": {
+          "backend_direct": {
+            "bytes": [
+              7359
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 4.565,
+            "median_ms": 4.017,
+            "min_ms": 3.777,
+            "n": 5,
+            "p95_ms": 4.553,
+            "raw_samples": [
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-counter_context-backend_direct-1",
+                "status": 200,
+                "total_ms": 4.564952992950566
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-counter_context-backend_direct-2",
+                "status": 200,
+                "total_ms": 3.965998999774456
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-counter_context-backend_direct-3",
+                "status": 200,
+                "total_ms": 4.016564998892136
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-counter_context-backend_direct-4",
+                "status": 200,
+                "total_ms": 3.7767159956274554
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-counter_context-backend_direct-5",
+                "status": 200,
+                "total_ms": 4.505338001763448
+              }
+            ],
+            "samples_ms": [
+              4.565,
+              3.966,
+              4.017,
+              3.777,
+              4.505
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              7359
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.098,
+            "median_ms": 1.01,
+            "min_ms": 0.956,
+            "n": 5,
+            "p95_ms": 1.085,
+            "raw_samples": [
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_direct-1",
+                "status": 200,
+                "total_ms": 0.9556200093356892
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_direct-2",
+                "status": 200,
+                "total_ms": 1.0978229984175414
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_direct-3",
+                "status": 200,
+                "total_ms": 1.0354920086683705
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_direct-4",
+                "status": 200,
+                "total_ms": 1.0095250036101788
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_direct-5",
+                "status": 200,
+                "total_ms": 0.9749180026119575
+              }
+            ],
+            "samples_ms": [
+              0.956,
+              1.098,
+              1.035,
+              1.01,
+              0.975
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              7359
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.564,
+            "median_ms": 1.225,
+            "min_ms": 1.102,
+            "n": 5,
+            "p95_ms": 1.542,
+            "raw_samples": [
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-nginx-1",
+                "status": 200,
+                "total_ms": 1.564409991260618
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-nginx-2",
+                "status": 200,
+                "total_ms": 1.2248519924469292
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-nginx-3",
+                "status": 200,
+                "total_ms": 1.4539459953084588
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-nginx-4",
+                "status": 200,
+                "total_ms": 1.1233709956286475
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-nginx-5",
+                "status": 200,
+                "total_ms": 1.1015680065611377
+              }
+            ],
+            "samples_ms": [
+              1.564,
+              1.225,
+              1.454,
+              1.123,
+              1.102
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "customer_page": {
+          "backend_direct": {
+            "bytes": [
+              5959
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 2.979,
+            "median_ms": 2.897,
+            "min_ms": 2.697,
+            "n": 5,
+            "p95_ms": 2.977,
+            "raw_samples": [
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_page-backend_direct-1",
+                "status": 200,
+                "total_ms": 2.9676460108021274
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_page-backend_direct-2",
+                "status": 200,
+                "total_ms": 2.884696004912257
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_page-backend_direct-3",
+                "status": 200,
+                "total_ms": 2.697428993997164
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_page-backend_direct-4",
+                "status": 200,
+                "total_ms": 2.897340993513353
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_page-backend_direct-5",
+                "status": 200,
+                "total_ms": 2.979262004373595
+              }
+            ],
+            "samples_ms": [
+              2.968,
+              2.885,
+              2.697,
+              2.897,
+              2.979
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              5959
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 0.775,
+            "median_ms": 0.71,
+            "min_ms": 0.666,
+            "n": 5,
+            "p95_ms": 0.763,
+            "raw_samples": [
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_direct-1",
+                "status": 200,
+                "total_ms": 0.7096440094755962
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_direct-2",
+                "status": 200,
+                "total_ms": 0.6917029968462884
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_direct-3",
+                "status": 200,
+                "total_ms": 0.6655250035692006
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_direct-4",
+                "status": 200,
+                "total_ms": 0.7754350081086159
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_direct-5",
+                "status": 200,
+                "total_ms": 0.71115700120572
+              }
+            ],
+            "samples_ms": [
+              0.71,
+              0.692,
+              0.666,
+              0.775,
+              0.711
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              5959
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 0.904,
+            "median_ms": 0.869,
+            "min_ms": 0.79,
+            "n": 5,
+            "p95_ms": 0.904,
+            "raw_samples": [
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-nginx-1",
+                "status": 200,
+                "total_ms": 0.9027109917951748
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-nginx-2",
+                "status": 200,
+                "total_ms": 0.8429550071014091
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-nginx-3",
+                "status": 200,
+                "total_ms": 0.9040910081239417
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-nginx-4",
+                "status": 200,
+                "total_ms": 0.7895589951658621
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-nginx-5",
+                "status": 200,
+                "total_ms": 0.8691859984537587
+              }
+            ],
+            "samples_ms": [
+              0.903,
+              0.843,
+              0.904,
+              0.79,
+              0.869
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "customer_pattern_fallback": {
+          "backend_direct": {
+            "bytes": [
+              5959
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 3.344,
+            "median_ms": 2.814,
+            "min_ms": 2.602,
+            "n": 5,
+            "p95_ms": 3.253,
+            "raw_samples": [
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct-1",
+                "status": 200,
+                "total_ms": 3.344288998050615
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct-2",
+                "status": 200,
+                "total_ms": 2.8867030050605536
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct-3",
+                "status": 200,
+                "total_ms": 2.7033309888793156
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct-4",
+                "status": 200,
+                "total_ms": 2.814143997966312
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct-5",
+                "status": 200,
+                "total_ms": 2.6024940016213804
+              }
+            ],
+            "samples_ms": [
+              3.344,
+              2.887,
+              2.703,
+              2.814,
+              2.602
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              60
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 0.972,
+            "median_ms": 0.733,
+            "min_ms": 0.658,
+            "n": 5,
+            "p95_ms": 0.945,
+            "raw_samples": [
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-edge_direct-1",
+                "status": 200,
+                "total_ms": 0.9719590016175061
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-edge_direct-2",
+                "status": 200,
+                "total_ms": 0.6742090045008808
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-edge_direct-3",
+                "status": 200,
+                "total_ms": 0.8349269919563085
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-edge_direct-4",
+                "status": 200,
+                "total_ms": 0.7327220082515851
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-edge_direct-5",
+                "status": 200,
+                "total_ms": 0.658176009892486
+              }
+            ],
+            "samples_ms": [
+              0.972,
+              0.674,
+              0.835,
+              0.733,
+              0.658
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              60
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.112,
+            "median_ms": 0.929,
+            "min_ms": 0.795,
+            "n": 5,
+            "p95_ms": 1.087,
+            "raw_samples": [
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-nginx-1",
+                "status": 200,
+                "total_ms": 0.9873550006886944
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-nginx-2",
+                "status": 200,
+                "total_ms": 0.7947510021040216
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-nginx-3",
+                "status": 200,
+                "total_ms": 0.8406940032728016
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-nginx-4",
+                "status": 200,
+                "total_ms": 0.9291879978263751
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_pattern_fallback-nginx-5",
+                "status": 200,
+                "total_ms": 1.1118180118501186
+              }
+            ],
+            "samples_ms": [
+              0.987,
+              0.795,
+              0.841,
+              0.929,
+              1.112
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "gp_1y_monthly": {
+          "backend_direct": {
+            "bytes": [
+              4005
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 3424.568,
+            "median_ms": 3424.568,
+            "min_ms": 3424.568,
+            "n": 1,
+            "p95_ms": 3424.568,
+            "raw_samples": [
+              {
+                "bytes": 4005,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-gp_1y_monthly-backend_direct-0",
+                "status": 200,
+                "total_ms": 3424.5681400061585
+              }
+            ],
+            "samples_ms": [
+              3424.568
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              3931,
+              3932
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 10.169,
+            "median_ms": 8.974,
+            "min_ms": 8.838,
+            "n": 5,
+            "p95_ms": 9.934,
+            "raw_samples": [
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-edge_direct-1",
+                "status": 200,
+                "total_ms": 8.838028996251523
+              },
+              {
+                "bytes": 3931,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-edge_direct-2",
+                "status": 200,
+                "total_ms": 8.996384000056423
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-edge_direct-3",
+                "status": 200,
+                "total_ms": 8.974166004918516
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-edge_direct-4",
+                "status": 200,
+                "total_ms": 10.168787994189188
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-edge_direct-5",
+                "status": 200,
+                "total_ms": 8.91468400368467
+              }
+            ],
+            "samples_ms": [
+              8.838,
+              8.996,
+              8.974,
+              10.169,
+              8.915
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              3932
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 9.526,
+            "median_ms": 9.384,
+            "min_ms": 9.065,
+            "n": 5,
+            "p95_ms": 9.523,
+            "raw_samples": [
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-nginx-1",
+                "status": 200,
+                "total_ms": 9.384188990225084
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-nginx-2",
+                "status": 200,
+                "total_ms": 9.514516001217999
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-nginx-3",
+                "status": 200,
+                "total_ms": 9.064864992978983
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-nginx-4",
+                "status": 200,
+                "total_ms": 9.132929000770673
+              },
+              {
+                "bytes": 3932,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_monthly-nginx-5",
+                "status": 200,
+                "total_ms": 9.525679997750558
+              }
+            ],
+            "samples_ms": [
+              9.384,
+              9.515,
+              9.065,
+              9.133,
+              9.526
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "gp_1y_warehouse": {
+          "backend_direct": {
+            "bytes": [
+              2617
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 3699.274,
+            "median_ms": 3699.274,
+            "min_ms": 3699.274,
+            "n": 1,
+            "p95_ms": 3699.274,
+            "raw_samples": [
+              {
+                "bytes": 2617,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-gp_1y_warehouse-backend_direct-0",
+                "status": 200,
+                "total_ms": 3699.274490994867
+              }
+            ],
+            "samples_ms": [
+              3699.274
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              2544
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 18.207,
+            "median_ms": 15.342,
+            "min_ms": 14.729,
+            "n": 5,
+            "p95_ms": 17.639,
+            "raw_samples": [
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-edge_direct-1",
+                "status": 200,
+                "total_ms": 14.72943599219434
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-edge_direct-2",
+                "status": 200,
+                "total_ms": 15.368738007964566
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-edge_direct-3",
+                "status": 200,
+                "total_ms": 14.786870990064926
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-edge_direct-4",
+                "status": 200,
+                "total_ms": 18.207064000307582
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-edge_direct-5",
+                "status": 200,
+                "total_ms": 15.342190003138967
+              }
+            ],
+            "samples_ms": [
+              14.729,
+              15.369,
+              14.787,
+              18.207,
+              15.342
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              2544
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 17.753,
+            "median_ms": 15.563,
+            "min_ms": 14.168,
+            "n": 5,
+            "p95_ms": 17.716,
+            "raw_samples": [
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-nginx-1",
+                "status": 200,
+                "total_ms": 17.568248003954068
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-nginx-2",
+                "status": 200,
+                "total_ms": 15.562628992483951
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-nginx-3",
+                "status": 200,
+                "total_ms": 17.752534986357205
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-nginx-4",
+                "status": 200,
+                "total_ms": 14.16774999233894
+              },
+              {
+                "bytes": 2544,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_1y_warehouse-nginx-5",
+                "status": 200,
+                "total_ms": 14.49472300009802
+              }
+            ],
+            "samples_ms": [
+              17.568,
+              15.563,
+              17.753,
+              14.168,
+              14.495
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "gp_30d_warehouse": {
+          "backend_direct": {
+            "bytes": [
+              2595
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 438.744,
+            "median_ms": 438.744,
+            "min_ms": 438.744,
+            "n": 1,
+            "p95_ms": 438.744,
+            "raw_samples": [
+              {
+                "bytes": 2595,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-gp_30d_warehouse-backend_direct-0",
+                "status": 200,
+                "total_ms": 438.74425400281325
+              }
+            ],
+            "samples_ms": [
+              438.744
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              2522
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 5.616,
+            "median_ms": 4.967,
+            "min_ms": 4.39,
+            "n": 5,
+            "p95_ms": 5.497,
+            "raw_samples": [
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-edge_direct-1",
+                "status": 200,
+                "total_ms": 5.616285008727573
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-edge_direct-2",
+                "status": 200,
+                "total_ms": 5.021561999456026
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-edge_direct-3",
+                "status": 200,
+                "total_ms": 4.967435990693048
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-edge_direct-4",
+                "status": 200,
+                "total_ms": 4.702468999312259
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-edge_direct-5",
+                "status": 200,
+                "total_ms": 4.390353002236225
+              }
+            ],
+            "samples_ms": [
+              5.616,
+              5.022,
+              4.967,
+              4.702,
+              4.39
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              2522
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 7.008,
+            "median_ms": 5.085,
+            "min_ms": 4.951,
+            "n": 5,
+            "p95_ms": 6.628,
+            "raw_samples": [
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-nginx-1",
+                "status": 200,
+                "total_ms": 7.007759006228298
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-nginx-2",
+                "status": 200,
+                "total_ms": 4.950885006110184
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-nginx-3",
+                "status": 200,
+                "total_ms": 5.110054000397213
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-nginx-4",
+                "status": 200,
+                "total_ms": 5.0702540029305965
+              },
+              {
+                "bytes": 2522,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-gp_30d_warehouse-nginx-5",
+                "status": 200,
+                "total_ms": 5.084652992081828
+              }
+            ],
+            "samples_ms": [
+              7.008,
+              4.951,
+              5.11,
+              5.07,
+              5.085
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "invoice_detail_1y_page1": {
+          "backend_direct": {
+            "bytes": [
+              27918
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 3501.72,
+            "median_ms": 3501.72,
+            "min_ms": 3501.72,
+            "n": 1,
+            "p95_ms": 3501.72,
+            "raw_samples": [
+              {
+                "bytes": 27918,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-invoice_detail_1y_page1-backend_direct-0",
+                "status": 200,
+                "total_ms": 3501.7202779999934
+              }
+            ],
+            "samples_ms": [
+              3501.72
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              27845
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 5.686,
+            "median_ms": 5.36,
+            "min_ms": 4.673,
+            "n": 5,
+            "p95_ms": 5.682,
+            "raw_samples": [
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_direct-1",
+                "status": 200,
+                "total_ms": 5.685969998012297
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_direct-2",
+                "status": 200,
+                "total_ms": 5.665759003022686
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_direct-3",
+                "status": 200,
+                "total_ms": 4.883920002612285
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_direct-4",
+                "status": 200,
+                "total_ms": 5.35966400639154
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_direct-5",
+                "status": 200,
+                "total_ms": 4.672547991503961
+              }
+            ],
+            "samples_ms": [
+              5.686,
+              5.666,
+              4.884,
+              5.36,
+              4.673
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              27845
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 7.298,
+            "median_ms": 5.847,
+            "min_ms": 4.938,
+            "n": 5,
+            "p95_ms": 7.036,
+            "raw_samples": [
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-nginx-1",
+                "status": 200,
+                "total_ms": 7.298160999198444
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-nginx-2",
+                "status": 200,
+                "total_ms": 4.938482990837656
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-nginx-3",
+                "status": 200,
+                "total_ms": 5.846522995852865
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-nginx-4",
+                "status": 200,
+                "total_ms": 5.989728000713512
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-nginx-5",
+                "status": 200,
+                "total_ms": 5.26467600138858
+              }
+            ],
+            "samples_ms": [
+              7.298,
+              4.938,
+              5.847,
+              5.99,
+              5.265
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "item_search_exact": {
+          "backend_direct": {
+            "bytes": [
+              167
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 5.333,
+            "median_ms": 4.325,
+            "min_ms": 3.609,
+            "n": 5,
+            "p95_ms": 5.252,
+            "raw_samples": [
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_exact-backend_direct-1",
+                "status": 200,
+                "total_ms": 4.325132991652936
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_exact-backend_direct-2",
+                "status": 200,
+                "total_ms": 3.6089530040044338
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_exact-backend_direct-3",
+                "status": 200,
+                "total_ms": 4.928072987240739
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_exact-backend_direct-4",
+                "status": 200,
+                "total_ms": 5.333169989171438
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_exact-backend_direct-5",
+                "status": 200,
+                "total_ms": 4.238975991029292
+              }
+            ],
+            "samples_ms": [
+              4.325,
+              3.609,
+              4.928,
+              5.333,
+              4.239
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              167
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.864,
+            "median_ms": 1.833,
+            "min_ms": 1.512,
+            "n": 5,
+            "p95_ms": 1.858,
+            "raw_samples": [
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_direct-1",
+                "status": 200,
+                "total_ms": 1.8329220038140193
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_direct-2",
+                "status": 200,
+                "total_ms": 1.8329349986743182
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_direct-3",
+                "status": 200,
+                "total_ms": 1.6675619990564883
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_direct-4",
+                "status": 200,
+                "total_ms": 1.8639960035216063
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_direct-5",
+                "status": 200,
+                "total_ms": 1.51171199104283
+              }
+            ],
+            "samples_ms": [
+              1.833,
+              1.833,
+              1.668,
+              1.864,
+              1.512
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              167
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 3.526,
+            "median_ms": 1.925,
+            "min_ms": 1.771,
+            "n": 5,
+            "p95_ms": 3.252,
+            "raw_samples": [
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-nginx-1",
+                "status": 200,
+                "total_ms": 3.525862004607916
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-nginx-2",
+                "status": 200,
+                "total_ms": 1.9251589983468875
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-nginx-3",
+                "status": 200,
+                "total_ms": 2.1572830009972677
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-nginx-4",
+                "status": 200,
+                "total_ms": 1.7710709944367409
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-nginx-5",
+                "status": 200,
+                "total_ms": 1.7724170029396191
+              }
+            ],
+            "samples_ms": [
+              3.526,
+              1.925,
+              2.157,
+              1.771,
+              1.772
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "item_search_miss": {
+          "backend_direct": {
+            "bytes": [
+              24
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 3.11,
+            "median_ms": 2.966,
+            "min_ms": 2.768,
+            "n": 5,
+            "p95_ms": 3.103,
+            "raw_samples": [
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_miss-backend_direct-1",
+                "status": 200,
+                "total_ms": 3.110482997726649
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_miss-backend_direct-2",
+                "status": 200,
+                "total_ms": 2.965734005556442
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_miss-backend_direct-3",
+                "status": 200,
+                "total_ms": 3.0742730014026165
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_miss-backend_direct-4",
+                "status": 200,
+                "total_ms": 2.8982009971514344
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-item_search_miss-backend_direct-5",
+                "status": 200,
+                "total_ms": 2.7679330087266862
+              }
+            ],
+            "samples_ms": [
+              3.11,
+              2.966,
+              3.074,
+              2.898,
+              2.768
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_direct": {
+            "bytes": [
+              24
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.599,
+            "median_ms": 1.49,
+            "min_ms": 1.38,
+            "n": 5,
+            "p95_ms": 1.578,
+            "raw_samples": [
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_direct-1",
+                "status": 200,
+                "total_ms": 1.4082359994063154
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_direct-2",
+                "status": 200,
+                "total_ms": 1.3803010078845546
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_direct-3",
+                "status": 200,
+                "total_ms": 1.4902050024829805
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_direct-4",
+                "status": 200,
+                "total_ms": 1.4916369982529432
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_direct-5",
+                "status": 200,
+                "total_ms": 1.5992699918569997
+              }
+            ],
+            "samples_ms": [
+              1.408,
+              1.38,
+              1.49,
+              1.492,
+              1.599
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "nginx": {
+            "bytes": [
+              24
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.926,
+            "median_ms": 1.671,
+            "min_ms": 1.503,
+            "n": 5,
+            "p95_ms": 1.89,
+            "raw_samples": [
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-nginx-1",
+                "status": 200,
+                "total_ms": 1.9264560105511919
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-nginx-2",
+                "status": 200,
+                "total_ms": 1.5032019873615354
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-nginx-3",
+                "status": 200,
+                "total_ms": 1.6709170013200492
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-nginx-4",
+                "status": 200,
+                "total_ms": 1.6187590081244707
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-nginx-5",
+                "status": 200,
+                "total_ms": 1.745687986840494
+              }
+            ],
+            "samples_ms": [
+              1.926,
+              1.503,
+              1.671,
+              1.619,
+              1.746
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "stock_gp_1d_oracle_fallback": {
+          "nginx": {
+            "bytes": [
+              0
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "client_error"
+            ],
+            "max_ms": 15015.203,
+            "median_ms": 15015.203,
+            "min_ms": 15015.203,
+            "n": 1,
+            "p95_ms": 15015.203,
+            "raw_samples": [
+              {
+                "bytes": 0,
+                "error": "TimeoutError: timed out",
+                "fallback_reason": null,
+                "handler": "client_error",
+                "request_id": "arch-stock_gp_1d_oracle_fallback-nginx-0",
+                "status": 598,
+                "total_ms": 15015.202882001176
+              }
+            ],
+            "samples_ms": [
+              15015.203
+            ],
+            "statuses": [
+              598
+            ]
+          }
+        }
+      },
+      "notes": [
+        "Rollback voucher timings use /internal/parity/submit_sale and include parity table snapshots, serialization, and rollback; they are engine attribution, not public HTTP production latency.",
+        "backend_direct bypasses nginx and Edge but uses the same Python/Gunicorn application and session cookie.",
+        "No domain writes are committed by this probe; ordinary login/session state is the only authentication-side state created."
+      ],
+      "schema": "khitmee-wave2-arch-probe/v1",
+      "site": "bench-loadtest.localhost",
+      "started_at": "2026-12-11T04:12:56.370680Z",
+      "targets": {
+        "backend_direct": "172.20.0.2:8000",
+        "edge_direct": "127.0.0.1:18088",
+        "nginx": "127.0.0.1:18086"
+      },
+      "voucher_parity_rollback": {
+        "sale_200_lines": {
+          "bytes": [
+            310928
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "rust"
+          ],
+          "max_ms": 282.252,
+          "median_ms": 127.488,
+          "min_ms": 93.751,
+          "n": 5,
+          "p95_ms": 278.229,
+          "raw_samples": [
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-1",
+              "status": 200,
+              "total_ms": 282.2523990034824
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-2",
+              "status": 200,
+              "total_ms": 262.13574899884406
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-3",
+              "status": 200,
+              "total_ms": 127.48765300784726
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-4",
+              "status": 200,
+              "total_ms": 126.9955510069849
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-5",
+              "status": 200,
+              "total_ms": 93.75076800643001
+            }
+          ],
+          "samples_ms": [
+            282.252,
+            262.136,
+            127.488,
+            126.996,
+            93.751
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "sale_20_lines": {
+          "bytes": [
+            42773
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "rust"
+          ],
+          "max_ms": 29.444,
+          "median_ms": 19.81,
+          "min_ms": 17.9,
+          "n": 5,
+          "p95_ms": 27.923,
+          "raw_samples": [
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-1",
+              "status": 200,
+              "total_ms": 29.443898994941264
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-2",
+              "status": 200,
+              "total_ms": 19.809746008832008
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-3",
+              "status": 200,
+              "total_ms": 21.837813008460216
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-4",
+              "status": 200,
+              "total_ms": 17.90047601389233
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-5",
+              "status": 200,
+              "total_ms": 18.997656006831676
+            }
+          ],
+          "samples_ms": [
+            29.444,
+            19.81,
+            21.838,
+            17.9,
+            18.998
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "sale_3_lines": {
+          "bytes": [
+            14314
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "rust"
+          ],
+          "max_ms": 11.361,
+          "median_ms": 9.481,
+          "min_ms": 7.806,
+          "n": 5,
+          "p95_ms": 11.148,
+          "raw_samples": [
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-1",
+              "status": 200,
+              "total_ms": 9.480724998866208
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-2",
+              "status": 200,
+              "total_ms": 10.29764699342195
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-3",
+              "status": 200,
+              "total_ms": 11.361206998117268
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-4",
+              "status": 200,
+              "total_ms": 8.469620006508194
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-5",
+              "status": 200,
+              "total_ms": 7.806235997122712
+            }
+          ],
+          "samples_ms": [
+            9.481,
+            10.298,
+            11.361,
+            8.47,
+            7.806
+          ],
+          "statuses": [
+            200
+          ]
+        }
+      }
+    },
+    "exact_baseline_clean_5day_gp_control": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-08-04",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 0,
+        "to_date": "2026-08-08"
+      },
+      "measurement": {
+        "bytes": [
+          2484
+        ],
+        "fallback_reasons": [],
+        "handlers": [
+          "rust"
+        ],
+        "max_ms": 2.386,
+        "median_ms": 2.144,
+        "min_ms": 1.885,
+        "n": 8,
+        "p95_ms": 2.362,
+        "raw_samples": [
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-1",
+            "status": 200,
+            "total_ms": 2.385562998824753
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-2",
+            "status": 200,
+            "total_ms": 2.1613459975924343
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-3",
+            "status": 200,
+            "total_ms": 2.229689998785034
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-4",
+            "status": 200,
+            "total_ms": 1.885078992927447
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-5",
+            "status": 200,
+            "total_ms": 2.3173530062194914
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-6",
+            "status": 200,
+            "total_ms": 2.0510960021056235
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-7",
+            "status": 200,
+            "total_ms": 2.1268390119075775
+          },
+          {
+            "bytes": 2484,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "arch-gp_5d_clean_warehouse-edge_guard_direct-8",
+            "status": 200,
+            "total_ms": 1.946421994944103
+          }
+        ],
+        "samples_ms": [
+          2.386,
+          2.161,
+          2.23,
+          1.885,
+          2.317,
+          2.051,
+          2.127,
+          1.946
+        ],
+        "statuses": [
+          200
+        ]
+      },
+      "started_at": "2026-12-11T04:46:27.121843Z"
+    },
+    "exact_baseline_guard_probe": {
+      "binary": "guard-eaca07fc",
+      "binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+      "cold_catalog": {
+        "first_ms": 380.208,
+        "invalidate_status": 200,
+        "samples": [
+          {
+            "bytes": 167,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "guard-cold-search-0",
+            "status": 200,
+            "total_ms": 380.20827899163123
+          },
+          {
+            "bytes": 167,
+            "fallback_reason": null,
+            "handler": "rust",
+            "request_id": "guard-cold-search-1",
+            "status": 200,
+            "total_ms": 3.2493839971721172
+          }
+        ],
+        "second_ms": 3.249
+      },
+      "finished_at": "2026-12-11T04:35:22.919164Z",
+      "measurements": {
+        "counter_context": {
+          "edge_guard_direct": {
+            "bytes": [
+              7359
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 2.741,
+            "median_ms": 1.178,
+            "min_ms": 1.036,
+            "n": 8,
+            "p95_ms": 2.256,
+            "raw_samples": [
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 2.741087999311276
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 1.3548900024034083
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 1.2036200059810653
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 1.2897179985884577
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 1.153360994067043
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 1.0357739956816658
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 1.1091310007032007
+              },
+              {
+                "bytes": 7359,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-counter_context-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 1.149158997577615
+              }
+            ],
+            "samples_ms": [
+              2.741,
+              1.355,
+              1.204,
+              1.29,
+              1.153,
+              1.036,
+              1.109,
+              1.149
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "customer_page": {
+          "edge_guard_direct": {
+            "bytes": [
+              5959
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 0.865,
+            "median_ms": 0.822,
+            "min_ms": 0.727,
+            "n": 8,
+            "p95_ms": 0.859,
+            "raw_samples": [
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 0.8654919947730377
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 0.8262119954451919
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 0.7864759973017499
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 0.8319710032083094
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 0.8168019994627684
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 0.8470050088362768
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 0.7268500048667192
+              },
+              {
+                "bytes": 5959,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-customer_page-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 0.8073579956544563
+              }
+            ],
+            "samples_ms": [
+              0.865,
+              0.826,
+              0.786,
+              0.832,
+              0.817,
+              0.847,
+              0.727,
+              0.807
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "customer_pattern_fallback": {
+          "backend_direct_corrected": {
+            "bytes": [
+              60
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "python"
+            ],
+            "max_ms": 4.917,
+            "median_ms": 2.772,
+            "min_ms": 2.684,
+            "n": 8,
+            "p95_ms": 4.284,
+            "raw_samples": [
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-1",
+                "status": 200,
+                "total_ms": 4.916813995805569
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-2",
+                "status": 200,
+                "total_ms": 3.1100190099095926
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-3",
+                "status": 200,
+                "total_ms": 2.783942996757105
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-4",
+                "status": 200,
+                "total_ms": 2.7609690005192533
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-5",
+                "status": 200,
+                "total_ms": 2.6873609895119444
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-6",
+                "status": 200,
+                "total_ms": 2.6840420032385737
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-7",
+                "status": 200,
+                "total_ms": 2.690704000997357
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": null,
+                "handler": "python",
+                "request_id": "arch-customer_pattern_fallback-backend_direct_corrected-8",
+                "status": 200,
+                "total_ms": 2.8110840066801757
+              }
+            ],
+            "samples_ms": [
+              4.917,
+              3.11,
+              2.784,
+              2.761,
+              2.687,
+              2.684,
+              2.691,
+              2.811
+            ],
+            "statuses": [
+              200
+            ]
+          },
+          "edge_guard_direct": {
+            "bytes": [
+              60
+            ],
+            "fallback_reasons": [
+              "unsupported_endpoint"
+            ],
+            "handlers": [
+              "fallback"
+            ],
+            "max_ms": 5.041,
+            "median_ms": 4.196,
+            "min_ms": 3.709,
+            "n": 8,
+            "p95_ms": 5.021,
+            "raw_samples": [
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 4.983509992598556
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 5.040506992372684
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 4.04169900866691
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 3.9013780042296275
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 3.709430995513685
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 4.18801698833704
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 4.503765987465158
+              },
+              {
+                "bytes": 60,
+                "fallback_reason": "unsupported_endpoint",
+                "handler": "fallback",
+                "request_id": "arch-customer_pattern_fallback-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 4.203011994832195
+              }
+            ],
+            "samples_ms": [
+              4.984,
+              5.041,
+              4.042,
+              3.901,
+              3.709,
+              4.188,
+              4.504,
+              4.203
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "gp_1y_monthly": {
+          "edge_guard_direct": {
+            "bytes": [
+              4003,
+              4005
+            ],
+            "fallback_reasons": [
+              "set_b_replay_required"
+            ],
+            "handlers": [
+              "fallback"
+            ],
+            "max_ms": 3638.714,
+            "median_ms": 3354.175,
+            "min_ms": 3205.44,
+            "n": 8,
+            "p95_ms": 3591.36,
+            "raw_samples": [
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 3300.725772001897
+              },
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 3338.707875998807
+              },
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 3638.7141500017606
+              },
+              {
+                "bytes": 4003,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 3369.6418259933125
+              },
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 3503.416413994273
+              },
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 3205.439715005923
+              },
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 3284.180098999059
+              },
+              {
+                "bytes": 4005,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_monthly-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 3375.605449997238
+              }
+            ],
+            "samples_ms": [
+              3300.726,
+              3338.708,
+              3638.714,
+              3369.642,
+              3503.416,
+              3205.44,
+              3284.18,
+              3375.605
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "gp_1y_warehouse": {
+          "edge_guard_direct": {
+            "bytes": [
+              2616,
+              2617
+            ],
+            "fallback_reasons": [
+              "set_b_replay_required"
+            ],
+            "handlers": [
+              "fallback"
+            ],
+            "max_ms": 3580.09,
+            "median_ms": 3444.021,
+            "min_ms": 3424.007,
+            "n": 8,
+            "p95_ms": 3555.099,
+            "raw_samples": [
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 3580.089602008229
+              },
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 3503.5507019929355
+              },
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 3454.4943100045202
+              },
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 3424.006661007297
+              },
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 3431.3089869974647
+              },
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 3433.5475209954893
+              },
+              {
+                "bytes": 2617,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 3508.6877300054766
+              },
+              {
+                "bytes": 2616,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_1y_warehouse-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 3425.0667019950924
+              }
+            ],
+            "samples_ms": [
+              3580.09,
+              3503.551,
+              3454.494,
+              3424.007,
+              3431.309,
+              3433.548,
+              3508.688,
+              3425.067
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "gp_30d_warehouse": {
+          "edge_guard_direct": {
+            "bytes": [
+              2593,
+              2595
+            ],
+            "fallback_reasons": [
+              "set_b_replay_required"
+            ],
+            "handlers": [
+              "fallback"
+            ],
+            "max_ms": 103.513,
+            "median_ms": 41.213,
+            "min_ms": 39.967,
+            "n": 8,
+            "p95_ms": 102.297,
+            "raw_samples": [
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 100.03714400227182
+              },
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 103.5131729877321
+              },
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 41.55657399678603
+              },
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 40.419996992568485
+              },
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 40.868723997846246
+              },
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 42.69131299224682
+              },
+              {
+                "bytes": 2593,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 39.967402000911534
+              },
+              {
+                "bytes": 2595,
+                "fallback_reason": "set_b_replay_required",
+                "handler": "fallback",
+                "request_id": "arch-gp_30d_warehouse-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 40.2648860035697
+              }
+            ],
+            "samples_ms": [
+              100.037,
+              103.513,
+              41.557,
+              40.42,
+              40.869,
+              42.691,
+              39.967,
+              40.265
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "invoice_detail_1y_page1": {
+          "edge_guard_direct": {
+            "bytes": [
+              27845
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 5.32,
+            "median_ms": 4.687,
+            "min_ms": 4.481,
+            "n": 8,
+            "p95_ms": 5.145,
+            "raw_samples": [
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 4.665436994400807
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 4.676034004660323
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 5.320085998391733
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 4.6985459921415895
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 4.735025999252684
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 4.591788005200215
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 4.481084004510194
+              },
+              {
+                "bytes": 27845,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-invoice_detail_1y_page1-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 4.821190988877788
+              }
+            ],
+            "samples_ms": [
+              4.665,
+              4.676,
+              5.32,
+              4.699,
+              4.735,
+              4.592,
+              4.481,
+              4.821
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "item_search_exact": {
+          "edge_guard_direct": {
+            "bytes": [
+              167
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 2.07,
+            "median_ms": 1.12,
+            "min_ms": 1.076,
+            "n": 8,
+            "p95_ms": 2.031,
+            "raw_samples": [
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 1.9592199969338253
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 2.0703659974969923
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 1.1120580020360649
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 1.1066059960285202
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 1.0757330019259825
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 1.2782599951606244
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 1.1127170000690967
+              },
+              {
+                "bytes": 167,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_exact-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 1.1266279907431453
+              }
+            ],
+            "samples_ms": [
+              1.959,
+              2.07,
+              1.112,
+              1.107,
+              1.076,
+              1.278,
+              1.113,
+              1.127
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        },
+        "item_search_miss": {
+          "edge_guard_direct": {
+            "bytes": [
+              24
+            ],
+            "fallback_reasons": [],
+            "handlers": [
+              "rust"
+            ],
+            "max_ms": 1.413,
+            "median_ms": 0.933,
+            "min_ms": 0.843,
+            "n": 8,
+            "p95_ms": 1.345,
+            "raw_samples": [
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-1",
+                "status": 200,
+                "total_ms": 1.1709989921655506
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-2",
+                "status": 200,
+                "total_ms": 1.4131999923847616
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-3",
+                "status": 200,
+                "total_ms": 1.2187879910925403
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-4",
+                "status": 200,
+                "total_ms": 0.8434930059593171
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-5",
+                "status": 200,
+                "total_ms": 0.8939940016716719
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-6",
+                "status": 200,
+                "total_ms": 0.972131994785741
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-7",
+                "status": 200,
+                "total_ms": 0.874201999977231
+              },
+              {
+                "bytes": 24,
+                "fallback_reason": null,
+                "handler": "rust",
+                "request_id": "arch-item_search_miss-edge_guard_direct-8",
+                "status": 200,
+                "total_ms": 0.8671120012877509
+              }
+            ],
+            "samples_ms": [
+              1.171,
+              1.413,
+              1.219,
+              0.843,
+              0.894,
+              0.972,
+              0.874,
+              0.867
+            ],
+            "statuses": [
+              200
+            ]
+          }
+        }
+      },
+      "started_at": "2026-12-11T04:34:18.494382Z",
+      "voucher_parity_rollback": {
+        "sale_200_lines": {
+          "bytes": [
+            310928
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "rust"
+          ],
+          "max_ms": 68.704,
+          "median_ms": 56.009,
+          "min_ms": 49.086,
+          "n": 5,
+          "p95_ms": 66.18,
+          "raw_samples": [
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-1",
+              "status": 200,
+              "total_ms": 68.70405199879315
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-2",
+              "status": 200,
+              "total_ms": 56.08367499371525
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-3",
+              "status": 200,
+              "total_ms": 56.00866999884602
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-4",
+              "status": 200,
+              "total_ms": 49.4021480117226
+            },
+            {
+              "bytes": 310928,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale200-parity-5",
+              "status": 200,
+              "total_ms": 49.08628200064413
+            }
+          ],
+          "samples_ms": [
+            68.704,
+            56.084,
+            56.009,
+            49.402,
+            49.086
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "sale_20_lines": {
+          "bytes": [
+            42773
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "rust"
+          ],
+          "max_ms": 10.77,
+          "median_ms": 9.974,
+          "min_ms": 9.584,
+          "n": 5,
+          "p95_ms": 10.736,
+          "raw_samples": [
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-1",
+              "status": 200,
+              "total_ms": 9.974440006772056
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-2",
+              "status": 200,
+              "total_ms": 10.769521002657712
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-3",
+              "status": 200,
+              "total_ms": 9.825665998505428
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-4",
+              "status": 200,
+              "total_ms": 9.583599006873555
+            },
+            {
+              "bytes": 42773,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale20-parity-5",
+              "status": 200,
+              "total_ms": 10.599721004837193
+            }
+          ],
+          "samples_ms": [
+            9.974,
+            10.77,
+            9.826,
+            9.584,
+            10.6
+          ],
+          "statuses": [
+            200
+          ]
+        },
+        "sale_3_lines": {
+          "bytes": [
+            14314
+          ],
+          "fallback_reasons": [],
+          "handlers": [
+            "rust"
+          ],
+          "max_ms": 9.041,
+          "median_ms": 7.25,
+          "min_ms": 5.515,
+          "n": 5,
+          "p95_ms": 8.714,
+          "raw_samples": [
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-1",
+              "status": 200,
+              "total_ms": 9.040855991770513
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-2",
+              "status": 200,
+              "total_ms": 7.406331991660409
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-3",
+              "status": 200,
+              "total_ms": 7.249806003528647
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-4",
+              "status": 200,
+              "total_ms": 6.020280008669943
+            },
+            {
+              "bytes": 14314,
+              "fallback_reason": null,
+              "handler": "rust",
+              "request_id": "arch-sale3-parity-5",
+              "status": 200,
+              "total_ms": 5.514596996363252
+            }
+          ],
+          "samples_ms": [
+            9.041,
+            7.406,
+            7.25,
+            6.02,
+            5.515
+          ],
+          "statuses": [
+            200
+          ]
+        }
+      }
+    }
+  },
+  "safety": {
+    "ordinary_auth_state": "login/session rows may have been created by normal authentication and are not domain writes",
+    "persisted_domain_writes_by_probe": 0,
+    "write_method": "vouchers used /internal/parity/submit_sale rollback only; no export enqueue or production writes were committed"
+  },
+  "schema": "khitmee-edge-wave2-architecture-profile/v1",
+  "source_commit": "eaca07fcbb05d30ebe78a614663a2cc697a0e304",
+  "waterfalls": [
+    {
+      "case": "item_search_exact",
+      "client_edge_direct_median_ms": 1.12,
+      "db_evidence": "No slow queries. Auth session ANALYZE server time 0.034 ms; indexed tabSessions ref + tabUser eq_ref, one row each.",
+      "edge_internal_median_ms": 0.769,
+      "edge_overhead_vs_python_ms": -3.205,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 2.0,
+      "notes": "Warm in-memory catalog. Exact baseline Edge is about 3.9x faster than direct Python for the same response bytes. The one MariaDB session lookup remains but is sub-millisecond; nginx adds roughly 0.1-0.2 ms at client granularity.",
+      "python_backend_direct_median_ms": 4.325,
+      "python_minus_edge_ms": 3.205
+    },
+    {
+      "case": "item_search_miss",
+      "client_edge_direct_median_ms": 0.933,
+      "db_evidence": "No slow queries; same session lookup.",
+      "edge_internal_median_ms": 0.617,
+      "edge_overhead_vs_python_ms": -2.033,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 2.0,
+      "notes": "Warm catalog miss stays native and sub-millisecond inside Edge.",
+      "python_backend_direct_median_ms": 2.966,
+      "python_minus_edge_ms": 2.033
+    },
+    {
+      "case": "customer_page",
+      "client_edge_direct_median_ms": 0.822,
+      "db_evidence": "No slow queries; same session lookup.",
+      "edge_internal_median_ms": 0.496,
+      "edge_overhead_vs_python_ms": -2.075,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 1.0,
+      "notes": "Unfiltered first customer page is native from CustomerArena.",
+      "python_backend_direct_median_ms": 2.897,
+      "python_minus_edge_ms": 2.075
+    },
+    {
+      "case": "customer_pattern_fallback",
+      "client_edge_direct_median_ms": 4.196,
+      "db_evidence": "Python performs SQL LIKE filtering. Fallback costs are small here because response is tiny, but every fallback pays Edge auth plus an extra HTTP proxy serialization hop.",
+      "edge_internal_median_ms": 3.815,
+      "edge_overhead_vs_python_ms": 1.424,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": null,
+      "notes": "Correct parameter is query=Walk. Exact baseline fails closed with unsupported_endpoint, reverse-proxies Python, and returns the same small response. Edge adds 1.42 ms median over direct Python on this tiny fallback. Note: tools/perf_bench_inner.py uses q=Walk, which the Python API ignores; that older benchmark did not exercise the real customer-pattern path.",
+      "python_backend_direct_median_ms": 2.772,
+      "python_minus_edge_ms": -1.424
+    },
+    {
+      "case": "counter_context",
+      "client_edge_direct_median_ms": 1.178,
+      "db_evidence": "No slow queries.",
+      "edge_internal_median_ms": 0.809,
+      "edge_overhead_vs_python_ms": -2.839,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 1.0,
+      "notes": "Counter context is native. It is deliberately a single UNION ALL read plus in-memory customer page.",
+      "python_backend_direct_median_ms": 4.017,
+      "python_minus_edge_ms": 2.839
+    },
+    {
+      "case": "gp_30d_warehouse",
+      "client_edge_direct_median_ms": 41.213,
+      "db_evidence": "27 slow-log repetitions in the broader report window show the Python linked-return scan at 3.075-3.515 s for year-scale requests; lock_time max 0.082 ms.",
+      "edge_internal_median_ms": 40.94,
+      "edge_overhead_vs_python_ms": 0.634,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 5.0,
+      "notes": "The selected 30-day window contains 39 distinct Set B replay invoices, so exact baseline always falls back. Warm Python direct and Edge fallback are both about 41 ms; proxy overhead is negligible relative to Python. A clean 5-day counterfactual window is native in 2.14 ms, showing the summary store itself is not the cost.",
+      "python_backend_direct_median_ms": 40.579,
+      "python_minus_edge_ms": -0.634
+    },
+    {
+      "case": "gp_1y_warehouse",
+      "client_edge_direct_median_ms": 3444.021,
+      "db_evidence": "The dominant repeated SQL is the linked-return scan: median 3.272 s, 18,875 rows sent, 25,996 examined, lock time below 0.1 ms.",
+      "edge_internal_median_ms": 3453.934,
+      "edge_overhead_vs_python_ms": 150.832,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 16.0,
+      "notes": "The selected year contains 419 distinct Set B replay invoices. Exact baseline never uses the native grouped path for this window; Edge proxies to Python at about 3.44 s. Direct warm Python is about 3.29 s, so proxy overhead is about 151 ms but the architectural loss is the missing native/hybrid execution.",
+      "python_backend_direct_median_ms": 3293.189,
+      "python_minus_edge_ms": -150.832
+    },
+    {
+      "case": "gp_1y_monthly",
+      "client_edge_direct_median_ms": 3354.175,
+      "db_evidence": "Same repeated linked-return scan family.",
+      "edge_internal_median_ms": 3338.134,
+      "edge_overhead_vs_python_ms": 120.833,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 9.0,
+      "notes": "Same Set B all-or-nothing gate as the year Warehouse report. Exact baseline falls back at about 3.34 s versus direct warm Python about 3.23 s.",
+      "python_backend_direct_median_ms": 3233.342,
+      "python_minus_edge_ms": -120.833
+    },
+    {
+      "case": "invoice_detail_1y_page1",
+      "client_edge_direct_median_ms": 4.687,
+      "db_evidence": "Python py-spy shows 9.76% of all sampled thread-time inside Fast Gross Profit query_report during the first probe, with 9.63% under get_returned_invoice_items/_iter_stock_linked_returns and 9.41% in MySQLdb row fetching.",
+      "edge_internal_median_ms": 4.314,
+      "edge_overhead_vs_python_ms": -3220.746,
+      "lock_wait_evidence_ms": 0.0,
+      "measured_arm": "exact eaca07fc Edge direct on 127.0.0.1:18191 unless otherwise stated",
+      "mutability": "read-only",
+      "nginx_access_rt_median_ms_observed_on_deployed_arm": 6.0,
+      "notes": "Invoice detail page 1 remains native in exact baseline and is about 688x faster than Python direct. This is the strongest proof that Edge can deliver report data when the implementation does not fall back wholesale.",
+      "python_backend_direct_median_ms": 3225.433,
+      "python_minus_edge_ms": 3220.746
+    },
+    {
+      "case": "cashier_sale_3_lines_rollback_parity",
+      "client_edge_direct_median_ms": 7.25,
+      "client_samples_ms": [
+        9.041,
+        7.406,
+        7.25,
+        6.02,
+        5.515
+      ],
+      "db_evidence": "Timing includes the parity snapshot serialization/rollback payload, so it is an upper-bound engine attribution rather than public production HTTP latency. Wave-1 verified rollback medians for the same shape were 8.60 ms (3L), 24.43 ms (50L), 65.98 ms (200L), with zero watched-table writes.",
+      "edge_internal_median_ms": null,
+      "lock_wait_evidence": "MariaDB global Innodb_row_lock_waits delta 0 and Innodb_row_lock_time delta 0 across the probe window (shared-fixture counter, diagnostic only).",
+      "measured_arm": "/internal/parity/submit_sale on exact eaca07fc Edge direct",
+      "mutability": "transaction rollback; zero persisted domain writes",
+      "notes": "Scaling is sub-linear to 20 lines and then dominated by per-line ledger/write batch work; no slow query or lock wait evidence appeared in this probe.",
+      "python_backend_direct_median_ms": null,
+      "response_bytes": [
+        14314
+      ]
+    },
+    {
+      "case": "cashier_sale_20_lines_rollback_parity",
+      "client_edge_direct_median_ms": 9.974,
+      "client_samples_ms": [
+        9.974,
+        10.77,
+        9.826,
+        9.584,
+        10.6
+      ],
+      "db_evidence": "Timing includes the parity snapshot serialization/rollback payload, so it is an upper-bound engine attribution rather than public production HTTP latency. Wave-1 verified rollback medians for the same shape were 8.60 ms (3L), 24.43 ms (50L), 65.98 ms (200L), with zero watched-table writes.",
+      "edge_internal_median_ms": null,
+      "lock_wait_evidence": "MariaDB global Innodb_row_lock_waits delta 0 and Innodb_row_lock_time delta 0 across the probe window (shared-fixture counter, diagnostic only).",
+      "measured_arm": "/internal/parity/submit_sale on exact eaca07fc Edge direct",
+      "mutability": "transaction rollback; zero persisted domain writes",
+      "notes": "Scaling is sub-linear to 20 lines and then dominated by per-line ledger/write batch work; no slow query or lock wait evidence appeared in this probe.",
+      "python_backend_direct_median_ms": null,
+      "response_bytes": [
+        42773
+      ]
+    },
+    {
+      "case": "cashier_sale_200_lines_rollback_parity",
+      "client_edge_direct_median_ms": 56.009,
+      "client_samples_ms": [
+        68.704,
+        56.084,
+        56.009,
+        49.402,
+        49.086
+      ],
+      "db_evidence": "Timing includes the parity snapshot serialization/rollback payload, so it is an upper-bound engine attribution rather than public production HTTP latency. Wave-1 verified rollback medians for the same shape were 8.60 ms (3L), 24.43 ms (50L), 65.98 ms (200L), with zero watched-table writes.",
+      "edge_internal_median_ms": null,
+      "lock_wait_evidence": "MariaDB global Innodb_row_lock_waits delta 0 and Innodb_row_lock_time delta 0 across the probe window (shared-fixture counter, diagnostic only).",
+      "measured_arm": "/internal/parity/submit_sale on exact eaca07fc Edge direct",
+      "mutability": "transaction rollback; zero persisted domain writes",
+      "notes": "Scaling is sub-linear to 20 lines and then dominated by per-line ledger/write batch work; no slow query or lock wait evidence appeared in this probe.",
+      "python_backend_direct_median_ms": null,
+      "response_bytes": [
+        310928
+      ]
+    },
+    {
+      "case": "csv_export_full_year",
+      "cold_stream_seconds": 481.567,
+      "db_evidence": "Single repeatable-read/keyset-batch implementation from source inspection; current authorized download could not be re-run without committing a new export row to the shared database.",
+      "measured_arm": "wave-1 private export runner, not re-executed in this shared stack",
+      "mutability": "read-only download/generation evidence carried from wave-1 because current shared fixture has only expired export rows",
+      "notes": "Existing tabKhitmee Profit Export Log rows are Expired and owned by export-requester@seasonal.invalid; Administrator fails the same-user/unexpired authorization gate by design.",
+      "oracle_file_bytes": 211340076,
+      "rows": 1346850,
+      "warm_stream_seconds": 1.407
+    },
+    {
+      "case": "stock_gross_profit_1d_oracle_fallback",
+      "client_median_ms": 15015.203,
+      "db_evidence": "py-spy showed ERPNext GrossProfitGenerator.get_stock_ledger_entries/get_buying_amount and MySQL execution/fetch stacks; slow log confirms repeated multi-second scans.",
+      "measured_arm": "deployed nginx -> deployed Edge fallback; exact query timed out client-side",
+      "mutability": "read-only",
+      "notes": "This is a serialization hazard: one fallback occupies one of only two gthread request workers for tens of seconds or until the 125 s proxy timeout.",
+      "python_backend_direct_median_ms": null,
+      "terminal_observation": "client timeout at 15 s; earlier nginx sample on same shape was 499 after 125.003 s, matching Edge reqwest timeout 125 s"
+    }
+  ]
+}
