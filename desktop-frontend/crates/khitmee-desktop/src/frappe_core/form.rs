@@ -4424,6 +4424,10 @@ pub(crate) fn show_form_pick_document_empty_state(
 }
 
 #[cfg(test)]
+#[path = "form_extras_load_tests.rs"]
+mod form_extras_load_tests;
+
+#[cfg(test)]
 mod form_write_tests {
     use super::*;
     use serde_json::json;
