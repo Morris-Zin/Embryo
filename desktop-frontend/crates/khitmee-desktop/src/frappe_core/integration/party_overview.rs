@@ -959,6 +959,7 @@ mod tests {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_active_tab = tab;
                     repaint_frappe_form(&fixture.app, &mut state);
+                    crate::frappe_core::form::show_party_overview(&fixture.app, &mut state);
                 };
                 {
                     let mut state = fixture.state.borrow_mut();

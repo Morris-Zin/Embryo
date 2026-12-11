@@ -2498,6 +2498,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                     return;
                 }
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+                show_party_overview(app, state);
                 if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
                     load_item_stock_panel(app, state, desk, &tab.label);
                     load_item_price_panel(app, state, desk, &tab.label);
@@ -2517,18 +2518,21 @@ pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doct
     {
         repaint_frappe_form(app, state);
     }
-    super::integration::party_overview::show(app, state);
     crate::runtime::perf_trace::data_applied(app.window());
-    if state.desk_loads.form_enriched {
-        return;
+    if !state.desk_loads.form_enriched {
+        if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
+            load_deferred_form_data(
+                app, state, doctype.to_owned(), document, extras,
+                state.frappe_icon_sprites.keys().cloned().collect(),
+                state.frappe_currency_symbols.keys().cloned().collect(),
+            );
+        }
     }
-    if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
-        load_deferred_form_data(
-            app, state, doctype.to_owned(), document, extras,
-            state.frappe_icon_sprites.keys().cloned().collect(),
-            state.frappe_currency_symbols.keys().cloned().collect(),
-        );
-    }
+    show_party_overview(app, state);
+}
+
+pub(crate) fn show_party_overview(app: &AppWindow, state: &mut PilotState) {
+    super::integration::party_overview::show(app, state);
 }
 
 fn load_deferred_form_data(
@@ -3013,7 +3017,6 @@ pub(crate) fn render_frappe_form(app: &AppWindow, state: &mut PilotState, preser
     apply_frappe_form(app, state, &doctype, &document_name, &metadata_payload, &meta, &document, boot, &extras, preserve_editors);
     state.desk_loads.form_extras = Some(extras);
     state.desk_loads.form_rendered_tab = Some(state.frappe_active_tab);
-    super::integration::party_overview::show(app, state);
 }
 
 // Asynchronous enrichment and checkbox edits can run while a field has focus.
