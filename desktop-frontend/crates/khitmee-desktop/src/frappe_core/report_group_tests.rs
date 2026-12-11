@@ -43,13 +43,13 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
         let plain = "/app/todo/view/report";
         let mut tables = RouteTables::new();
         tables.insert_doctype(DOCTYPE);
-        let route = |path| Route::parse_with_tables(path, &tables).unwrap();
+        let route = |path: &str| Route::parse_with_tables(path, &tables).unwrap();
         let fixture = DeskFixture::signed_in(&server.url, route(plain));
         fixture.state.borrow_mut().frappe_metadata.get_mut(DOCTYPE).unwrap()["docs"][0]["fields"] = json!([
             {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Open\nClosed", "in_standard_filter": 1},
             {"fieldname": "score", "fieldtype": "Int", "label": "Score"}
         ]);
-        let open = |path| {
+        let open = |path: &str| {
             navigate_and_load(&fixture.app, &mut fixture.state.borrow_mut(),
                 &mut fixture.desk.borrow_mut(), route(path));
             events.until("report results", || !fixture.app.get_report_is_loading());
@@ -79,34 +79,75 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
         events.until("cleared report group", || !fixture.app.get_report_is_loading());
         assert_eq!(settings.lock().unwrap()["Report"]["group_by"], Value::Null);
         assert_eq!(settings.lock().unwrap()["Report"]["column_widths"]["status"], 175);
-        assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Open");
+        assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Open&_group_by=");
 
         fixture.app.invoke_report_filter_accepted("status".into(), "Closed".into());
         events.until("changed report filter", || !fixture.app.get_report_is_loading());
-        assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Closed");
+        assert_eq!(fixture.app.get_shell_desk_path(), "/app/todo/view/report?status=Closed&_group_by=");
 
         fixture.app.invoke_report_clear_filters_clicked();
         events.until("cleared report filters", || !fixture.app.get_report_is_loading());
-        assert_eq!(fixture.app.get_shell_desk_path(), plain);
+        let cleared_link = fixture.app.get_shell_desk_path();
+        assert_eq!(cleared_link, "/app/todo/view/report?_group_by=");
 
         fixture.app.invoke_report_filter_accepted("status".into(), "Open".into());
         events.until("added report filter", || !fixture.app.get_report_is_loading());
         let link = fixture.app.get_shell_desk_path();
-        assert_eq!(link, "/app/todo/view/report?status=Open");
+        assert_eq!(link, "/app/todo/view/report?status=Open&_group_by=");
         assert_eq!(fixture.desk.borrow().router.current().format(), link.as_str());
         open(link.as_str());
+
+        {
+            let mut settings = settings.lock().unwrap();
+            settings["Report"]["filters"] = json!([[DOCTYPE, "status", "=", "Closed"]]);
+            settings["Report"]["group_by"] = json!({
+                "group_by": "`tabToDo`.`status`", "aggregate_on": null, "aggregate_function": "count",
+            });
+        }
+        open(cleared_link.as_str());
+        assert_eq!(fixture.app.get_report_builder_grouping().field, -1);
+        assert_eq!(fixture.app.get_report_builder_filter_count(), 0);
+        assert_eq!(fixture.app.get_report_row_count(), 1);
+
+        open(plain);
+        assert_eq!(fixture.app.get_report_builder_grouping().field, field);
+        assert_eq!(fixture.app.get_report_builder_filter_count(), 1);
+
+        open("/app/todo/view/report?name=Task+%2B+1");
+        assert_eq!(fixture.app.get_report_builder_filter_count(), 1);
+        for literal in [r#"["A"]"#, r#"["like","B"]"#] {
+            settings.lock().unwrap()["Report"]["filters"] = json!([[DOCTYPE, "name", "=", literal]]);
+            open(plain);
+            let shared = fixture.app.get_shell_desk_path();
+            assert_eq!(fixture.desk.borrow().router.current().format(), shared.as_str());
+            settings.lock().unwrap()["Report"]["filters"] = json!([]);
+            open(shared.as_str());
+            assert_eq!(fixture.app.get_report_builder_filter_count(), 1);
+            assert_eq!(fixture.app.get_shell_desk_path(), shared);
+        }
 
         let requests = server.requests.lock().unwrap();
         let bodies = |route| requests.iter().filter(|request| request.route == route)
             .map(|request| serde_json::from_str::<Value>(&request.body).unwrap()).collect::<Vec<_>>();
         let runs = bodies(RUN);
-        assert_eq!(runs.iter().map(|body| body["aggregate_function"].as_str()).collect::<Vec<_>>(),
+        assert_eq!(runs[..9].iter().map(|body| body["aggregate_function"].as_str()).collect::<Vec<_>>(),
             [None, Some("count"), Some("count"), Some("sum"), None, None, None, None, None]);
         assert_eq!(runs[3]["aggregate_on_field"], "score");
         assert_eq!(runs[3]["filters"], json!([[DOCTYPE, "status", "=", "Open"]]));
         assert_eq!(runs[5]["filters"], json!([[DOCTYPE, "status", "=", "Closed"]]));
         assert_eq!(runs[6]["filters"], json!([]));
         assert_eq!(runs[8]["filters"], json!([[DOCTYPE, "status", "=", "Open"]]));
+        assert!(runs[9].get("group_by").is_none());
+        assert_eq!(runs[9]["filters"], json!([]));
+        assert_eq!(runs[10]["aggregate_function"], "count");
+        assert_eq!(runs[10]["filters"], json!([[DOCTYPE, "status", "=", "Closed"]]));
+        assert_eq!(runs[11]["filters"], json!([[DOCTYPE, "name", "=", "Task + 1"]]));
+        for (pair, literal) in runs[12..].chunks_exact(2).zip([r#"["A"]"#, r#"["like","B"]"#]) {
+            let predicate = json!([[DOCTYPE, "name", "=", literal]]);
+            assert_eq!(pair[0]["filters"], predicate);
+            assert_eq!(pair[1]["filters"], predicate);
+        }
+        assert_eq!(runs.len(), 16);
         let saves = bodies(SAVE);
         assert_eq!(saves.len(), 3);
         assert!(saves.iter().all(|body| body["doctype"] == DOCTYPE));
