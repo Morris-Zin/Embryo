@@ -43,13 +43,13 @@ fn report_builder_saves_restores_and_overrides_grouping_from_a_shared_url() {
         let plain = "/app/todo/view/report";
         let mut tables = RouteTables::new();
         tables.insert_doctype(DOCTYPE);
-        let route = |path| Route::parse_with_tables(path, &tables).unwrap();
+        let route = |path: &str| Route::parse_with_tables(path, &tables).unwrap();
         let fixture = DeskFixture::signed_in(&server.url, route(plain));
         fixture.state.borrow_mut().frappe_metadata.get_mut(DOCTYPE).unwrap()["docs"][0]["fields"] = json!([
             {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Open\nClosed", "in_standard_filter": 1},
             {"fieldname": "score", "fieldtype": "Int", "label": "Score"}
         ]);
-        let open = |path| {
+        let open = |path: &str| {
             navigate_and_load(&fixture.app, &mut fixture.state.borrow_mut(),
                 &mut fixture.desk.borrow_mut(), route(path));
             events.until("report results", || !fixture.app.get_report_is_loading());
