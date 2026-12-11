@@ -2270,6 +2270,7 @@ pub(super) struct FormExtras {
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
+    pub(super) party_overview_request: Option<u64>,
     pub(super) customer_companies: Option<serde_json::Value>,
     pub(super) party_overview: Option<super::integration::party_overview::Overview>,
     pub(super) item_prices: Option<serde_json::Value>,
@@ -2284,6 +2285,8 @@ pub(super) struct FormExtras {
     pub(super) variant_settings_item_meta: Option<serde_json::Value>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     pub(super) revaluation_action: Option<super::integration::exchange_rate_revaluation::JournalAction>,
+    can_unreconcile: bool,
+    pub(super) dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2344,6 +2347,8 @@ pub(crate) fn refresh_frappe_form_with_document(
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
     let refresh_journal = doctype == "Journal Entry" && (!matching || !state.frappe_form_dirty);
     let draft_before_load = (loaded.is_some() || refresh_journal).then(|| state.frappe_current_document_payload.clone());
+    let dimensions = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+        .and_then(|extras| extras.dimensions.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
@@ -2474,7 +2479,11 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else {
                 None
             };
+            let dimensions = dimensions.or_else(|| {
+                super::integration::accounting_dimensions::load(&client, &target)
+            });
             let extras = FormExtras {
+                dimensions,
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
                 company_currency,
                 revaluation_action: exchange_rate_revaluation::action_on_refresh(&client, &document),
@@ -2507,6 +2516,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 } else if journal_refresh.0 {
                     state.frappe_form_dirty = true;
                 }
+                if let Some(dimensions) = extras.dimensions.as_mut() {
+                    dimensions.update(&mut document, &metadata);
+                }
                 if stale_metadata {
                     super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
                 }
@@ -2537,7 +2549,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
-                let previous_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+                extras.party_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
                     .and_then(|current| current.party_overview.clone());
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
@@ -2546,12 +2558,12 @@ pub(crate) fn refresh_frappe_form_with_document(
                     show_alert(error, "red");
                 }
                 crate::runtime::perf_trace::data_applied(app.window());
-                extras.party_overview = previous_overview;
                 if doctype == payment_reconciliation::DOCTYPE {
                     payment_reconciliation::refresh(app, state);
                     return;
                 }
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
+                show_party_overview(app, state);
                 if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
                     load_item_stock_panel(app, state, desk, &tab.label);
                     load_item_price_panel(app, state, desk, &tab.label);
@@ -2572,16 +2584,20 @@ pub(super) fn complete_cached_form(app: &AppWindow, state: &mut PilotState, doct
         repaint_frappe_form(app, state);
     }
     crate::runtime::perf_trace::data_applied(app.window());
-    if state.desk_loads.form_enriched {
-        return;
+    if !state.desk_loads.form_enriched {
+        if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
+            load_deferred_form_data(
+                app, state, doctype.to_owned(), document, extras,
+                state.frappe_icon_sprites.keys().cloned().collect(),
+                state.frappe_currency_symbols.keys().cloned().collect(),
+            );
+        }
     }
-    if let (Some(document), Some(extras)) = (state.frappe_current_document_payload.clone(), state.desk_loads.form_extras.clone()) {
-        load_deferred_form_data(
-            app, state, doctype.to_owned(), document, extras,
-            state.frappe_icon_sprites.keys().cloned().collect(),
-            state.frappe_currency_symbols.keys().cloned().collect(),
-        );
-    }
+    show_party_overview(app, state);
+}
+
+pub(crate) fn show_party_overview(app: &AppWindow, state: &mut PilotState) {
+    super::integration::party_overview::show(app, state);
 }
 
 fn load_deferred_form_data(
@@ -2626,6 +2642,9 @@ fn load_deferred_form_data(
         state.desk_loads.hide_empty_read_only_fields = Some(extras.hide_empty_read_only_fields);
         if let Some(current) = state.desk_loads.form_extras.as_ref() {
             extras.item_prices = current.item_prices.clone();
+            extras.party_overview_request = current.party_overview_request;
+            extras.customer_companies.clone_from(&current.customer_companies);
+            extras.party_overview.clone_from(&current.party_overview);
             extras.frequently_ordered_items.clone_from(&current.frequently_ordered_items);
             extras.party_specific_items.clone_from(&current.party_specific_items);
             extras.party_rule_list.clone_from(&current.party_rule_list);
@@ -2685,13 +2704,14 @@ fn build_form_panels(
         };
         if let Some(overview) = &extras.party_overview {
             let name = doc["name"].as_str().unwrap_or_default();
-            let mut details = overview.project(doctype, name, extras.customer_companies.as_ref(), boot);
-            if doctype == "Customer" && can_write {
-                details.actions = slint_model(vec![action("Set Credit Limit", "Customer", "credit_limits", "")]);
-            }
+            let details = overview.project(doctype, name, extras.customer_companies.as_ref(), boot, can_write);
+            let chart_height: f32 = details.charts.iter().map(|chart| {
+                chart.body_height + 38.0 + if chart.subtitle.is_empty() { 0.0 } else { 22.0 }
+                    + if chart.note.is_empty() { 0.0 } else { 26.0 }
+            }).sum();
             let height = 282.0 + if details.position.row_count() > 0 { 80.0 } else { 0.0 }
                 + if details.pipeline_note.is_empty() { 0.0 } else { 26.0 }
-                + 286.0 * details.charts.row_count() as f32 + 34.0 * details.recent.row_count() as f32;
+                + chart_height + 34.0 * details.recent.row_count() as f32;
             push("party-overview", "Overview", "", Vec::new(), y, height);
             overview_details = Some(details);
             y += height;
@@ -2866,16 +2886,13 @@ fn load_form_extras(
             extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
         }
         extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
+        extras.can_unreconcile = super::integration::unreconcile::has_references(client, document);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
             extras.avatar_bytes = client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default();
         }
         let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
-        if has_field("overview_html") {
-            (extras.customer_companies, extras.party_overview) =
-                super::integration::party_overview::load(client, doctype, name, boot, extras.party_overview.as_ref());
-        }
         if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
             extras.onload = client.load_doc_with_info(doctype, name).ok()
                 .and_then(|bundle| bundle.doc.get("__onload").cloned());
@@ -3369,6 +3386,8 @@ fn apply_frappe_form(
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
         .chain(stock_production::mapping_available(document).then_some(stock_production::MAPPING))
         .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
+        .chain((extras.can_unreconcile && super::integration::unreconcile::eligible(document))
+            .then_some(super::integration::unreconcile::LABEL))
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .chain(group_details)
         .chain(party_link)

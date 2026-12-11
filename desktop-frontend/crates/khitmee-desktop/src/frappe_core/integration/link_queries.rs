@@ -261,6 +261,17 @@ impl FormLink<'_> {
         Ok((request, warning))
     }
 
+    pub fn set_dimension_query(&self, request: &mut Value) {
+        let context = Context {
+            doc: self.doc, row: self.row, boot: self.boot, field: self.field,
+            target: self.target, fields: self.fields, parent_fields: self.parent_fields,
+        };
+        if let Query::Search(Some(method), filters, _) = accounts::cost_center(&context) {
+            request["query"] = method.into();
+            request["filters"] = filters;
+        }
+    }
+
     pub fn lookup(&self) -> Option<stock::Lookup> {
         stock::Lookup::for_form(self)
     }
