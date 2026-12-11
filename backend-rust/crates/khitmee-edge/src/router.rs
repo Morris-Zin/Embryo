@@ -113,6 +113,23 @@ fn ok_frappe_json<T: serde::Serialize>(status: StatusCode, payload: &T, extra_no
     builder.body(Body::from(body)).unwrap()
 }
 
+fn ok_query_report_json<T: serde::Serialize>(status: StatusCode, payload: &T) -> Response {
+    let mut envelope = Map::new();
+    envelope.insert("_link_titles".to_string(), Value::Object(Map::new()));
+    envelope.insert(
+        "message".to_string(),
+        serde_json::to_value(payload).unwrap_or(Value::Null),
+    );
+    let body = serde_json::to_vec(&Value::Object(envelope)).unwrap_or_else(|_| b"{}".to_vec());
+    Response::builder()
+        .status(status)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header("X-Khitmee-Handled-By", "khitmee-edge")
+        .header("X-Khitmee-Edge-Handler", "rust")
+        .body(Body::from(body))
+        .unwrap()
+}
+
 fn server_messages_json(msg: &str) -> String {
     let inner = json!({
         "message": msg,
@@ -1044,7 +1061,7 @@ async fn execute_hot_route(
                             are_default_filters: param_truthy(&params, "are_default_filters"),
                         };
                         state.profit.run_query_report(&auth, &req).await.map(|o| {
-                            map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false))
+                            map_outcome(o, |res| ok_query_report_json(StatusCode::OK, &res))
                         })
                     }
                     Err(e) => Err(e),

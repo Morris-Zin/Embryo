@@ -32,7 +32,7 @@ redis = { version = "0.27", default-features = false, features = ["tokio-comp", 
 reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "stream"] }
 rust_decimal = { version = "1", features = ["serde-with-float", "serde-with-str", "maths"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "rust_decimal", "chrono", "json", "macros"] }
 thiserror = "2"
