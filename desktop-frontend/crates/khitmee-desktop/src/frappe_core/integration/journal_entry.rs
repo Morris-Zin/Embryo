@@ -5,9 +5,36 @@ use crate::frappe_core::transaction_totals::{rounded_field, TransactionPrecision
 use khitmee_erp::views::retry_when_busy;
 use serde_json::{json, Value};
 
+#[cfg(test)]
+#[path = "journal_entry_parity_tests.rs"]
+mod parity_tests;
+
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
     doc["doctype"] == "Journal Entry" && table == "accounts"
-        && matches!(field, "account" | "debit_in_account_currency" | "credit_in_account_currency" | "exchange_rate" | "reference_name" | "party")
+        && matches!(field, "account" | "bank_account" | "debit_in_account_currency" | "credit_in_account_currency" | "exchange_rate" | "reference_name" | "party")
+}
+
+pub(in crate::frappe_core) fn refresh_draft(
+    client: &ErpClient, doc: &mut Value, settings: &TransactionSettings<'_>,
+) -> (bool, Option<String>) {
+    if doc["doctype"] != "Journal Entry" || number(&doc["docstatus"]) != 0.0
+        || truthy(&doc["__islocal"]) || !truthy(&doc["multi_currency"])
+        || doc["voucher_type"] == "Exchange Gain Or Loss" || !truthy(&doc["company"])
+    {
+        return (false, None);
+    }
+    let previous = doc.clone();
+    let mut error = None;
+    let count = crate::frappe_write::child_table::child_row_count(doc, "accounts");
+    for index in 0..count {
+        if let Err(message) = edit_account(client, doc, index, "refresh", settings) {
+            error.get_or_insert(message);
+        }
+    }
+    let changed = (0..count).any(|index| ["debit", "credit"].into_iter().any(|field| {
+        doc["accounts"][index][field].as_f64() != previous["accounts"][index][field].as_f64()
+    }));
+    (changed, error)
 }
 
 pub(super) fn edit_account(
@@ -26,6 +53,32 @@ pub(super) fn edit_account(
     }
     if field == "party" {
         return apply_party_defaults(client, doc, index);
+    }
+    if field == "bank_account" {
+        let row = &doc["accounts"][index];
+        let mut account = Value::String(String::new());
+        if let Some(bank_account) = row["bank_account"].as_str().filter(|name| !name.is_empty()) {
+            let reference = "Journal Entry Account";
+            let child = settings.metadata.and_then(|meta| super::frappe_root_meta(meta, reference));
+            let fields = child.as_ref().map(super::frappe_fields).unwrap_or_default();
+            let link = super::link_queries::FormLink {
+                doc, row, doctype: "Journal Entry", table: "accounts", reference,
+                field, target: "Bank Account", boot: settings.boot.unwrap_or(&Value::Null),
+                parent_fields: &[], fields,
+                ignore_user_permissions: fields.iter().find(|df| df["fieldname"] == field)
+                    .and_then(|df| df.get("ignore_user_permissions")),
+            };
+            let (request, _) = link.request_with_feedback(bank_account)?;
+            let result = client.validate_form_link(&request, &["account"])
+                .map_err(|error| friendly_message(error.as_ref()))?;
+            if !truthy(&result["name"]) {
+                doc["accounts"][index]["bank_account"] = Value::Null;
+            } else {
+                account = result["account"].clone();
+            }
+        }
+        doc["accounts"][index]["account"] = account;
+        return edit_account(client, doc, index, "account", settings);
     }
     let row = &doc["accounts"][index];
     let currency = frappe_company_currency(settings.boot, doc).unwrap_or(&settings.defaults.default_currency);

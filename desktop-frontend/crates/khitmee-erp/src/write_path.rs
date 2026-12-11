@@ -562,16 +562,22 @@ impl ErpClient {
     }
 
     pub fn savedocs(&self, doc: &Value, action: &str) -> WriteResult<Value> {
+        self.savedocs_with_feedback(doc, action).map(|(saved, _)| saved)
+    }
+
+    pub fn savedocs_with_feedback(&self, doc: &Value, action: &str) -> WriteResult<(Value, Value)> {
         let payload = self.post_form_method(
             "frappe.desk.form.save.savedocs",
             &[("doc", &doc.to_string()), ("action", action)],
         )?;
-        Ok(payload
+        let feedback = payload.get("_server_messages").map(|messages| json!({"_server_messages":messages})).unwrap_or_default();
+        let saved = payload
             .get("docs")
             .and_then(Value::as_array)
             .and_then(|docs| docs.first())
             .cloned()
-            .unwrap_or(payload))
+            .unwrap_or(payload);
+        Ok((saved, feedback))
     }
 
     pub fn cancel_form_document(

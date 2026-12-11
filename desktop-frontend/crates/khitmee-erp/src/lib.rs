@@ -131,6 +131,11 @@ impl ErpClient {
     }
 
     pub fn post_method(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
+        let body = self.post_method_body(endpoint, payload)?;
+        Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    pub fn post_method_body(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
         let mut request = self
             .client
             .post(format!("{}/api/method/{endpoint}", self.base_url))
@@ -142,7 +147,7 @@ impl ErpClient {
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
-        Self::decode_method_response(request.send()?)
+        Self::decode_method_body(request.send()?)
     }
 
     fn decode_method_response(response: reqwest::blocking::Response) -> ErpResult<Value> {

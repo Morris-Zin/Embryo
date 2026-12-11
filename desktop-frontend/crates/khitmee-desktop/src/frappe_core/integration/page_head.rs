@@ -708,6 +708,9 @@ pub(super) fn form_action(
     }
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if super::stock_entry_actions::invoke(app, state, desk, action) {
+        return;
+    }
     if doctype == "Stock Entry" && super::stock_production::open(app, state, desk, action) {
         return;
     }
@@ -770,6 +773,9 @@ pub(super) fn form_action(
             let args = mapped_doc_args(mapped.mapper, &docname, &selected_children(app, doc));
             fetch_draft(app, state, desk, mapped.target, MAPPED_DOC, args);
         }
+        return;
+    }
+    if doctype == "Exchange Rate Revaluation" && super::exchange_rate_revaluation::invoke(app, state, desk, action) {
         return;
     }
     if doctype == "Journal Entry" {
