@@ -1169,6 +1169,9 @@ pub(crate) fn frappe_form_js_hidden_fields(
     company_currency: Option<&str>,
 ) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
+    if document["doctype"] == "Stock Entry" && document["purpose"] == "Material Issue" {
+        hidden.extend(["additional_costs", "total_additional_costs", "additional_costs_section"].map(str::to_owned));
+    }
     let mut locals = std::collections::HashMap::new();
     let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
         docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
@@ -3243,7 +3246,6 @@ fn apply_frappe_form(
             .into_iter().flatten().copied().map(SharedString::from),
     ).collect();
 
-    let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
     let custom_buttons: &[&str] = if doctype == "Item" && !is_unsaved_new && can("can_create") {
@@ -3261,7 +3263,10 @@ fn apply_frappe_form(
             .chain(update_items.then(|| super::integration::update_items::LABEL.into()))
             .collect(),
     ));
-    app.set_frappe_form_view_actions(strings(view_actions));
+    app.set_frappe_form_view_actions(slint_model(view_actions.iter().copied()
+        .chain(super::integration::page_head::can_view_received_stock_entries(document)
+            .then_some(super::integration::page_head::RECEIVED_STOCK_ENTRIES))
+        .map(SharedString::from).collect()));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     let party_link = (!is_unsaved_new).then(|| {
         super::integration::party_configuration::link_action(doctype, boot.as_ref())

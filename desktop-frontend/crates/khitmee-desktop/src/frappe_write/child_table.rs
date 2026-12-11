@@ -238,6 +238,11 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     let key = field.get("fieldname").and_then(Value::as_str)?.to_owned();
+                    if key == "exchange_rate" && resolved.get("__stock_company_currency")
+                        .is_some_and(|currency| row["account_currency"] == *currency)
+                    {
+                        return None;
+                    }
                     if key.is_empty()
                         || fieldtype == "Button" && !(key == "add_serial_batch_bundle"
                             && row["doctype"] == "Stock Entry Detail"
