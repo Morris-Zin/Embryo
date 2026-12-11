@@ -347,7 +347,6 @@ def measure_export_flow(
 
     polls: list[dict[str, Any]] = []
     download: dict[str, Any] | None = None
-    ready_monotonic = None
     deadline = overall_start + timeout_seconds
     while time.monotonic() < deadline:
         req_id = f"{run_id}-download-{len(polls)}"
