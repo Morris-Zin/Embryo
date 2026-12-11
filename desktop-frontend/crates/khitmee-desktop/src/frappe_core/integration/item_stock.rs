@@ -17,6 +17,10 @@ pub(in crate::frappe_core) fn load_panel(app: &AppWindow, state: &PilotState, de
         return;
     }
     let Some(client) = state.erp_client.clone() else { return; };
+    if start == 0 && desk.form_draft.pending.get() {
+        desk.form_draft.pending_item_stock.set(true);
+        return;
+    }
     spawn_form_operation(app, desk, move || {
         client.post_method("erpnext.stock.dashboard.item_dashboard.get_data",
             &json!({"item_code": name, "start": start, "sort_by": "projected_qty", "sort_order": "asc"}))
@@ -138,19 +142,22 @@ pub(super) fn invoke(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
     true
 }
 
-pub(super) fn edit(app: &AppWindow, key: &str, value: SharedString) {
+pub(super) fn edit(app: &AppWindow, key: &str, value: SharedString) -> bool {
     let fields = app.get_item_stock_dialog_fields();
     if let Some(index) = fields.iter().position(|field| field.key == key && !field.read_only) {
         if let Some(mut field) = fields.row_data(index) {
             field.value = value;
             fields.set_row_data(index, field);
+            return true;
         }
     }
+    false
 }
 
 pub(super) fn select_target(app: &AppWindow, value: SharedString) {
-    app.set_item_stock_selected_target(value.clone());
-    edit(app, TARGET, value);
+    if edit(app, TARGET, value.clone()) {
+        app.set_item_stock_selected_target(value);
+    }
 }
 
 pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<RefCell<FullDeskControllers>>) {
@@ -165,10 +172,10 @@ pub(super) fn bind(app: &AppWindow, state: &Rc<RefCell<PilotState>>, desk: &Rc<R
         let app = weak.unwrap();
         let state = search_state.borrow();
         let Some(client) = state.erp_client.clone() else { return; };
-        let query = app.get_item_stock_dialog_fields().iter().find(|field| field.key == key)
-            .map(|field| field.value).unwrap_or_default();
+        let Some(field) = app.get_item_stock_dialog_fields().iter()
+            .find(|field| field.key == key && field.key == TARGET && !field.read_only) else { return; };
         desk_writes::start_link_search(&app, &mut search_desk.borrow_mut(), client,
-            &key, "Target Warehouse", "Warehouse", &query, &state, None);
+            &key, "Target Warehouse", "Warehouse", &field.value, &state, None);
     });
     let weak = app.as_weak();
     let state = state.clone();

@@ -1102,6 +1102,62 @@ fn quantity_edit_reapplies_selected_shipping_rule_with_updated_weight() {
 }
 
 #[test]
+fn quantity_edit_surfaces_shipping_rule_rejection_and_keeps_the_edited_row() {
+    run_ui(|events| {
+        const METHOD: &str = "POST /api/method/run_doc_method";
+        let server = DeskServer::new(|request| {
+            if request.route == METHOD {
+                let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(args["method"], "apply_shipping_rule");
+                let doc: Value = serde_json::from_str(&args["docs"]).unwrap();
+                assert_eq!(doc["shipping_rule"], "Freight by weight");
+                assert_eq!(doc["items"][0]["qty"].as_f64(), Some(2.0));
+                assert_eq!(doc["items"][0]["total_weight"].as_f64(), Some(12.0));
+                assert_eq!(doc["total_net_weight"].as_f64(), Some(12.0));
+                return DeskReply::json(json!({"exc_type": "ValidationError", "message": "Weight exceeds limit"}))
+                    .status("417 Expectation Failed");
+            }
+            DeskReply::json(json!({}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Invoice".into(), name: "SINV-1".into(),
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Sales Invoice".into();
+            state.frappe_current_document = "SINV-1".into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype":"Sales Invoice", "name":"SINV-1", "docstatus":0, "conversion_rate":1,
+                "shipping_rule":"Freight by weight", "total_net_weight":6,
+                "items":[{"doctype":"Sales Invoice Item", "name":"row", "item_code":"ITEM", "qty":1,
+                    "conversion_factor":2, "rate":20, "weight_per_unit":3, "total_weight":6, "so_detail":"mapped-row"}],
+                "taxes":[{"charge_type":"Actual", "account_head":"Freight", "tax_amount":5}]
+            }));
+            state.frappe_metadata.insert("Sales Invoice".into(), json!({"docs": [
+                {"doctype":"DocType", "name":"Sales Invoice", "fields":[
+                    {"fieldname":"items", "fieldtype":"Table", "options":"Sales Invoice Item"}
+                ]},
+                {"doctype":"DocType", "name":"Sales Invoice Item", "fields":[{"fieldname":"qty", "fieldtype":"Float"}]}
+            ]}));
+        }
+        app.set_frappe_show_primary_action(true);
+        app.invoke_frappe_grid_edit("items".into(), 0, "qty".into(), "2".into());
+        events.until("shipping rule response", || !app.get_frappe_form_busy());
+        assert!(app.get_frappe_message_open());
+        assert!(app.get_frappe_message_text().contains("Weight exceeds limit"));
+        let state = fixture.state.borrow();
+        let draft = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(draft["shipping_rule"], "");
+        assert_eq!(draft["items"][0]["qty"].as_f64(), Some(2.0));
+        assert_eq!(draft["taxes"][0]["account_head"], "Freight");
+        assert!(state.frappe_form_dirty);
+        assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == METHOD).count(), 1);
+    });
+}
+
+#[test]
 fn empty_item_tax_template_response_keeps_the_link_empty() {
     let server = DeskServer::new(|request| {
         assert_eq!(
@@ -2390,15 +2446,40 @@ fn mapping_picker_imports_only_selected_child_rows() {
         const MAP: &str = "POST /api/method/frappe.model.mapper.map_docs";
         let server = DeskServer::new(|request| match request.route.as_str() {
             route if route.starts_with("GET /api/method/frappe.desk.search.search_widget") => {
-                DeskReply::json(json!({"message": [{"name": "Q-1"}, {"name": "Q-2"}]}))
+                let url = reqwest::Url::parse(&format!("http://fixture/?{}", route.split_once('?').unwrap().1)).unwrap();
+                let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                let limit = query["page_length"].parse::<usize>().unwrap();
+                let names = if query["filters"].contains("New Buyer") {
+                    vec![json!({"name": "Q-filtered"})]
+                } else if query["filter_fields"] != r#"["name"]"# || query["txt"] == "filtered" {
+                    vec![json!({"name": "Q-1"}), json!({"name": "Q-2"})]
+                } else {
+                    (1..=limit).map(|index| json!({"name": format!("Q-{index}")})).collect()
+                };
+                DeskReply::json(json!({"message": names}))
             }
-            CHILDREN if request.body.contains("Quotation Item") => DeskReply::json(json!({"message": [
-                {"name": "ROW-1", "parent": "Q-1", "item_code": "Item 1", "qty": 7},
-                {"name": "ROW-2", "parent": "Q-1", "item_code": "Item 2", "qty": 4},
-            ]})),
+            CHILDREN if request.body.contains("Quotation Item") => {
+                let args: Value = serde_json::from_str(&request.body).unwrap();
+                let filters: Value = serde_json::from_str(args["filters"].as_str().unwrap()).unwrap();
+                let names = filters[1][2].as_array().unwrap();
+                assert_eq!(filters[0], json!(["parentfield", "=", "items"]));
+                let mut rows = vec![json!({"name": "ROW-1", "parent": "Q-1", "item_code": "Item 1", "qty": 7})];
+                if names == &[json!("Q-filtered")] {
+                    rows = vec![json!({"name": "ROW-filtered", "parent": "Q-filtered", "item_code": "Filtered", "qty": 1})];
+                }
+                if names.len() >= 25 {
+                    rows.push(json!({"name": "ROW-2", "parent": "Q-1", "item_code": "Item 2", "qty": 4}));
+                }
+                if names.contains(&json!("Q-30")) {
+                    assert_eq!(names.len(), 45);
+                    assert_eq!(args["limit_page_length"], 45);
+                    rows.push(json!({"name": "ROW-30", "parent": "Q-30", "item_code": "Item 30", "qty": 2}));
+                }
+                DeskReply::json(json!({"message": rows}))
+            }
             MAP => DeskReply::json(json!({"message": {"doctype": "Sales Order",
                 "name": "new-sales-order-1", "docstatus": 0, "__islocal": 1,
-                "items": [{"item_code": "Item 2", "qty": 4}]}})),
+                "items": [{"item_code": "Item 2", "qty": 4}, {"item_code": "Item 30", "qty": 2}]}})),
             _ => DeskReply::json(json!({"message": {}})),
         });
         let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Sales Order".into() });
@@ -2420,10 +2501,22 @@ fn mapping_picker_imports_only_selected_child_rows() {
         events.until_with_timers("item choices", || app.get_frappe_source_rows().row_data(1)
             .is_some_and(|row| row.key == "ROW-2" && row.label.contains("Item 2")));
         app.invoke_frappe_source_event("check".into(), "ROW-2".into(), "1".into());
+        assert!(app.get_frappe_source_more());
+        app.invoke_frappe_source_event("more".into(), "".into(), "".into());
+        events.until_with_timers("child on the next parent page", || app.get_frappe_source_rows().iter()
+            .any(|row| row.key == "ROW-30"));
+        assert!(app.get_frappe_source_rows().iter().any(|row| row.key == "ROW-2" && row.checked));
+        app.invoke_frappe_source_event("check".into(), "ROW-30".into(), "1".into());
+        app.invoke_frappe_source_event("search".into(), "".into(), "filtered".into());
+        events.until_with_timers("filtered child list", || !app.get_frappe_source_more());
+        app.invoke_frappe_source_event("filter".into(), "party_name".into(), "New Buyer".into());
+        events.until_with_timers("updated parent filter", || app.get_frappe_source_rows().iter()
+            .any(|row| row.key == "ROW-filtered"));
+        assert!(app.get_frappe_source_rows().iter().any(|row| row.key == "ROW-30" && row.checked));
         app.invoke_frappe_source_event("submit".into(), "".into(), "".into());
-        events.until_with_timers("specific mapped row", || {
+        events.until_with_timers("both selected rows mapped", || {
             fixture.state.borrow().frappe_current_document_payload.as_ref()
-                .is_some_and(|doc| doc["items"] == json!([{"item_code": "Item 2", "qty": 4}]))
+                .is_some_and(|doc| doc["items"] == json!([{"item_code": "Item 2", "qty": 4}, {"item_code": "Item 30", "qty": 2}]))
         });
         let requests = server.requests.lock().unwrap();
         let child = requests.iter().find(|request| {
@@ -2434,15 +2527,18 @@ fn mapping_picker_imports_only_selected_child_rows() {
         assert!(query.contains("doctype=Quotation"));
         assert_eq!(serde_json::from_str::<Value>(&child.body).unwrap(), json!({
             "doctype": "Quotation Item", "parent": "Quotation",
-            "filters": r#"[["parentfield","=","items"],["parent","in",["Q-1","Q-2"]]]"#,
+            "filters": json!([["parentfield", "=", "items"], ["parent", "in",
+                (1..=25).map(|index| format!("Q-{index}")).collect::<Vec<_>>(),
+            ]]).to_string(),
             "fields": r#"["name","parent","item_code","item_name","qty","rate","amount"]"#,
             "order_by": "parent", "limit_page_length": 25,
         }));
         let mapper = requests.iter().find(|request| request.route == MAP).unwrap();
         let payload: Value = serde_json::from_str(&mapper.body).unwrap();
-        assert_eq!(payload["source_names"], r#"["Q-1"]"#);
+        assert_eq!(payload["source_names"], r#"["Q-1","Q-30"]"#);
         assert_eq!(serde_json::from_str::<Value>(payload["args"].as_str().unwrap()).unwrap(), json!({
-            "party_name": "Buyer", "allow_child_item_selection": 1, "filtered_children": ["ROW-2"],
+            "party_name": "New Buyer", "allow_child_item_selection": 1,
+            "filtered_children": ["ROW-2", "ROW-30"], "search_term": "filtered",
         }));
     });
 }
@@ -2519,6 +2615,7 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
                 let factor = match args["uom"].as_str() {
                     Some("Box") => json!(12),
                     Some("Pack") => json!(6),
+                    Some("Case") => json!(24),
                     _ => Value::Null,
                 };
                 DeskReply::json(json!({"message": factor}))
@@ -2561,11 +2658,17 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
         assert!(app.get_child_modal_open());
         app.invoke_child_modal_field_edited("uom".into(), "Pack".into());
         app.invoke_child_modal_field_committed("uom".into(), "Pack".into());
+        app.invoke_child_modal_field_edited("uom".into(), "Case".into());
         events.until("modal UOM conversion factor", || factor() == 6);
+        assert_eq!(app.get_child_modal_fields().iter().find(|field| field.key == "uom").unwrap().value, "Case");
+        app.invoke_child_modal_field_committed("uom".into(), "Case".into());
         app.invoke_child_modal_field_edited("uom".into(), "Unknown".into());
         app.invoke_child_modal_field_committed("uom".into(), "Unknown".into());
         events.until("unknown conversion lookup finished", || !app.get_frappe_form_busy());
         assert_eq!(factor(), 6);
+        assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["uoms"][0]["uom"],
+            "Unknown");
+        assert_eq!(app.get_child_modal_fields().iter().find(|field| field.key == "uom").unwrap().value, "Unknown");
         app.invoke_child_modal_closed();
         desk_writes::choose_form_link(
             app, &fixture.state.borrow(), &fixture.desk.borrow(),
@@ -2582,6 +2685,7 @@ fn item_uom_changes_update_conversion_rows_like_desk() {
         assert_eq!(lookups, [
             json!({"uom": "Box", "stock_uom": "Nos"}),
             json!({"uom": "Pack", "stock_uom": "Nos"}),
+            json!({"uom": "Case", "stock_uom": "Nos"}),
             json!({"uom": "Unknown", "stock_uom": "Nos"}),
         ]);
         assert!(requests.iter().any(|request| request.route == VALIDATE
@@ -2684,5 +2788,90 @@ fn item_setup_duplicate_and_asset_changes_follow_desk() {
             assert_eq!(draft()[key], 0);
         }
         assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == SERIES).count(), 2);
+
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_current_document_payload.as_mut().unwrap()["is_fixed_asset"] = json!(1);
+            state.frappe_current_document_payload.as_mut().unwrap()["auto_create_assets"] = json!(0);
+        }
+        app.invoke_frappe_action_selected("Duplicate".into());
+        events.until("asset series in the duplicated draft", || {
+            server.requests.lock().unwrap().iter().filter(|request| request.route == SERIES).count() == 3
+                && fixture.state.borrow().desk_loads.form_enriched
+        });
+        assert!(edit_frappe_form_field(app, &mut fixture.state.borrow_mut(), "auto_create_assets", "Check", "1"));
+        super::super::form::repaint_frappe_form(app, &mut fixture.state.borrow_mut());
+        let series = app.get_frappe_form_fields().iter().find(|field| field.key == "asset_naming_series").unwrap();
+        assert!(series.required);
+        assert_eq!(series.select_options.iter().map(|option| option.to_string()).collect::<Vec<_>>(),
+            ["ACC-ASS-.YYYY.-", "ASSET-"]);
+    });
+}
+
+#[test]
+fn item_child_links_fetch_only_committed_values_and_keep_the_latest_commit() {
+    run_ui(|events| {
+        const CUSTOMER: &str = "GET /api/method/frappe.desk.form.load.getdoc";
+        const ATTRIBUTE: &str = "POST /api/method/frappe.client.validate_link_and_fetch";
+        let server = DeskServer::new(|request| {
+            if request.route.starts_with(CUSTOMER) {
+                let query = request.route.split_once('?').unwrap().1;
+                let url = reqwest::Url::parse(&format!("http://fixture/?{query}")).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(args["doctype"], "Customer");
+                let name = args["name"].as_ref();
+                assert!(matches!(name, "Buyer" | "Buyer 2"));
+                return DeskReply::json(json!({"docs": [{"name": name, "customer_group": format!("Group for {name}")}]}));
+            }
+            if request.route == ATTRIBUTE {
+                let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(args["doctype"], "Item Attribute");
+                assert_eq!(args["docname"], "Size");
+                assert_eq!(args["reference_doctype"], "Item Variant Attribute");
+                assert_eq!(serde_json::from_str::<Value>(&args["fields_to_fetch"]).unwrap(),
+                    json!(["numeric_values", "from_range", "to_range", "increment"]));
+                return DeskReply::json(json!({"message": {"name":"Size", "numeric_values":1, "from_range":1, "to_range":4, "increment":1}}));
+            }
+            DeskReply::json(json!({}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::NewForm { doctype: "Item".into() });
+        let doc = json!({
+            "doctype":"Item", "__islocal":1,
+            "customer_items":[{"doctype":"Item Customer Detail","name":"customer-row","customer_name":""}],
+            "attributes":[{"doctype":"Item Variant Attribute","name":"attribute-row","attribute":""}],
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Item".into();
+            state.frappe_current_document_payload = Some(doc.clone());
+        }
+        for (table, field, target, values) in [
+            ("customer_items", "customer_name", "Customer", &["Buyer", "Buyer 2"][..]),
+            ("attributes", "attribute", "Item Attribute", &["Size"][..]),
+        ] {
+            let metadata = json!({"fields":[{"fieldname":field,"fieldtype":"Link","options":target}]});
+            let child_doctype = doc[table][0]["doctype"].as_str().unwrap();
+            assert!(fixture.desk.borrow_mut().write.open_child_row_modal(
+                &doc, table, table, child_doctype, 0, Some(&metadata), false,
+            ));
+            app.invoke_child_modal_field_edited(field.into(), "partial".into());
+            assert!(!app.get_frappe_form_busy());
+            for value in values {
+                app.invoke_child_modal_field_edited(field.into(), (*value).into());
+                app.invoke_child_modal_field_committed(field.into(), (*value).into());
+            }
+            events.until("committed Item link defaults", || !app.get_frappe_form_busy());
+        }
+        let state = fixture.state.borrow();
+        let doc = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(doc["customer_items"][0]["customer_name"], "Buyer 2");
+        assert_eq!(doc["customer_items"][0]["customer_group"], "Group for Buyer 2");
+        assert_eq!(doc["attributes"][0]["numeric_values"], 1);
+        assert_eq!(doc["attributes"][0]["to_range"], 4);
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.iter().filter(|request| request.route.starts_with(CUSTOMER)).count(), 2);
+        assert_eq!(requests.iter().filter(|request| request.route == ATTRIBUTE).count(), 1);
     });
 }

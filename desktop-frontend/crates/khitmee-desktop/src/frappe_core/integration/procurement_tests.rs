@@ -90,6 +90,43 @@ fn procurement_material_request_splits_selected_items_by_supplier_and_quantity()
 }
 
 #[test]
+fn procurement_split_invalidates_cached_reads_after_leaving_the_form() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            "POST /api/method/erpnext.stock.doctype.material_request.material_request.get_item_default_suppliers" => {
+                DeskReply::json(json!({"message": [{"material_request_item": "LINE-1",
+                    "item_code": "PART", "pending_qty": 3, "supplier": "Vendor"},
+                    {"material_request_item": "LINE-2", "item_code": "OTHER", "pending_qty": 1, "supplier": "Other Vendor"}
+                ]}))
+            }
+            "POST /api/method/erpnext.stock.doctype.material_request.material_request.make_purchase_orders_by_supplier" => {
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                    "source_name": "MR-1", "item_suppliers": [{"material_request_item": "LINE-1",
+                        "item_code": "PART", "pending_qty": 3, "supplier": "Vendor", "qty": 3.0,
+                        "idx": 1, "__checked": 1}]
+                }));
+                DeskReply::json(json!({"message": ["PO-1"]}))
+            }
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = source_form(&server, "Material Request", "MR-1", json!({"docstatus": 1,
+            "material_request_type": "Subcontracting"}));
+        let app = &fixture.app;
+        app.invoke_frappe_action_selected("Subcontracted Purchase Order".into());
+        events.until("supplier split", || app.get_procurement_dialog_open());
+        app.invoke_procurement_event("edit".into(), "check:1".into(), "0".into());
+        let before = fixture.state.borrow().desk_loads.write_revision;
+        app.invoke_procurement_event("submit".into(), "".into(), "".into());
+        assert!(app.get_procurement_dialog_busy());
+        let destination = Route::Home { workspace: "Desk Fixture".into() };
+        navigate_route(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut(), destination.clone());
+        events.until("write cache invalidation", || fixture.state.borrow().desk_loads.write_revision != before);
+        assert_eq!(fixture.desk.borrow().router.current(), &destination);
+        assert!(!app.get_procurement_dialog_open());
+    });
+}
+
+#[test]
 fn procurement_internal_order_uses_received_quantities_and_the_counterpart_mapper() {
     run_ui(|events| {
         let server = DeskServer::new(|request| match request.route.as_str() {
