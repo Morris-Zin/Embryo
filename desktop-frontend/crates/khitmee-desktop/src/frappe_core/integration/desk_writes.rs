@@ -59,7 +59,7 @@ pub(super) fn bind_dashboard(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
-            if matches!(field.as_str(), "party_overview" | "party_overview_pipeline" | "party_overview_create") {
+            if matches!(field.as_str(), "party_overview" | "party_overview_pipeline" | "party_overview_create" | "party_overview_chart") {
                 super::party_overview::navigate(&app, &mut state, &mut desk, &target, &field);
                 return;
             }
@@ -70,10 +70,6 @@ pub(super) fn bind_dashboard(
                 return;
             }
             if super::item_prices::dashboard_action(&app, &mut state, &mut desk, &target, &field) {
-                return;
-            }
-            if target == "Customer" && field == "credit_limits" {
-                super::party_groups::open_credit_prompt(&app, &state);
                 return;
             }
             if super::item_transactions::create(&app, &state, &desk, target.as_str())

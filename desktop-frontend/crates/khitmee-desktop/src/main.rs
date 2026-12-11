@@ -1999,6 +1999,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut state = state.borrow_mut();
             state.frappe_active_tab = index as usize;
             repaint_frappe_form(&app, &mut state);
+            frappe_core::form::show_party_overview(&app, &mut state);
             let tab_label = app.get_frappe_form_tabs().row_data(index as usize).map(|tab| tab.label.to_string());
             if let Some(label) = tab_label {
                 frappe_core::form::load_party_item_panels(&app, &mut state, &label);
