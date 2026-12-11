@@ -765,8 +765,9 @@ export component FrappeFormView inherits Rectangle {
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
             }
-            for label in root.custom-buttons: PageHeadButton {
+            for label[index] in root.custom-buttons: PageHeadButton {
                 text: label;
+                primary: root.doctype-title == "Payment Reconciliation" && index == root.custom-buttons.length - 1;
                 clicked => { root.action-selected(label); }
             }
             if root.view-actions.length > 0: PageHeadMenu {

@@ -35,6 +35,7 @@ pub(super) mod journal_actions;
 mod stock_warehouses;
 mod source_picker;
 pub(super) mod payment_outstanding;
+pub(crate) mod payment_reconciliation;
 pub(super) mod party_cards;
 pub(super) mod party_groups;
 #[cfg(test)]
@@ -100,6 +101,8 @@ pub(crate) struct DeskLoads {
     pub(super) tree_search_requested: bool,
     pub(super) write_revision: u64,
     pub(super) form_feedback: Option<String>,
+    reconciliation_refresh: RouteGeneration,
+    reconciliation_dimensions: Option<(serde_json::Value, serde_json::Value)>,
     pub(super) form_rendered_tab: Option<usize>,
     pub(super) form_enriched: bool,
     pub(super) hide_empty_read_only_fields: Option<bool>,
@@ -125,6 +128,8 @@ impl DeskLoads {
         self.group_by.bump();
         self.group_editor.bump();
         self.form.bump();
+        self.reconciliation_refresh.bump();
+        self.reconciliation_dimensions = None;
         self.report.bump();
         self.report_filter_search.bump();
         self.view.bump();
@@ -2148,6 +2153,7 @@ fn reactive_modal_field<'a>(
     let table = &modal.table_fieldname;
     let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
         || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
+        || payment_reconciliation::handles_amount(doc, table, key)
         || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
     if !modal.open || modal.read_only || !reactive {
         return None;
@@ -3466,6 +3472,10 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let doctype = active_frappe_doctype(&state_ref).to_owned();
             let docname = state_ref.frappe_current_document.clone();
+            if payment_reconciliation::invoke(&app, &mut state_ref, &mut desk_ref, action.as_str()) {
+                sync_write_dialogs_to_ui(&app, &desk_ref);
+                return;
+            }
             match action.as_str() {
                 "Delete" => {
                     desk_ref.write.request_confirm(ConfirmActionKind::Delete, &doctype, &docname);
@@ -4450,6 +4460,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if payment_reconciliation::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
             if stock_production::submit(&app, &mut state.borrow_mut(), &mut desk) {
                 return;
             }

@@ -318,7 +318,7 @@ fn open_reconciliation(
     navigate_route(app, state, desk, Route::Form { doctype: RECONCILIATION.into(), name: RECONCILIATION.into() });
     app.set_frappe_document_title(RECONCILIATION.into());
     spawn_desk_load(app, &state.desk_loads.form, move || {
-        reconciliation_document(&client, &company, party_type, &party)
+        super::payment_reconciliation::from_party(&client, &company, party_type, &party)
     }, |app, state, _, result| match result {
         Ok((document, feedback)) => {
             super::super::form::refresh_frappe_form_with_document(app, state, RECONCILIATION, Some(document));
@@ -331,49 +331,6 @@ fn open_reconciliation(
 }
 
 const RECONCILIATION: &str = "Payment Reconciliation";
-
-fn reconciliation_document(
-    client: &ErpClient, company: &str, party_type: &str, party: &str,
-) -> khitmee_erp::ErpResult<(Value, Option<String>)> {
-    let mut doc = client.load_single_doc(RECONCILIATION)?.doc;
-    if doc["doctype"] != RECONCILIATION || doc["name"] != RECONCILIATION {
-        return Err("Desk did not return the Payment Reconciliation form".into());
-    }
-    doc["company"] = company.into();
-    doc["party_type"] = party_type.into();
-    doc["party"] = party.into();
-    for field in ["invoices", "payments", "allocation"] {
-        doc[field] = json!([]);
-    }
-    doc["receivable_payable_account"] = "".into();
-    doc["default_advance_account"] = "".into();
-    let result = (|| -> khitmee_erp::ErpResult<Option<Value>> {
-        let accounts = client.post_method("erpnext.accounts.party.get_party_account", &json!({
-            "company": company, "party_type": party_type, "party": party, "include_advance": 1,
-        }))?;
-        let account = accounts.as_str().or_else(|| accounts[0].as_str()).unwrap_or_default();
-        doc["receivable_payable_account"] = account.into();
-        doc["default_advance_account"] = accounts[1].as_str().unwrap_or_default().into();
-        if account.is_empty() {
-            return Ok(None);
-        }
-        client.update_draft_from_document_method(&doc, "get_unreconciled_entries").map(Some)
-    })();
-    match result {
-        Ok(Some(doc)) => {
-            let has = |key: &str| doc[key].as_array().is_some_and(|rows| !rows.is_empty());
-            let message = match (has("invoices"), has("payments")) {
-                (false, false) => Some("No Unreconciled Invoices and Payments found for this party and account"),
-                (false, true) => Some("No Outstanding Invoices found for this party"),
-                (true, false) => Some("No Unreconciled Payments found for this party"),
-                _ => None,
-            };
-            Ok((doc, message.map(str::to_owned)))
-        }
-        Ok(None) => Ok((doc, None)),
-        Err(error) => Ok((doc, Some(friendly_message(error.as_ref())))),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -526,6 +483,7 @@ mod tests {
                 "POST /api/method/run_doc_method" => {
                     let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
                     let form: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+                    if form["method"] == "is_auto_process_enabled" { return DeskReply::json(json!({"message": 0})); }
                     assert_eq!(form["method"], "get_unreconciled_entries");
                     let mut doc: Value = serde_json::from_str(&form["docs"]).unwrap();
                     assert_eq!(doc["company"], "West");

@@ -1,0 +1,199 @@
+use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+use super::*;
+use crate::frappe_core::router::Route;
+use std::collections::HashMap;
+
+const LOAD: &str = "POST /api/method/frappe.desk.form.load.getdoc";
+const DOC_METHOD: &str = "POST /api/method/run_doc_method";
+const SEARCH: &str = "POST /api/method/frappe.desk.search.search_link";
+
+fn form(body: &str) -> HashMap<String, String> {
+    reqwest::Url::parse(&format!("http://fixture/?{body}")).unwrap().query_pairs().into_owned().collect()
+}
+
+fn fixture(server: &DeskServer) -> DeskFixture {
+    let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: DOCTYPE.into(), name: DOCTYPE.into() });
+    let mut state = fixture.state.borrow_mut();
+    state.frappe_doctypes[0] = DOCTYPE.into();
+    state.frappe_boot = Some(json!({"party_account_types":{"Customer":"Receivable","Supplier":"Payable","Employee":"Payable"},
+        "user":{"defaults":{"company":["Co"]},"can_write":[DOCTYPE]}}));
+    state.frappe_metadata.insert(DOCTYPE.into(), json!({"docs":[
+        {"doctype":"DocType","name":DOCTYPE,"issingle":1,"fields":[
+            {"fieldname":"payments","label":"Payments","fieldtype":"Table","options":"Payment"},
+            {"fieldname":"invoices","label":"Invoices","fieldtype":"Table","options":"Invoice"},
+            {"fieldname":"allocation","label":"Allocation","fieldtype":"Table","options":"Allocation"}]},
+        {"doctype":"DocType","name":"Payment","fields":[{"fieldname":"reference_name","fieldtype":"Data","in_list_view":1}]},
+        {"doctype":"DocType","name":"Invoice","fields":[{"fieldname":"invoice_number","fieldtype":"Data","in_list_view":1}]},
+        {"doctype":"DocType","name":"Allocation","fields":[{"fieldname":"allocated_amount","fieldtype":"Currency","in_list_view":1}]}
+    ]}));
+    drop(state);
+    fixture
+}
+
+#[test]
+fn payment_reconciliation_onload_link_queries_party_and_running_job() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            let response = match request.route.as_str() {
+                LOAD => {
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"doctype":DOCTYPE,"name":DOCTYPE}));
+                    json!({"docs":[{"doctype":DOCTYPE,"name":DOCTYPE,"company":"Previous","party":"Old","party_type":"Supplier",
+                        (ACCOUNT):"Old Account","invoices":[{}],"allocation":[{}]}]})
+                }
+                route if route.ends_with(DIMENSIONS) => {
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"company":"Co"}));
+                    json!({"message":[{"fieldname":"branch","filters":{"company":"Co","is_group":0}}]})
+                }
+                route if route.ends_with("erpnext.accounts.party.get_party_account") => {
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(),
+                        json!({"company":"Co","party_type":"Customer","party":"C-1","include_advance":1}));
+                    json!({"message":["Debtors","Advances"]})
+                }
+                DOC_METHOD => {
+                    let form = form(&request.body);
+                    assert_eq!(form["method"], "is_auto_process_enabled");
+                    let doc: Value = serde_json::from_str(&form["docs"]).unwrap();
+                    assert_eq!(party_filter(&doc), json!({"company":"Co","party_type":"Customer","party":"C-1",(ACCOUNT):"Debtors"}));
+                    json!({"message":1})
+                }
+                route if route.ends_with(RUNNING) => {
+                    assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({"for_filter":{
+                        "company":"Co","party_type":"Customer","party":"C-1",(ACCOUNT):"Debtors"}}));
+                    json!({"message":"JOB-1"})
+                }
+                SEARCH => {
+                    let search = form(&request.body);
+                    let filters: Value = serde_json::from_str(&search["filters"]).unwrap();
+                    match search["link_fieldname"].as_str() {
+                        "party_type" => assert_eq!(filters, json!({"name":["in",["Customer","Employee","Supplier"]]})),
+                        "branch" | "cost_center" => assert_eq!(filters, json!({"company":"Co","is_group":0})),
+                        ACCOUNT => assert_eq!(filters, json!({"company":"Co","is_group":0,"account_type":"Receivable","root_type":"Asset"})),
+                        other => panic!("Unexpected Link search {other}"),
+                    }
+                    json!({"message":[{"value":"Match","description":""}]})
+                }
+                _ => json!({}),
+            };
+            DeskReply::json(response)
+        });
+        let fixture = fixture(&server);
+        let app = &fixture.app;
+        refresh_frappe_form(app, &mut fixture.state.borrow_mut(), DOCTYPE);
+        events.until("onload dimensions", || fixture.state.borrow().desk_loads.reconciliation_dimensions.is_some());
+        let doc = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        let edit = |key, value| edit_header(app, &mut fixture.state.borrow_mut(), &fixture.desk.borrow(), key, "Link", value);
+        assert_eq!(party_filter(&doc()), json!({"company":"Co","party_type":"","party":"",(ACCOUNT):""}));
+        assert_eq!(doc()["invoices"], json!([]));
+        assert!(!app.get_frappe_show_primary_action());
+        assert!(edit("party_type", "Customer"));
+        assert!(edit("party", "C-1"));
+        events.until("running reconciliation job", || app.get_frappe_banner_text().contains("JOB-1"));
+        assert_eq!(doc()["default_advance_account"], "Advances");
+        assert_eq!(app.get_frappe_form_custom_buttons().iter().collect::<Vec<_>>(), [SharedString::from(FETCH)]);
+        for (key, target) in [("party_type","DocType"),(ACCOUNT,"Account"),("cost_center","Cost Center"),("branch","Branch")] {
+            app.invoke_frappe_link_search(key.into(), key.into(), target.into(), "".into());
+            events.until("filtered link result", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
+            app.invoke_link_popup_dismissed();
+        }
+        assert!(edit(ACCOUNT, ""));
+        assert!(edit("party_type", "Supplier"));
+        assert_eq!(doc()["party"], "");
+        assert_eq!(doc()[ACCOUNT], "");
+        assert_eq!(doc()["allocation"], json!([]));
+    });
+}
+
+#[test]
+fn payment_reconciliation_fetch_allocates_edits_and_posts() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| {
+            let response = match request.route.as_str() {
+                LOAD => json!({"docs":[{"doctype":DOCTYPE,"name":DOCTYPE,"invoice_limit":50,"payment_limit":50}]}),
+                SEARCH => {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    assert_eq!(args["filters"], json!({"company":"Co","is_group":0}));
+                    json!({"message":[{"value":"FX","description":""}]})
+                }
+                DOC_METHOD => {
+                    let form = form(&request.body);
+                    let mut doc: Value = serde_json::from_str(&form["docs"]).unwrap();
+                    match form["method"].as_str() {
+                        "get_unreconciled_entries" => {
+                            assert_eq!(doc["from_invoice_date"], "2026-01-01");
+                            assert_eq!(doc["maximum_payment_amount"].as_f64(), Some(100.0));
+                            assert_eq!(doc["payment_limit"], 25);
+                            assert_eq!(doc["cost_center"], "Shop");
+                            assert_eq!(doc["allocation"], json!([]));
+                            doc["invoices"] = json!([{"invoice_number":"I-1"},{"invoice_number":"I-2","name":"i2"}]);
+                            doc["payments"] = json!([{"reference_name":"P-1","amount":60,"name":"p1"},{"reference_name":"P-2","amount":20}]);
+                        }
+                        "allocate_entries" => {
+                            let args: Value = serde_json::from_str(&form["args"]).unwrap();
+                            assert_eq!(args["invoices"], json!([doc["invoices"][1]]));
+                            assert_eq!(args["payments"], json!([doc["payments"][0]]));
+                            assert_eq!(serde_json::from_str::<Value>(&form["invoices"]).unwrap(), args["invoices"]);
+                            assert_eq!(doc["invoices"][1]["__checked"], 1);
+                            doc["allocation"] = json!([{"name":"a1","reference_name":"P-1","invoice_number":"I-2",
+                                "amount":60,"allocated_amount":50,"difference_amount":0,"gain_loss_posting_date":"2026-01-02"}]);
+                        }
+                        "calculate_difference_on_allocation_change" => {
+                            let args: Value = serde_json::from_str(&form["args"]).unwrap();
+                            assert_eq!(args["payment_entry"], json!([doc["payments"][0]]));
+                            assert_eq!(args["invoice"], json!([doc["invoices"][1]]));
+                            assert_eq!(args["allocated_amount"].as_f64(), Some(40.0));
+                            assert_eq!(doc["allocation"][0]["amount"].as_f64(), Some(60.0));
+                            return DeskReply::json(json!({"docs":[doc],"message":2.5}));
+                        }
+                        "reconcile" => {
+                            assert_eq!(doc["allocation"][0]["difference_account"], "FX");
+                            assert_eq!(doc["allocation"][0]["gain_loss_posting_date"], "2026-01-03");
+                            assert_eq!(doc["allocation"][0]["difference_amount"], 2.5);
+                            doc["invoices"] = json!([{"invoice_number":"I-1"}]);
+                            doc["payments"] = json!([]);
+                            let messages = json!([json!({"message":"Successfully Reconciled"}).to_string()]);
+                            return DeskReply::json(json!({"docs":[doc],"_server_messages":messages.to_string()}));
+                        }
+                        "is_auto_process_enabled" => return DeskReply::json(json!({"message":0})),
+                        method => panic!("Unexpected document method {method}"),
+                    }
+                    json!({"docs":[doc]})
+                }
+                _ => json!({"message":[]}),
+            };
+            DeskReply::json(response)
+        });
+        let fixture = fixture(&server);
+        let app = &fixture.app;
+        refresh_frappe_form(app, &mut fixture.state.borrow_mut(), DOCTYPE);
+        events.until("loaded form", || app.get_frappe_document_name() == DOCTYPE);
+        for (key, fieldtype, value) in [(ACCOUNT,"Link","Debtors"),("from_invoice_date","Date","2026-01-01"),
+            ("maximum_payment_amount","Currency","100"),("payment_limit","Int","25"),("cost_center","Link","Shop")] {
+            let mut state = fixture.state.borrow_mut();
+            if !edit_header(app, &mut state, &fixture.desk.borrow(), key, fieldtype, value) {
+                assert!(edit_frappe_form_field(app, &mut state, key, fieldtype, value));
+            }
+        }
+        app.invoke_frappe_action_selected(FETCH.into());
+        events.until("fetched entries", || app.get_frappe_form_custom_buttons().row_count() == 2);
+        app.invoke_frappe_grid_select("invoices".into(), 1, true);
+        app.invoke_frappe_grid_select("payments".into(), 0, true);
+        app.invoke_frappe_action_selected(ALLOCATE.into());
+        events.until("allocated entries", || app.get_frappe_form_custom_buttons().row_count() == 3);
+        assert!(app.get_frappe_child_tables().iter().all(|table| !table.show_add_row && !table.can_delete));
+        app.invoke_frappe_grid_edit("allocation".into(), 0, "allocated_amount".into(), "40".into());
+        events.until("allocation difference", || !app.get_frappe_form_busy());
+        app.invoke_frappe_action_selected(RECONCILE.into());
+        assert_eq!(app.get_quick_entry_title(), DIFFERENCE);
+        app.invoke_quick_entry_link_search_requested("difference_account:0".into(), "Account".into());
+        events.until("difference account link", || !fixture.desk.borrow().write.state.link_popup.options.is_empty());
+        app.invoke_link_popup_option_selected("FX".into());
+        app.invoke_quick_entry_field_edited("gain_loss_posting_date:0".into(), "2026-01-03".into());
+        app.invoke_quick_entry_save_clicked();
+        events.until("reconciliation message", || app.get_frappe_message_open());
+        assert_eq!(app.get_frappe_message_text(), "Successfully Reconciled");
+        let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+        assert_eq!(doc["invoices"], json!([{"invoice_number":"I-1"}]));
+        assert_eq!(doc["payments"], json!([]));
+        assert_eq!(doc["allocation"], json!([]));
+    });
+}
