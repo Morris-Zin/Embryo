@@ -323,6 +323,7 @@ def abba_side_analysis(runs):
         "python_report_counts_median": report_events,
         "python_report_status_counts_merged": merged_status_counts(runs, "python_report_status_counts"),
         "admission_deltas": [admission_deltas(run) for run in runs],
+        "admission_counter_note": "admitted_total deltas include the two serial warmup report admissions in each run; queue-timeout deltas do not. Measurement-period upstream admissions are represented by the upstream 502 report rows.",
         "export_duration_seconds_median": median([(run["export"].get("duration") or 0) or None for run in runs]),
         "export_admission_seconds_median": median([(run["export"].get("admission_duration") or 0) or None for run in runs]),
         "export_generation_seconds_median": median([(run["export"].get("generation_duration") or 0) or None for run in runs]),
