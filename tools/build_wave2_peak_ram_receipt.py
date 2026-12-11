@@ -57,21 +57,34 @@ def analyze_samples(path, containers):
     data = json.loads(Path(path).read_text())
     samples = data["samples"]
     events = data["events"]
-    export_start = None
+    enqueue = None
     for event in events:
         if event["kind"] == "export_enqueue" and event.get("status_body") in {"Queued", "Running", "Completed"}:
-            export_start = event["start"] if export_start is None else min(export_start, event["start"])
+            if enqueue is None or event["start"] < enqueue["start"]:
+                enqueue = event
     downloads = [event for event in events if event["kind"] == "export_download"]
-    if export_start is None:
+    if enqueue is None:
         return {}
+    admission_start = enqueue["start"]
+    admission_end = enqueue["end"]
     download_start = downloads[0]["start"] if downloads else samples[-1]["t"]
     download_end = downloads[0]["end"] if downloads else samples[-1]["t"]
     duration = samples[-1]["t"]
     return {
-        "pre_export": container_window(samples, containers, 3.0, export_start),
-        "export_generation": container_window(samples, containers, export_start, download_start),
-        "export_download": container_window(samples, containers, download_start, download_end),
-        "post_export": container_window(samples, containers, download_end, duration),
+        "export_timing": {
+            "admission_start_seconds": round(admission_start, 3),
+            "admission_end_seconds": round(admission_end, 3),
+            "admission_duration_seconds": round(admission_end - admission_start, 3),
+            "post_admission_generation_duration_seconds": round(download_start - admission_end, 3),
+            "download_duration_seconds": round(download_end - download_start, 3),
+        },
+        "phases": {
+            "pre_export": container_window(samples, containers, 3.0, admission_start),
+            "export_admission": container_window(samples, containers, admission_start, admission_end),
+            "export_generation": container_window(samples, containers, admission_end, download_start),
+            "export_download": container_window(samples, containers, download_start, download_end),
+            "post_export": container_window(samples, containers, download_end, duration),
+        },
     }
 
 
@@ -84,9 +97,9 @@ def read_tsv_status(path):
         parts = line.split("	")
         if len(parts) >= 2:
             try:
-                result[parts[0]] = float(parts[1])
+                result[parts[0].upper()] = float(parts[1])
             except ValueError:
-                result[parts[0]] = parts[1]
+                result[parts[0].upper()] = parts[1]
     return result
 
 
@@ -144,6 +157,8 @@ def main():
     parser.add_argument("--edge-binary", default="/var/tmp/khitmee-w2-peak-ram-bin/khitmee-edge-base")
     parser.add_argument("--decision", default="pending")
     parser.add_argument("--projection", default="pending")
+    parser.add_argument("--database-volume", default="khitmee-w2-peak-ram-db-data")
+    parser.add_argument("--note", action="append", default=[])
     args = parser.parse_args()
 
     runs = []
@@ -184,7 +199,8 @@ def main():
         runs.append(run)
 
     containers = [item["container"] for item in runs[0]["containers"]]
-    phases = analyze_samples(args.samples, containers) if args.samples else {}
+    sample_analysis = analyze_samples(args.samples, containers) if args.samples else {}
+    phases = sample_analysis.get("phases", {})
     peaks = [run["total_rss_peak_mib"] for run in runs]
     steadies = [run["total_rss_steady_pre_median_mib"] for run in runs]
     edge_peaks = []
@@ -216,7 +232,7 @@ def main():
         ],
         "fixture": {
             "site": "bench-loadtest.localhost",
-            "private_database_volume": "khitmee-w2-peak-ram-db-data",
+            "private_database_volume": args.database_volume,
             "private_stack_prefix": "khitmee-w2-peak-ram-",
             "cgroup_parent": "khitmeew2peakram.slice",
             "cgroup_boundary": {"cpu_max": "200000 100000", "memory_max_bytes": 2147483648, "memory_swap_max_bytes": 0},
@@ -234,6 +250,8 @@ def main():
             "backend_rss_peak_mib_median": round(statistics.median(backend_peaks), 3),
         },
         "phase_attribution": phases,
+        "export_timing": sample_analysis.get("export_timing", {}),
+        "notes": args.note,
         "database_status": {
             "before": read_tsv_status(args.db_status_before),
             "after": read_tsv_status(args.db_status_after),

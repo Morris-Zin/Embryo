@@ -365,7 +365,6 @@ def summary_worker(index, client, events, stop_event):
 def perform_export(client, events, stop_after_seconds):
     result = {"ok": False}
     start = time.monotonic()
-    events.add("export_enqueue", start, start, True, "export", detail={"phase": "enqueue_begin"})
     try:
         response = client.post_json(
             "khitmee_ops.profit_summary.export_service.enqueue_profit_csv_export",
@@ -418,7 +417,8 @@ def perform_export(client, events, stop_after_seconds):
                 "bytes": total,
                 "sha256": digest.hexdigest(),
                 "duration": end - start,
-                "generation_duration": download_start - start,
+                "admission_duration": enqueue_end - start,
+                "generation_duration": download_start - enqueue_end,
                 "download_duration": end - download_start,
             }
         )

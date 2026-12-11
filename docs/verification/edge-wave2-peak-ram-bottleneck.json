@@ -73,6 +73,13 @@
       "THREADS_CONNECTED": 7.0
     }
   },
+  "export_timing": {
+    "admission_duration_seconds": 233.829,
+    "admission_end_seconds": 251.839,
+    "admission_start_seconds": 18.01,
+    "download_duration_seconds": 0.521,
+    "post_admission_generation_duration_seconds": 507.915
+  },
   "fixture": {
     "cgroup_boundary": {
       "cpu_max": "200000 100000",
@@ -81,18 +88,57 @@
     },
     "cgroup_parent": "khitmeew2peakram.slice",
     "export_segment_cache": "private khitmee_profit_segments directory moved aside before the run so the measured full-year export is cold",
-    "private_database_volume": "khitmee-w2-peak-ram-db-data",
+    "private_database_volume": "khitmee-w2-peak-ram-db-data-baseline-1796973936",
     "private_stack_prefix": "khitmee-w2-peak-ram-",
     "seasonal_actors": "fixture cashier, two summary readers, and export requester; credentials supplied from the operator actor file without recording secrets",
     "site": "bench-loadtest.localhost"
   },
   "materiality": {
-    "decision": "material-positive: Python fallback reports saturated the 256 MiB backend cgroup, caused repeated worker OOM kills, and accounted for well over 15% of whole-stack RSS at the sampled peak; MariaDB also saturated its 384 MiB service envelope",
-    "projection_before_implementation": "not yet implemented; eliminating Python row buffering/fallback report residency is projected to remove a component larger than 10% of the whole-stack sampled peak, but paired A/B proof is still required",
+    "decision": "material-positive: Python fallback Gross Profit reports saturated the 256 MiB backend cgroup, caused repeated worker OOM kills, and the backend accounted for 38.9% of RSS at the whole-stack peak; MariaDB accounted for 47.2% but much of its cgroup usage was reclaimable cache/buffer state",
+    "projection_before_implementation": "not yet implemented; absorbing Warehouse/Monthly Gross Profit into the parity-proven Rust profit engine is projected to remove Python report row buffering, a component larger than 10% of the whole-stack sampled peak, but paired A/B proof is still required",
     "threshold": "the changed component must account for at least 15% of the objective metric under this workload, or evidence must project at least a 10% improvement"
   },
+  "notes": [
+    "The database volume was copied from the W2-5 pristine fixture for the first baseline attempt and then reused for this final run after 195 s of prior mixed-load traffic. Those sales were outside the export oracle window, but the volume was not byte-fresh pristine.",
+    "At sample time about 493 s, after export admission plus roughly 242 s of fully concurrent post-admission export generation, the backend container was deliberately stopped so the cold export could finish inside the hard heavy-lock window. The whole-stack peak at 494.183 s occurred before backend memory disappeared; errors after that point are teardown artifacts rather than normal workload throughput."
+  ],
   "objective": "Reduce whole-process peak resident memory of the Rust Edge process and the whole 2 vCPU / 2 GiB stack during a concurrent mixed workload.",
   "phase_attribution": {
+    "export_admission": {
+      "containers": {
+        "khitmee-w2-peak-ram-backend": {
+          "rss_max": 293.988,
+          "rss_median": 194.031
+        },
+        "khitmee-w2-peak-ram-db": {
+          "rss_max": 341.34,
+          "rss_median": 317.055
+        },
+        "khitmee-w2-peak-ram-edge": {
+          "rss_max": 42.039,
+          "rss_median": 40.133
+        },
+        "khitmee-w2-peak-ram-frontend": {
+          "rss_max": 18.055,
+          "rss_median": 18.055
+        },
+        "khitmee-w2-peak-ram-redis-cache": {
+          "rss_max": 27.328,
+          "rss_median": 27.297
+        },
+        "khitmee-w2-peak-ram-redis-queue": {
+          "rss_max": 23.215,
+          "rss_median": 23.215
+        }
+      },
+      "end": 251.839,
+      "sample_count": 4676,
+      "slice_current_max": 800.289,
+      "slice_current_median": 702.844,
+      "start": 18.01,
+      "total_rss_max": 734.078,
+      "total_rss_median": 622.979
+    },
     "export_download": {
       "containers": {
         "khitmee-w2-peak-ram-backend": {
@@ -131,24 +177,24 @@
     "export_generation": {
       "containers": {
         "khitmee-w2-peak-ram-backend": {
-          "rss_max": 293.988,
-          "rss_median": 150.873
+          "rss_max": 293.625,
+          "rss_median": 140.789
         },
         "khitmee-w2-peak-ram-db": {
           "rss_max": 356.832,
-          "rss_median": 328.926
+          "rss_median": 330.457
         },
         "khitmee-w2-peak-ram-edge": {
           "rss_max": 63.957,
-          "rss_median": 49.938
+          "rss_median": 51.887
         },
         "khitmee-w2-peak-ram-frontend": {
           "rss_max": 18.07,
-          "rss_median": 18.055
+          "rss_median": 18.02
         },
         "khitmee-w2-peak-ram-redis-cache": {
           "rss_max": 27.34,
-          "rss_median": 27.32
+          "rss_median": 27.34
         },
         "khitmee-w2-peak-ram-redis-queue": {
           "rss_max": 23.215,
@@ -156,12 +202,12 @@
         }
       },
       "end": 759.754,
-      "sample_count": 14818,
+      "sample_count": 10142,
       "slice_current_max": 889.391,
-      "slice_current_median": 695.676,
-      "start": 18.01,
+      "slice_current_median": 688.113,
+      "start": 251.839,
       "total_rss_max": 755.781,
-      "total_rss_median": 599.219
+      "total_rss_median": 584.898
     },
     "post_export": {
       "containers": {
@@ -547,6 +593,6 @@
   "tooling_sha256": {
     "perf-suite/scripts/wave2_peak_ram_measure.sh": "3103f96aa21cf6a9b97e7a7cfe93bf45c2b9dcb030c1fea79de7a1c3264245c1",
     "perf-suite/scripts/wave2_peak_ram_stack.sh": "81494d6f430e0dc1d12f0f65c52495bad8a62082c3cc9c7f8b1933778344cddd",
-    "tools/edge_memory_probe.py": "55d4b1458b0449d4f919859ece07299fdd1d3091c6920e359171d44e19632552"
+    "tools/edge_memory_probe.py": "5213911a443764e47e46f9c0fd21ed885fb547bd9295b6c64cd57e33b80cc7cc"
   }
 }
