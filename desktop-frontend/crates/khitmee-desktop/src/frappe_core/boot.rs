@@ -219,9 +219,11 @@ pub(super) fn load_route_sprites(
         "assets/frappe/icons/module-icons.svg".to_owned(),
         format!("assets/{app}/icons/module-icons.svg"),
     ];
-    let mut loaded = HashMap::new();
-    for path in paths {
-        if !known_paths.contains(&path) && !loaded.contains_key(&path) {
+    let mut missing = paths.into_iter().filter(|path| !known_paths.contains(path)).collect::<Vec<_>>();
+    missing.sort();
+    missing.dedup();
+    std::thread::scope(|scope| {
+        let requests = missing.into_iter().map(|path| scope.spawn(move || {
             let sprite = client.asset_text(&path).or_else(|error| {
                 if path == "assets/frappe/icons/lucide/icons.svg" {
                     client.asset_text("assets/frappe/icons/lucide.svg")
@@ -229,10 +231,10 @@ pub(super) fn load_route_sprites(
                     Err(error)
                 }
             });
-            loaded.insert(path, sprite.unwrap_or_default());
-        }
-    }
-    loaded
+            (path, sprite.unwrap_or_default())
+        })).collect::<Vec<_>>();
+        requests.into_iter().map(|request| request.join().expect("Desk icon sprite request")).collect()
+    })
 }
 
 pub(super) fn route_boot(client: &ErpClient, boot: Option<serde_json::Value>) -> Option<serde_json::Value> {
