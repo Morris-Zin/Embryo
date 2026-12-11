@@ -1,4 +1,5 @@
 import { PageTitle, PageHeadButton, PageHeadMenu } from "page_head.slint";
+import { QueryReportChart, ReportChartPlot } from "report_chart.slint";
 // Metadata-driven Frappe form view. DocType layout is produced by
 // frappe_core::form; this component owns responsive chrome and field widgets.
 import { Theme, FrappeTokens } from "theme.slint";
@@ -376,11 +377,38 @@ export struct FrappeFormPanelAction {
     menu: [string],
 }
 
+export struct PartyRecentTransaction {
+    name: string,
+    doctype: string,
+    type-label: string,
+    date: string,
+    status: string,
+    amount: string,
+    outstanding: string,
+}
+
+export struct PartyOverviewDetails {
+    companies: [string],
+    company: string,
+    period: string,
+    periods: [string],
+    period-label: string,
+    period-range: string,
+    doc-types: [string],
+    doc-type: string,
+    outstanding-label: string,
+    actions: [FrappeFormPanelAction],
+    charts: [ReportChartPlot],
+    recent: [PartyRecentTransaction],
+    recent-status: string,
+}
+
 export struct FrappeFormPanel {
     kind: string,
     title: string,
     description: string,
     actions: [FrappeFormPanelAction],
+    party-overview: PartyOverviewDetails,
     y: length,
     height: length,
 }
@@ -605,6 +633,7 @@ export component FrappeFormView inherits Rectangle {
     callback link-search(string, string, string, string, length, length);
     callback dashboard-link(string, string, bool);
     callback dashboard-create(string, string);
+    callback party-overview-changed(string, string);
     callback party-card-action(string, string, string);
     property <string> unlink-card-target;
     property <string> unlink-card-name;
@@ -965,6 +994,68 @@ export component FrappeFormView inherits Rectangle {
                                     root.party-card-action(action.target, action.document, choice);
                                 }
                             }
+                        }
+                    }
+                }
+                if panel.kind == "party-overview": VerticalLayout {
+                    y: 32px; width: parent.width; spacing: 6px; alignment: start;
+                    HorizontalLayout {
+                        height: 28px; spacing: 8px; alignment: start;
+                        if panel.party-overview.companies.length > 1: PageHeadMenu {
+                            text: panel.party-overview.company; accessible-name: "Company: " + self.text;
+                            items: panel.party-overview.companies; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("company", value); }
+                        }
+                        if panel.party-overview.periods.length > 0: PageHeadMenu {
+                            text: panel.party-overview.period; accessible-name: panel.party-overview.period-label + ": " + self.text;
+                            items: panel.party-overview.periods; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("period", value); }
+                        }
+                        if panel.party-overview.periods.length > 0: Text {
+                            text: panel.party-overview.period-range; color: Theme.text-muted; vertical-alignment: center;
+                        }
+                    }
+                    if panel.party-overview.actions.length > 0: HorizontalLayout {
+                        height: 28px; spacing: 6px; alignment: start;
+                        for action in panel.party-overview.actions: PageHeadButton {
+                            text: action.label;
+                            clicked => { root.dashboard-create(action.target, action.field); }
+                        }
+                    }
+                    for chart in panel.party-overview.charts: QueryReportChart {
+                        height: 280px;
+                        plot: chart;
+                    }
+                    HorizontalLayout {
+                        height: 28px;
+                        Text { text: "Recent Transactions"; color: Theme.text; vertical-alignment: center; }
+                        PageHeadMenu {
+                            text: panel.party-overview.doc-type; accessible-name: "Document Type: " + self.text;
+                            items: panel.party-overview.doc-types; selected: self.text;
+                            picked(index, value) => { root.party-overview-changed("doc_type", value); }
+                        }
+                    }
+                    if panel.party-overview.recent.length == 0: Text {
+                        height: 24px; text: panel.party-overview.recent-status; color: Theme.text-muted;
+                    }
+                    if panel.party-overview.recent.length > 0: HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        for label[index] in ["Document", "Type", "Date", "Status", "Amount", panel.party-overview.outstanding-label]: Text {
+                            horizontal-stretch: index < 2 ? 2 : 1;
+                            min-width: 0px; text: label; color: Theme.text-muted; overflow: elide;
+                        }
+                    }
+                    for row in panel.party-overview.recent: HorizontalLayout {
+                        height: 28px; spacing: 8px;
+                        PageHeadButton {
+                            horizontal-stretch: 2; preferred-width: 0px;
+                            text: row.name; plain: true;
+                            clicked => { root.link-opened(row.doctype, row.name); }
+                        }
+                        for cell[index] in [row.type-label, row.date, row.status, row.amount, row.outstanding]: Text {
+                            horizontal-stretch: index == 0 ? 2 : 1; min-width: 0px;
+                            color: row.status == "Overdue" && index == 4 ? Theme.danger-hover : Theme.text;
+                            text: cell; overflow: elide; vertical-alignment: center;
                         }
                     }
                 }

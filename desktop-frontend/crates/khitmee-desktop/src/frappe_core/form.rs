@@ -2586,9 +2586,10 @@ fn build_form_panels(
     let mut push = |kind: &str, title: &str, description: &str, actions, panel_y: f32, height: f32| {
         panels.push(FrappeFormPanel {
             kind: kind.into(), title: title.into(), description: description.into(),
-            actions: slint_model(actions), y: panel_y, height,
+            actions: slint_model(actions), y: panel_y, height, ..Default::default()
         });
     };
+    let mut overview_details = None;
     if fields.contains(&"overview_html") && matches!(doctype, "Customer" | "Supplier") {
         let activity = extras.party_overview.as_ref().is_some()
             || extras.customer_companies.as_ref().and_then(|value| value.as_array()).is_some_and(|rows| !rows.is_empty());
@@ -2610,11 +2611,17 @@ fn build_form_panels(
             actions.extend(targets.into_iter().filter(|target| frappe_boot_user_can(boot, "can_create", target))
                 .map(|target| action(&format!("New {target}"), target, "", "")));
         }
-        let heading = if activity { "Overview" } else { "No activity yet" };
-        let description = extras.party_overview.as_ref().map_or(empty, |overview| overview.company.as_str());
-        push(if activity { "items" } else { "overview" }, heading, description, actions, y,
-            if activity { 270.0 } else { 194.0 });
-        y += if activity { 270.0 } else { 194.0 };
+        if let Some(overview) = &extras.party_overview {
+            let mut details = overview.project(doctype, extras.customer_companies.as_ref());
+            details.actions = slint_model(actions);
+            let height = 174.0 + 286.0 * details.charts.row_count() as f32 + 34.0 * details.recent.row_count() as f32;
+            push("party-overview", "Overview", "", Vec::new(), y, height);
+            overview_details = Some(details);
+            y += height;
+        } else {
+            push("overview", "No activity yet", empty, actions, y, 194.0);
+            y += 194.0;
+        }
     }
     let mut address_height = 0.0f32;
     for (field, list, kind, target, empty) in [
@@ -2742,6 +2749,11 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
             extras.item_stock_more, frappe_boot_user_can(boot, "can_write", "Stock Entry"), y);
         panels.extend(stock_panels);
         y = end;
+    }
+    if let Some(details) = overview_details {
+        if let Some(panel) = panels.iter_mut().find(|panel| panel.kind == "party-overview") {
+            panel.party_overview = details;
+        }
     }
     (panels, y)
 }
