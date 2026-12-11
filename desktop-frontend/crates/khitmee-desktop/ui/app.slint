@@ -374,6 +374,8 @@ export component AppWindow inherits Window {
     in property <int> update-items-row: -1;
     in-out property <bool> update-items-confirm;
     in property <string> quick-entry-doctype: "";
+    in property <string> quick-entry-prompt-title: "";
+    in property <string> quick-entry-prompt-action: "";
     in property <[FrappeDialogField]> quick-entry-fields: [];
     in property <string> quick-entry-error: "";
     in property <bool> quick-entry-busy: false;
@@ -1581,9 +1583,12 @@ export component AppWindow inherits Window {
         doctype: root.quick-entry-doctype;
         property <bool> exchange-account: root.payment-outstanding-action == "Please Specify Account";
         property <bool> stock-selector: root.quick-entry-doctype == "Add Serial / Batch Bundle";
-        title: self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
-        primary-label: self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
-        selection-dialog: root.payment-outstanding-action != "";
+        title: root.quick-entry-prompt-title != "" ? root.quick-entry-prompt-title
+            : self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
+        primary-label: root.quick-entry-prompt-action != "" ? root.quick-entry-prompt-action
+            : self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
+        primary-enabled: root.quick-entry-prompt-action != "Create Variants";
+        selection-dialog: root.payment-outstanding-action != "" || root.quick-entry-prompt-title != "";
         fields: root.quick-entry-fields;
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
@@ -1645,7 +1650,8 @@ export component AppWindow inherits Window {
     if root.frappe-source-direct: FrappeQuickEntryDialog {
         width: parent.width; height: parent.height;
         open: true;
-        title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : "Get Items from BOM";
+        title: root.frappe-source-type == "Timesheet" ? "Fetch Timesheet" : root.frappe-source-type == "Product Bundle"
+            ? "Get Items from Product Bundle" : "Get Items from BOM";
         primary-label: root.frappe-source-type == "Timesheet" ? "Get Timesheets"
             : root.frappe-doctype-title == "Stock Entry" ? "Get Items from BOM" : "Get Items";
         selection-dialog: true;

@@ -11,6 +11,7 @@ const REQUEST_STOCK_ENTRY: &str = "erpnext.stock.doctype.material_request.materi
 const REQUEST_TRANSIT: &str = "erpnext.stock.doctype.material_request.material_request.make_in_transit_stock_entry";
 const REQUEST_WORK_ORDERS: &str = "erpnext.stock.doctype.material_request.material_request.raise_work_orders";
 pub(super) const EXPIRED_BATCHES: &str = "Expired Batches";
+const PRODUCT_BUNDLE_ITEMS: &str = "erpnext.stock.doctype.packed_item.packed_item.get_items_from_product_bundle";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::frappe_core) enum ActionGroup {
@@ -885,6 +886,7 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
         "Material Request" => &[
             ("Bill of Materials", "erpnext.manufacturing.doctype.bom.bom.get_bom_items"),
             ("Sales Order", "erpnext.selling.doctype.sales_order.sales_order.make_material_request"),
+            ("Product Bundle", PRODUCT_BUNDLE_ITEMS),
         ],
         "Sales Order" => &[
             ("Quotation", "erpnext.selling.doctype.quotation.quotation.make_sales_order"),
@@ -900,7 +902,7 @@ pub(in crate::frappe_core) fn item_sources(target: &str) -> &'static [(&'static 
             ("Delivery Note", "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice"),
         ],
         "Purchase Order" => &[
-            ("Product Bundle", "erpnext.stock.doctype.packed_item.packed_item.get_items_from_product_bundle"),
+            ("Product Bundle", PRODUCT_BUNDLE_ITEMS),
             ("Material Request", "erpnext.stock.doctype.material_request.material_request.make_purchase_order"),
             ("Supplier Quotation", "erpnext.buying.doctype.supplier_quotation.supplier_quotation.make_purchase_order"),
         ],
@@ -1083,6 +1085,23 @@ fn item_source_method(target: &str, source: &str) -> Option<&'static str> {
     item_sources(target).iter().find_map(|&(label, method)| (label == source).then_some(method))
 }
 
+fn material_request_bundle_row(draft: &Value, name: &str, quantity: f64) -> Value {
+    let mut row = json!({
+        "item_code": name, "quantity": quantity, "parenttype": "Material Request",
+        "doctype": "Material Request",
+    });
+    for field in ["company", "material_request_type", "transaction_date"] {
+        if let Some(value) = draft.get(field) {
+            row[field] = value.clone();
+        }
+    }
+    if let Some(parent) = draft.get("name") {
+        row["parent"] = parent.clone();
+        row["name"] = parent.clone();
+    }
+    row
+}
+
 pub(super) fn item_source(
     app: &AppWindow,
     state: &mut PilotState,
@@ -1151,7 +1170,14 @@ pub(super) fn map_item_sources(
         });
         return;
     }
-    if target == "Stock Entry" {
+    let request_bundle = target == "Material Request" && source == "Product Bundle";
+    if request_bundle {
+        if draft["items"].as_array().and_then(|items| items.first())
+            .is_some_and(|row| !frappe_truthy(row.get("item_code")))
+        {
+            crate::frappe_write::child_table::delete_child_row(&mut draft, "items", 0);
+        }
+    } else if target == "Stock Entry" {
         if let Some(items) = draft["items"].as_array_mut().filter(|items| {
             items.first().is_some_and(|row| !frappe_truthy(row.get("item_code")))
         }) {
@@ -1173,15 +1199,19 @@ pub(super) fn map_item_sources(
         let Some((table, child)) = items_meta else {
             return;
         };
-        let row = json!({
-            "item_code": name, "quantity": quantity, "parenttype": target,
-            "parent": draft["name"], "supplier": draft["supplier"], "currency": draft["currency"],
-            "conversion_rate": draft["conversion_rate"], "price_list": draft["buying_price_list"],
-            "price_list_currency": draft["price_list_currency"], "plc_conversion_rate": draft["plc_conversion_rate"],
-            "company": draft["company"], "is_subcontracted": draft["is_subcontracted"],
-            "transaction_date": draft["transaction_date"], "ignore_pricing_rule": draft["ignore_pricing_rule"],
-            "doctype": target,
-        });
+        let row = if request_bundle {
+            material_request_bundle_row(&draft, name, quantity)
+        } else {
+            json!({
+                "item_code": name, "quantity": quantity, "parenttype": target,
+                "parent": draft["name"], "supplier": draft["supplier"], "currency": draft["currency"],
+                "conversion_rate": draft["conversion_rate"], "price_list": draft["buying_price_list"],
+                "price_list_currency": draft["price_list_currency"], "plc_conversion_rate": draft["plc_conversion_rate"],
+                "company": draft["company"], "is_subcontracted": draft["is_subcontracted"],
+                "transaction_date": draft["transaction_date"], "ignore_pricing_rule": draft["ignore_pricing_rule"],
+                "doctype": target,
+            })
+        };
         load_draft(app, state, desk, DraftDestination::Current(target), move |client| {
             let items = khitmee_erp::views::retry_when_busy(|| {
                 client.get_method(method, &[("row", &row.to_string())])
@@ -1189,10 +1219,17 @@ pub(super) fn map_item_sources(
             let items = items.as_array().filter(|items| !items.is_empty())
                 .ok_or_else(|| "ERPNext did not return any bundle items.".to_owned())?;
             let first = crate::frappe_write::child_row_count(&draft, "items") + 1;
+            let required_by = draft.get("schedule_date").filter(|date| frappe_truthy(Some(date)))
+                .or_else(|| draft["items"].get(0).and_then(|row| row.get("schedule_date"))).cloned();
             for item in items.iter().filter_map(Value::as_object) {
                 let index = add_child_row(
                     &mut draft, "items", table["options"].as_str().unwrap_or_default(), Some(&child),
                 );
+                if request_bundle {
+                    if let Some(required_by) = &required_by {
+                        draft["items"][index]["schedule_date"] = required_by.clone();
+                    }
+                }
                 for (key, value) in item {
                     if !matches!(key.as_str(), "doctype" | "name" | "parent" | "parenttype" | "parentfield" | "idx")
                         && !value.is_null()
@@ -1200,6 +1237,9 @@ pub(super) fn map_item_sources(
                         draft["items"][index][key] = value.clone();
                     }
                 }
+            }
+            if request_bundle {
+                return Ok(DraftOutcome::Mapped(draft, Vec::new()));
             }
             let last = crate::frappe_write::child_row_count(&draft, "items");
             // Bundle rates come from ERPNext pricing. A zero returned by item details
