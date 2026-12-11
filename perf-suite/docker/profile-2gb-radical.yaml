@@ -1,7 +1,7 @@
 # Khitmee-Edge Radical 2 GiB / 2 vCPU Consolidated Profile (ADR-0004 cgroup-v2 envelope).
 # Consolidates 9-11 Python/Node/Redis containers down to 6 lean services inside
 # khitmeeperf.slice (steady-state ceilings sum to 848 MiB vs 1,728-1,984 MiB baseline;
-# loaded peak ~474 MiB, >52% reduction vs 999.6 MiB) while preserving unmodified
+# wave-2 mixed-workload sampled slice peak median ~830 MiB, well inside 2 GiB) while preserving unmodified
 # ERPNext Oracle (`backend`), Unix domain socket transport (db <-> khitmee-edge <-> frontend),
 # and ADR-0004 `noeviction` queue guarantees (`redis-queue`).
 #
