@@ -104,10 +104,14 @@ pub(super) fn open_credit_prompt(app: &AppWindow, state: &PilotState) {
     else { return; };
     let companies = companies.iter().filter_map(|row| nonempty(row).or_else(|| nonempty(&row["company"])))
         .map(SharedString::from).collect::<Vec<_>>();
-    let Some(company) = companies.first().cloned() else { return; };
+    let selected_company = state.desk_loads.form_extras.as_ref()
+        .and_then(|extras| extras.party_overview.as_ref())
+        .map(|overview| overview.company.as_str());
+    let index = companies.iter().position(|company| Some(company.as_str()) == selected_company).unwrap_or(0);
+    let Some(company) = companies.get(index).cloned() else { return; };
     app.set_customer_credit_fields(slint_model(vec![
         FrappeDialogField { key: "company".into(), label: "Company".into(), fieldtype: "Select".into(),
-            select_options: slint_model(companies), value: company.clone(), ..Default::default() },
+            select_options: slint_model(companies), select_index: index as i32, value: company.clone(), ..Default::default() },
         FrappeDialogField { key: "credit_limit".into(), label: "Credit Limit".into(), fieldtype: "Currency".into(),
             value: credit_value(doc, &company), ..Default::default() },
     ]));

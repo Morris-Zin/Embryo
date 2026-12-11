@@ -2,7 +2,7 @@ use crate::frappe_core::state::slint_model;
 use crate::{ReportChartPlot, ReportChartSample};
 use khitmee_erp::report::ReportChart;
 
-pub(super) fn project(chart: &ReportChart) -> ReportChartPlot {
+pub(crate) fn project(chart: &ReportChart) -> ReportChartPlot {
     let slots = chart.labels.len();
     let kind = match chart.chart_type.as_str() {
         "pie" => return circular_plot(chart, "Pie"),
