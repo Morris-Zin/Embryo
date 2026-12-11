@@ -14,7 +14,7 @@ export struct UnreconcileRow {
 component AllocationCheck inherits DeskCheck {
     in property <bool> selected;
     checked: selected;
-    changed selected => { checked = selected; }
+    changed selected => { self.checked = self.selected; }
 }
 
 component AllocationCells inherits HorizontalLayout {
