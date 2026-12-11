@@ -1,6 +1,9 @@
 use super::*;
+use crate::frappe_report::format::value_as_f64;
 use khitmee_erp::report::{ReportChart, ReportChartDataset};
 use serde_json::{Value, json};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 
 const PERIODS: &[&str] = &["Current Fiscal Year", "Last 12 Months", "This Quarter", "Last Fiscal Year"];
 
@@ -26,6 +29,10 @@ struct PartyOverview {
 }
 
 impl PartyOverview {
+    fn overview_error(&self) -> &'static str {
+        if self.key == "customer" { "Could not load sales" } else { "Could not load purchases" }
+    }
+
     fn transaction_types(&self) -> &'static [&'static str] {
         if self.doctype == "Customer" {
             &["All Document Types", "Sales Invoice", "Sales Order", "Payment Entry"]
@@ -34,7 +41,21 @@ impl PartyOverview {
         }
     }
 
-    fn fetch(&self, client: &ErpClient, name: &str, overview: &Overview, dataset: Dataset) -> Value {
+    fn pref_path(&self, client: &ErpClient, field: &str) -> Option<PathBuf> {
+        let root = if let Some(dir) = env::var_os("KHITMEE_STATE_DIR") {
+            PathBuf::from(dir)
+        } else {
+            if cfg!(test) || env::var_os("SLINT_MCP_PORT").is_some()
+                || env::var_os("KHITMEE_ALLOW_MULTIPLE_INSTANCES").is_some() { return None; }
+            crate::app_state::default_state_path().parent()?.to_owned()
+        };
+        let mut hash = DefaultHasher::new();
+        reqwest::Url::parse(client.base_url()).ok()?.origin().ascii_serialization().hash(&mut hash);
+        Some(root.join("party-overview").join(format!("{:016x}", hash.finish()))
+            .join(format!("{}-overview-{field}.json", self.key)))
+    }
+
+    fn fetch(&self, client: &ErpClient, name: &str, overview: &Overview, dataset: Dataset) -> Result<Value, ()> {
         let mut args = json!({(self.key): name, "company": overview.company});
         let method = match dataset {
             Dataset::Position => {
@@ -48,10 +69,7 @@ impl PartyOverview {
                 format!("get_{}_transactions", self.key)
             }
         };
-        client.post_method(&format!("{}.{method}", self.prefix), &args).unwrap_or_else(|_| {
-            if matches!(dataset, Dataset::Recent) { json!("Could not load recent transactions") }
-            else { Value::Null }
-        })
+        client.post_method(&format!("{}.{method}", self.prefix), &args).map_err(|_| ())
     }
 
     fn for_doctype(doctype: &str) -> Option<Self> {
@@ -82,32 +100,42 @@ pub(in crate::frappe_core) struct Overview {
     sales: Value,
     balances: Value,
     recent: Value,
+    loading: [bool; 3],
+    errors: [bool; 3],
 }
 
 pub(in crate::frappe_core) fn load(
-    client: &ErpClient, doctype: &str, name: &str, boot: Option<&Value>,
+    client: &ErpClient, doctype: &str, name: &str, boot: Option<&Value>, current: Option<&Overview>,
 ) -> (Option<Value>, Option<Overview>) {
     let Some(party) = PartyOverview::for_doctype(doctype) else { return (None, None) };
     let args = json!({(party.key): name});
     let endpoint = |method: &str| format!("{}.{method}", party.prefix);
-    let companies = client.post_method(&endpoint(&format!("get_{}_companies", party.key)), &args).ok();
+    let pref = |field| -> Option<String> {
+        serde_json::from_slice(&std::fs::read(party.pref_path(client, field)?).ok()?).ok()
+    };
+    let preferred_company = current.map(|current| current.company.clone()).or_else(|| pref("company"));
+    let companies = Some(client.post_method(&endpoint(&format!("get_{}_companies", party.key)), &args).unwrap_or_default());
     let company = companies.as_ref().and_then(Value::as_array).and_then(|companies| {
         let default = boot.and_then(|boot| boot["user"]["defaults"].get("Company").or_else(|| boot["user"]["defaults"].get("company")));
         let default = default.and_then(|value| value.as_array().and_then(|items| items.first()).or(Some(value)))
             .and_then(Value::as_str);
-        default.filter(|default| companies.iter().any(|company| company == *default))
+        preferred_company.as_deref().filter(|company| !company.is_empty()).or(default)
+            .filter(|default| companies.iter().any(|company| company == *default))
             .or_else(|| companies.first().and_then(Value::as_str))
     });
     let Some(company) = company else { return (companies, None) };
     let accounts = [party.invoice, "GL Entry"].iter()
         .all(|doctype| frappe_boot_user_can(boot, "can_read", doctype));
-    let mut overview = Overview { company: company.into(), period: PERIODS[0].into(), doc_type: "All".into(),
-        accounts, sales: Value::Null, balances: Value::Null, recent: Value::Null };
-    overview.sales = party.fetch(client, name, &overview, Dataset::Position);
+    let period = current.map(|current| current.period.clone()).or_else(|| pref("period"))
+        .filter(|value| PERIODS.contains(&value.as_str())).unwrap_or_else(|| PERIODS[0].into());
+    let doc_type = current.map_or_else(|| "All".into(), |current| current.doc_type.clone());
+    let mut overview = Overview { company: company.into(), period, doc_type,
+        accounts, sales: Value::Null, balances: Value::Null, recent: Value::Null, loading: [false; 3], errors: [false; 3] };
+    overview.finish(Dataset::Position, party.fetch(client, name, &overview, Dataset::Position));
     if accounts {
-        overview.balances = party.fetch(client, name, &overview, Dataset::Balances);
+        overview.finish(Dataset::Balances, party.fetch(client, name, &overview, Dataset::Balances));
     }
-    overview.recent = party.fetch(client, name, &overview, Dataset::Recent);
+    overview.finish(Dataset::Recent, party.fetch(client, name, &overview, Dataset::Recent));
     (companies, Some(overview))
 }
 
@@ -117,6 +145,31 @@ fn period_range(range: &Value) -> String {
     use chrono::Datelike;
     let from_format = if from.year() == to.year() { "%-d %b" } else { "%-d %b %Y" };
     format!("{} – {}", from.format(from_format), to.format("%-d %b %Y"))
+}
+
+fn overview_card(label: &str, value: impl Into<SharedString>, caption: impl Into<SharedString>, target: &str) -> PartyOverviewCard {
+    PartyOverviewCard { label: label.into(), value: value.into(), caption: caption.into(), target: target.into(), loading: false }
+}
+
+fn loading_card(label: &str) -> PartyOverviewCard {
+    PartyOverviewCard { label: label.into(), loading: true, ..Default::default() }
+}
+
+fn counted(count: f64, singular: &str) -> String {
+    format!("{count} {singular}{}", if count == 1.0 { "" } else { "s" })
+}
+
+fn delta(card: &Value, suffix: &str) -> Option<String> {
+    let value = value_as_f64(&card["delta"])?;
+    let magnitude = (value.abs() * 10.0).round() / 10.0;
+    let sign = if value < 0.0 { "−" } else if value > 0.0 { "+" } else { "" };
+    let text = if value != 0.0 && magnitude == 0.0 { "<0.1".into() } else { magnitude.to_string() };
+    Some(format!("{sign}{text}% {suffix}"))
+}
+
+pub(in crate::frappe_core) fn empty_actions<'a>(doctype: &str, boot: Option<&'a Value>) -> impl Iterator<Item = &'static str> + 'a {
+    let targets = if doctype == "Customer" { ["Quotation", "Sales Order"] } else { ["Request for Quotation", "Purchase Order"] };
+    targets.into_iter().filter(move |target| frappe_boot_user_can(boot, "can_create", target))
 }
 
 fn plot(title: &str, kind: &str, rows: &Value, x: &str, series: &[(&str, &str)]) -> Option<ReportChartPlot> {
@@ -160,9 +213,15 @@ pub(super) fn change(app: &AppWindow, state: &mut PilotState, field: &str, value
         }
         _ => return,
     };
+    if field != "doc_type" {
+        if let Some(path) = party.pref_path(&client, field) {
+            super::super::route_cache::write_cache(path, &value);
+        }
+    }
     let form = state.desk_loads.form.current();
     for &dataset in datasets {
         *overview.data_mut(dataset) = Value::Null;
+        overview.loading[dataset as usize] = true;
         let (client, overview, name) = (client.clone(), overview.clone(), state.frappe_current_document.clone());
         let doctype = party.doctype;
         spawn_desk_background(app, &state.desk_loads.party_overview[dataset as usize], move || {
@@ -170,7 +229,7 @@ pub(super) fn change(app: &AppWindow, state: &mut PilotState, field: &str, value
         }, move |app, state, _, data| {
             if !state.desk_loads.form.is_current(form) { return; }
             if let Some(overview) = state.desk_loads.form_extras.as_mut().and_then(|extras| extras.party_overview.as_mut()) {
-                *overview.data_mut(dataset) = data;
+                overview.finish(dataset, data);
                 repaint_frappe_form(app, state);
             }
         });
@@ -179,6 +238,72 @@ pub(super) fn change(app: &AppWindow, state: &mut PilotState, field: &str, value
 }
 
 impl Overview {
+    fn pipeline(&self, party: &PartyOverview, name: &str, boot: Option<&Value>) -> Vec<(PartyOverviewCard, &'static str, Value)> {
+        let company = &self.company;
+        let pipeline = &self.sales["pipeline"];
+        let loading = self.loading[Dataset::Position as usize];
+        let n = |key: &str, field: &str| value_as_f64(&pipeline[key][field]).unwrap_or_default();
+        let orders = |key: &str| json!({"company": company, "name": ["in", pipeline[key]["orders"].as_array().cloned().unwrap_or_default()]});
+        let extra = |key: &str, field: &str, suffix: &str| {
+            let count = n(key, field);
+            if count != 0.0 { format!(" · {count} {suffix}") } else { String::new() }
+        };
+        let due = pipeline["receipt"]["next_due"].as_str()
+            .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+            .map_or_else(String::new, |date| format!(" · next due {}", date.format("%-d %b")));
+        let late = n("late", "days_late");
+        let mut cards = Vec::new();
+        let mut add = |key: &str, label: &str, doctype: &'static str, singular: &str, empty: &str, extra: String, options: Value| {
+            if !frappe_boot_user_can(boot, "can_read", doctype) { return; }
+            let data: &Value = &pipeline[key];
+            if loading {
+                cards.push((loading_card(label), doctype, options));
+            } else if !data.is_null() {
+                let count = n(key, "count");
+                let caption = if count == 0.0 { empty.into() } else { counted(count, singular) + &extra };
+                cards.push((overview_card(label, self.money0(&data["value"], boot), caption, key), doctype, options));
+            }
+        };
+        if party.key == "customer" {
+            let mut orders = json!({"customer": name, "company": company, "docstatus": 1, "status": ["not in", ["Closed", "Completed", "On Hold"]]});
+            let mut delivery = orders.clone();
+            delivery["per_delivered"] = json!(["<", 100]);
+            delivery["skip_delivery_note"] = json!(0);
+            orders["per_billed"] = json!(["<", 100]);
+            add("quotations", "Open Quotations", "Quotation", "quotation", "None open", String::new(),
+                json!({"quotation_to": "Customer", "party_name": name, "company": company, "status": "Open"}));
+            add("delivery", "Pending Delivery", "Sales Order", "order", "Nothing to deliver", extra("delivery", "past_due", "past promised date"), delivery);
+            add("billing", "Pending Billing", "Sales Order", "order", "Nothing to bill", " · not fully billed".into(), orders);
+            if self.accounts {
+                add("invoices", "Unpaid Invoices", "Sales Invoice", "invoice", "Nothing unpaid", extra("invoices", "overdue", "overdue"),
+                    json!({"customer": name, "company": company, "docstatus": 1, "is_return": 0, "outstanding_amount": [">", 0]}));
+            }
+        } else {
+            add("quotations", "Open Supplier Quotations", "Supplier Quotation", "quotation", "None open", extra("quotations", "expiring", "expiring this week"),
+                json!({"supplier": name, "company": company, "docstatus": 1, "status": ["in", ["Submitted", "Partially Ordered"]]}));
+            add("receipt", "Pending Receipt", "Purchase Order", "order", "Nothing to receive", due, orders("receipt"));
+            add("billing", "Pending Billing", "Purchase Order", "order", "Nothing to bill", " · received, not billed".into(), orders("billing"));
+            let late = if late == 0.0 { String::new() } else { format!(" · oldest {} late", counted(late, "day")) };
+            add("late", "Overdue Deliveries", "Purchase Order", "order", "Nothing overdue", late, orders("late"));
+        }
+        cards
+    }
+
+    fn pipeline_note(&self, party: &PartyOverview) -> &'static str {
+        let count = |key: &str| frappe_truthy(self.sales["pipeline"][key].get("count"));
+        match party.key {
+            "customer" if count("delivery") && count("billing") => "The same order can appear under both Pending Delivery and Pending Billing.",
+            "supplier" if count("receipt") && (count("billing") || count("late")) => "The same order can appear under Pending Receipt, Pending Billing and Overdue Deliveries.",
+            _ => "",
+        }
+    }
+
+    fn finish(&mut self, dataset: Dataset, result: Result<Value, ()>) {
+        self.loading[dataset as usize] = false;
+        self.errors[dataset as usize] = result.is_err();
+        *self.data_mut(dataset) = result.unwrap_or_default();
+    }
+
     fn data_mut(&mut self, dataset: Dataset) -> &mut Value {
         match dataset {
             Dataset::Position => &mut self.sales,
@@ -187,7 +312,7 @@ impl Overview {
         }
     }
 
-    pub(in crate::frappe_core) fn project(&self, doctype: &str, companies: Option<&Value>) -> PartyOverviewDetails {
+    pub(in crate::frappe_core) fn project(&self, doctype: &str, name: &str, companies: Option<&Value>, boot: Option<&Value>) -> PartyOverviewDetails {
         let Some(party) = PartyOverview::for_doctype(doctype) else { return Default::default() };
         let model = |values: &[&str]| slint_model(values.iter().map(|value| (*value).into()).collect());
         let currency = self.sales["currency"].as_str().or_else(|| self.balances["currency"].as_str());
@@ -203,6 +328,7 @@ impl Overview {
                 money(&row["outstanding"])
             } else { "—".into() },
         })).collect();
+        let pipeline = self.pipeline(&party, name, boot);
         PartyOverviewDetails {
             companies: slint_model(companies.and_then(Value::as_array).into_iter().flatten()
                 .filter_map(Value::as_str).map(Into::into).collect()),
@@ -213,8 +339,13 @@ impl Overview {
             doc_types: model(party.transaction_types()),
             doc_type: if self.doc_type == "All" { "All Document Types" } else { &self.doc_type }.into(),
             outstanding_label: party.balance_label.into(), recent: slint_model(rows),
-            recent_status: if self.recent.is_null() { "Loading recent transactions…" }
-                else { self.recent.as_str().unwrap_or("No transactions yet") }.into(),
+            recent_status: if self.loading[Dataset::Recent as usize] { "Loading recent transactions…" }
+                else if self.errors[Dataset::Recent as usize] { "Could not load recent transactions" }
+                else { "No transactions yet" }.into(),
+            position: slint_model(self.cards(doctype, boot)),
+            pipeline_status: if pipeline.is_empty() && !self.loading[Dataset::Position as usize] { party.overview_error() } else { "" }.into(),
+            pipeline_note: self.pipeline_note(&party).into(),
+            pipeline: slint_model(pipeline.into_iter().map(|(card, _, _)| card).collect()),
             charts: slint_model(self.charts(doctype)), actions: Default::default(),
         }
     }
@@ -259,23 +390,82 @@ impl Overview {
 }
 
 impl Overview {
-    pub(in crate::frappe_core) fn cards(&self, doctype: &str, boot: Option<&Value>) -> Vec<(String, &'static str)> {
+    fn currency(&self) -> Option<&str> {
+        self.sales["currency"].as_str().or_else(|| self.balances["currency"].as_str())
+    }
+
+    fn money0(&self, value: &Value, boot: Option<&Value>) -> String {
+        let defaults = crate::format::site_sysdefaults();
+        let code = self.currency().unwrap_or(&defaults.default_currency);
+        let currency = boot.and_then(|boot| boot["docs"].as_array())
+            .and_then(|docs| docs.iter().find(|doc| doc["doctype"] == ":Currency" && doc["name"] == code));
+        let format = currency.filter(|_| boot.is_some_and(|boot| frappe_truthy(boot["user"]["defaults"].get("use_number_format_from_currency"))))
+            .and_then(|currency| currency["number_format"].as_str()).filter(|format| !format.is_empty())
+            .unwrap_or(&defaults.number_format);
+        let amount = khitmee_erp::sysdefaults::format_number_with_format(value_as_f64(value).unwrap_or_default().round(), 0, format);
+        if boot.is_some_and(|boot| matches!(boot["sysdefaults"]["hide_currency_symbol"].as_str(), Some("1" | "Yes"))) {
+            return amount;
+        }
+        let symbol = currency.and_then(|currency| currency["symbol"].as_str()).filter(|symbol| !symbol.is_empty())
+            .unwrap_or_else(|| if code == defaults.default_currency && !defaults.currency_symbol.is_empty() { &defaults.currency_symbol } else { code });
+        let right = currency.map_or(code == defaults.default_currency && defaults.currency_symbol_on_right,
+            |currency| frappe_truthy(currency.get("symbol_on_right")));
+        if right { format!("{amount} {symbol}") } else { format!("{symbol} {amount}") }
+    }
+
+    fn cards(&self, doctype: &str, boot: Option<&Value>) -> Vec<PartyOverviewCard> {
         let Some(party) = PartyOverview::for_doctype(doctype) else { return Vec::new() };
-        let can_reconcile = frappe_boot_user_can(boot, "can_write", RECONCILIATION)
-            && crate::frappe_report::format::value_as_f64(&self.balances["advances"]["value"]).is_some_and(|value| value != 0.0)
-            && crate::frappe_report::format::value_as_f64(&self.balances["outstanding"]["unpaid_count"]).is_some_and(|value| value > 0.0);
-        let advance_target = if can_reconcile { RECONCILIATION } else { party.ledger };
-        [
-            (party.net_label, &self.sales["position"][party.net], party.analytics, &self.sales),
-            (party.balance_label, &self.balances["outstanding"], party.ledger, &self.balances),
-            ("Overdue", &self.balances["overdue"], party.ledger, &self.balances),
-            (party.advances_label, &self.balances["advances"], advance_target, &self.balances),
-        ].into_iter().filter_map(|(label, card, report, source)| {
-            let value = crate::frappe_report::format::value_as_f64(card.get("value")?)?;
-            let currency = source["currency"].as_str().unwrap_or_default();
-            let suffix = if report == RECONCILIATION { " · Reconcile" } else { "" };
-            Some((format!("{label} {currency} {value:.0}{suffix}"), report))
-        }).collect()
+        if !self.accounts { return Vec::new(); }
+        let customer = party.key == "customer";
+        let invoice = if customer { "invoice" } else { "bill" };
+        let n = |value: &Value| value_as_f64(value).unwrap_or_default();
+        let net = &self.sales["position"][party.net];
+        let mut cards = vec![if self.loading[Dataset::Position as usize] {
+            loading_card(party.net_label)
+        } else if self.errors[Dataset::Position as usize] || frappe_truthy(self.sales["errors"].get("position")) {
+            overview_card(party.net_label, "—", party.overview_error(), "")
+        } else if net.is_null() {
+            overview_card(party.net_label, "—", "No data", "")
+        } else {
+            let count = n(&net["count"]);
+            let caption = if count == 0.0 { format!("No {invoice}s in this period") } else { counted(count, invoice) };
+            overview_card(party.net_label, self.money0(&net["value"], boot), delta(net, "since last year").unwrap_or(caption), party.analytics)
+        }];
+        let labels = [party.balance_label, "Overdue", party.advances_label];
+        if self.loading[Dataset::Balances as usize] {
+            cards.extend(labels.map(loading_card));
+        } else if self.errors[Dataset::Balances as usize] {
+            let error = if customer { "Could not load receivables" } else { "Could not load payables" };
+            cards.extend(labels.map(|label| overview_card(label, "—", error, "")));
+        } else if !self.balances.is_null() {
+            let outstanding = &self.balances["outstanding"];
+            let (unpaid, days) = (n(&outstanding["unpaid_count"]), n(&outstanding["days_to_pay"]));
+            let caption = [(unpaid != 0.0).then(|| format!("{unpaid} unpaid")),
+                (days != 0.0).then(|| format!("{} to pay", counted(days, "day")))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            cards.push(overview_card(labels[0], self.money0(&outstanding["value"], boot),
+                if caption.is_empty() { "Nothing unpaid" } else { &caption }, party.ledger));
+            let overdue = &self.balances["overdue"];
+            cards.push(overview_card(labels[1], self.money0(&overdue["value"], boot),
+                delta(overdue, "since last month").unwrap_or_else(|| if n(&overdue["value"]) == 0.0 { "Nothing overdue".into() } else { String::new() }), party.ledger));
+            let advance = &self.balances["advances"]["value"];
+            let (caption, target) = if advance.is_null() {
+                ("Not available with your permissions".into(), if customer { party.ledger } else { "" })
+            } else if n(advance) == 0.0 {
+                ("No unapplied payments".into(), party.ledger)
+            } else if unpaid == 0.0 {
+                (if customer { "Credit balance, no invoices to apply it to" } else { "Debit balance, no bills to apply it to" }.into(), party.ledger)
+            } else {
+                let invoices = if unpaid == 1.0 { invoice.into() } else { format!("{invoice}s") };
+                if frappe_boot_user_can(boot, "can_write", RECONCILIATION) {
+                    (format!("Reconcile with {unpaid} unpaid {invoices}"), RECONCILIATION)
+                } else {
+                    (format!("Not applied to {unpaid} unpaid {invoices}"), party.ledger)
+                }
+            };
+            let value = if advance.is_null() { "—".into() } else { self.money0(advance, boot) };
+            cards.push(overview_card(labels[2], value, caption, target));
+        }
+        cards
     }
 
     fn filters(&self, party: &PartyOverview, name: &str, report: &str) -> Option<serde_json::Map<String, Value>> {
@@ -293,20 +483,40 @@ impl Overview {
     }
 }
 
-pub(super) fn navigate(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, report: &str) {
+pub(super) fn navigate(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, target: &str, field: &str) {
     let doctype = active_frappe_doctype(state);
     let Some(party) = PartyOverview::for_doctype(doctype) else { return };
-    let Some(overview) = state.desk_loads.form_extras.as_ref().and_then(|extras| extras.party_overview.as_ref())
-    else { return };
-    if !overview.cards(doctype, state.frappe_boot.as_ref()).iter().any(|(_, target)| *target == report) {
+    let Some(extras) = state.desk_loads.form_extras.as_ref() else { return };
+    let boot = state.frappe_boot.as_ref();
+    if field == "party_overview_create" {
+        if extras.customer_companies.as_ref().and_then(Value::as_array).is_some_and(Vec::is_empty)
+            && empty_actions(doctype, boot).any(|allowed| allowed == target) {
+            super::page_head::form_action(app, state, desk, target);
+        }
         return;
     }
-    if report == RECONCILIATION {
+    let Some(overview) = &extras.party_overview else { return };
+    if field == "party_overview_pipeline" {
+        let name = &state.frappe_current_document;
+        if let Some((_, list, options)) = overview.pipeline(&party, name, boot).into_iter()
+            .find(|(card, _, _)| !card.target.is_empty() && card.target == target)
+        {
+            let filters = options.as_object().unwrap().iter().map(|(key, value)| {
+                if value.is_array() { json!([list, key, value[0], value[1]]) } else { json!([list, key, "=", value]) }
+            }).collect();
+            open_filtered_list(app, state, desk, list, filters);
+        }
+        return;
+    }
+    if target.is_empty() || !overview.cards(doctype, boot).iter().any(|card| card.target == target) {
+        return;
+    }
+    if target == RECONCILIATION {
         let company = overview.company.clone();
         let name = state.frappe_current_document.clone();
         open_reconciliation(app, state, desk, company, party.doctype, name);
-    } else if let Some(filters) = overview.filters(&party, &state.frappe_current_document, report) {
-        open_report_async(app, state, desk, report, ReportEntry::Query, filters);
+    } else if let Some(filters) = overview.filters(&party, &state.frappe_current_document, target) {
+        open_report_async(app, state, desk, target, ReportEntry::Query, filters);
     }
 }
 
@@ -341,18 +551,23 @@ mod tests {
     fn party_overview_changes_company_period_and_recent_type_independently() {
         use super::super::desktop_test_support::{run_ui, DeskFixture};
         run_ui(|events| {
+            let profile = env::temp_dir().join(format!("khitmee-overview-test-{}", crate::new_client_voucher_id()));
+            env::set_var("KHITMEE_STATE_DIR", &profile);
             for (doctype, key, invoice, order, balance, trend) in [
                 ("Customer", "customer", "Sales Invoice", "Sales Order", "receivables", json!({"value": 12})),
                 ("Supplier", "supplier", "Purchase Invoice", "Purchase Order", "payables", json!({"purchased": 12, "paid": 4})),
             ] {
                 let server = DeskServer::new(move |request| {
+                    if !request.route.contains("_overview.get_") { return DeskReply::json(json!({"message": []})); }
                     let args: Value = serde_json::from_str(&request.body).unwrap();
                     let message = if request.route.ends_with("_companies") {
                         json!(["East", "West"])
                     } else if request.route.ends_with("_overview") {
                         let mut point = trend.clone();
                         point["month"] = json!("2026-09-01");
-                        json!({"trend": {"points": [point]}, "period_range": {
+                        json!({"pipeline": {"quotations": {"count": 1, "value": 50},
+                            "billing": {"count": 2, "value": 1500, "orders": ["PO-1", "PO-2"]}},
+                            "trend": {"points": [point]}, "period_range": {
                             "from_date": "2026-09-01", "to_date": "2026-09-30"
                         }})
                     } else if request.route.ends_with("_transactions") {
@@ -375,8 +590,8 @@ mod tests {
                             {"fieldname": "overview_html", "fieldtype": "HTML"},
                         ],
                     }]}));
-                    state.frappe_boot = Some(json!({"user": {"can_read": [invoice, "GL Entry"]}}));
-                    let (companies, overview) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref());
+                    state.frappe_boot = Some(json!({"user": {"can_read": [invoice, "GL Entry", order]}}));
+                    let (companies, overview) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref(), None);
                     let extras = state.desk_loads.form_extras.get_or_insert_with(Default::default);
                     extras.customer_companies = companies;
                     extras.party_overview = overview;
@@ -390,32 +605,65 @@ mod tests {
                     && snapshot().balances["outstanding"].is_object() && snapshot().recent.is_array());
                 assert_eq!(panel().company, "West");
                 change("period", "This Quarter");
+                assert!(panel().position.row_data(0).unwrap().loading);
+                assert!(panel().pipeline.row_data(0).unwrap().loading);
                 events.until("period data", || snapshot().sales["trend"].is_object());
                 assert_eq!(panel().period, "This Quarter");
+                assert_eq!(panel().period_range, "1 Sep – 30 Sep 2026");
                 assert_eq!(panel().charts.row_data(0).unwrap().labels.row_data(0).unwrap(), "Sep 2026");
                 assert_eq!(snapshot().balances["outstanding"]["value"], 20);
                 change("doc_type", order);
                 events.until("type data", || snapshot().recent[0]["name"] == order);
                 assert_eq!(panel().recent.row_data(0).unwrap().name, order);
 
+                let client = fixture.state.borrow().erp_client.clone().unwrap();
+                let boot = fixture.state.borrow().frappe_boot.clone();
+                let (_, refreshed) = load(&client, doctype, "PARTY", boot.as_ref(), Some(&snapshot()));
+                assert_eq!(refreshed.unwrap().project(doctype, "PARTY", None, None).doc_type, order);
+                let (_, reopened) = load(&client, doctype, "NEXT", boot.as_ref(), None);
+                let reopened = reopened.unwrap().project(doctype, "PARTY", None, None);
+                assert_eq!((reopened.company.as_str(), reopened.period.as_str(), reopened.doc_type.as_str()),
+                    ("West", "This Quarter", "All Document Types"));
+
                 let requests = server.requests.lock().unwrap();
                 let payloads = |suffix: &str| requests.iter().filter(|request| request.route.ends_with(suffix))
                     .map(|request| serde_json::from_str::<Value>(&request.body).unwrap()).collect::<Vec<_>>();
-                assert_eq!(payloads(&format!("get_{key}_companies")), [json!({(key): "PARTY"})]);
+                assert_eq!(payloads(&format!("get_{key}_companies")), [json!({(key): "PARTY"}), json!({(key): "PARTY"}), json!({(key): "NEXT"})]);
                 assert_eq!(payloads(&format!("get_{key}_overview")), [
                     json!({(key): "PARTY", "company": "East", "period": "Current Fiscal Year"}),
                     json!({(key): "PARTY", "company": "West", "period": "Current Fiscal Year"}),
                     json!({(key): "PARTY", "company": "West", "period": "This Quarter"}),
+                    json!({(key): "PARTY", "company": "West", "period": "This Quarter"}),
+                    json!({(key): "NEXT", "company": "West", "period": "This Quarter"}),
                 ]);
                 assert_eq!(payloads(&format!("get_{key}_{balance}")), [
                     json!({(key): "PARTY", "company": "East"}), json!({(key): "PARTY", "company": "West"}),
+                    json!({(key): "PARTY", "company": "West"}),
+                    json!({(key): "NEXT", "company": "West"}),
                 ]);
                 assert_eq!(payloads(&format!("get_{key}_transactions")), [
                     json!({(key): "PARTY", "company": "East", "doc_type": "All", "limit": 10}),
                     json!({(key): "PARTY", "company": "West", "doc_type": "All", "limit": 10}),
                     json!({(key): "PARTY", "company": "West", "doc_type": order, "limit": 10}),
+                    json!({(key): "PARTY", "company": "West", "doc_type": order, "limit": 10}),
+                    json!({(key): "NEXT", "company": "West", "doc_type": "All", "limit": 10}),
                 ]);
+                drop(requests);
+                assert_eq!(panel().pipeline.row_count(), 1);
+                let card = panel().pipeline.row_data(0).unwrap();
+                assert_eq!(card.label, "Pending Billing");
+                assert_eq!(card.caption, if key == "customer" { "2 orders · not fully billed" } else { "2 orders · received, not billed" });
+                fixture.app.invoke_frappe_dashboard_create(card.target, "party_overview_pipeline".into());
+                assert_eq!(fixture.desk.borrow().router.current(), &Route::List { doctype: order.into() });
+                let expected = if key == "customer" {
+                    json!([[order, "company", "=", "West"], [order, "customer", "=", "PARTY"], [order, "docstatus", "=", 1],
+                        [order, "per_billed", "<", 100], [order, "status", "not in", ["Closed", "Completed", "On Hold"]]])
+                } else {
+                    json!([[order, "company", "=", "West"], [order, "name", "in", ["PO-1", "PO-2"]]])
+                };
+                assert_eq!(json!(fixture.state.borrow().frappe_list_route_filters), expected);
             }
+            std::fs::remove_dir_all(profile).unwrap();
         });
     }
 
@@ -437,7 +685,7 @@ mod tests {
                     assert_eq!(args["company"], "ACME");
                     if request.route.ends_with("_overview") {
                         assert_eq!(args["period"], "Current Fiscal Year");
-                        json!({"currency":"USD","position":{(metric):{"value":300}},
+                        json!({"currency":"USD","position":{(metric):{"value":12300,"count":1}},
                             "period_range":{"from_date":"2026-01-01","to_date":"2026-12-31"}})
                     } else if request.route.ends_with("_transactions") {
                         assert_eq!(args["doc_type"], "All");
@@ -446,22 +694,87 @@ mod tests {
                     } else {
                         assert!(request.route.ends_with("_receivables") || request.route.ends_with("_payables"));
                         assert_eq!(args.as_object().unwrap().len(), 2);
-                        json!({"currency":"USD", "outstanding":{"value":200}, "overdue":{"value":0}, "advances":{"value":25}})
+                        json!({"currency":"USD", "outstanding":{"value":200,"unpaid_count":2,"days_to_pay":1}, "overdue":{"value":0}, "advances":{"value":25}})
                     }
                 };
                 DeskReply::json(json!({"message":message}))
             });
             let client = ErpClient::from_session_sid(&server.url, "fixture-sid").unwrap();
             let boot = json!({"user":{"can_read":[invoice,"GL Entry"],"defaults":{"company":["ACME"]}}});
-            let (_, overview) = load(&client, doctype, "PARTY", Some(&boot));
-            let overview = overview.unwrap();
+            let (_, overview) = load(&client, doctype, "PARTY", Some(&boot), None);
+            let mut overview = overview.unwrap();
             let party = PartyOverview::for_doctype(doctype).unwrap();
-            assert_eq!(overview.cards(doctype, Some(&boot)).len(), 4);
-            assert_eq!(overview.cards(doctype, Some(&boot))[0], (format!("{} USD 300", party.net_label), report));
+            let cards = overview.project(doctype, "PARTY", None, Some(&boot)).position;
+            assert_eq!(cards.row_count(), 4);
+            let net = cards.row_data(0).unwrap();
+            assert_eq!((net.label.as_str(), net.value.as_str(), net.target.as_str()), (party.net_label, "USD 12,300", report));
+            assert_eq!(net.caption, if doctype == "Customer" { "1 invoice" } else { "1 bill" });
+            assert_eq!(cards.row_data(1).unwrap().caption, "2 unpaid · 1 day to pay");
+            assert_eq!(cards.row_data(2).unwrap().caption, "Nothing overdue");
+            assert_eq!(cards.row_data(3).unwrap().caption, if doctype == "Customer" { "Not applied to 2 unpaid invoices" } else { "Not applied to 2 unpaid bills" });
             let filters = overview.filters(&party, "PARTY", report).unwrap();
             assert_eq!(Value::Object(filters), json!({"tree_type":doctype,"entity":["PARTY"],"doc_type":invoice,
                 "company":"ACME","from_date":"2026-01-01","to_date":"2026-12-31","value_quantity":"Value"}));
+            overview.balances["advances"]["value"] = json!(0);
+            assert_eq!(overview.cards(doctype, Some(&boot))[3].caption, "No unapplied payments");
+            overview.balances["advances"]["value"] = Value::Null;
+            let advances = overview.cards(doctype, Some(&boot)).pop().unwrap();
+            assert_eq!(advances.caption, "Not available with your permissions");
+            assert_eq!(advances.target, if doctype == "Customer" { "Accounts Receivable" } else { "" });
+            overview.finish(Dataset::Balances, Ok(Value::Null));
+            overview.finish(Dataset::Position, Err(()));
+            let details = overview.project(doctype, "PARTY", None, Some(&boot));
+            assert_eq!(details.position.row_count(), 1);
+            assert_eq!(details.position.row_data(0).unwrap().caption, party.overview_error());
+            assert_eq!(details.pipeline_status, party.overview_error());
         }
+    }
+
+    #[test]
+    fn party_overview_no_activity_creates_through_the_party_make_methods() {
+        use super::super::desktop_test_support::{run_ui, DeskFixture};
+        run_ui(|events| {
+            for (doctype, target, denied) in [("Customer", "Quotation", "Sales Order"),
+                ("Supplier", "Request for Quotation", "Purchase Order")] {
+                let server = DeskServer::new(|request| {
+                    if request.route.ends_with("make_mapped_doc") {
+                        assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                            "method": "erpnext.selling.doctype.customer.customer.make_quotation",
+                            "source_name": "PARTY", "args": "", "selected_children": "{}",
+                        }));
+                        return DeskReply::json(json!({"message": {"doctype": "Quotation", "party_name": "PARTY"}}));
+                    }
+                    DeskReply::json(json!({"message": []}))
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: doctype.into(), name: "PARTY".into() });
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec![doctype.into(), target.into()];
+                    state.frappe_current_document = "PARTY".into();
+                    state.frappe_current_document_payload = Some(json!({"doctype": doctype, "name": "PARTY"}));
+                    state.frappe_boot = Some(json!({"user": {"can_create": [target]}}));
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs": [{"doctype": "DocType", "name": doctype,
+                        "fields": [{"fieldname": "overview_html", "fieldtype": "HTML"}]}]}));
+                    state.frappe_metadata.insert(target.into(), json!({"docs": [{"doctype": "DocType", "name": target, "fields": []}]}));
+                    let (companies, _) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref(), None);
+                    state.desk_loads.form_extras.get_or_insert_with(Default::default).customer_companies = companies;
+                    repaint_frappe_form(&fixture.app, &mut state);
+                }
+                let panel = fixture.app.get_frappe_form_panels().row_data(0).unwrap();
+                assert_eq!(panel.title, "No activity yet");
+                assert_eq!(panel.actions.row_count(), 1);
+                let action = panel.actions.row_data(0).unwrap();
+                assert_eq!(action.label, format!("New {target}"));
+                fixture.app.invoke_frappe_dashboard_create(denied.into(), action.field.clone());
+                assert!(matches!(fixture.desk.borrow().router.current(), Route::Form { .. }));
+                fixture.app.invoke_frappe_dashboard_create(action.target, action.field);
+                events.until(target, || matches!(fixture.desk.borrow().router.current(), Route::NewForm { doctype } if doctype == target));
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                if doctype == "Customer" { assert_eq!(doc["party_name"], "PARTY"); }
+                else { assert_eq!(doc["suppliers"][0]["supplier"], "PARTY"); }
+            }
+        });
     }
 
     #[test]
@@ -510,10 +823,12 @@ mod tests {
                 state.frappe_metadata.insert(RECONCILIATION.into(), json!({"docs": [{
                     "name": RECONCILIATION, "doctype": "DocType", "issingle": 1, "fields": [],
                 }]}));
-                let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Customer", "Cust-A", state.frappe_boot.as_ref());
+                let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Customer", "Cust-A", state.frappe_boot.as_ref(), None);
                 let overview = overview.unwrap();
-                assert_eq!(overview.cards("Customer", state.frappe_boot.as_ref()).last().unwrap().1, RECONCILIATION);
-                assert_eq!(overview.cards("Customer", None).last().unwrap().1, "Accounts Receivable");
+                let card = overview.cards("Customer", state.frappe_boot.as_ref()).pop().unwrap();
+                assert_eq!(card.target, RECONCILIATION);
+                assert_eq!(card.caption, "Reconcile with 2 unpaid invoices");
+                assert_eq!(overview.cards("Customer", None).last().unwrap().target, "Accounts Receivable");
                 state.desk_loads.form_extras.get_or_insert_with(Default::default).party_overview = Some(overview);
             }
             fixture.app.invoke_frappe_dashboard_create(RECONCILIATION.into(), "party_overview".into());
