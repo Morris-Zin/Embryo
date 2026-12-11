@@ -117,7 +117,35 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
         table["cannot_add_rows"] = 1.into();
         table["cannot_delete_rows"] = 1.into();
     }
-    let child = extract_doctype_meta(payload, table["options"].as_str()?)?;
+    let mut child = extract_doctype_meta(payload, table["options"].as_str()?)?;
+    if doctype == "Item" && key == "attributes" {
+        let locked = state.frappe_current_document_payload.as_ref()
+            .is_some_and(|doc| super::super::form::item_variant_attributes_locked(doc, key));
+        if let Some(value) = child["fields"].as_array_mut().into_iter().flatten()
+            .find(|field| field["fieldname"] == "attribute_value")
+        {
+            value["hidden"] = serde_json::json!(!locked);
+        }
+    }
+    if doctype == "Item Variant Settings" && key == "fields" {
+        if let Some(meta) = state.desk_loads.form_extras.as_ref().and_then(|extras| extras.variant_settings_item_meta.as_ref()) {
+            let doc = state.frappe_current_document_payload.as_ref()?;
+            let options = super::item_variants::copy_field_options(meta, doc);
+            if let Some(field) = child["fields"].as_array_mut().into_iter().flatten()
+                .find(|field| field["fieldname"] == "field_name")
+            {
+                field["fieldtype"] = "Select".into();
+                field["options"] = options.join("\n").into();
+            }
+        }
+    }
+    if doctype == "Stock Entry" && key == "additional_costs" {
+        if let Some(currency) = state.frappe_current_document_payload.as_ref()
+            .and_then(|doc| super::super::boot::frappe_company_currency(state.frappe_boot.as_ref(), doc))
+        {
+            child["__stock_company_currency"] = currency.into();
+        }
+    }
     Some((table, child))
 }
 
@@ -134,6 +162,7 @@ fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
         || !app.get_frappe_show_primary_action() && !reconciliation_editable
         || doc["docstatus"].as_i64().unwrap_or(0) != 0
         || super::journal_actions::reversal_field_locked(doc, table["fieldname"].as_str().unwrap_or_default())
+        || super::super::form::item_variant_attributes_locked(doc, table["fieldname"].as_str().unwrap_or_default())
         || value_is_truthy(table.get("read_only"))
 }
 
@@ -502,7 +531,7 @@ fn edit_grid_field(
     }
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
     if stock_entry::handles(doc, table_key, field) {
-        edit_stock_entry_row(app, state, desk, row, field);
+        edit_stock_entry_row(app, state, desk, table_key, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
         edit_journal_account(app, state, desk, row, field);
     } else if item_uom_cell(doc, table_key, field) {
@@ -1003,7 +1032,7 @@ pub(super) fn refresh_transaction_item_edit(
 }
 
 fn edit_stock_entry_row(
-    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, field: &str,
+    app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, table: &str, index: usize, field: &str,
 ) {
     let (Some(client), Some(mut doc)) = (state.erp_client.clone(), state.frappe_current_document_payload.clone())
     else { return };
@@ -1011,14 +1040,20 @@ fn edit_stock_entry_row(
     let boot = state.frappe_boot.clone();
     let metadata = state.frappe_metadata.get("Stock Entry").cloned();
     let item_changed = field == "item_code";
+    let additional_cost = table == "additional_costs";
     let field = field.to_owned();
     let original = doc.clone();
-    spawn_form_operation(app, desk, move || {
+    spawn_form_operation(app, desk, move || -> Result<_, String> {
         let settings = TransactionSettings {
             defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
         };
         let precision = settings.precision(&doc);
-        stock_entry::edit_row(&client, &mut doc, index, &field, &precision).map(|()| doc)
+        if additional_cost {
+            stock_entry::edit_additional_cost(&client, &mut doc, index, &field, boot.as_ref(), &precision)?;
+        } else {
+            stock_entry::edit_row(&client, &mut doc, index, &field, &precision)?;
+        }
+        Ok(doc)
     }, move |app, state, desk, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) {
             return;
@@ -1516,7 +1551,7 @@ pub(super) fn choose_child_link(
         return;
     }
     if stock_item {
-        edit_stock_entry_row(app, state, desk, modal.row_index, field);
+        edit_stock_entry_row(app, state, desk, &modal.table_fieldname, modal.row_index, field);
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
     } else if item_uom {
@@ -1625,7 +1660,8 @@ pub(super) fn choose_form_link(
         }).collect();
         let mut warning = None;
         let defaults = if let Some((mut draft, boot)) = draft {
-            if set_edited_field(&mut draft, &key, "Link", name) || stock_warehouses::handles(&draft, &key) {
+            let stock_warehouse = stock_warehouses::handles(&draft, &key);
+            if set_edited_field(&mut draft, &key, "Link", name) || stock_warehouse && key != "outgoing_stock_entry" {
                 let previous_purpose = draft["purpose"].clone();
                 // Customer and supplier links can fetch the fields used to default an in-transit warehouse.
                 for (field, value, only_empty) in fetched.drain(..) {
@@ -1637,7 +1673,7 @@ pub(super) fn choose_form_link(
                     defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
                     metadata: metadata.as_ref(),
                 };
-                if stock_warehouses::handles(&draft, &key) {
+                if stock_warehouse {
                     let precision = settings.precision(&draft);
                     stock_warehouses::apply_header(&client, &mut draft, &key, &previous_purpose, &precision)?;
                 } else {

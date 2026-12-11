@@ -1607,6 +1607,7 @@ export component AppWindow inherits Window {
         secondary-label: root.quick-entry-doctype == "Map Raw Materials to Finished Goods" ? "Auto Assign"
             : self.selection-dialog ? "" : "Edit Full Form";
         fields: root.quick-entry-fields;
+        description: root.quick-entry-prompt-title == "Select Attribute Values" ? "Select at least one attribute value." : "";
         error-message: root.quick-entry-error;
         busy: root.quick-entry-busy;
         field-edited(k, v) => { root.quick-entry-field-edited(k, v); }
