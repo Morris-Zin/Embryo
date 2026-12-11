@@ -2342,7 +2342,8 @@ pub(crate) fn refresh_frappe_form_with_document(
         return;
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
-    let draft_before_load = loaded.is_some().then(|| state.frappe_current_document_payload.clone());
+    let refresh_journal = doctype == "Journal Entry" && (loaded.is_none() || !state.frappe_form_dirty);
+    let draft_before_load = (loaded.is_some() || refresh_journal).then(|| state.frappe_current_document_payload.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
@@ -2455,10 +2456,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                 }
                 document
             };
-            let journal_refresh = journal_entry::refresh_draft(&client, &mut document,
-                &super::transaction_totals::TransactionSettings {
+            let journal_refresh = if refresh_journal {
+                journal_entry::refresh_draft(&client, &mut document, &super::transaction_totals::TransactionSettings {
                     defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
-                });
+                })
+            } else { (false, None) };
             let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)

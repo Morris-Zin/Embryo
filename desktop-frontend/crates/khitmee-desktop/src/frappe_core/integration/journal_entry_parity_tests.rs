@@ -79,31 +79,31 @@ fn selecting_bank_account_fetches_and_triggers_the_gl_account() {
     run_ui(|events| {
         let server = DeskServer::new(|request| DeskReply::json(json!({"message":match request.route.as_str() {
             FETCH => json!({"name":"BA-1","account":"Cash at Bank"}),
-            ACCOUNT => json!({"account_type":"Bank","account_currency":"MMK","exchange_rate":1,"bank_account":"BA-1"}),
+            ACCOUNT => json!({"account_type":"Bank","account_currency":"USD","exchange_rate":2,"bank_account":"BA-1"}),
             _ => json!({}),
         }})));
         let fixture = fixture(&server, ENTRY, "JV-1", json!([
             {"doctype":"DocType","name":ENTRY,"fields":[{"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"}]},
             {"doctype":"DocType","name":"Journal Entry Account","fields":[{"fieldname":"bank_account","fieldtype":"Link","options":"Bank Account","ignore_user_permissions":0}]}
-        ]), json!({"doctype":ENTRY,"name":"JV-1","docstatus":0,"company":"Co","posting_date":"2026-12-09",
+        ]), json!({"doctype":ENTRY,"name":"JV-1","docstatus":0,"company":"Co","posting_date":"2026-12-09","multi_currency":1,
             "accounts":[{"doctype":"Journal Entry Account","name":"row","debit_in_account_currency":30,"exchange_rate":1}]}));
         let app = &fixture.app;
         app.set_frappe_show_primary_action(true);
         app.invoke_frappe_grid_edit("accounts".into(), 0, "bank_account".into(), "BA-1".into());
-        events.until("bank account fetched", || !app.get_frappe_form_busy());
+        events.until("bank account fetched and projected", || fixture.state.borrow().desk_loads.form_enriched);
         let state = fixture.state.borrow();
         let row = &state.frappe_current_document_payload.as_ref().unwrap()["accounts"][0];
         assert_eq!(row["account"], "Cash at Bank");
         assert_eq!(row["bank_account"], "BA-1");
-        assert_eq!(row["debit"].as_f64(), Some(30.0));
+        assert_eq!(row["debit"].as_f64(), Some(60.0));
         let requests = server.requests.lock().unwrap();
-        assert_eq!(requests[0].route, FETCH);
+        let requests: Vec<_> = requests.iter().filter(|request| matches!(request.route.as_str(), FETCH | ACCOUNT | RATE)).collect();
+        assert_eq!(requests.iter().map(|request| request.route.as_str()).collect::<Vec<_>>(), [FETCH, ACCOUNT]);
         assert_eq!(form_args(&requests[0].body), HashMap::from([
             ("txt".into(),"BA-1".into()), ("docname".into(),"BA-1".into()), ("doctype".into(),"Bank Account".into()),
             ("reference_doctype".into(),"Journal Entry Account".into()), ("fields_to_fetch".into(),"[\"account\"]".into()),
             ("page_length".into(),"15".into()), ("link_fieldname".into(),"bank_account".into()), ("ignore_user_permissions".into(),"0".into()),
         ]));
-        assert_eq!(requests[1].route, ACCOUNT);
         assert_eq!(serde_json::from_str::<Value>(&requests[1].body).unwrap(), json!({
             "account":"Cash at Bank","date":"2026-12-09","company":"Co","debit":30.0,"credit":0.0,"exchange_rate":1}));
     });
