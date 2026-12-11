@@ -719,15 +719,18 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             edited(val) => { root.field-edited(field.key, val); }
                         }
 
-                        if field.fieldtype == "Select": Select {
-                            horizontal-stretch: 1;
+                        if field.fieldtype == "Select": Rectangle {
                             height: 32px;
-                            model: field.select-options;
-                            selected-index: field.select-index;
-                            accessible-name: field.label;
-                            placeholder-text: "";
-                            enabled: !root.busy && !field.read-only;
-                            selected(value) => { root.field-edited(field.key, value); }
+                            Select {
+                                width: parent.width;
+                                height: parent.height;
+                                model: field.select-options;
+                                selected-index: field.select-index;
+                                accessible-name: field.label;
+                                placeholder-text: "";
+                                enabled: !root.busy && !field.read-only;
+                                selected(value) => { root.field-edited(field.key, value); }
+                            }
                         }
 
                         if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
