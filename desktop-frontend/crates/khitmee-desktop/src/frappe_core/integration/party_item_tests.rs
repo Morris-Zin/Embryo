@@ -20,6 +20,7 @@ fn party_item_rules_search_and_load_more_use_the_same_desk_result() {
             doctype: "Supplier".into(), name: "Supplier-A".into(),
         });
         let app = &fixture.app;
+        crate::PILOT_STATE.with(|slot| *slot.borrow_mut() = Some(fixture.state.clone()));
         {
             let mut state = fixture.state.borrow_mut();
             state.frappe_doctypes = vec!["Supplier".into()];
@@ -62,6 +63,7 @@ fn party_item_rules_search_and_load_more_use_the_same_desk_result() {
         assert_eq!(reads.len(), 1);
         assert_eq!(serde_json::from_str::<Value>(&reads[0].body).unwrap(),
             json!({"party_type": "Supplier", "party": "Supplier-A"}));
+        crate::PILOT_STATE.with(|slot| slot.borrow_mut().take());
     });
 }
 
