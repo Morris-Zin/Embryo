@@ -2220,6 +2220,8 @@ async fn replay_set_b_contributions_in_snapshot(
 struct ReplayAverageSle {
     valuation_rate: f64,
     stock_queue: String,
+    voucher_type: String,
+    voucher_no: String,
 }
 
 struct ZeroPredecessorContext {
@@ -2284,6 +2286,8 @@ struct ReplayPredecessorRow {
     stock_value: f64,
     valuation_rate: f64,
     stock_queue: String,
+    voucher_type: String,
+    voucher_no: String,
     posting_datetime: NaiveDateTime,
 }
 
@@ -2310,7 +2314,8 @@ async fn fetch_zero_predecessor_contexts(
             let creation_q = sql_quote_datetime(spec.creation);
             branches.push(format!(
                 "(SELECT 1 AS `_rs`, {idx} AS `context_key`, `stock_value`, \
-                        `valuation_rate`, COALESCE(`stock_queue`, '') AS `stock_queue`, `posting_datetime` \
+                        `valuation_rate`, COALESCE(`stock_queue`, '') AS `stock_queue`, \
+                        COALESCE(`voucher_type`, '') AS `voucher_type`, COALESCE(`voucher_no`, '') AS `voucher_no`, `posting_datetime` \
                  FROM `{tab_sle}` \
                  WHERE `company` = {company_q} \
                    AND `item_code` = {item_q} \
@@ -2352,6 +2357,16 @@ async fn fetch_zero_predecessor_contexts(
             .ok()
             .flatten()
             .unwrap_or_default();
+        let voucher_type = row
+            .try_get::<Option<String>, _>("voucher_type")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let voucher_no = row
+            .try_get::<Option<String>, _>("voucher_no")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let posting_datetime = row
             .try_get::<Option<NaiveDateTime>, _>("posting_datetime")
             .ok()
@@ -2363,6 +2378,8 @@ async fn fetch_zero_predecessor_contexts(
                     stock_value,
                     valuation_rate,
                     stock_queue,
+                    voucher_type,
+                    voucher_no,
                     posting_datetime,
                 },
             );
@@ -2385,6 +2402,8 @@ async fn fetch_zero_predecessor_contexts(
                 (row.posting_datetime <= spec.line_posting_datetime).then(|| ReplayAverageSle {
                     valuation_rate: row.valuation_rate,
                     stock_queue: row.stock_queue.clone(),
+                    voucher_type: row.voucher_type.clone(),
+                    voucher_no: row.voucher_no.clone(),
                 })
             });
             derived_boundaries.insert(idx, boundary);
@@ -2405,7 +2424,8 @@ async fn fetch_zero_predecessor_contexts(
                 let line_posting_q = sql_quote_datetime(spec.line_posting_datetime);
                 branches.push(format!(
                     "(SELECT 2 AS `_rs`, {idx} AS `context_key`, \
-                            `valuation_rate`, COALESCE(`stock_queue`, '') AS `stock_queue` \
+                            `valuation_rate`, COALESCE(`stock_queue`, '') AS `stock_queue`, \
+                            COALESCE(`voucher_type`, '') AS `voucher_type`, COALESCE(`voucher_no`, '') AS `voucher_no` \
                      FROM `{tab_sle}` \
                      WHERE `company` = {company_q} \
                        AND `item_code` = {item_q} \
@@ -2439,11 +2459,23 @@ async fn fetch_zero_predecessor_contexts(
                 .ok()
                 .flatten()
                 .unwrap_or_default();
+            let voucher_type = row
+                .try_get::<Option<String>, _>("voucher_type")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let voucher_no = row
+                .try_get::<Option<String>, _>("voucher_no")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             fetched_boundaries.insert(
                 context_idx,
                 ReplayAverageSle {
                     valuation_rate,
                     stock_queue,
+                    voucher_type,
+                    voucher_no,
                 },
             );
         }
@@ -2458,20 +2490,30 @@ async fn fetch_zero_predecessor_contexts(
     };
 
     let mut last_valuation_indices = Vec::new();
-    for (idx, (_, spec)) in entries.iter().enumerate() {
+    let mut last_valuation_rates: HashMap<usize, f64> = HashMap::new();
+    for (idx, (key, spec)) in entries.iter().enumerate() {
         let predecessor_stock_value = predecessor_rows.get(&idx).map(|row| row.stock_value);
         if matches!(predecessor_stock_value, Some(value) if value != 0.0) {
             continue;
         }
-        let boundary_rate = boundary_for_idx(idx)
+        let boundary = boundary_for_idx(idx);
+        let boundary_rate = boundary
             .as_ref()
             .and_then(|boundary| average_rate_from_boundary(boundary, spec.qty, &spec.valuation_method));
-        if boundary_rate.is_none() {
+        if boundary_rate.is_some() {
+            continue;
+        }
+        let Some(boundary) = boundary else {
+            continue;
+        };
+        let same_voucher = boundary.voucher_no == key.2 && boundary.voucher_type == "Sales Invoice";
+        if !same_voucher && boundary.valuation_rate.is_finite() && boundary.valuation_rate >= 0.0 {
+            last_valuation_rates.insert(idx, boundary.valuation_rate);
+        } else {
             last_valuation_indices.push(idx);
         }
     }
 
-    let mut last_valuation_rates: HashMap<usize, f64> = HashMap::new();
     if !last_valuation_indices.is_empty() {
         let mut last_valuation_statements = Vec::new();
         for chunk in last_valuation_indices.chunks(100) {
@@ -2930,6 +2972,8 @@ mod tests {
         let boundary = ReplayAverageSle {
             valuation_rate: 12.5,
             stock_queue: "[]".to_string(),
+            voucher_type: "Stock Entry".to_string(),
+            voucher_no: "STE-0001".to_string(),
         };
         assert_eq!(average_rate_from_boundary(&boundary, 1.0, "FIFO"), None);
         assert_eq!(
