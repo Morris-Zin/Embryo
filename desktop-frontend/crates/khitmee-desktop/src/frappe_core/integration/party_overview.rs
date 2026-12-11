@@ -72,17 +72,22 @@ pub(in crate::frappe_core) fn load(
 }
 
 impl Overview {
-    pub(in crate::frappe_core) fn cards(&self, doctype: &str) -> Vec<(String, &'static str)> {
+    pub(in crate::frappe_core) fn cards(&self, doctype: &str, boot: Option<&Value>) -> Vec<(String, &'static str)> {
         let Some(party) = PartyOverview::for_doctype(doctype) else { return Vec::new() };
+        let can_reconcile = frappe_boot_user_can(boot, "can_write", RECONCILIATION)
+            && crate::frappe_report::format::value_as_f64(&self.balances["advances"]["value"]).is_some_and(|value| value != 0.0)
+            && crate::frappe_report::format::value_as_f64(&self.balances["outstanding"]["unpaid_count"]).is_some_and(|value| value > 0.0);
+        let advance_target = if can_reconcile { RECONCILIATION } else { party.ledger };
         [
             (party.net_label, &self.sales["position"][party.net], party.analytics, &self.sales),
             (party.balance_label, &self.balances["outstanding"], party.ledger, &self.balances),
             ("Overdue", &self.balances["overdue"], party.ledger, &self.balances),
-            (party.advances_label, &self.balances["advances"], party.ledger, &self.balances),
+            (party.advances_label, &self.balances["advances"], advance_target, &self.balances),
         ].into_iter().filter_map(|(label, card, report, source)| {
             let value = crate::frappe_report::format::value_as_f64(card.get("value")?)?;
             let currency = source["currency"].as_str().unwrap_or_default();
-            Some((format!("{label} {currency} {value:.0}"), report))
+            let suffix = if report == RECONCILIATION { " · Reconcile" } else { "" };
+            Some((format!("{label} {currency} {value:.0}{suffix}"), report))
         }).collect()
     }
 
@@ -101,15 +106,85 @@ impl Overview {
     }
 }
 
-pub(super) fn navigate(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, report: &str) {
+pub(super) fn navigate(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, report: &str) {
     let doctype = active_frappe_doctype(state);
     let Some(party) = PartyOverview::for_doctype(doctype) else { return };
     let Some(overview) = state.desk_loads.form_extras.as_ref().and_then(|extras| extras.party_overview.as_ref())
     else { return };
-    if overview.cards(doctype).iter().any(|(_, target)| *target == report) {
-        if let Some(filters) = overview.filters(&party, &state.frappe_current_document, report) {
-            open_report_async(app, state, desk, report, ReportEntry::Query, filters);
+    if !overview.cards(doctype, state.frappe_boot.as_ref()).iter().any(|(_, target)| *target == report) {
+        return;
+    }
+    if report == RECONCILIATION {
+        let company = overview.company.clone();
+        let name = state.frappe_current_document.clone();
+        open_reconciliation(app, state, desk, company, party.doctype, name);
+    } else if let Some(filters) = overview.filters(&party, &state.frappe_current_document, report) {
+        open_report_async(app, state, desk, report, ReportEntry::Query, filters);
+    }
+}
+
+fn open_reconciliation(
+    app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers,
+    company: String, party_type: &'static str, party: String,
+) {
+    let Some(client) = state.erp_client.clone() else { return };
+    navigate_route(app, state, desk, Route::Form { doctype: RECONCILIATION.into(), name: RECONCILIATION.into() });
+    app.set_frappe_document_title(RECONCILIATION.into());
+    spawn_desk_load(app, &state.desk_loads.form, move || {
+        reconciliation_document(&client, &company, party_type, &party)
+    }, |app, state, _, result| match result {
+        Ok((document, feedback)) => {
+            super::super::form::refresh_frappe_form_with_document(app, state, RECONCILIATION, Some(document));
+            if let Some(message) = feedback {
+                show_alert(message, "orange");
+            }
         }
+        Err(error) => show_frappe_form_error(app, RECONCILIATION, &friendly_message(error.as_ref())),
+    });
+}
+
+const RECONCILIATION: &str = "Payment Reconciliation";
+
+fn reconciliation_document(
+    client: &ErpClient, company: &str, party_type: &str, party: &str,
+) -> khitmee_erp::ErpResult<(Value, Option<String>)> {
+    let mut doc = client.load_single_doc(RECONCILIATION)?.doc;
+    if doc["doctype"] != RECONCILIATION || doc["name"] != RECONCILIATION {
+        return Err("Desk did not return the Payment Reconciliation form".into());
+    }
+    doc["company"] = company.into();
+    doc["party_type"] = party_type.into();
+    doc["party"] = party.into();
+    for field in ["invoices", "payments", "allocation"] {
+        doc[field] = json!([]);
+    }
+    doc["receivable_payable_account"] = "".into();
+    doc["default_advance_account"] = "".into();
+    let result = (|| -> khitmee_erp::ErpResult<Option<Value>> {
+        let accounts = client.post_method("erpnext.accounts.party.get_party_account", &json!({
+            "company": company, "party_type": party_type, "party": party, "include_advance": 1,
+        }))?;
+        let account = accounts.as_str().or_else(|| accounts[0].as_str()).unwrap_or_default();
+        doc["receivable_payable_account"] = account.into();
+        doc["default_advance_account"] = accounts[1].as_str().unwrap_or_default().into();
+        if account.is_empty() {
+            return Ok(None);
+        }
+        client.update_draft_from_document_method(&doc, "get_unreconciled_entries").map(Some)
+    })();
+    match result {
+        Ok(Some(doc)) => {
+            let has = |key: &str| doc[key].as_array().is_some_and(|rows| !rows.is_empty());
+            let message = match (has("invoices"), has("payments")) {
+                (false, false) => Some("No Unreconciled Invoices and Payments found for this party and account"),
+                (false, true) => Some("No Outstanding Invoices found for this party"),
+                (true, false) => Some("No Unreconciled Payments found for this party"),
+                _ => None,
+            };
+            Ok((doc, message.map(str::to_owned)))
+        }
+        Ok(None) => Ok((doc, None)),
+        Err(error) => Ok((doc, Some(friendly_message(error.as_ref())))),
     }
 }
 
@@ -151,11 +226,77 @@ mod tests {
             let (_, overview) = load(&client, doctype, "PARTY", Some(&boot));
             let overview = overview.unwrap();
             let party = PartyOverview::for_doctype(doctype).unwrap();
-            assert_eq!(overview.cards(doctype).len(), 4);
-            assert_eq!(overview.cards(doctype)[0], (format!("{} USD 300", party.net_label), report));
+            assert_eq!(overview.cards(doctype, Some(&boot)).len(), 4);
+            assert_eq!(overview.cards(doctype, Some(&boot))[0], (format!("{} USD 300", party.net_label), report));
             let filters = overview.filters(&party, "PARTY", report).unwrap();
             assert_eq!(Value::Object(filters), json!({"tree_type":doctype,"entity":["PARTY"],"doc_type":invoice,
                 "company":"ACME","from_date":"2026-01-01","to_date":"2026-12-31","value_quantity":"Value"}));
         }
+    }
+
+    #[test]
+    fn party_overview_shortcut_loads_unreconciled_entries_for_the_selected_party() {
+        use super::super::desktop_test_support::{run_ui, DeskFixture};
+        run_ui(|events| {
+            const LOADER: &str = "POST /api/method/frappe.desk.form.load.getdoc";
+            const ACCOUNT: &str = "POST /api/method/erpnext.accounts.party.get_party_account";
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                LOADER => DeskReply::json(json!({"docs": [{
+                    "doctype": RECONCILIATION, "name": RECONCILIATION, "company": "Previous Company",
+                    "invoices": [{"invoice_number": "STALE"}],
+                }]})),
+                ACCOUNT => DeskReply::json(json!({"message": ["Debtors - West", "Advances - West"]})),
+                route if route.ends_with("get_customer_companies") => DeskReply::json(json!({"message": ["West"]})),
+                route if route.ends_with("get_customer_receivables") => DeskReply::json(json!({"message": {
+                    "currency": "USD", "advances": {"value": 30}, "outstanding": {"unpaid_count": 2},
+                }})),
+                "POST /api/method/run_doc_method" => {
+                    let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
+                    let form: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+                    assert_eq!(form["method"], "get_unreconciled_entries");
+                    let mut doc: Value = serde_json::from_str(&form["docs"]).unwrap();
+                    assert_eq!(doc["company"], "West");
+                    assert_eq!(doc["party_type"], "Customer");
+                    assert_eq!(doc["party"], "Cust-A");
+                    assert_eq!(doc["receivable_payable_account"], "Debtors - West");
+                    assert_eq!(doc["default_advance_account"], "Advances - West");
+                    assert_eq!(doc["invoices"], json!([]));
+                    doc["invoices"] = json!([{"invoice_number": "INV-001"}]);
+                    doc["payments"] = json!([{"reference_name": "PAY-001"}]);
+                    DeskReply::json(json!({"docs": [doc]}))
+                }
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let route = Route::Form { doctype: "Customer".into(), name: "Cust-A".into() };
+            let fixture = DeskFixture::signed_in(&server.url, route.clone());
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Customer".into()];
+                state.frappe_current_document = "Cust-A".into();
+                state.frappe_boot = Some(json!({"user": {
+                    "can_read": ["Sales Invoice", "GL Entry"], "can_write": [RECONCILIATION],
+                }}));
+                state.frappe_metadata.insert(RECONCILIATION.into(), json!({"docs": [{
+                    "name": RECONCILIATION, "doctype": "DocType", "issingle": 1, "fields": [],
+                }]}));
+                let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Customer", "Cust-A", state.frappe_boot.as_ref());
+                let overview = overview.unwrap();
+                assert_eq!(overview.cards("Customer", state.frappe_boot.as_ref()).last().unwrap().1, RECONCILIATION);
+                assert_eq!(overview.cards("Customer", None).last().unwrap().1, "Accounts Receivable");
+                state.desk_loads.form_extras.get_or_insert_with(Default::default).party_overview = Some(overview);
+            }
+            fixture.app.invoke_frappe_dashboard_create(RECONCILIATION.into(), "party_overview".into());
+            events.until("reconciliation invoices", || fixture.state.borrow().frappe_current_document_payload.as_ref()
+                .is_some_and(|doc| doc["invoices"][0]["invoice_number"] == "INV-001"));
+            assert_eq!(fixture.desk.borrow().router.current(), &Route::Form {
+                doctype: RECONCILIATION.into(), name: RECONCILIATION.into(),
+            });
+            assert_eq!(fixture.desk.borrow().router.previous(), Some(&route));
+            let requests = server.requests.lock().unwrap();
+            let request = requests.iter().find(|request| request.route == ACCOUNT).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), json!({
+                "company": "West", "party_type": "Customer", "party": "Cust-A", "include_advance": 1,
+            }));
+        });
     }
 }
