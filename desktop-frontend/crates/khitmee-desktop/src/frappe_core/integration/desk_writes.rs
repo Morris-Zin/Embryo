@@ -266,6 +266,7 @@ pub(super) fn bind_grid(
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
             super::master_fields::initialize_child(doc, key.as_str(), index);
+            material_request::initialize_row(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
                 journal_entry::initialize_account(doc, index, frappe_boot.as_ref());
                 refresh_journal_totals(&mut state, key.as_str());
@@ -335,6 +336,7 @@ pub(super) fn bind_grid(
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
                 super::master_fields::initialize_child(&mut draft, key.as_str(), index);
+                material_request::initialize_row(&mut draft, key.as_str(), index);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
                     stock_entry::inherit_tracking_preference(&mut draft["items"][index], legacy_tracking);
@@ -533,7 +535,9 @@ fn edit_grid_field(
         return true;
     }
     let Some(doc) = state.frappe_current_document_payload.as_ref() else { return false; };
-    if stock_entry::handles(doc, table_key, field) {
+    if material_request::handles_row(doc, table_key, field) {
+        edit_material_request_row(app, state, desk, row, field);
+    } else if stock_entry::handles(doc, table_key, field) {
         edit_stock_entry_row(app, state, desk, table_key, row, field);
     } else if journal_entry::handles(doc, table_key, field) {
         edit_journal_account(app, state, desk, row, field);
@@ -899,6 +903,43 @@ fn transaction_item_doctype(doctype: &str) -> bool {
         "Quotation" | "Sales Order" | "Delivery Note" | "Sales Invoice"
             | "Supplier Quotation" | "Purchase Order" | "Purchase Receipt" | "Purchase Invoice"
     )
+}
+
+pub(super) fn edit_material_request_row(
+    app: &AppWindow,
+    state: &PilotState,
+    desk: &FullDeskControllers,
+    index: usize,
+    field: &str,
+) {
+    let (Some(client), Some(mut doc)) = (
+        state.erp_client.clone(),
+        state.frappe_current_document_payload.clone(),
+    ) else {
+        return;
+    };
+    let boot = state.frappe_boot.clone().unwrap_or(Value::Null);
+    let field = field.to_owned();
+    let original = doc.clone();
+    spawn_form_operation(app, desk, move || -> Result<_, String> {
+        let warning = material_request::edit_row(&client, &boot, &mut doc, index, &field)?;
+        Ok((doc, warning))
+    }, move |app, state, desk, result| {
+        if state.frappe_current_document_payload.as_ref() != Some(&original) {
+            return;
+        }
+        match result {
+            Ok((doc, warning)) => {
+                show_transaction_item_result(app, state, desk, doc, Some((index, None)), None);
+                if let Some(warning) = warning {
+                    app.set_frappe_message_title("Message".into());
+                    app.set_frappe_message_text(warning.into());
+                    app.set_frappe_message_open(true);
+                }
+            }
+            Err(error) => show_alert(error, "red"),
+        }
+    });
 }
 
 pub(super) fn tax_row_trigger_field(field: &str) -> bool {
@@ -1538,8 +1579,10 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
     let item_uom = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
+    let material_item = state.frappe_current_document_payload.as_ref()
+        .is_some_and(|doc| material_request::handles_row(doc, &modal.table_fieldname, field));
     if app.get_frappe_form_busy()
-        && (tax_account || stock_item || journal_account || stock_warehouse
+        && (tax_account || stock_item || journal_account || stock_warehouse || material_item
             || item_uom && !app.get_item_uom_lookup_pending())
     {
         return;
@@ -1562,7 +1605,9 @@ pub(super) fn choose_child_link(
     if super::master_fields::child_edited(app, state, desk, &modal.table_fieldname, modal.row_index, field) {
         return;
     }
-    if stock_item {
+    if material_item {
+        edit_material_request_row(app, state, desk, modal.row_index, field);
+    } else if stock_item {
         edit_stock_entry_row(app, state, desk, &modal.table_fieldname, modal.row_index, field);
     } else if journal_account {
         edit_journal_account(app, state, desk, modal.row_index, field);
@@ -1631,6 +1676,7 @@ pub(super) fn choose_form_link(
             || stock_warehouses::handles(doc, &key)
             || super::stock_manufacturing::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
+            || material_request::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
     }).map(|doc| (doc.clone(), state.frappe_boot.clone().unwrap_or_default()));
@@ -1784,6 +1830,13 @@ fn apply_edited_header(
         journal_entry::edit_header(client, doc, key, settings)?;
         return Ok(None);
     }
+    if material_request::handles_header(doc, key) {
+        material_request::apply_header(doc, key);
+        if key == "set_from_warehouse" {
+            material_request::refresh_from_warehouse_rows(client, boot, doc)?;
+        }
+        return Ok(None);
+    }
     if super::stock_manufacturing::handles(doc, key) {
         super::stock_manufacturing::edit_header(client, doc, key)?;
         return Ok(None);
@@ -1894,6 +1947,7 @@ pub(crate) fn edit_transaction_header(
             || stock_warehouses::handles(doc, key)
             || super::stock_manufacturing::handles(doc, key)
             || journal_entry::handles_header(doc, key)
+            || material_request::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
     }).cloned() else {

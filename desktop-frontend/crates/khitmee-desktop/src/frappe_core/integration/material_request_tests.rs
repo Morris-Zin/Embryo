@@ -1,0 +1,304 @@
+use super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+use super::desk_writes;
+use crate::frappe_core::Route;
+use serde_json::{json, Value};
+
+const DETAILS: &str = "POST /api/method/erpnext.stock.get_item_details.get_item_details";
+
+fn metadata() -> Value {
+    json!({"docs": [
+        {"doctype": "DocType", "name": "Material Request", "fields": [
+            {"fieldname": "transaction_date", "fieldtype": "Date"},
+            {"fieldname": "schedule_date", "fieldtype": "Date"},
+            {"fieldname": "material_request_type", "fieldtype": "Select"},
+            {"fieldname": "set_from_warehouse", "fieldtype": "Link", "options": "Warehouse"},
+            {"fieldname": "items", "fieldtype": "Table", "options": "Material Request Item"}
+        ]},
+        {"doctype": "DocType", "name": "Material Request Item", "fields": [
+            {"fieldname": "item_code", "fieldtype": "Link", "options": "Item"},
+            {"fieldname": "qty", "fieldtype": "Float"},
+            {"fieldname": "rate", "fieldtype": "Currency"},
+            {"fieldname": "warehouse", "fieldtype": "Link", "options": "Warehouse"},
+            {"fieldname": "from_warehouse", "fieldtype": "Link", "options": "Warehouse"},
+            {"fieldname": "conversion_factor", "fieldtype": "Float"},
+            {"fieldname": "schedule_date", "fieldtype": "Date"}
+        ]}
+    ]})
+}
+
+fn install(fixture: &DeskFixture, doc: Value) {
+    {
+        let mut state = fixture.state.borrow_mut();
+        state.frappe_doctypes = vec!["Material Request".into()];
+        state.frappe_active_doctype = 0;
+        state.frappe_current_document = doc["name"].as_str().unwrap_or_default().to_owned();
+        state.frappe_current_document_payload = Some(doc);
+        state.frappe_boot = Some(json!({"user": {"name": "Administrator", "defaults": {"currency": ["MMK"]}}}));
+        state.frappe_metadata.insert("Material Request".into(), metadata());
+        state.desk_loads.form_extras = Some(Default::default());
+    }
+    fixture.app.set_frappe_show_primary_action(true);
+}
+
+fn fixture(server: &DeskServer, doc: Value) -> DeskFixture {
+    let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+        doctype: "Material Request".into(),
+        name: "MR-1".into(),
+    });
+    install(&fixture, doc);
+    fixture
+}
+
+fn base_doc(rows: Value) -> Value {
+    json!({
+        "doctype": "Material Request",
+        "name": "MR-1",
+        "docstatus": 0,
+        "company": "Test Co",
+        "material_request_type": "Purchase",
+        "buying_price_list": "Standard Buying",
+        "items": rows
+    })
+}
+
+#[test]
+fn material_request_item_selection_posts_desk_context_and_applies_details() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            DETAILS => DeskReply::json(json!({"message": {
+                "actual_qty": 5,
+                "projected_qty": 7,
+                "min_order_qty": 2,
+                "item_name": "Fetched Item",
+                "stock_uom": "Nos",
+                "uom": "Nos",
+                "conversion_factor": 1,
+                "stock_qty": 2,
+                "description": "Fetched description",
+                "manufacturer": "Maker",
+                "manufacturer_part_no": "MP-1",
+                "warehouse": "Replenishment",
+                "rate": 12,
+                "amount": 24,
+                "price_list_rate": 12,
+                "custom_unknown": "copied"
+            }})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = fixture(&server, base_doc(json!([
+            {
+                "doctype": "Material Request Item", "name": "row-1", "qty": 2, "rate": 7,
+                "warehouse": "Stores", "from_warehouse": "Source", "stock_qty": 4,
+                "conversion_factor": 2, "uom": "Box", "project": "Project A",
+                "description": "Old description"
+            }
+        ])));
+        fixture.app.invoke_frappe_grid_edit("items".into(), 0, "item_code".into(), "SKU-1".into());
+        events.until("material request item details", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["items"][0]["item_name"] == "Fetched Item"));
+
+        let requests = server.requests.lock().unwrap();
+        let writes = requests.iter().filter(|request| request.route == DETAILS).collect::<Vec<_>>();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(), json!({
+            "ctx": {
+                "item_code": "SKU-1",
+                "from_warehouse": "Source",
+                "warehouse": "Stores",
+                "doctype": "Material Request",
+                "buying_price_list": "Standard Buying",
+                "name": "MR-1",
+                "qty": 2,
+                "stock_qty": 4,
+                "company": "Test Co",
+                "conversion_rate": 1,
+                "material_request_type": "Purchase",
+                "plc_conversion_rate": 1,
+                "rate": 0,
+                "uom": "",
+                "conversion_factor": 2,
+                "project": "Project A",
+                "currency": "MMK"
+            },
+            "overwrite_warehouse": true
+        }));
+        drop(requests);
+
+        let state = fixture.state.borrow();
+        let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+        assert_eq!(row["stock_uom"], "Nos");
+        assert_eq!(row["uom"], "Nos");
+        assert_eq!(row["conversion_factor"].as_f64(), Some(1.0));
+        assert_eq!(row["stock_qty"].as_f64(), Some(2.0));
+        assert_eq!(row["warehouse"], "Stores");
+        assert_eq!(row["description"], "Fetched description");
+        assert_eq!(row["manufacturer"], "Maker");
+        assert_eq!(row["custom_unknown"], "copied");
+        assert_eq!(row["price_list_rate"].as_f64(), Some(12.0));
+        assert_eq!(row["rate"].as_f64(), Some(12.0));
+        assert_eq!(row["amount"].as_f64(), Some(24.0));
+    });
+}
+
+#[test]
+fn material_request_qty_posts_details_without_overwrite_and_warns_below_minimum() {
+    run_ui(|events| {
+        let server = DeskServer::new(|request| match request.route.as_str() {
+            DETAILS => DeskReply::json(json!({"message": {"min_order_qty": 5, "price_list_rate": 10}})),
+            _ => DeskReply::json(json!({"message": {}})),
+        });
+        let fixture = fixture(&server, base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1", "qty": 1,
+                "rate": 10, "amount": 10, "uom": "Nos", "min_order_qty": 5}
+        ])));
+        fixture.app.invoke_frappe_grid_edit("items".into(), 0, "qty".into(), "3".into());
+        events.until("minimum order warning", || fixture.app.get_frappe_message_open());
+
+        assert_eq!(fixture.app.get_frappe_message_title(), "Message");
+        assert_eq!(fixture.app.get_frappe_message_text(),
+            "Warning: Material Requested Qty is less than Minimum Order Qty");
+        let requests = server.requests.lock().unwrap();
+        let writes = requests.iter().filter(|request| request.route == DETAILS).collect::<Vec<_>>();
+        assert_eq!(writes.len(), 1);
+        let body = serde_json::from_str::<Value>(&writes[0].body).unwrap();
+        assert_eq!(body["overwrite_warehouse"], false);
+        assert_eq!(body["ctx"]["qty"].as_f64(), Some(3.0));
+        assert_eq!(body["ctx"]["rate"].as_f64(), Some(10.0));
+        assert_eq!(body["ctx"]["uom"], "Nos");
+        drop(requests);
+
+        let state = fixture.state.borrow();
+        let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][0];
+        assert_eq!(row["qty"].as_f64(), Some(3.0));
+        assert_eq!(row["rate"].as_f64(), Some(10.0));
+        assert_eq!(row["amount"].as_f64(), Some(30.0));
+    });
+}
+
+#[test]
+fn material_request_rate_calculates_amount_without_generic_item_rpc() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = fixture(&server, base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1", "qty": 2, "rate": 4}
+        ])));
+        fixture.app.invoke_frappe_grid_edit("items".into(), 0, "rate".into(), "5".into());
+        events.until("material request amount", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["items"][0]["amount"].as_f64() == Some(10.0)));
+        assert!(server.requests.lock().unwrap().iter().all(|request| request.route != DETAILS));
+    });
+}
+
+#[test]
+fn material_request_row_schedule_date_copies_to_all_rows_when_header_is_empty() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = fixture(&server, base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1"},
+            {"doctype": "Material Request Item", "name": "row-2", "item_code": "SKU-2"}
+        ])));
+        fixture.app.invoke_frappe_grid_edit("items".into(), 0, "schedule_date".into(), "2027-01-10".into());
+        events.until("material request row schedule propagation", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["items"][1]["schedule_date"] == "2027-01-10"));
+        assert!(server.requests.lock().unwrap().iter().all(|request| request.route != DETAILS));
+    });
+}
+
+#[test]
+fn material_request_header_schedule_date_copies_to_all_rows() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = fixture(&server, base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "schedule_date": "2026-12-01"},
+            {"doctype": "Material Request Item", "name": "row-2"}
+        ])));
+        assert!(desk_writes::edit_transaction_header(
+            &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), "schedule_date", "Date", "2027-02-01"
+        ));
+        events.until("material request header schedule propagation", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["items"][0]["schedule_date"] == "2027-02-01"
+                && doc["items"][1]["schedule_date"] == "2027-02-01"));
+        assert!(server.requests.lock().unwrap().iter().all(|request| request.route != DETAILS));
+    });
+}
+
+#[test]
+fn material_request_source_warehouse_propagates_to_rows_for_transfers() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let mut doc = base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "item_code": "SKU-1", "from_warehouse": "Old"},
+            {"doctype": "Material Request Item", "name": "row-2", "item_code": "SKU-2"}
+        ]));
+        doc["material_request_type"] = json!("Material Transfer");
+        let fixture = fixture(&server, doc);
+
+        assert!(desk_writes::edit_transaction_header(
+            &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), "set_from_warehouse", "Link", "Source"
+        ));
+        events.until("material request source warehouse propagation", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["items"][0]["from_warehouse"] == "Source"
+                && doc["items"][1]["from_warehouse"] == "Source"));
+        let requests = server.requests.lock().unwrap();
+        let writes = requests.iter().filter(|request| request.route == DETAILS).collect::<Vec<_>>();
+        assert_eq!(writes.len(), 2);
+        assert!(writes.iter().all(|request| serde_json::from_str::<Value>(&request.body)
+            .is_ok_and(|body| body["overwrite_warehouse"] == false)));
+    });
+}
+
+#[test]
+fn material_request_type_change_clears_only_the_source_warehouse_header() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let mut doc = base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "from_warehouse": "Source"}
+        ]));
+        doc["material_request_type"] = json!("Material Transfer");
+        doc["set_from_warehouse"] = json!("Source");
+        let fixture = fixture(&server, doc);
+
+        assert!(desk_writes::edit_transaction_header(
+            &fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(), "material_request_type", "Select", "Purchase"
+        ));
+        events.until("material request type clears source warehouse", || fixture.state.borrow().frappe_current_document_payload
+            .as_ref().is_some_and(|doc| doc["set_from_warehouse"] == ""));
+        let state = fixture.state.borrow();
+        let doc = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(doc["items"][0]["from_warehouse"], "Source");
+    });
+}
+
+#[test]
+fn material_request_added_row_inherits_only_the_header_schedule_date() {
+    run_ui(|_| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let mut doc = base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "schedule_date": "2026-12-01"}
+        ]));
+        doc["schedule_date"] = json!("2027-03-01");
+        let fixture = fixture(&server, doc);
+        fixture.app.invoke_frappe_grid_add("items".into());
+        let state = fixture.state.borrow();
+        let doc = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(doc["items"].as_array().unwrap().len(), 2);
+        assert_eq!(doc["items"][1]["schedule_date"], "2027-03-01");
+        assert_eq!(doc["items"][0]["schedule_date"], "2026-12-01");
+    });
+}
+
+#[test]
+fn material_request_added_row_copies_first_row_schedule_date_when_header_is_empty() {
+    run_ui(|_| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let mut doc = base_doc(json!([
+            {"doctype": "Material Request Item", "name": "row-1", "schedule_date": "2026-12-01"}
+        ]));
+        doc["schedule_date"] = json!("");
+        let fixture = fixture(&server, doc);
+        fixture.app.invoke_frappe_grid_add("items".into());
+        let state = fixture.state.borrow();
+        let doc = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(doc["items"][1]["schedule_date"], "2026-12-01");
+    });
+}

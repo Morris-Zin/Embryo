@@ -14,6 +14,9 @@ mod item_transactions;
 pub(super) mod party_items;
 pub(super) mod party_overview;
 mod link_queries;
+mod material_request;
+#[cfg(test)]
+mod material_request_tests;
 pub(super) mod item_opening;
 #[cfg(test)]
 mod item_opening_tests;
@@ -2154,6 +2157,7 @@ fn reactive_modal_field<'a>(
     let doc = state.frappe_current_document_payload.as_ref()?;
     let table = &modal.table_fieldname;
     let reactive = stock_entry::handles(doc, table, key) || journal_entry::handles(doc, table, key)
+        || material_request::handles_row(doc, table, key)
         || master_fields::handles_child(doc, table, key) || desk_writes::item_uom_cell(doc, table, key)
         || payment_reconciliation::handles_amount(doc, table, key)
         || (doc["doctype"] == "Stock Entry" && table == "items" && matches!(key, "s_warehouse" | "t_warehouse"));
@@ -4747,12 +4751,18 @@ pub fn bind_full_desk_callbacks(
                 .map(|(_, meta)| meta);
             let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref())
-                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
-                {
-                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
-                    desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc["items"][index], meta.as_ref());
+                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref()) {
+                    let table = desk_ref.write.state.child_row_modal.table_fieldname.clone();
+                    material_request::initialize_row(doc, &table, index);
+                    if doc["doctype"] == "Stock Entry" && table == "items" {
+                        stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
+                    }
+                    if material_request::handles_row(doc, &table, "schedule_date")
+                        || doc["doctype"] == "Stock Entry" && table == "items"
+                    {
+                        desk_ref.write.state.child_row_modal.fields =
+                            crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc[table.as_str()][index], meta.as_ref());
+                    }
                 }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
