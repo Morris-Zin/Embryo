@@ -551,6 +551,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> primary-label: "Save";
     in property <bool> primary-enabled: true;
     in property <bool> selection-dialog: false;
+    in property <string> secondary-label: root.selection-dialog ? "" : "Edit Full Form";
     in property <string> description: "";
     in property <string> error-message: "";
     in property <bool> busy: false;
@@ -753,8 +754,8 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
 
-                if !root.selection-dialog: DialogActionButton {
-                    text: "Edit Full Form";
+                if root.secondary-label != "": DialogActionButton {
+                    text: root.secondary-label;
                     width: 124px;
                     enabled: !root.busy;
                     clicked => { root.edit-full-form-clicked(); }

@@ -1400,14 +1400,15 @@ pub(super) fn start_link_search(
                 Vec::new()
             });
             desk.write.state.link_popup.set_results(options);
+            let quality_link = super::stock_production::quality_link_seed(&state.borrow(), &desk).is_some();
             app.set_link_popup_allow_create(!app.get_item_stock_dialog_open()
                 && desk.source_picker.is_none()
                 && desk.procurement_dialog.is_none()
                 && !app.get_request_transit_open()
                 && desk.update_items.is_none()
                 && !desk.write.state.quick_entry.open
-                && !desk.write.state.child_row_modal.open
-                && desk.write.state.link_popup.grid_cell.is_none()
+                && (quality_link || (!desk.write.state.child_row_modal.open
+                    && desk.write.state.link_popup.grid_cell.is_none()))
                 && frappe_boot_user_can(state.borrow().frappe_boot.as_ref(), "can_create",
                     &desk.write.state.link_popup.target_doctype));
             sync_write_dialogs_to_ui(&app, &desk);

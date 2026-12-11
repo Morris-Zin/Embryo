@@ -3127,6 +3127,7 @@ fn apply_frappe_form(
         actions.push("Duplicate".into());
     }
     use super::integration::page_head::{ActionGroup, visible_mapped_actions};
+    use super::integration::stock_production;
     use super::integration::journal_actions;
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
@@ -3188,6 +3189,7 @@ fn apply_frappe_form(
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
     }).chain(mapped(ActionGroup::Create))
+        .chain(stock_production::inspection_available(document).then(|| stock_production::INSPECTIONS.into()))
         .chain(super::integration::stock_manufacturing::disassemble_available(document)
             .then(|| super::integration::stock_manufacturing::DISASSEMBLE.into()))
         .chain(journal_actions::intercompany_available(document).then(|| journal_actions::INTERCOMPANY.into()))
@@ -3227,6 +3229,7 @@ fn apply_frappe_form(
         && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(stock_production::mapping_available(document).then_some(stock_production::MAPPING))
         .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .chain(group_details)
@@ -3250,6 +3253,7 @@ fn apply_frappe_form(
     }));
     app.set_frappe_form_create_primary(
         (doctype == "Sales Invoice" && docstatus == 1)
+            || stock_production::inspection_available(document)
             || (doctype == "Material Request" && app.get_frappe_form_create_actions().row_count() > 0)
             || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
             || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| matches!(label.as_str(), "Purchase Return" | "Debit Note"))),
