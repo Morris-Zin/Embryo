@@ -44,6 +44,7 @@ export component AppWindow inherits Window {
     callback frappe-link-search(string, string, string, string);
     callback frappe-dashboard-link(string, string, bool);
     callback frappe-dashboard-create(string, string);
+    callback frappe-party-overview-changed(string, string);
     callback party-card-action(string, string, string);
     in property <[string]> frappe-form-actions: [];
     in property <[string]> frappe-form-custom-buttons;
@@ -1135,6 +1136,7 @@ export component AppWindow inherits Window {
         }
         dashboard-link(target, field, report) => { root.frappe-dashboard-link(target, field, report); }
         dashboard-create(target, field) => { root.frappe-dashboard-create(target, field); }
+        party-overview-changed(field, value) => { root.frappe-party-overview-changed(field, value); }
         party-card-action(target, record, action) => { root.party-card-action(target, record, action); }
         primary-action => { root.frappe-primary-action(); }
         previous-document => { root.frappe-previous-document(); }

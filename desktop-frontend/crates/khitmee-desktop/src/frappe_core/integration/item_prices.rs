@@ -55,7 +55,7 @@ pub(in crate::frappe_core) fn panels(
     let mut panels = Vec::with_capacity(rows.len() + 1);
     let mut push = |kind: &str, title: &str, description: &str, actions| {
         panels.push(FrappeFormPanel { kind: kind.into(), title: title.into(), description: description.into(),
-            actions: slint_model(actions), y, height: 100.0 });
+            actions: slint_model(actions), y, height: 100.0, ..Default::default() });
         y += 100.0;
     };
     let mut actions = Vec::new();
