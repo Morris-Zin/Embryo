@@ -1,6 +1,6 @@
-# ADR 0013: Bounded hybrid Set B replay for grouped profit summaries
+# ADR 0014: Bounded hybrid Set B replay for grouped profit summaries
 
-Status: Accepted
+Status: Proposed
 
 ## Context
 
