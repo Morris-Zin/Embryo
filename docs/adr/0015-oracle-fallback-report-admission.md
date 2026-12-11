@@ -19,6 +19,7 @@ The controls are environment-tunable for measurement (`KHITMEE_ORACLE_REPORT_PER
 ## Consequences and limits
 
 - Admission caps concurrent Python report memory but cannot by itself reduce memory retained by one report or force Python/glibc to return allocator arenas.
+- It does not isolate process-level collateral damage. If one admitted report still exceeds the backend cgroup, the shared Gunicorn worker and its other in-flight Oracle requests are restarted; complete isolation requires a separate report worker or native execution.
 - It does not move grouped Gross Profit native; that remains the report-delivery worker's scope.
 - It does not serialize Python stock-write critical sections. The lane structure is intended to admit that class later without coupling it to report latency.
 - The rejection is fail-visible and retryable. It is preferable to losing the whole Python worker to an OOM kill because report throughput is already bounded by one safe execution lane.

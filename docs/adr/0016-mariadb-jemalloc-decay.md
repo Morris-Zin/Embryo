@@ -25,4 +25,4 @@ Do not change `innodb-flush-log-at-trx-commit=1`, `innodb-flush-method=O_DIRECT`
 
 ## Validation
 
-The Phase-2 peak-RAM receipt records the allocator A/B evidence and the full combined mixed-workload validation. The short paired arms compare no jemalloc with jemalloc decay under the same admission-enabled stack; the full candidate compares the pinned baseline with admission plus this MariaDB configuration, including exact export bytes and cgroup memory events.
+The Phase-2 peak-RAM receipt records the allocator A/B evidence and the full mixed-workload validation. The short paired arms compare the original jemalloc configuration, no jemalloc, and jemalloc decay under the same workload; the full ABBA runs hold this MariaDB configuration constant while comparing the admission binaries, including exact export bytes and cgroup memory events.
