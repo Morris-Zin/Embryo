@@ -135,7 +135,7 @@ EOF
         --memory 384m --memory-swap 768m \
         --cgroup-parent "$CGROUP_PARENT" \
         -e LD_PRELOAD=${PEAK_RAM_DB_LD_PRELOAD-/usr/lib/x86_64-linux-gnu/libjemalloc.so.2} \
-        ${PEAK_RAM_DB_MALLOC_CONF:+-e MALLOC_CONF=${PEAK_RAM_DB_MALLOC_CONF}} \
+        -e MALLOC_CONF=${PEAK_RAM_DB_MALLOC_CONF-background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0} \
         -v "$DBVOL:/var/lib/mysql" \
         -v "$DBSOCK_ROOT:/run/mysqld" mariadb:11.8 \
         --socket=/run/mysqld/mysqld.sock \
@@ -146,9 +146,9 @@ EOF
         --innodb-buffer-pool-size=${PEAK_RAM_DB_INNODB_BUFFER_POOL_SIZE:-96M} \
         --innodb-adaptive-hash-index=OFF \
         --innodb-log-file-size=128M \
-        --innodb-buffer-pool-dump-pct=100 \
-        --innodb-buffer-pool-load-at-startup=ON \
-        --innodb-buffer-pool-dump-at-shutdown=ON \
+        --innodb-buffer-pool-dump-pct=${PEAK_RAM_DB_INNODB_BUFFER_POOL_DUMP_PCT:-100} \
+        --innodb-buffer-pool-load-at-startup=${PEAK_RAM_DB_INNODB_BUFFER_POOL_LOAD_AT_STARTUP:-ON} \
+        --innodb-buffer-pool-dump-at-shutdown=${PEAK_RAM_DB_INNODB_BUFFER_POOL_DUMP_AT_SHUTDOWN:-ON} \
         --innodb-io-capacity=1000 \
         --innodb-io-capacity-max=2000 \
         --innodb-log-buffer-size=4M \
