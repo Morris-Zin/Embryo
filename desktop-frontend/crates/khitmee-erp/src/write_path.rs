@@ -520,6 +520,10 @@ impl ErpClient {
         endpoint: &str,
         args: &[(&str, &str)],
     ) -> WriteResult<Value> {
+        Self::decode_method_response(self.send_form_method(endpoint, args)?)
+    }
+
+    fn send_form_method(&self, endpoint: &str, args: &[(&str, &str)]) -> WriteResult<reqwest::blocking::Response> {
         let mut request = self
             .http_client()
             .post(format!("{}/api/method/{endpoint}", self.base_url()))
@@ -530,7 +534,7 @@ impl ErpClient {
         if let Some(token) = self.csrf_token() {
             request = request.header("X-Frappe-CSRF-Token", token);
         }
-        Self::decode_method_response(request.send()?)
+        Ok(request.send()?)
     }
 
     pub fn load_doc_with_info(&self, doctype: &str, name: &str) -> WriteResult<DocInfoBundle> {
@@ -703,6 +707,19 @@ impl ErpClient {
             form.push(("args", args_json.as_str()));
         }
         self.post_form_method("run_doc_method", &form)
+    }
+
+    pub fn call_desk_document_method(&self, doc: &Value, method: &str, args: &Value) -> WriteResult<Value> {
+        let doc = doc.to_string();
+        let args_json = args.to_string();
+        let fields: Vec<_> = args.as_object().into_iter().flatten()
+            .map(|(key, value)| (key.as_str(), value.to_string())).collect();
+        let mut form = vec![("method", method), ("docs", doc.as_str())];
+        if !args.is_null() {
+            form.push(("args", args_json.as_str()));
+            form.extend(fields.iter().map(|(key, value)| (*key, value.as_str())));
+        }
+        Self::decode_method_body(self.send_form_method("run_doc_method", &form)?)
     }
 
     pub fn process_transaction_item(

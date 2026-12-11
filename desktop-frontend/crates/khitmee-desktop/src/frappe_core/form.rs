@@ -815,6 +815,14 @@ fn load_link_title(
 }
 
 pub(crate) fn frappe_depends_visible(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if doc["doctype"] == super::integration::payment_reconciliation::DOCTYPE {
+        let has_rows = |key: &str| doc[key].as_array().is_some_and(|rows| !rows.is_empty());
+        match field["fieldname"].as_str() {
+            Some("sec_break1") => return has_rows("invoices") || has_rows("payments"),
+            Some("sec_break2") => return has_rows("allocation"),
+            _ => {}
+        }
+    }
     let Some(expression) = field
         .get("depends_on")
         .and_then(|value| value.as_str())
@@ -1416,7 +1424,8 @@ pub(crate) fn append_frappe_child_table(
         || super::integration::journal_actions::reversal_field_locked(document, table_fieldname);
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
-    let allow_add = !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
+    let fixed_rows = super::integration::payment_reconciliation::fixed_table(document, table_fieldname);
+    let allow_add = !fixed_rows && !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
     let selectable = !table_read_only;
     let allow_bulk_edit = frappe_boolish(table.get("allow_bulk_edit"));
     let mut row_count = 0usize;
@@ -1564,7 +1573,7 @@ pub(crate) fn append_frappe_child_table(
                     width: child_width,
                     reorderable: !table_read_only && items.len() > 1,
                     selectable,
-                    selected: false,
+                    selected: fixed_rows && selectable && frappe_truthy(item.get("__checked")),
                 });
                 child_cells.push(FrappeChildCell {
                     row_index: row_index as i32,
@@ -1641,13 +1650,13 @@ pub(crate) fn append_frappe_child_table(
         show_upload,
         show_download,
         selectable_count: if selectable { row_count as i32 } else { 0 },
-        can_delete: selectable && !frappe_boolish(table.get("cannot_delete_rows")),
+        can_delete: !fixed_rows && selectable && !frappe_boolish(table.get("cannot_delete_rows")),
         x: child_x,
         y: table_y,
         width: child_width,
         height,
         empty: row_count == 0,
-        selected_count: 0,
+        selected_count: child_rows.iter().filter(|row| row.table_key == table_fieldname && row.selected).count() as i32,
     });
     table_y + height + if allow_add || show_upload || show_download { 49.0 } else { 12.0 }
 }
@@ -2003,6 +2012,9 @@ pub(crate) fn save_frappe_form(
     if app.get_frappe_form_busy() || desk.write.state.confirm_dialog.open {
         return;
     }
+    if active_frappe_doctype(state) == super::integration::payment_reconciliation::DOCTYPE {
+        return;
+    }
     if super::integration::payment_outstanding::save_pending_amount(app, state, desk) {
         return;
     }
@@ -2308,6 +2320,7 @@ pub(crate) fn refresh_frappe_form_with_document(
     let known_currencies = state.frappe_currency_symbols.keys().cloned().collect::<Vec<_>>();
     let target = doctype.clone();
     let write_revision = state.desk_loads.write_revision;
+    use super::integration::payment_reconciliation;
     super::integration::spawn_desk_load(
         app,
         generation,
@@ -2376,7 +2389,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 pending.unwrap_or_default()
             } else {
                 let load = || {
-                    if target == "Sales Order" {
+                    if target == payment_reconciliation::DOCTYPE {
+                        client.load_single_doc(&target).map(|bundle| bundle.doc)
+                    } else if target == "Sales Order" {
                         client.load_doc_with_info(&target, &name).map(|bundle| bundle.doc)
                     } else {
                         client.get_document(&target, &name)
@@ -2387,6 +2402,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                     .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
                 if !form_document_matches(&document, &target, &name) {
                     return Err("Desk returned a different document.".into());
+                }
+                if target == payment_reconciliation::DOCTYPE {
+                    payment_reconciliation::onload(&mut document, boot.as_ref());
                 }
                 if uses_transaction_controller(&meta) && document.get("__last_sync_on").is_none() {
                     document["__last_sync_on"] = serde_json::json!(
@@ -2475,6 +2493,10 @@ pub(crate) fn refresh_frappe_form_with_document(
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
                 extras.party_overview = previous_overview;
+                if doctype == payment_reconciliation::DOCTYPE {
+                    payment_reconciliation::refresh(app, state);
+                    return;
+                }
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
                 if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
                     load_item_stock_panel(app, state, desk, &tab.label);
@@ -3169,6 +3191,7 @@ fn apply_frappe_form(
         actions.push("Duplicate".into());
     }
     use super::integration::page_head::{ActionGroup, visible_mapped_actions};
+    use super::integration::payment_reconciliation;
     use super::integration::stock_production;
     use super::integration::journal_actions;
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
@@ -3258,6 +3281,7 @@ fn apply_frappe_form(
             .chain(mapped(ActionGroup::Standalone))
             .chain(journal_actions::quick_available(document).then(|| journal_actions::QUICK.into()))
             .chain(update_items.then(|| super::integration::update_items::LABEL.into()))
+            .chain(payment_reconciliation::buttons(document).into_iter().map(SharedString::from))
             .collect(),
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
@@ -3321,7 +3345,7 @@ fn apply_frappe_form(
         }
         .into(),
     );
-    let form_js_save_disabled = frappe_form_js_save_disabled(&meta, &document);
+    let form_js_save_disabled = doctype == payment_reconciliation::DOCTYPE || frappe_form_js_save_disabled(&meta, &document);
     app.set_frappe_show_primary_action(match docstatus {
         2 => has_form_permission("amend"),
         1 => show_cancel_action && can("can_cancel"),
@@ -4206,7 +4230,7 @@ fn apply_frappe_form(
     app.set_frappe_heatmap_message(heatmap_message.into());
     app.set_frappe_heatmap_message_y(heatmap_message_y);
     app.set_frappe_dashboard_border_y(dashboard_border_y);
-    let labels = frappe_custom_action_labels(&meta, &document);
+    let labels = if doctype == payment_reconciliation::DOCTYPE { Vec::new() } else { frappe_custom_action_labels(&meta, &document) };
     let widths = labels.iter().map(|label| frappe_custom_action_width(label)).collect::<Vec<_>>();
     let total_width = widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * 10.0;
     let navigation_start = crate::frappe_custom_action_navigation_start(form_can_write && !form_js_disabled && !form_js_save_disabled);
