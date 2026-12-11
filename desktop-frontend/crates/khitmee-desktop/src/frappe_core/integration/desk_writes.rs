@@ -1411,9 +1411,7 @@ pub(super) fn choose_child_link(
         .is_some_and(|doc| stock_warehouse_cell(doc, &modal.table_fieldname, field));
     let item_uom = state.frappe_current_document_payload.as_ref()
         .is_some_and(|doc| item_uom_cell(doc, &modal.table_fieldname, field));
-    let master_item = state.frappe_current_document_payload.as_ref()
-        .is_some_and(|doc| super::master_fields::handles_child(doc, &modal.table_fieldname, field));
-    if (item_uom || tax_account || stock_item || journal_account || stock_warehouse || master_item) && app.get_frappe_form_busy() {
+    if (item_uom || tax_account || stock_item || journal_account || stock_warehouse) && app.get_frappe_form_busy() {
         return;
     }
     if tax_account {

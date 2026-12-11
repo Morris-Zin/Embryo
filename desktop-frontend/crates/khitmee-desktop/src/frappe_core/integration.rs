@@ -2034,12 +2034,16 @@ fn install_workspace_async_context(
 struct FormDraft {
     id: u64,
     pending: Cell<bool>,
+    pending_item_stock: Cell<bool>,
+    pending_item_links: RefCell<std::collections::VecDeque<master_fields::PendingLink>>,
 }
 
 impl FormDraft {
     fn open(&mut self) {
         self.id = self.id.wrapping_add(1);
         self.pending.set(false);
+        self.pending_item_stock.set(false);
+        self.pending_item_links.get_mut().clear();
     }
 
     fn begin_operation(&self) -> bool {
@@ -2201,6 +2205,10 @@ fn spawn_form_job<T: Send + 'static>(
                 complete(&app, state, desk, result);
                 if view.is_current(desk, app.get_current_screen()) {
                     flush_pending_tax_accounts(&app, state, desk);
+                    master_fields::flush_pending_links(&app, state, desk);
+                    if !desk.form_draft.pending.get() && desk.form_draft.pending_item_stock.take() {
+                        item_stock::load_panel(&app, state, desk, 0);
+                    }
                 }
             }
         });

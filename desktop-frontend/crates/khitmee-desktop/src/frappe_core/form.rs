@@ -2729,12 +2729,12 @@ fn load_form_extras(
                 .ok().map(|filters| (item.to_owned(), filters));
         }
     }
+    if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
+        extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
+    }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if doctype == "Item" && extras.onload.is_none() {
             extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
-        }
-        if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
-            extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
         }
         extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
