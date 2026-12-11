@@ -214,6 +214,7 @@ pub fn tax_value_editable(row: &Value, field: &str) -> Option<bool> {
 }
 
 pub fn extract_child_row_fields(
+    doc: &Value,
     row: &Value,
     child_meta: Option<&Value>,
 ) -> Vec<DialogFieldSpec> {
@@ -244,9 +245,13 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     if key.is_empty()
-                        || fieldtype == "Button" && !(key == "add_serial_batch_bundle"
-                            && row["doctype"] == "Stock Entry Detail"
-                            && crate::frappe_core::form::frappe_depends_visible(field, row))
+                        || fieldtype == "Button" && !(crate::frappe_core::integration::stock_selector::row_button(&key, &row["doctype"])
+                            && (doc["doctype"] != "Sales Invoice" && doc["doctype"] != "Purchase Invoice" || value_is_truthy(doc.get("update_stock")))
+                            && field["depends_on"].as_str().is_none_or(|expr| {
+                                crate::frappe_core::form::frappe_eval_condition_expression_with_parent(
+                                    expr.trim_start_matches("eval:"), row, doc,
+                                )
+                            }))
                     {
                         return None;
                     }
@@ -394,7 +399,7 @@ mod tests {
         assert_eq!(doc["items"][0]["item_code"], "ITEM-A");
         assert_eq!(doc["items"][0]["idx"], 1);
 
-        let fields = extract_child_row_fields(&doc["items"][0], Some(&child_meta));
+        let fields = extract_child_row_fields(&doc, &doc["items"][0], Some(&child_meta));
         assert_eq!(fields.len(), 5);
         assert_eq!(fields[0].key, "item_code");
         assert_eq!(fields[0].value, "ITEM-A");

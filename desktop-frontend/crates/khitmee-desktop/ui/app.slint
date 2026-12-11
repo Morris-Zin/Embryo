@@ -1597,7 +1597,7 @@ export component AppWindow inherits Window {
         open: root.quick-entry-open;
         doctype: root.quick-entry-doctype;
         property <bool> exchange-account: root.payment-outstanding-action == "Please Specify Account";
-        property <bool> stock-selector: root.quick-entry-doctype == "Add Serial / Batch Bundle";
+        stock-selector: root.quick-entry-doctype == "Add Serial / Batch Bundle";
         title: root.quick-entry-prompt-title != "" ? root.quick-entry-prompt-title
             : self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? root.payment-outstanding-action : root.payment-outstanding-action != "" ? "Filters" : "New " + root.quick-entry-doctype;
         primary-label: root.quick-entry-prompt-action != "" ? root.quick-entry-prompt-action
@@ -1605,7 +1605,7 @@ export component AppWindow inherits Window {
         primary-enabled: root.quick-entry-prompt-action != "Create Variants";
         selection-dialog: root.payment-outstanding-action != "" || root.quick-entry-prompt-title != "";
         secondary-label: root.quick-entry-doctype == "Map Raw Materials to Finished Goods" ? "Auto Assign"
-            : self.selection-dialog ? "" : "Edit Full Form";
+            : self.selection-dialog && !self.stock-selector ? "" : "Edit Full Form";
         fields: root.quick-entry-fields;
         description: root.quick-entry-prompt-title == "Select Attribute Values" ? "Select at least one attribute value." : "";
         error-message: root.quick-entry-error;
