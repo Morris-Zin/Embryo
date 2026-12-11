@@ -2030,6 +2030,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "Data".to_owned());
+            if frappe_core::integration::payment_reconciliation::edit_header(
+                &app, &mut state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
+            ) {
+                return;
+            }
             if crate::frappe_core::integration::desk_writes::edit_transaction_header(
                 &app, &state, &desk.borrow(), key.as_str(), &fieldtype, value.as_str(),
             ) {
