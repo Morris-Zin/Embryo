@@ -1,5 +1,5 @@
 use super::{friendly_message, page_head, show_alert, spawn_form_write, AppWindow, ErpClient, FullDeskControllers, PilotState};
-use crate::frappe_core::{boot::frappe_normalize_html_inline, list::frappe_js_truthy};
+use crate::frappe_core::{boot::{frappe_decode_html_entities, frappe_html_description_text}, list::frappe_js_truthy};
 use serde_json::{json, Value};
 
 const DOCTYPE: &str = "Exchange Rate Revaluation";
@@ -72,18 +72,16 @@ fn show_result(app: &AppWindow, action: JournalAction, result: &Value) {
             .filter_map(|anchor| {
                 let (url, link) = anchor.split_once("\">")?;
                 let (name, _) = link.split_once("</a>")?;
-                (url.contains("/journal-entry/") && !name.is_empty()).then(|| json!(frappe_normalize_html_inline(name)))
+                (url.contains("/journal-entry/") && !name.is_empty()).then(|| json!(frappe_decode_html_entities(name)))
             }).collect(),
     };
     let created = page_head::show_created_orders(app, "Journal Entry", &names);
-    if created && action == JournalAction::Create {
-        app.set_frappe_message_text("Journal entries have been created".into());
-    } else if !messages.is_empty() {
-        let feedback = messages.iter().map(|message| frappe_normalize_html_inline(message)).collect::<Vec<_>>().join("\n");
-        if created {
-            app.set_frappe_message_text(feedback.into());
-        } else {
-            show_alert(feedback, "green");
-        }
+    let feedback = (created && action == JournalAction::Create).then(|| "Journal entries have been created".to_owned())
+        .into_iter().chain(messages.iter().map(|message| frappe_html_description_text(message)))
+        .collect::<Vec<_>>().join("\n");
+    if created {
+        app.set_frappe_message_text(feedback.into());
+    } else if !feedback.is_empty() {
+        show_alert(feedback, "green");
     }
 }

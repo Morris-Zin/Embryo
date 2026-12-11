@@ -622,8 +622,14 @@ pub(super) fn frappe_currency_code<'a>(
         let mut parts = option.split(':');
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(doctype), Some(link), Some(field), None) => {
-                let name = row_or_parent(link)
-                    .or_else(|| super::transaction_defaults::user_default(&boot?["user"]["defaults"][link]))?;
+                let name = row_or_parent(link).or_else(|| {
+                    let default = &boot?["user"]["defaults"][link];
+                    if journal_currency_fallback(boot, parent).is_some() {
+                        super::transaction_defaults::user_default(default)
+                    } else {
+                        nonempty(default)
+                    }
+                })?;
                 boot?["docs"].as_array()?.iter()
                     .find(|doc| doc["name"] == name && doc["doctype"].as_str()
                         .is_some_and(|kind| kind.trim_start_matches(':') == doctype))

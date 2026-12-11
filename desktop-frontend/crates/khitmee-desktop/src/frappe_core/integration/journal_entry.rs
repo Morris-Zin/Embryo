@@ -31,11 +31,9 @@ pub(in crate::frappe_core) fn refresh_draft(
             error.get_or_insert(message);
         }
     }
-    let changed = ["total_debit", "total_credit", "difference"].into_iter()
-        .any(|field| number(&doc[field]) != number(&previous[field]))
-        || (0..count).any(|index| ["exchange_rate", "debit", "credit"].into_iter().any(|field| {
-            number(&doc["accounts"][index][field]) != number(&previous["accounts"][index][field])
-        }));
+    let changed = (0..count).any(|index| ["debit", "credit"].into_iter().any(|field| {
+        doc["accounts"][index][field].as_f64() != previous["accounts"][index][field].as_f64()
+    }));
     (changed, error)
 }
 
