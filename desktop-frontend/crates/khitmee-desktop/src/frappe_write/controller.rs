@@ -203,7 +203,7 @@ impl FrappeWriteController {
         else {
             return false;
         };
-        let mut fields = extract_child_row_fields(row, child_meta);
+        let mut fields = extract_child_row_fields(doc, row, child_meta);
         if doc["doctype"] == "Stock Entry" && table_fieldname == "items"
             && !crate::frappe_core::integration::stock_production::inspection_field_visible(doc, row)
         {
@@ -396,6 +396,7 @@ impl FrappeWriteController {
         self.state.confirm_dialog.busy = true;
 
         let outcome = match kind {
+            ConfirmActionKind::BundleQuantity => Err("Confirm the quantity in the bundle selector.".into()),
             ConfirmActionKind::Delete => client
                 .delete_document(&doctype, &docname)
                 .map(|_| ConfirmedActionOutcome::Deleted {

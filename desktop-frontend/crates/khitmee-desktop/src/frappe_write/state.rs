@@ -18,6 +18,7 @@ pub enum ConfirmActionKind {
     Cancel,
     Submit,
     Amend,
+    BundleQuantity,
 }
 
 impl ConfirmActionKind {
@@ -27,6 +28,7 @@ impl ConfirmActionKind {
             Self::Cancel => "cancel",
             Self::Submit => "submit",
             Self::Amend => "amend",
+            Self::BundleQuantity => "bundle-quantity",
         }
     }
 
@@ -36,6 +38,7 @@ impl ConfirmActionKind {
             "cancel" => Some(Self::Cancel),
             "submit" => Some(Self::Submit),
             "amend" => Some(Self::Amend),
+            "bundle-quantity" => Some(Self::BundleQuantity),
             _ => None,
         }
     }
@@ -60,6 +63,7 @@ impl ConfirmActionKind {
                 "Yes".to_owned(),
                 false,
             ),
+            Self::BundleQuantity => ("Confirm".into(), String::new(), "Yes".into(), false),
             Self::Amend => (
                 format!("Amend {doctype}"),
                 format!(
