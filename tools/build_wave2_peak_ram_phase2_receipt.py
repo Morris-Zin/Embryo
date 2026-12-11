@@ -467,7 +467,12 @@ def main():
                 window_stats(results_dir / f"{args.combined_label}-samples.json", args.window_seconds) if combined else None
             ),
             "allocator_arms": arms,
+            "allocator_arm_protocol": "Allocator arms were short workload-normalized runs with an intentional 30 second export cutoff; compare their fixed first-window statistics, not their full-run duration or export success.",
             "allocator_arm_configs": {
+                "candidate-admission": {
+                    "LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2",
+                    "MALLOC_CONF": "(MariaDB default)",
+                },
                 "db-nojemalloc": {"LD_PRELOAD": ""},
                 "db-jemalloc-decay": {
                     "LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2",
