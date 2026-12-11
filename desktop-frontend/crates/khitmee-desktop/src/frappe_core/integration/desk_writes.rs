@@ -23,6 +23,10 @@ pub(super) fn bind_dashboard(
     state: &Rc<RefCell<PilotState>>,
     desk: &Rc<RefCell<FullDeskControllers>>,
 ) {
+    app.on_frappe_party_item_rule_search({
+        let (app, state) = (app.as_weak(), state.clone());
+        move |query| super::party_items::search_rules(&app.unwrap(), &mut state.borrow_mut(), &query)
+    });
     app.on_frappe_dashboard_link({
         let app = app.as_weak();
         let state = state.clone();
