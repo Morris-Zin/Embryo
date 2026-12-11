@@ -528,6 +528,44 @@ mod tests {
         });
     }
 
+
+    #[test]
+    fn stock_entry_csv_upload_applies_cells_without_item_selection_requests() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route == ITEM {
+                    json!({"uom": "Nos", "stock_uom": "Nos", "qty": 2, "conversion_factor": 1, "transfer_qty": 2})
+                } else {
+                    json!({})
+                };
+                DeskReply::json(json!({"message": message}))
+            });
+            let fixture = fixture(&server);
+            {
+                let mut state = fixture.state.borrow_mut();
+                let meta = state.frappe_metadata.get_mut("Stock Entry").unwrap();
+                meta["docs"][0]["fields"][0]["allow_bulk_edit"] = json!(1);
+                meta["docs"][1]["fields"].as_array_mut().unwrap().extend([
+                    json!({"fieldname":"uom", "fieldtype":"Link", "options":"UOM"}),
+                    json!({"fieldname":"conversion_factor", "fieldtype":"Float"}),
+                ]);
+            }
+            let app = &fixture.app;
+            assert!(app.invoke_frappe_grid_bulk_add("items".into(), true,
+                "item_code,qty,uom,conversion_factor\nSKU,2,Box,12\n".into()));
+            events.until("stock CSV applied", || fixture.state.borrow().desk_loads.form_enriched);
+            let state = fixture.state.borrow();
+            let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][1];
+            assert_eq!(row["item_code"], "SKU");
+            assert_eq!(row["qty"].as_f64(), Some(2.0));
+            assert_eq!(row["uom"], "Box");
+            assert_eq!(row["conversion_factor"].as_f64(), Some(12.0));
+            assert!(state.frappe_form_dirty);
+            assert!(!server.requests.lock().unwrap().iter()
+                .any(|request| matches!(request.route.as_str(), ITEM | UOM | RATE)));
+        });
+    }
+
     fn fixture(server: &DeskServer) -> DeskFixture {
         let fixture = DeskFixture::signed_in(&server.url,
             Route::Form { doctype:"Stock Entry".into(), name:"STE-1".into() });

@@ -764,6 +764,9 @@ pub(super) fn form_action(
         return;
     }
     if doctype == "Journal Entry" {
+        if super::journal_actions::invoke(app, state, desk, action) {
+            return;
+        }
         let method = match action {
             "get_balance" => Some("get_balance"),
             "get_balance_for_periodic_accounting" => Some("get_balance_for_periodic_accounting"),
@@ -1308,7 +1311,13 @@ fn item_quantities<'a>(rows: impl Iterator<Item = &'a Value>) -> HashMap<&'a str
     let mut quantities = HashMap::new();
     for row in rows {
         if let Some(item) = row["item_code"].as_str() {
-            *quantities.entry(item).or_default() += number(&row["qty"]);
+            let stock_qty = crate::frappe_report::format::value_as_f64(&row["stock_qty"])
+                .filter(|qty| qty.is_finite()).unwrap_or_else(|| {
+                    let factor = crate::frappe_report::format::value_as_f64(&row["conversion_factor"])
+                        .filter(|factor| factor.is_finite() && *factor > 0.0).unwrap_or(1.0);
+                    number(&row["qty"]) * factor
+                });
+            *quantities.entry(item).or_default() += stock_qty;
         }
     }
     quantities
@@ -1674,10 +1683,14 @@ mod tests {
                 SOURCE => {
                     let args: Value = serde_json::from_str(&request.body).unwrap();
                     assert_eq!(args["doctype"], "Purchase Order");
-                    let mut rows = vec![json!({"item_code": "Widget", "qty": 3})];
-                    if args["name"] == "PO-2" {
-                        rows.push(json!({"item_code": "Widget", "qty": 3}));
-                    }
+                    let rows = match args["name"].as_str().unwrap() {
+                        "PO-1" => vec![json!({"item_code": "Widget", "qty": 3, "stock_qty": 12})],
+                        "PO-2" => vec![
+                            json!({"item_code": "Widget", "qty": 3, "conversion_factor": 2}),
+                            json!({"item_code": "Widget", "qty": 3, "conversion_factor": 2}),
+                        ],
+                        _ => vec![json!({"item_code": "Widget", "qty": 3, "conversion_factor": 2})],
+                    };
                     DeskReply::json(json!({"docs": [{
                         "doctype": "Purchase Order", "name": args["name"], "items": rows,
                     }]}))
@@ -1703,10 +1716,10 @@ mod tests {
                 state.frappe_current_document_payload = Some(json!({
                     "doctype": "Purchase Invoice", "name": "PI-1", "docstatus": 0,
                     "items": [
-                        {"item_code": "Widget", "qty": 1, "purchase_order": "PO-1"},
-                        {"item_code": "Widget", "qty": 2, "purchase_order": "PO-1"},
-                        {"item_code": "Widget", "qty": 3, "purchase_order": "PO-2"},
-                        {"item_code": "Widget", "qty": 3, "purchase_order": "PO-3"},
+                        {"item_code": "Widget", "qty": 1, "conversion_factor": 6, "purchase_order": "PO-1"},
+                        {"item_code": "Widget", "qty": 1, "conversion_factor": 6, "purchase_order": "PO-1"},
+                        {"item_code": "Widget", "qty": 6, "purchase_order": "PO-2"},
+                        {"item_code": "Widget", "qty": 1, "stock_qty": 6, "purchase_order": "PO-3"},
                     ],
                 }));
                 state.frappe_metadata.insert("Purchase Invoice".into(), json!({"docs": [
