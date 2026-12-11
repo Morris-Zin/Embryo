@@ -551,6 +551,13 @@ pub(crate) fn frappe_mandatory_depends_on(
 }
 
 pub(crate) fn frappe_field_required(field: &serde_json::Value, doc: &serde_json::Value) -> bool {
+    if field["fieldname"] == "represents_company" {
+        match doc["doctype"].as_str() {
+            Some("Customer") => return frappe_boolish(doc.get("is_internal_customer")),
+            Some("Supplier") => return frappe_boolish(doc.get("is_internal_supplier")),
+            _ => {}
+        }
+    }
     if doc["doctype"] == "Item" && field["fieldname"] == "asset_naming_series" {
         return frappe_truthy(doc.get("is_fixed_asset")) && frappe_truthy(doc.get("auto_create_assets"));
     }
@@ -1913,6 +1920,16 @@ pub(crate) fn edit_frappe_form_field(
     if !set_edited_field(doc, key, fieldtype, text) {
         return false;
     }
+    match (doc["doctype"].as_str(), key) {
+        (Some("Supplier"), "is_internal_supplier") if !frappe_boolish(doc.get(key)) => {
+            doc["represents_company"] = serde_json::json!("");
+            doc["companies"] = serde_json::json!([]);
+        }
+        (Some("Customer"), "loyalty_program") if frappe_truthy(doc.get(key)) => {
+            doc["loyalty_program_tier"] = serde_json::Value::Null;
+        }
+        _ => {}
+    }
     if doc["doctype"] == "Item" {
         let item_name = doc["item_name"].as_str().unwrap_or_default();
         match key {
@@ -2211,13 +2228,14 @@ pub(super) struct FormExtras {
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
     pub(super) customer_companies: Option<serde_json::Value>,
+    pub(super) party_overview: Option<super::integration::party_overview::Overview>,
     pub(super) item_prices: Option<serde_json::Value>,
     pub(super) item_price_filters: Option<(String, serde_json::Value)>,
     pub(super) item_stock_rows: Vec<serde_json::Value>,
     pub(super) item_stock_loaded: bool,
     pub(super) item_stock_more: bool,
     frequently_ordered_items: Option<serde_json::Value>,
-    party_specific_items: Option<serde_json::Value>,
+    pub(super) party_specific_items: Option<serde_json::Value>,
     pub(super) item_asset_naming_series: Option<String>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
@@ -2559,25 +2577,32 @@ fn build_form_panels(
             actions: slint_model(actions), y: panel_y, height,
         });
     };
-    if fields.contains(&"overview_html") && doctype == "Customer" {
-        let companies = extras.customer_companies.as_ref().and_then(|value| value.as_array());
-        let has_activity = companies.is_some_and(|companies| !companies.is_empty());
-        let heading = if has_activity { "Customer activity" } else { "No activity yet" };
-        let company_text = companies.into_iter().flatten().filter_map(|row| {
-            row.as_str().or_else(|| row["company"].as_str())
-        }).collect::<Vec<_>>().join(", ");
-        let description = if has_activity { company_text.as_str() } else {
+    if fields.contains(&"overview_html") && matches!(doctype, "Customer" | "Supplier") {
+        let activity = extras.party_overview.as_ref().is_some()
+            || extras.customer_companies.as_ref().and_then(|value| value.as_array()).is_some_and(|rows| !rows.is_empty());
+        let empty = if doctype == "Customer" {
             "Quotations, orders, invoices and payments for this customer will show up here."
+        } else {
+            "Quotations, orders, bills and payments for this supplier will show up here."
         };
-        let mut actions = vec![
-            action("New Quotation", "Quotation", "party_name", ""),
-            action("New Sales Order", "Sales Order", "customer", ""),
-        ];
-        if has_activity && can_write {
+        let mut actions = if let Some(overview) = &extras.party_overview {
+            overview.cards(doctype).into_iter().map(|(label, report)| {
+                action(&label, report, "party_overview", "")
+            }).collect()
+        } else { Vec::new() };
+        if activity && doctype == "Customer" && can_write {
             actions.push(action("Set Credit Limit", "Customer", "credit_limits", ""));
+        } else if !activity {
+            let targets = if doctype == "Customer" { ["Quotation", "Sales Order"] }
+                else { ["Request for Quotation", "Purchase Order"] };
+            actions.extend(targets.into_iter().filter(|target| frappe_boot_user_can(boot, "can_create", target))
+                .map(|target| action(&format!("New {target}"), target, "", "")));
         }
-        push("overview", heading, description, actions, y, 194.0);
-        y += 194.0;
+        let heading = if activity { "Overview" } else { "No activity yet" };
+        let description = extras.party_overview.as_ref().map_or(empty, |overview| overview.company.as_str());
+        push(if activity { "items" } else { "overview" }, heading, description, actions, y,
+            if activity { 270.0 } else { 194.0 });
+        y += if activity { 270.0 } else { 194.0 };
     }
     let mut address_height = 0.0f32;
     for (field, list, kind, target, empty) in [
@@ -2616,8 +2641,16 @@ No sales orders from this {} yet.", doctype.to_lowercase(), doctype.to_lowercase
 
 {}", doctype.to_lowercase(), names.join(", "))
         };
-        push("items", "Frequently Bought", &description, Vec::new(), y, 218.0);
-        y += 218.0;
+        let orders = if doctype == "Supplier" { "Purchase Order" } else { "Sales Order" };
+        let actions = rows.iter().filter_map(|row| {
+            let name = row["item_code"].as_str().or_else(|| row["name"].as_str())?;
+            let label = row["item_name"].as_str().unwrap_or(name);
+            Some([action(label, "Item", "", name),
+                action(&format!("Orders for {label}"), orders, &format!("orders:{name}"), "")])
+        }).flatten().collect::<Vec<_>>();
+        let height = (114.0 + actions.len() as f32 * 32.0).max(218.0);
+        push("items", "Frequently Bought", &description, actions, y, height);
+        y += height;
     }
     if fields.contains(&"party_specific_items_html") {
         let rows = extras.party_specific_items.as_ref().and_then(|value| value.as_array()).map(Vec::as_slice).unwrap_or_default();
@@ -2636,8 +2669,28 @@ No limits set. Every item can be sold to this customer.".to_owned()
 
 {}", names.join(", "))
         };
-        push("items", "Customer Specific Items", &description, vec![action("Add", "Party Specific Item", "party", "")], y, 250.0);
-        y += 250.0;
+        let mut actions = Vec::new();
+        let can = |permission| frappe_boot_user_can(boot, permission, "Party Specific Item");
+        if can("can_create") {
+            actions.push(action("Add", "Party Specific Item", "party", ""));
+        }
+        for row in rows {
+            let Some(value) = row["based_on_value"].as_str() else { continue };
+            let kind = row["restrict_based_on"].as_str().unwrap_or("Item");
+            let label = row["item_name"].as_str().unwrap_or(value);
+            actions.push(action(label, kind, "", value));
+            if let Some(name) = row["name"].as_str() {
+                if kind != "Item" && frappe_truthy(row.get("item_count")) {
+                    actions.push(action(&format!("View items in {label}"), "Party Specific Item", &format!("show:{name}"), ""));
+                }
+                if can("can_delete") && !frappe_truthy(row.get("party")) {
+                    actions.push(action(&format!("Remove {label}"), "Party Specific Item", &format!("remove:{name}"), ""));
+                }
+            }
+        }
+        let height = (114.0 + actions.len() as f32 * 32.0).max(250.0);
+        push("items", &format!("{doctype} Specific Items"), &description, actions, y, height);
+        y += height;
     }
     if doctype == "Item" && fields.contains(&"prices_html") {
         if let Some(prices) = extras.item_prices.as_ref() {
@@ -2676,12 +2729,12 @@ fn load_form_extras(
                 .ok().map(|filters| (item.to_owned(), filters));
         }
     }
+    if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
+        extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
+    }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if doctype == "Item" && extras.onload.is_none() {
             extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
-        }
-        if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
-            extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
         }
         extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
@@ -2690,11 +2743,9 @@ fn load_form_extras(
             extras.avatar_bytes = client.get_bytes(path).ok().filter(|bytes| bytes.len() <= 8 * 1024 * 1024).unwrap_or_default();
         }
         let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
-        if doctype == "Customer" && has_field("overview_html") {
-            extras.customer_companies = client.post_method(
-                "erpnext.selling.doctype.customer.customer_overview.get_customer_companies",
-                &serde_json::json!({"customer": name}),
-            ).ok();
+        if has_field("overview_html") {
+            (extras.customer_companies, extras.party_overview) =
+                super::integration::party_overview::load(client, doctype, name, boot);
         }
         if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
             extras.onload = client.load_doc_with_info(doctype, name).ok()
@@ -3132,7 +3183,11 @@ fn apply_frappe_form(
     }).chain(mapped(ActionGroup::Create))
         .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
             state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
-        .collect();
+        .chain(
+        (doctype == "Item" && !is_unsaved_new).then(|| super::integration::item_variants::create_labels(document))
+            .into_iter().flatten().copied().map(SharedString::from),
+    ).collect();
+
     let strings = |labels: &[&str]| slint_model(labels.iter().copied().map(SharedString::from).collect());
     // ERPNext's item.js adds its own top-level "Duplicate" button; other doctypes keep
     // Duplicate in the "..." menu only.
@@ -3152,6 +3207,9 @@ fn apply_frappe_form(
     ));
     app.set_frappe_form_view_actions(strings(view_actions));
     app.set_frappe_form_create_actions(slint_model(visible_create));
+    let party_link = (!is_unsaved_new).then(|| {
+        super::integration::party_configuration::link_action(doctype, boot.as_ref())
+    }).flatten();
     let onload = document.get("__onload").filter(|onload| onload.is_object())
         .or(extras.onload.as_ref()).unwrap_or(&serde_json::Value::Null);
     let opening = !is_unsaved_new && onload.get("stock_exists").is_some()
@@ -3160,6 +3218,7 @@ fn apply_frappe_form(
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .chain(group_details)
+        .chain(party_link)
         .map(SharedString::from).collect()));
     app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
         && !is_unsaved_new && has_form_permission("submit")

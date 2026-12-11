@@ -208,14 +208,13 @@ fn save(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
     let item = state.frappe_current_document.clone();
     let fields = app.get_item_opening_stock_fields();
     let value = |index| fields.row_data(index).map(|field| field.value.to_string()).unwrap_or_default();
-    let number = |input: &str| value_as_f64(&json!(input)).filter(|number| number.is_finite());
     let (company, warehouse) = (value(0), value(1));
-    let Some(qty) = number(&value(2)) else {
+    let Some(qty) = parse_dialog_number(&value(2)) else {
         app.set_item_opening_stock_error("Enter a valid opening stock quantity.".into());
         return;
     };
     let rate = value(3);
-    let Some(rate) = number(if rate.trim().is_empty() { "0" } else { &rate }) else {
+    let Some(rate) = parse_dialog_number(if rate.trim().is_empty() { "0" } else { &rate }) else {
         app.set_item_opening_stock_error("Enter a valid valuation rate.".into());
         return;
     };
