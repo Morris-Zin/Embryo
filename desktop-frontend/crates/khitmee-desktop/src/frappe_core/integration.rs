@@ -21,6 +21,7 @@ pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
 mod stock_entry;
+pub(super) mod stock_manufacturing;
 mod stock_selector;
 mod master_fields;
 #[cfg(test)]
@@ -4440,6 +4441,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if stock_manufacturing::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
             if journal_actions::submit(&app, &mut state.borrow_mut(), &mut desk) {
                 return;
             }

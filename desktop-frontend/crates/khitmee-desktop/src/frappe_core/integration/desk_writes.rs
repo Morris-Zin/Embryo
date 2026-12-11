@@ -1535,6 +1535,7 @@ pub(super) fn choose_form_link(
             || super::party_groups::supplier_group_edited(doc, &key)
             || party_primary_link(doc, &key).is_some()
             || stock_warehouses::handles(doc, &key)
+            || super::stock_manufacturing::handles(doc, &key)
             || journal_entry::handles_header(doc, &key)
             || transaction_defaults::contact_trigger(doc, &key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, &key))
@@ -1685,6 +1686,10 @@ fn apply_edited_header(
         journal_entry::edit_header(client, doc, key, settings)?;
         return Ok(None);
     }
+    if super::stock_manufacturing::handles(doc, key) {
+        super::stock_manufacturing::edit_header(client, doc, key)?;
+        return Ok(None);
+    }
     if transaction_header && key == "shipping_rule" {
         return Ok(transaction_triggers::apply_shipping_rule(client, doc, settings));
     }
@@ -1784,6 +1789,7 @@ pub(crate) fn edit_transaction_header(
             || super::party_groups::supplier_group_edited(doc, key)
             || party_primary_link(doc, key).is_some()
             || stock_warehouses::handles(doc, key)
+            || super::stock_manufacturing::handles(doc, key)
             || journal_entry::handles_header(doc, key)
             || transaction_defaults::contact_trigger(doc, key)
             || (state.frappe_current_document.is_empty() && transaction_defaults::triggers(doc, key))
