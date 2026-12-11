@@ -545,6 +545,9 @@ export component FrappeFormView inherits Rectangle {
     in property <[FrappeDashboardGroup]> dashboard-groups;
     in property <[FrappeDashboardLink]> dashboard-links;
     in property <[FrappeFormPanel]> panels;
+    in property <length> party-item-rule-search-y: -1px;
+    in property <string> party-item-rule-query;
+    callback party-item-rule-search(string);
     in property <[FrappeHeatmapCell]> heatmap-cells;
     in property <[FrappeHeatmapMonth]> heatmap-months;
     in property <string> heatmap-message: "";
@@ -905,6 +908,7 @@ export component FrappeFormView inherits Rectangle {
             }
             for panel[index] in root.panels: Rectangle {
                 property <bool> overview: panel.kind == "overview";
+                property <bool> rules-search: panel.kind == "party-item-rules-search";
                 property <bool> address: panel.kind == "address" || panel.kind == "contact";
                 x: panel.kind == "contact" ? parent.width / 2 + 15px : 0px;
                 y: panel.y - root.content-top;
@@ -935,7 +939,7 @@ export component FrappeFormView inherits Rectangle {
                     horizontal-alignment: overview ? center : left;
                     overflow: elide;
                 }
-                if !address && panel.kind != "items" && panel.actions.length > 0: HorizontalLayout {
+                if !address && !rules-search && panel.kind != "items" && panel.actions.length > 0: HorizontalLayout {
                     x: overview ? (parent.width - self.width) / 2 : 0px;
                     y: overview ? 164px : parent.height - 36px;
                     width: min(parent.width, self.preferred-width); height: 27px;
@@ -949,8 +953,8 @@ export component FrappeFormView inherits Rectangle {
                         }
                     }
                 }
-                if panel.kind == "items": VerticalLayout {
-                    y: 106px; spacing: 5px; alignment: start;
+                if panel.kind == "items" || rules-search: VerticalLayout {
+                    y: rules-search ? 138px : 106px; spacing: 5px; alignment: start;
                     for action in panel.actions: FormPanelAction {
                         label: action.label;
                         icon: action.label == "Add" ? @image-url("icons/plus.svg") : @image-url("icons/chevron-right.svg");
@@ -1055,6 +1059,14 @@ export component FrappeFormView inherits Rectangle {
                         }
                     }
                 }
+            }
+            if root.party-item-rule-search-y >= 0px: FormLineInput {
+                y: root.party-item-rule-search-y - root.content-top;
+                width: min(320px, parent.width); height: 32px;
+                accessible-label: "Search item restrictions";
+                placeholder-text: "Search item restrictions";
+                text: root.party-item-rule-query;
+                edited(value) => { root.party-item-rule-search(value); }
             }
             for group in root.dashboard-groups: Text {
                 x: group.x; y: group.y - root.content-top; width: group.width; height: 24px; text: group.label;
