@@ -124,7 +124,7 @@ python3 "$REPO/tools/edge_memory_probe.py" \
     --pre-export-seconds "${PEAK_RAM_PRE_EXPORT_SECONDS:-18}" \
     --post-export-seconds "${PEAK_RAM_POST_EXPORT_SECONDS:-12}" \
     --export-timeout-seconds "${PEAK_RAM_EXPORT_TIMEOUT_SECONDS:-720}" \
-    --export-enqueue-timeout-seconds "${PEAK_RAM_EXPORT_ENQUEUE_TIMEOUT_SECONDS:-300}" \
+    --export-enqueue-timeout-seconds "${PEAK_RAM_EXPORT_ENQUEUE_TIMEOUT_SECONDS:-420}" \
     --edge-metrics-url "http://127.0.0.1:18138/metrics" \
     --run-id "$label"
 

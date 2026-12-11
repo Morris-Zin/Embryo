@@ -576,7 +576,7 @@ def main():
     parser.add_argument("--pre-export-seconds", type=float, default=18.0)
     parser.add_argument("--post-export-seconds", type=float, default=12.0)
     parser.add_argument("--export-timeout-seconds", type=float, default=720.0)
-    parser.add_argument("--export-enqueue-timeout-seconds", type=float, default=300.0)
+    parser.add_argument("--export-enqueue-timeout-seconds", type=float, default=420.0)
     parser.add_argument("--sample-interval", type=float, default=0.05)
     parser.add_argument("--containers", default="khitmee-w2-peak-ram-edge,khitmee-w2-peak-ram-backend,khitmee-w2-peak-ram-db,khitmee-w2-peak-ram-redis-cache,khitmee-w2-peak-ram-redis-queue,khitmee-w2-peak-ram-frontend")
     parser.add_argument("--cashier-user", default=os.environ.get("PERF_USER", "cashier@seasonal.invalid"))
