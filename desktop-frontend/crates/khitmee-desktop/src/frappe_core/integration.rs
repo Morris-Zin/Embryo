@@ -2726,7 +2726,7 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     ));
 
     app.set_confirm_dialog_open(ws.confirm_dialog.open);
-    let cancel = ws.confirm_dialog.kind == Some(ConfirmActionKind::Cancel);
+    let cancel = matches!(ws.confirm_dialog.kind, Some(ConfirmActionKind::Cancel | ConfirmActionKind::BundleQuantity));
     app.set_confirm_dialog_title(if cancel {
         "Confirm".into()
     } else {
@@ -4472,7 +4472,7 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             if desk.write.state.quick_entry.doctype == stock_selector::TITLE {
-                stock_selector::submit(&app, &state.borrow(), &mut desk);
+                stock_selector::submit(&app, &state.borrow(), &mut desk, false);
             } else if app.get_payment_outstanding_action().is_empty() {
                 desk_writes::start_quick_entry(&app, &mut desk);
             } else {
@@ -4924,11 +4924,18 @@ pub fn bind_full_desk_callbacks(
             if kind == ConfirmActionKind::Delete && party_items::remove(&app, &state, &mut desk) {
                 return;
             }
+            if kind == ConfirmActionKind::BundleQuantity {
+                desk.write.state.confirm_dialog.close();
+                sync_write_dialogs_to_ui(&app, &desk);
+                stock_selector::submit(&app, &state, &mut desk, true);
+                return;
+            }
             let action = match kind {
                 ConfirmActionKind::Delete => "Delete",
                 ConfirmActionKind::Cancel => "Cancel",
                 ConfirmActionKind::Submit => "Submit",
                 ConfirmActionKind::Amend => "Amend",
+                ConfirmActionKind::BundleQuantity => unreachable!(),
             };
             if kind == ConfirmActionKind::Submit {
                 let doctype = active_frappe_doctype(&state).to_owned();

@@ -175,9 +175,15 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
                 "child_row": if is_return { selection.row.clone() } else { json!("") },
             });
             if let Some(bundle) = selection.row.get(selection.bundle_field()) { args["name"] = bundle.clone(); }
-            entries.extend(normalized_rows(rows(&client, LEDGERS, &args)?));
+            match rows(&client, LEDGERS, &args) {
+                Ok(rows) => entries.extend(normalized_rows(rows)),
+                Err(message) => error = message,
+            }
         } else if clear.is_none() && !truthy(&selection.row["serial_no"]) && !truthy(&selection.row["batch_no"]) {
-            entries = selection.auto(&client, &selection.warehouse(), selection.quantity(), &json!(based_on))?;
+            match selection.auto(&client, &selection.warehouse(), selection.quantity(), &json!(based_on)) {
+                Ok(rows) => entries = rows,
+                Err(message) => error = message,
+            }
         }
         if let Some(key) = clear { selection.row[key] = json!(""); }
         let action = format!("{} {label}", if has_bundle { "Update" } else { "Add" });
@@ -416,6 +422,7 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
     if fetch {
         let values = fetch_values(&prompt.draft_doc);
         if values == prompt.draft_doc["last_fetch"] { return; }
+        if values[0] != prompt.draft_doc["last_fetch"][0] { prompt.draft_doc["warehouse_changed"] = json!(true); }
         prompt.draft_doc["last_fetch"] = values;
         if !selection.outward() || number(&prompt.draft_doc["qty"]) == 0.0 { return; }
     } else if matches!(key, "scan_serial_no" | "scan_batch_no") && !truthy(&prompt.draft_doc[key]) {
@@ -539,9 +546,10 @@ fn pick_csv_file() -> Option<std::path::PathBuf> {
 #[cfg(not(windows))]
 fn pick_csv_file() -> Option<std::path::PathBuf> { None }
 
-pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
+pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, confirmed: bool) {
+    if desk.write.state.confirm_dialog.open { return; }
     let prompt = &mut desk.write.state.quick_entry;
-    if prompt.busy { return; }
+    if !prompt.open || prompt.doctype != TITLE || prompt.busy { return; }
     expand_range(prompt);
     let (Some(mut selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return };
     let warehouse = prompt.draft_doc["warehouse"].clone();
@@ -556,7 +564,7 @@ pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
                 Ok(serials) if !serials.is_empty() => {
                     set_entries(prompt, normalized_rows(serials));
                     prompt.update_field("enter_manually", "0");
-                    submit(app, state, desk);
+                    submit(app, state, desk, false);
                 }
                 Ok(_) => prompt.error_message = "Please enter Serial Nos".into(),
                 Err(error) => prompt.error_message = error,
@@ -572,22 +580,28 @@ pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
         let qty = number(&row["qty"]);
         if qty == 0.0 { 1.0 } else { qty }
     }).sum::<f64>();
-    let confirm = json!({"entries": entries, "warehouse": warehouse});
-    let error = if entries.is_empty() { "Please add atleast one Serial No / Batch No".into() }
-        else if !truthy(&warehouse) { "Please select a Warehouse".into() }
+    let error = if entries.is_empty() { "Please add atleast one Serial No / Batch No" }
+        else if !truthy(&warehouse) { "Please select a Warehouse" }
         else if truthy(&selection.row["is_rejected"]) && warehouse == selection.row["warehouse"] {
-            "Rejected Warehouse and Accepted Warehouse cannot be same.".into()
-        } else if (quantity * 1e6).round() != (selection.quantity() * 1e6).round() && prompt.draft_doc["confirm"] != confirm {
-            prompt.draft_doc["confirm"] = confirm;
-            format!("Total qty of the rows ({quantity}) does not match the Item Qty ({}). Qty of the item will be changed to {quantity}. Are you sure want to proceed?", selection.quantity())
-        } else { String::new() };
+            "Rejected Warehouse and Accepted Warehouse cannot be same."
+        } else { "" };
     if !error.is_empty() {
-        prompt.error_message = error;
+        prompt.error_message = error.into();
+        sync_write_dialogs_to_ui(app, desk);
+        return;
+    }
+    if !confirmed && (quantity * 1e6).round() != (selection.quantity() * 1e6).round() {
+        let dialog = &mut desk.write.state.confirm_dialog;
+        dialog.open_for(ConfirmActionKind::BundleQuantity, "", "");
+        dialog.message = format!(
+            "Total qty of the rows ({quantity}) does not match the Item Qty ({}). Qty of the item will be changed to {quantity}. Are you sure want to proceed?",
+            selection.quantity()
+        );
         sync_write_dialogs_to_ui(app, desk);
         return;
     }
     let original = selection.doc.clone();
-    if warehouse != selection.warehouse() {
+    if warehouse != selection.warehouse() || truthy(&prompt.draft_doc["warehouse_changed"]) {
         let key = selection.warehouse_field().to_owned();
         selection.row[&key] = warehouse.clone();
     }
@@ -829,10 +843,10 @@ mod tests {
                 assert_eq!(fixture.app.get_quick_entry_error(), "Serial No S1 already exists");
                 edit(&fixture, "scan_serial_no", "S2");
                 events.until("serial scanned", || !fixture.app.get_quick_entry_busy());
-                assert_eq!(requests(&server, EXISTS).ends_with(&[
+                assert!(requests(&server, EXISTS).ends_with(&[
                     json!({"item_code":"PART","type_of_transaction":"Outward","serial_no":"S1"}),
                     json!({"item_code":"PART","type_of_transaction":"Outward","serial_no":"S2"}),
-                ]), true);
+                ]));
                 assert_eq!(requests(&server, SERIAL_BATCH).last().unwrap(), &json!({"serial_no":"S2"}));
                 assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["scan_serial_no"], "");
                 let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
@@ -870,7 +884,7 @@ mod tests {
             });
             let button = "add_serial_batch_bundle";
             let fixture = fixture(&server, "Stock Reconciliation", "Stock Reconciliation Item", button,
-                json!({"warehouse":"Stores","qty":5}));
+                json!({"warehouse":"Stores","qty":6}));
             open_dialog(&fixture, &events, button);
             fixture.app.invoke_quick_entry_save_clicked();
             assert_eq!(fixture.app.get_quick_entry_error(), "Please add atleast one Serial No / Batch No");
@@ -889,8 +903,20 @@ mod tests {
             edit(&fixture, "attach_serial_batch_csv", path.to_str().unwrap());
             events.until("CSV imported", || !fixture.app.get_quick_entry_busy());
             assert_eq!(requests(&server, UPLOAD), [json!({"item_code":"PART","file_path":"/private/files/batch.csv"})]);
+            edit(&fixture, "warehouse", "");
+            fixture.app.invoke_quick_entry_save_clicked();
+            assert_eq!(fixture.app.get_quick_entry_error(), "Please select a Warehouse");
+            edit(&fixture, "warehouse", "Stores");
             let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
-            let row = apply(&fixture, &events);
+            fixture.app.invoke_quick_entry_save_clicked();
+            assert!(fixture.app.get_confirm_dialog_open());
+            assert!(fixture.app.get_confirm_dialog_message().contains("Item Qty (6)"));
+            fixture.app.invoke_confirm_dialog_cancelled();
+            assert!(requests(&server, ADD).is_empty());
+            fixture.app.invoke_quick_entry_save_clicked();
+            fixture.app.invoke_confirm_dialog_confirmed("bundle-quantity".into());
+            events.until("bundle applied", || !fixture.app.get_quick_entry_open());
+            let row = fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0].clone();
             assert_eq!(row["qty"], 5.0);
             assert_eq!(row["serial_and_batch_bundle"], "BUNDLE-1");
             assert_eq!(row["use_serial_batch_fields"], 0);
