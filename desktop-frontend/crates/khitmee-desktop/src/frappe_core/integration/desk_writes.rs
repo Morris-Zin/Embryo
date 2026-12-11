@@ -259,7 +259,7 @@ pub(super) fn bind_grid(
             let mut state = state.borrow_mut();
             let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
             let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
-            let PilotState { frappe_boot, frappe_current_document_payload, .. } = &mut *state;
+            let PilotState { frappe_boot, frappe_current_document_payload, desk_loads, .. } = &mut *state;
             let Some(doc) = frappe_current_document_payload.as_mut() else { return };
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
@@ -268,11 +268,12 @@ pub(super) fn bind_grid(
             super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
                 journal_entry::initialize_account(doc, index, frappe_boot.as_ref());
-                refresh_journal_totals(&mut state, key.as_str());
             } else if key == "items" && doc["doctype"] == "Stock Entry" {
                 stock_warehouses::inherit_row_defaults(doc, index);
                 stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
             }
+            super::accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, key.as_str(), index, &child);
+            if key == "accounts" { refresh_journal_totals(&mut state, key.as_str()); }
             state.frappe_form_dirty = true;
             let name = state.frappe_current_document.clone();
             refresh_frappe_form(&app, &mut state, &name);
@@ -335,6 +336,7 @@ pub(super) fn bind_grid(
             for row in rows {
                 let index = add_child_row(&mut draft, key.as_str(), child_doctype, Some(&child));
                 super::master_fields::initialize_child(&mut draft, key.as_str(), index);
+                super::accounting_dimensions::copy_first_row(state.desk_loads.form_extras.as_ref(), &mut draft, key.as_str(), index, &child);
                 if key == "items" && draft["doctype"] == "Stock Entry" {
                     stock_warehouses::inherit_row_defaults(&mut draft, index);
                     stock_entry::inherit_tracking_preference(&mut draft["items"][index], legacy_tracking);
@@ -1395,6 +1397,11 @@ pub(super) fn start_link_search(
         };
         match form.request_with_feedback(query) {
             Ok((mut request, warning)) => {
+                if state.desk_loads.form_extras.as_ref().and_then(|extras| extras.dimensions.as_ref())
+                    .is_some_and(|dimensions| dimensions.contains(key, target))
+                {
+                    form.set_dimension_query(&mut request);
+                }
                 if doctype == payment_reconciliation::DOCTYPE && table.is_empty() {
                     if let Some((company, dimensions)) = state.desk_loads.reconciliation_dimensions.as_ref() {
                         if doc["company"] == *company {
