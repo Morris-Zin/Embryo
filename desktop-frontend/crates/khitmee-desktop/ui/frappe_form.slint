@@ -1375,6 +1375,7 @@ export component FrappeFormView inherits Rectangle {
                 header-label := Text {
                     x: 8px; width: max(0px, parent.width - (column.reqd ? 30px : 16px)); height: parent.height;
                     text: column.label; color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-13;
+                    accessible-role: text; accessible-label: column.label;
                     horizontal-alignment: column.numeric ? right : left; vertical-alignment: center; overflow: elide;
                 }
                 if column.reqd: Text {

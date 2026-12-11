@@ -122,6 +122,9 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
         table["cannot_delete_rows"] = 1.into();
     }
     let mut child = extract_doctype_meta(payload, table["options"].as_str()?)?;
+    if let Some(doc) = &state.frappe_current_document_payload {
+        journal_entry::account_fields(doc, key, &mut child);
+    }
     if doctype == "Item" && key == "attributes" {
         let locked = state.frappe_current_document_payload.as_ref()
             .is_some_and(|doc| super::super::form::item_variant_attributes_locked(doc, key));
@@ -1073,7 +1076,7 @@ fn edit_stock_entry_row(
             Err(error) => show_alert(error, "red"),
         }
         if select {
-            stock_selector::open(app, state, desk, index);
+            stock_selector::open(app, state, desk, index, false);
         }
     });
 }
@@ -1101,8 +1104,17 @@ pub(super) fn journal_balance(app: &AppWindow, state: &PilotState, desk: &FullDe
         let precision = settings.precision(&draft);
         journal_entry::update_totals(&mut draft, &precision);
     }
-    spawn_form_operation(app, desk, move || client.update_draft_from_document_method(&draft, method)
-        .map_err(|error| friendly_message(error.as_ref())), move |app, state, _, result| {
+    spawn_form_operation(app, desk, move || {
+        if method != "get_outstanding_invoices" {
+            return client.update_draft_from_document_method(&draft, method)
+                .map_err(|error| friendly_message(error.as_ref()));
+        }
+        let result = client.call_document_method(&draft, method, &Value::Null)
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        result["docs"].as_array().into_iter().flatten().find(|doc| {
+            doc["doctype"] == draft["doctype"] && doc["name"] == draft["name"]
+        }).cloned().ok_or_else(|| "Get Outstanding Invoices did not return the draft document".into())
+    }, move |app, state, _, result| {
         if state.frappe_current_document_payload.as_ref() != Some(&original) { return; }
         match result {
             Ok(doc) => {
@@ -1110,7 +1122,7 @@ pub(super) fn journal_balance(app: &AppWindow, state: &PilotState, desk: &FullDe
                 state.frappe_form_dirty = true;
                 repaint_frappe_form(app, state);
             }
-            Err(error) => show_frappe_form_error(app, "Get Balance", &error),
+            Err(error) => show_frappe_form_error(app, "Journal Entry", &error),
         }
     });
 }
@@ -1853,7 +1865,7 @@ fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControll
                 repaint_frappe_form(app, state);
                 show_alert(outcome.message, "green");
                 if let Some(index) = outcome.selector_row.filter(|_| selector_enabled) {
-                    stock_selector::open(app, state, desk, index);
+                    stock_selector::open(app, state, desk, index, false);
                 }
             }
             Err(error) => show_alert(error, "red"),

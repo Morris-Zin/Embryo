@@ -991,6 +991,11 @@ class NativeDriver:
     def add_comment(self, text):
         self.input("Add comment", text, body=True)
         self.press("Enter")
+        if not until(lambda: any(
+            item.get("accessibleRole") == "TextInput" and not item.get("accessibleValue")
+            for item in self.named_controls("Add comment")
+        )):
+            raise ActionError("The native comment draft did not clear after posting")
 
     def assign_to(self, user):
         self.click(self.find("Assign To", "Button"))
