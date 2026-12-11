@@ -1102,6 +1102,62 @@ fn quantity_edit_reapplies_selected_shipping_rule_with_updated_weight() {
 }
 
 #[test]
+fn quantity_edit_surfaces_shipping_rule_rejection_and_keeps_the_edited_row() {
+    run_ui(|events| {
+        const METHOD: &str = "POST /api/method/run_doc_method";
+        let server = DeskServer::new(|request| {
+            if request.route == METHOD {
+                let url = reqwest::Url::parse(&format!("http://fixture/?{}", request.body)).unwrap();
+                let args: std::collections::HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(args["method"], "apply_shipping_rule");
+                let doc: Value = serde_json::from_str(&args["docs"]).unwrap();
+                assert_eq!(doc["shipping_rule"], "Freight by weight");
+                assert_eq!(doc["items"][0]["qty"].as_f64(), Some(2.0));
+                assert_eq!(doc["items"][0]["total_weight"].as_f64(), Some(12.0));
+                assert_eq!(doc["total_net_weight"].as_f64(), Some(12.0));
+                return DeskReply::json(json!({"exc_type": "ValidationError", "message": "Weight exceeds limit"}))
+                    .status("417 Expectation Failed");
+            }
+            DeskReply::json(json!({}))
+        });
+        let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+            doctype: "Sales Invoice".into(), name: "SINV-1".into(),
+        });
+        let app = &fixture.app;
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes[0] = "Sales Invoice".into();
+            state.frappe_current_document = "SINV-1".into();
+            state.frappe_current_document_payload = Some(json!({
+                "doctype":"Sales Invoice", "name":"SINV-1", "docstatus":0, "conversion_rate":1,
+                "shipping_rule":"Freight by weight", "total_net_weight":6,
+                "items":[{"doctype":"Sales Invoice Item", "name":"row", "item_code":"ITEM", "qty":1,
+                    "conversion_factor":2, "rate":20, "weight_per_unit":3, "total_weight":6, "so_detail":"mapped-row"}],
+                "taxes":[{"charge_type":"Actual", "account_head":"Freight", "tax_amount":5}]
+            }));
+            state.frappe_metadata.insert("Sales Invoice".into(), json!({"docs": [
+                {"doctype":"DocType", "name":"Sales Invoice", "fields":[
+                    {"fieldname":"items", "fieldtype":"Table", "options":"Sales Invoice Item"}
+                ]},
+                {"doctype":"DocType", "name":"Sales Invoice Item", "fields":[{"fieldname":"qty", "fieldtype":"Float"}]}
+            ]}));
+        }
+        app.set_frappe_show_primary_action(true);
+        app.invoke_frappe_grid_edit("items".into(), 0, "qty".into(), "2".into());
+        events.until("shipping rule response", || !app.get_frappe_form_busy());
+        assert!(app.get_frappe_message_open());
+        assert!(app.get_frappe_message_text().contains("Weight exceeds limit"));
+        let state = fixture.state.borrow();
+        let draft = state.frappe_current_document_payload.as_ref().unwrap();
+        assert_eq!(draft["shipping_rule"], "");
+        assert_eq!(draft["items"][0]["qty"].as_f64(), Some(2.0));
+        assert_eq!(draft["taxes"][0]["account_head"], "Freight");
+        assert!(state.frappe_form_dirty);
+        assert_eq!(server.requests.lock().unwrap().iter().filter(|request| request.route == METHOD).count(), 1);
+    });
+}
+
+#[test]
 fn empty_item_tax_template_response_keeps_the_link_empty() {
     let server = DeskServer::new(|request| {
         assert_eq!(
