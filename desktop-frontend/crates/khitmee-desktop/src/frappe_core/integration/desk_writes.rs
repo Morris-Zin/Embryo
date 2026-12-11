@@ -1604,7 +1604,8 @@ pub(super) fn choose_form_link(
         }).collect();
         let mut warning = None;
         let defaults = if let Some((mut draft, boot)) = draft {
-            if set_edited_field(&mut draft, &key, "Link", name) || stock_warehouses::handles(&draft, &key) {
+            let stock_warehouse = stock_warehouses::handles(&draft, &key);
+            if set_edited_field(&mut draft, &key, "Link", name) || stock_warehouse && key != "outgoing_stock_entry" {
                 let previous_purpose = draft["purpose"].clone();
                 // Customer and supplier links can fetch the fields used to default an in-transit warehouse.
                 for (field, value, only_empty) in fetched.drain(..) {
@@ -1616,7 +1617,7 @@ pub(super) fn choose_form_link(
                     defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
                     metadata: metadata.as_ref(),
                 };
-                if stock_warehouses::handles(&draft, &key) {
+                if stock_warehouse {
                     let precision = settings.precision(&draft);
                     stock_warehouses::apply_header(&client, &mut draft, &key, &previous_purpose, &precision)?;
                 } else {

@@ -321,6 +321,7 @@ mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
+    use slint::Model;
     use std::collections::HashMap;
 
     const ITEM: &str = "POST /api/method/run_doc_method";
@@ -827,6 +828,9 @@ mod tests {
             events.until("receive from transit", || !app.get_frappe_form_busy());
             assert_eq!(read()["items"], items);
             assert_eq!(read()["outgoing_stock_entry"], "STE-OUT");
+            super::super::desk_writes::choose_form_link(app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                "outgoing_stock_entry".into(), "Stock Entry".into(), "STE-OUT".into());
+            events.until("reselect outbound link", || !app.get_frappe_form_busy());
             assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
                 &fixture.desk.borrow(), "outgoing_stock_entry", "Link", ""));
             events.until("clear outbound link", || !app.get_frappe_form_busy());
@@ -964,7 +968,8 @@ mod tests {
             assert_eq!(read()["exchange_rate"], 1);
             assert!(!app.get_child_modal_fields().iter().any(|field| field.key == "exchange_rate"));
             crate::frappe_core::form::save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
-            events.until("saved server-allocated costs", || app.get_frappe_banner_text() == "Saved");
+            events.until("saved server-allocated costs", || app.get_frappe_banner_text() == "Saved"
+                && fixture.state.borrow().frappe_current_document_payload.is_some());
             let saved = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
             assert_eq!(saved["total_additional_costs"], 12.34);
             assert_eq!(saved["items"][0]["additional_cost"], 12.34);
@@ -988,6 +993,7 @@ mod tests {
             let fixture = fixture(&server);
             let app = &fixture.app;
             let label = super::super::page_head::RECEIVED_STOCK_ENTRIES;
+            fixture.state.borrow_mut().desk_loads.form_extras = Some(Default::default());
             for percent in [0, 35] {
                 let mut state = fixture.state.borrow_mut();
                 let doc = state.frappe_current_document_payload.as_mut().unwrap();
