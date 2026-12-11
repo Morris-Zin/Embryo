@@ -1441,7 +1441,8 @@ pub(crate) fn append_frappe_child_table(
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
     let fixed_rows = super::integration::payment_reconciliation::fixed_table(document, table_fieldname);
-    let allow_add = !fixed_rows && !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
+    let allow_add = !fixed_rows && !table_read_only && !frappe_boolish(table.get("cannot_add_rows"))
+        && !super::integration::stock_warehouses::restrict_row_add(document, table_fieldname);
     let selectable = !table_read_only;
     let allow_bulk_edit = frappe_boolish(table.get("allow_bulk_edit"));
     let mut row_count = 0usize;
@@ -2098,19 +2099,25 @@ pub(crate) fn save_frappe_form(
                     fields.insert("__unsaved".to_owned(), serde_json::json!(1));
                 }
             }
-            let saved = khitmee_erp::views::retry_when_busy(|| {
-                if new_document {
-                    client.save_new_doc(&doc)
+            let (saved, feedback) = khitmee_erp::views::retry_when_busy(|| {
+                if doctype == "Stock Entry" && frappe_truthy(doc.get("apply_putaway_rule")) {
+                    if new_document {
+                        doc["docstatus"] = serde_json::json!(0);
+                        doc["__islocal"] = serde_json::json!(1);
+                    }
+                    client.savedocs_with_feedback(&doc, action)
+                } else if new_document {
+                    client.save_new_doc(&doc).map(|doc| (doc, serde_json::Value::Null))
                 } else {
-                    client.savedocs(&doc, action)
+                    client.savedocs(&doc, action).map(|doc| (doc, serde_json::Value::Null))
                 }
             }).map_err(|err| khitmee_erp::friendly_message(err.as_ref()))?;
             let saved_name = saved.get("name").and_then(serde_json::Value::as_str)
                 .filter(|name| !name.is_empty()).unwrap_or(&name).to_owned();
-            Ok(((doctype.clone(), saved_name.clone()), (doctype, saved_name, saved)))
+            Ok(((doctype.clone(), saved_name.clone()), (doctype, saved_name, saved, feedback)))
         },
         move |app, state, desk, result| match result {
-            Ok((doctype, name, saved)) => {
+            Ok((doctype, name, saved, feedback)) => {
                 if name.is_empty() {
                     app.set_frappe_form_save_failed(true);
                     let message = "The server did not return the saved document.";
@@ -2133,6 +2140,7 @@ pub(crate) fn save_frappe_form(
                 app.invoke_focus_desk_shortcuts();
                 set_form_feedback(app, state, confirmation);
                 show_alert(confirmation, "green");
+                super::integration::stock_warehouses::show_putaway_feedback(app, &feedback);
             }
             Err(message) => {
                 app.set_frappe_form_save_failed(true);
@@ -3275,6 +3283,7 @@ fn apply_frappe_form(
     use super::integration::page_head::{ActionGroup, visible_mapped_actions};
     use super::integration::payment_reconciliation;
     use super::integration::stock_production;
+    use super::integration::stock_entry_actions;
     use super::integration::journal_actions;
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
@@ -3337,6 +3346,8 @@ fn apply_frappe_form(
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
     }).chain(mapped(ActionGroup::Create))
+        .chain([stock_entry_actions::MATERIAL_REQUEST, stock_entry_actions::RETENTION]
+            .into_iter().filter(|label| stock_entry_actions::visible(document, label)).map(SharedString::from))
         .chain(stock_production::inspection_available(document).then(|| stock_production::INSPECTIONS.into()))
         .chain(super::integration::stock_manufacturing::disassemble_available(document)
             .then(|| super::integration::stock_manufacturing::DISASSEMBLE.into()))
@@ -3384,6 +3395,8 @@ fn apply_frappe_form(
         && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(stock_entry_actions::visible(document, stock_entry_actions::ALTERNATE)
+            .then_some(stock_entry_actions::ALTERNATE))
         .chain(stock_production::mapping_available(document).then_some(stock_production::MAPPING))
         .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
         .chain((extras.can_unreconcile && super::integration::unreconcile::eligible(document))

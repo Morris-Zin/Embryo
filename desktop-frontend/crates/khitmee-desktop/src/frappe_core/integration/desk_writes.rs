@@ -119,6 +119,9 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
     }
     let mut child = extract_doctype_meta(payload, table["options"].as_str()?)?;
     if let Some(doc) = &state.frappe_current_document_payload {
+        if stock_warehouses::restrict_row_add(doc, key) {
+            table["cannot_add_rows"] = 1.into();
+        }
         journal_entry::account_fields(doc, key, &mut child);
     }
     if doctype == "Item" && key == "attributes" {
@@ -1361,7 +1364,9 @@ pub(super) fn start_link_search(
     let account_filters = payment_outstanding::account_prompt_filters(app, state.frappe_current_document_payload.as_ref(), key);
     let party_filters = super::party_items::search_filters(state, desk, key, target);
     let reference = if update_items.is_some() { doctype.to_owned() } else { quick.doctype.clone() };
-    let request = if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
+    let request = if let Some(request) = super::stock_entry_actions::link_request(state, quick, key, query) {
+        Some((request, None))
+    } else if app.get_item_stock_dialog_open() && key == super::item_stock::TARGET && target == "Warehouse" {
         let page_length = state.frappe_boot.as_ref().and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
             .filter(|limit| *limit > 0).unwrap_or(10);
         Some((serde_json::json!({"doctype": target, "txt": query, "page_length": page_length,
@@ -1621,7 +1626,8 @@ pub(super) fn choose_form_link(
     let meta = metadata.as_ref().and_then(|payload| extract_doctype_meta(payload, &reference));
     let field_meta = meta.as_ref().map(frappe_fields).unwrap_or_default();
     let validation = state.frappe_current_document_payload.as_ref()
-        .filter(|doc| party_primary_link(doc, &key).is_some())
+        .filter(|doc| party_primary_link(doc, &key).is_some() || doc["doctype"] == "Stock Entry"
+            && matches!(key.as_str(), "source_warehouse_address" | "target_warehouse_address"))
         .and_then(|doc| {
             FormLink {
                 doc, row: &Value::Null, doctype: &reference, table: "", reference: &reference,
@@ -1725,7 +1731,10 @@ pub(super) fn choose_form_link(
                     }
                 }
                 let name = state.frappe_current_document.clone();
-                if key == "shipping_rule" || warning.is_some() {
+                if key == "shipping_rule" || warning.is_some() || state.frappe_current_document_payload.as_ref()
+                    .is_some_and(|doc| doc["doctype"] == "Stock Entry"
+                        && matches!(key.as_str(), "source_warehouse_address" | "target_warehouse_address" | "cost_center"))
+                {
                     repaint_frappe_form(app, state);
                     if let Some(message) = warning {
                         show_transaction_header_warning(app, &key, &message);
@@ -1915,12 +1924,19 @@ pub(crate) fn edit_transaction_header(
     let metadata = state.frappe_metadata.get(active_frappe_doctype(state)).cloned();
     let key = key.to_owned();
     let shipping_rule = key == "shipping_rule";
+    let stock_header = doc["doctype"] == "Stock Entry"
+        && matches!(key.as_str(), "source_warehouse_address" | "target_warehouse_address" | "cost_center" | "apply_putaway_rule");
     spawn_form_operation(app, desk, move || -> Result<_, String> {
         let settings = TransactionSettings {
             defaults: &sysdefaults, boot: boot.is_object().then_some(&boot),
             metadata: metadata.as_ref(),
         };
-        let warning = if stock_warehouses::handles(&doc, &key) {
+        let mut feedback = Value::Null;
+        let warning = if key == "apply_putaway_rule" && stock_warehouses::handles(&doc, &key) {
+            let precision = settings.precision(&doc);
+            feedback = stock_warehouses::apply_putaway_rule(&client, &mut doc, &precision)?;
+            None
+        } else if stock_warehouses::handles(&doc, &key) {
             let previous_purpose = doc["purpose"].clone();
             let precision = settings.precision(&doc);
             stock_warehouses::apply_header(&client, &mut doc, &key, &previous_purpose, &precision)?;
@@ -1928,17 +1944,18 @@ pub(crate) fn edit_transaction_header(
         } else {
             apply_edited_header(&client, &boot, &mut doc, &key, &settings, transaction_header, company_defaults)?
         };
-        Ok((doc, warning))
+        Ok((doc, warning, feedback))
     }, move |app, state, _, result| {
         match result {
-            Ok((doc, warning)) => {
+            Ok((doc, warning, feedback)) => {
                 state.frappe_current_document_payload = Some(doc);
                 state.frappe_form_dirty = true;
-                if shipping_rule || warning.is_some() {
+                if shipping_rule || warning.is_some() || stock_header {
                     repaint_frappe_form(app, state);
                     if let Some(message) = warning {
                         show_transaction_header_warning(app, if shipping_rule { "shipping_rule" } else { "tax_category" }, &message);
                     }
+                    stock_warehouses::show_putaway_feedback(app, &feedback);
                 } else {
                     let name = state.frappe_current_document.clone();
                     refresh_frappe_form(app, state, &name);

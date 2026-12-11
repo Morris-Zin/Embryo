@@ -1609,6 +1609,7 @@ export component AppWindow inherits Window {
             : self.stock-selector ? root.quick-entry-doctype : self.exchange-account ? "Submit" : root.payment-outstanding-action != "" ? root.payment-outstanding-action : "Save";
         primary-enabled: root.quick-entry-prompt-action != "Create Variants";
         selection-dialog: root.payment-outstanding-action != "" || root.quick-entry-prompt-title != "";
+        alternate-items: root.quick-entry-doctype == "Select Alternate Item";
         secondary-label: root.quick-entry-doctype == "Map Raw Materials to Finished Goods" ? "Auto Assign"
             : self.selection-dialog && !self.stock-selector ? "" : "Edit Full Form";
         fields: root.quick-entry-fields;
