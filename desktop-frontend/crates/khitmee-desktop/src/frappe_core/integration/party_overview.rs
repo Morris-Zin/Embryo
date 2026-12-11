@@ -1053,13 +1053,16 @@ mod tests {
                 let panel = || fixture.app.get_frappe_form_panels().iter()
                     .find(|panel| panel.kind == "party-overview").unwrap().party_overview;
                 change("company", "West");
-                events.until("company data", || snapshot().sales["trend"].is_object()
+                events.until("company data", || snapshot().loading == [false; 3]);
+                assert!(snapshot().sales["trend"].is_object()
                     && snapshot().balances["outstanding"].is_object() && snapshot().recent.is_array());
                 assert_eq!(panel().company, "West");
                 change("period", "This Quarter");
                 assert!(panel().position.row_data(0).unwrap().loading);
                 assert!(panel().pipeline.row_data(0).unwrap().loading);
-                events.until("period data", || snapshot().sales["trend"].is_object());
+                assert!(panel().charts.row_data(0).unwrap().loading);
+                assert!(panel().period_range.is_empty());
+                events.until("period data", || !snapshot().loading[Dataset::Position as usize]);
                 assert_eq!(panel().period, "This Quarter");
                 assert_eq!(panel().period_range, "1 Sep – 30 Sep 2026");
                 assert_eq!(panel().charts.row_data(0).unwrap().plot.labels.row_data(0).unwrap(), "Sep 2026");
