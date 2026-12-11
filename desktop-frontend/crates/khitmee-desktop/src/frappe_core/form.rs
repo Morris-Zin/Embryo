@@ -2278,6 +2278,7 @@ pub(super) struct FormExtras {
     pub(super) variant_settings_item_meta: Option<serde_json::Value>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
     can_unreconcile: bool,
+    pub(super) dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2336,6 +2337,8 @@ pub(crate) fn refresh_frappe_form_with_document(
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
     let draft_before_load = loaded.is_some().then(|| state.frappe_current_document_payload.clone());
+    let dimensions = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+        .and_then(|extras| extras.dimensions.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
@@ -2450,7 +2453,11 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else {
                 None
             };
+            let dimensions = dimensions.or_else(|| {
+                super::integration::accounting_dimensions::load(&client, &target, &metadata)
+            });
             let extras = FormExtras {
+                dimensions,
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
                 company_currency,
                 timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
@@ -2479,6 +2486,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                     }) {
                         document = edited.clone();
                     }
+                }
+                if let Some(dimensions) = extras.dimensions.as_mut() {
+                    dimensions.update(&mut document, &metadata);
                 }
                 if stale_metadata {
                     super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());

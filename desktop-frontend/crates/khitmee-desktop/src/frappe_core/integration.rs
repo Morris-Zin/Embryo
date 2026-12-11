@@ -41,6 +41,7 @@ pub(super) mod party_groups;
 #[cfg(test)]
 mod master_group_tests;
 pub(super) mod unreconcile;
+pub(super) mod accounting_dimensions;
 pub(super) mod update_items;
 pub(super) mod procurement;
 #[cfg(test)]
@@ -613,6 +614,9 @@ pub(crate) fn navigate_route(
             None
         }
     });
+    if matches!(route, Route::NewForm { .. }) {
+        if let Some(extras) = state.desk_loads.form_extras.as_mut() { extras.dimensions = None; }
+    }
     let changed = desk.router.current() != &route || desk.router.current_shell() != shell.as_deref();
     if changed || matches!(route, Route::Form { .. } | Route::NewForm { .. }) {
         reset_form_view(app, state, desk);
@@ -1290,7 +1294,6 @@ pub struct FullDeskControllers {
     session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
     pub report: ReportController,
     pub write: FrappeWriteController,
-    unreconcile: Vec<serde_json::Value>,
     update_items: Option<update_items::UpdateItems>,
     source_picker: Option<source_picker::SourcePicker>,
     source_search: RouteGeneration,
@@ -1364,7 +1367,6 @@ impl FullDeskControllers {
             session_store,
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
-            unreconcile: Vec::new(),
             update_items: None,
             source_picker: None,
             source_search: RouteGeneration::default(),
@@ -2143,7 +2145,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
-    unreconcile::close(app, desk);
+    unreconcile::close(app);
     update_items::close(app, desk);
     source_picker::close(app, desk);
     app.set_link_popup_open(false);
@@ -4745,13 +4747,18 @@ pub fn bind_full_desk_callbacks(
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
             let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref())
-                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
-                {
-                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
-                    desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc["items"][index], meta.as_ref());
+            let PilotState { frappe_current_document_payload, desk_loads, .. } = &mut *state_ref;
+            if let Some(doc) = frappe_current_document_payload.as_mut() {
+                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref()) {
+                    let modal = &mut desk_ref.write.state.child_row_modal;
+                    let table = &modal.table_fieldname;
+                    if doc["doctype"] == "Stock Entry" && table == "items" {
+                        stock_entry::inherit_tracking_preference(&mut doc[table][index], legacy_tracking);
+                    }
+                    if let Some(meta) = meta.as_ref() {
+                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, table, index, meta);
+                    }
+                    modal.fields = crate::frappe_write::child_table::extract_child_row_fields(&doc[table][index], meta.as_ref());
                 }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }

@@ -221,13 +221,13 @@ fn profit_loss_account(c: &Context<'_>) -> Query {
     filtered(json!({"company":c.doc["company"],"report_type":"Profit and Loss","is_group":0}))
 }
 
-fn cost_center(c: &Context<'_>) -> Query {
+pub(super) fn cost_center(c: &Context<'_>) -> Query {
     let source = if c.row.is_null() { c.doc } else { c.row };
     let account = c.fields.iter()
         .filter(|field| field["fieldtype"] == "Link" && field["options"] == "Account")
         .filter_map(|field| field["fieldname"].as_str().and_then(|key| nonempty(&source[key])))
         .next().unwrap_or_default();
-    custom(COST_CENTER_QUERY, json!({"dimension":"cost_center","account":account,"company":c.doc["company"]}))
+    custom(COST_CENTER_QUERY, json!({"dimension":c.field,"account":account,"company":c.doc["company"]}))
 }
 
 fn customer_party(source: &Value) -> &Value {

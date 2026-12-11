@@ -14,9 +14,9 @@ export struct UnreconcileRow {
 component AllocationCells inherits HorizontalLayout {
     in property <[string]> columns;
     in property <bool> header;
-    spacing: 8px;
+    spacing: 8px; horizontal-stretch: 1;
     for cell in root.columns: Text {
-        width: (root.width - 24px) / 4;
+        min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;
         text: cell; overflow: elide; vertical-alignment: center;
         color: FrappeTokens.text-strong; font-weight: root.header ? 600 : 400;
     }

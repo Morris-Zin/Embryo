@@ -6,7 +6,7 @@ use crate::frappe_write::{
 use khitmee_erp::write_path::extract_doctype_meta;
 use serde_json::{json, Value};
 
-const DIMENSIONS: &str = "erpnext.accounts.doctype.accounting_dimension.accounting_dimension.get_dimensions";
+use super::accounting_dimensions::GET_DIMENSIONS as DIMENSIONS;
 const OUTSTANDING: &str = "erpnext.accounts.doctype.payment_entry.payment_entry.get_outstanding_reference_documents";
 const INVOICES: &str = "Get Outstanding Invoices";
 const ORDERS: &str = "Get Outstanding Orders";

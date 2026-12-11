@@ -1,5 +1,4 @@
 use super::*;
-use crate::frappe_core::form::frappe_truthy;
 use serde_json::{json, Value};
 
 pub(in crate::frappe_core) const LABEL: &str = "UnReconcile";
@@ -25,10 +24,9 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
     if !app.get_frappe_form_grouped_actions().iter().any(|action| action == LABEL) { return; }
     let Some(client) = state.erp_client.clone() else { return };
     let args = json!({"company": doc["company"], "doctype": doc["doctype"], "docname": doc["name"]});
-    spawn_form_operation(app, desk, move || client.post_method(LINKED, &args), |app, _, desk, result| match result {
-        Ok(rows) if rows.is_array() => {
-            desk.unreconcile = rows.as_array().cloned().unwrap_or_default();
-            project(app, &desk.unreconcile);
+    spawn_form_operation(app, desk, move || client.post_method(LINKED, &args), |app, _, _, result| match result {
+        Ok(Value::Array(rows)) => {
+            app.set_unreconcile_rows(slint_model(rows.iter().map(allocation_row).collect()));
             app.set_unreconcile_open(true);
         }
         Ok(_) => (),
@@ -36,36 +34,34 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControlle
     });
 }
 
-fn project(app: &AppWindow, rows: &[Value]) {
-    app.set_unreconcile_rows(slint_model(rows.iter().map(|row| {
-        let text = |key: &str| row[key].as_str().unwrap_or_default();
-        let currency = row["account_currency"].as_str().or_else(|| row["currency"].as_str());
-        let amount = crate::frappe_report::format::value_as_f64(&row["allocated_amount"]).unwrap_or_default();
-        crate::UnreconcileRow {
-            company: text("company").into(),
-            voucher_type: text("reference_doctype").into(),
-            voucher_no: text("reference_name").into(),
-            amount: crate::format::format_currency(amount, currency, &crate::format::site_sysdefaults()).into(),
-            checked: frappe_truthy(row.get("__checked")),
-        }
-    }).collect()));
+fn allocation_row(row: &Value) -> crate::UnreconcileRow {
+    let text = |key: &str| row[key].as_str().unwrap_or_default();
+    let currency = row["account_currency"].as_str().or_else(|| row["currency"].as_str());
+    let amount = crate::frappe_report::format::value_as_f64(&row["allocated_amount"]).unwrap_or_default();
+    crate::UnreconcileRow {
+        company: text("company").into(),
+        voucher_type: text("reference_doctype").into(),
+        voucher_no: text("reference_name").into(),
+        amount: crate::format::format_currency(amount, currency, &crate::format::site_sysdefaults()).into(),
+        checked: false,
+    }
 }
 
-fn selection(doc: &Value, row: &Value) -> Value {
-    let current = (&doc["doctype"], &doc["name"]);
-    let reference = (&row["reference_doctype"], &row["reference_name"]);
-    let (voucher, against) = if matches!(doc["doctype"].as_str(), Some("Sales Invoice" | "Purchase Invoice")) {
+fn selection(doc: &Value, row: crate::UnreconcileRow) -> Value {
+    let current = (doc["doctype"].as_str().unwrap_or_default(), doc["name"].as_str().unwrap_or_default());
+    let reference = (row.voucher_type.as_str(), row.voucher_no.as_str());
+    let (voucher, against) = if matches!(current.0, "Sales Invoice" | "Purchase Invoice") {
         (reference, current)
     } else {
         (current, reference)
     };
-    json!({"company": row["company"], "voucher_type": voucher.0, "voucher_no": voucher.1,
+    json!({"company": row.company.as_str(), "voucher_type": voucher.0, "voucher_no": voucher.1,
         "against_voucher_type": against.0, "against_voucher_no": against.1})
 }
 
-fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
+fn submit(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers) {
     let Some(doc) = state.frappe_current_document_payload.as_ref().filter(|doc| eligible(doc)) else { return };
-    let selections: Vec<_> = desk.unreconcile.iter().filter(|row| frappe_truthy(row.get("__checked")))
+    let selections: Vec<_> = app.get_unreconcile_rows().iter().filter(|row| row.checked)
         .map(|row| selection(doc, row)).collect();
     if selections.is_empty() {
         return payment_reconciliation::message(app, "No Selection");
@@ -90,12 +86,11 @@ fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
         }
         Err(error) => payment_reconciliation::message(app, &error),
     }) {
-        close(app, desk);
+        close(app);
     }
 }
 
-pub(super) fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
-    desk.unreconcile.clear();
+pub(super) fn close(app: &AppWindow) {
     app.set_unreconcile_rows(Default::default());
     app.set_unreconcile_open(false);
 }
@@ -105,12 +100,14 @@ pub(super) fn bind(app: &AppWindow) {
     app.on_unreconcile_event(move |action, index| {
         let Some(app) = weak.upgrade().filter(|app| app.get_unreconcile_open()) else { return };
         with_desk_state(|state, desk| match action.as_str() {
-            "close" => close(&app, desk),
+            "close" => close(&app),
             "submit" => submit(&app, state, desk),
             "toggle" => {
-                if let Some(row) = desk.unreconcile.get_mut(index as usize) {
-                    row["__checked"] = (!frappe_truthy(row.get("__checked"))).into();
-                    project(&app, &desk.unreconcile);
+                let rows = app.get_unreconcile_rows();
+                let index = index as usize;
+                if let Some(mut row) = rows.row_data(index) {
+                    row.checked = !row.checked;
+                    rows.set_row_data(index, row);
                 }
             }
             _ => (),
@@ -125,7 +122,7 @@ mod tests {
     use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
     #[test]
-    fn unreconcile_checks_references_and_submits_only_selected_allocations() {
+    fn desktop_accounting_parity_unreconcile_checks_references_and_submits_only_selected_allocations() {
         run_ui(|events| {
             for (doctype, reference, voucher, against) in [
                 ("Sales Invoice", "Payment Entry", "Payment Entry", "Sales Invoice"),
