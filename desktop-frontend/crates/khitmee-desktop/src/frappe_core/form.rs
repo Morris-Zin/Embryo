@@ -2468,10 +2468,13 @@ pub(crate) fn refresh_frappe_form_with_document(
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
+                let previous_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+                    .and_then(|current| current.party_overview.clone());
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
+                extras.party_overview = previous_overview;
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
                 if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
                     load_item_stock_panel(app, state, desk, &tab.label);
@@ -2787,7 +2790,7 @@ fn load_form_extras(
         let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
         if has_field("overview_html") {
             (extras.customer_companies, extras.party_overview) =
-                super::integration::party_overview::load(client, doctype, name, boot);
+                super::integration::party_overview::load(client, doctype, name, boot, extras.party_overview.as_ref());
         }
         if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
             extras.onload = client.load_doc_with_info(doctype, name).ok()

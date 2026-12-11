@@ -105,7 +105,7 @@ pub(in crate::frappe_core) struct Overview {
 }
 
 pub(in crate::frappe_core) fn load(
-    client: &ErpClient, doctype: &str, name: &str, boot: Option<&Value>,
+    client: &ErpClient, doctype: &str, name: &str, boot: Option<&Value>, current: Option<&Overview>,
 ) -> (Option<Value>, Option<Overview>) {
     let Some(party) = PartyOverview::for_doctype(doctype) else { return (None, None) };
     let args = json!({(party.key): name});
@@ -113,7 +113,7 @@ pub(in crate::frappe_core) fn load(
     let pref = |field| -> Option<String> {
         serde_json::from_slice(&std::fs::read(party.pref_path(client, field)?).ok()?).ok()
     };
-    let preferred_company = pref("company");
+    let preferred_company = current.map(|current| current.company.clone()).or_else(|| pref("company"));
     let companies = Some(client.post_method(&endpoint(&format!("get_{}_companies", party.key)), &args).unwrap_or_default());
     let company = companies.as_ref().and_then(Value::as_array).and_then(|companies| {
         let default = boot.and_then(|boot| boot["user"]["defaults"].get("Company").or_else(|| boot["user"]["defaults"].get("company")));
@@ -126,8 +126,10 @@ pub(in crate::frappe_core) fn load(
     let Some(company) = company else { return (companies, None) };
     let accounts = [party.invoice, "GL Entry"].iter()
         .all(|doctype| frappe_boot_user_can(boot, "can_read", doctype));
-    let period = pref("period").filter(|value| PERIODS.contains(&value.as_str())).unwrap_or_else(|| PERIODS[0].into());
-    let mut overview = Overview { company: company.into(), period, doc_type: "All".into(),
+    let period = current.map(|current| current.period.clone()).or_else(|| pref("period"))
+        .filter(|value| PERIODS.contains(&value.as_str())).unwrap_or_else(|| PERIODS[0].into());
+    let doc_type = current.map_or_else(|| "All".into(), |current| current.doc_type.clone());
+    let mut overview = Overview { company: company.into(), period, doc_type,
         accounts, sales: Value::Null, balances: Value::Null, recent: Value::Null, loading: [false; 3], errors: [false; 3] };
     overview.finish(Dataset::Position, party.fetch(client, name, &overview, Dataset::Position));
     if accounts {
@@ -632,7 +634,7 @@ mod tests {
                         ],
                     }]}));
                     state.frappe_boot = Some(json!({"user": {"can_read": [invoice, "GL Entry", order]}}));
-                    let (companies, overview) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref());
+                    let (companies, overview) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref(), None);
                     let extras = state.desk_loads.form_extras.get_or_insert_with(Default::default);
                     extras.customer_companies = companies;
                     extras.party_overview = overview;
@@ -658,7 +660,10 @@ mod tests {
                 assert_eq!(panel().recent.row_data(0).unwrap().name, order);
 
                 let client = fixture.state.borrow().erp_client.clone().unwrap();
-                let (_, reopened) = load(&client, doctype, "PARTY", fixture.state.borrow().frappe_boot.as_ref());
+                let boot = fixture.state.borrow().frappe_boot.clone();
+                let (_, refreshed) = load(&client, doctype, "PARTY", boot.as_ref(), Some(&snapshot()));
+                assert_eq!(refreshed.unwrap().project(doctype, "PARTY", None, None).doc_type, order);
+                let (_, reopened) = load(&client, doctype, "NEXT", boot.as_ref(), None);
                 let reopened = reopened.unwrap().project(doctype, "PARTY", None, None);
                 assert_eq!((reopened.company.as_str(), reopened.period.as_str(), reopened.doc_type.as_str()),
                     ("West", "This Quarter", "All Document Types"));
@@ -666,22 +671,25 @@ mod tests {
                 let requests = server.requests.lock().unwrap();
                 let payloads = |suffix: &str| requests.iter().filter(|request| request.route.ends_with(suffix))
                     .map(|request| serde_json::from_str::<Value>(&request.body).unwrap()).collect::<Vec<_>>();
-                assert_eq!(payloads(&format!("get_{key}_companies")), [json!({(key): "PARTY"}), json!({(key): "PARTY"})]);
+                assert_eq!(payloads(&format!("get_{key}_companies")), [json!({(key): "PARTY"}), json!({(key): "PARTY"}), json!({(key): "NEXT"})]);
                 assert_eq!(payloads(&format!("get_{key}_overview")), [
                     json!({(key): "PARTY", "company": "East", "period": "Current Fiscal Year"}),
                     json!({(key): "PARTY", "company": "West", "period": "Current Fiscal Year"}),
                     json!({(key): "PARTY", "company": "West", "period": "This Quarter"}),
                     json!({(key): "PARTY", "company": "West", "period": "This Quarter"}),
+                    json!({(key): "NEXT", "company": "West", "period": "This Quarter"}),
                 ]);
                 assert_eq!(payloads(&format!("get_{key}_{balance}")), [
                     json!({(key): "PARTY", "company": "East"}), json!({(key): "PARTY", "company": "West"}),
                     json!({(key): "PARTY", "company": "West"}),
+                    json!({(key): "NEXT", "company": "West"}),
                 ]);
                 assert_eq!(payloads(&format!("get_{key}_transactions")), [
                     json!({(key): "PARTY", "company": "East", "doc_type": "All", "limit": 10}),
                     json!({(key): "PARTY", "company": "West", "doc_type": "All", "limit": 10}),
                     json!({(key): "PARTY", "company": "West", "doc_type": order, "limit": 10}),
-                    json!({(key): "PARTY", "company": "West", "doc_type": "All", "limit": 10}),
+                    json!({(key): "PARTY", "company": "West", "doc_type": order, "limit": 10}),
+                    json!({(key): "NEXT", "company": "West", "doc_type": "All", "limit": 10}),
                 ]);
                 drop(requests);
                 assert_eq!(panel().pipeline.row_count(), 1);
@@ -736,7 +744,7 @@ mod tests {
             });
             let client = ErpClient::from_session_sid(&server.url, "fixture-sid").unwrap();
             let boot = json!({"user":{"can_read":[invoice,"GL Entry"],"defaults":{"company":["ACME"]}}});
-            let (_, overview) = load(&client, doctype, "PARTY", Some(&boot));
+            let (_, overview) = load(&client, doctype, "PARTY", Some(&boot), None);
             let mut overview = overview.unwrap();
             let party = PartyOverview::for_doctype(doctype).unwrap();
             let cards = overview.project(doctype, "PARTY", None, Some(&boot)).position;
@@ -791,7 +799,7 @@ mod tests {
                     state.frappe_metadata.insert(doctype.into(), json!({"docs": [{"doctype": "DocType", "name": doctype,
                         "fields": [{"fieldname": "overview_html", "fieldtype": "HTML"}]}]}));
                     state.frappe_metadata.insert(target.into(), json!({"docs": [{"doctype": "DocType", "name": target, "fields": []}]}));
-                    let (companies, _) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref());
+                    let (companies, _) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref(), None);
                     state.desk_loads.form_extras.get_or_insert_with(Default::default).customer_companies = companies;
                     repaint_frappe_form(&fixture.app, &mut state);
                 }
@@ -857,7 +865,7 @@ mod tests {
                 state.frappe_metadata.insert(RECONCILIATION.into(), json!({"docs": [{
                     "name": RECONCILIATION, "doctype": "DocType", "issingle": 1, "fields": [],
                 }]}));
-                let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Customer", "Cust-A", state.frappe_boot.as_ref());
+                let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Customer", "Cust-A", state.frappe_boot.as_ref(), None);
                 let overview = overview.unwrap();
                 let card = overview.cards("Customer", state.frappe_boot.as_ref()).pop().unwrap();
                 assert_eq!(card.target, RECONCILIATION);

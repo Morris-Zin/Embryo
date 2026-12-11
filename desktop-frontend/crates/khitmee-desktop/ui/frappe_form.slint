@@ -387,6 +387,14 @@ export struct PartyRecentTransaction {
     outstanding: string,
 }
 
+export struct PartyOverviewCard {
+    label: string,
+    value: string,
+    caption: string,
+    target: string,
+    loading: bool,
+}
+
 export struct PartyOverviewDetails {
     companies: [string],
     company: string,
@@ -405,14 +413,6 @@ export struct PartyOverviewDetails {
     charts: [ReportChartPlot],
     recent: [PartyRecentTransaction],
     recent-status: string,
-}
-
-export struct PartyOverviewCard {
-    label: string,
-    value: string,
-    caption: string,
-    target: string,
-    loading: bool,
 }
 
 component PartyStatCard inherits Rectangle {
