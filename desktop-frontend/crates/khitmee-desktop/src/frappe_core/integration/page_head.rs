@@ -775,6 +775,9 @@ pub(super) fn form_action(
         }
         return;
     }
+    if doctype == "Exchange Rate Revaluation" && super::exchange_rate_revaluation::invoke(app, state, desk, action) {
+        return;
+    }
     if doctype == "Journal Entry" {
         if super::journal_actions::invoke(app, state, desk, action) {
             return;

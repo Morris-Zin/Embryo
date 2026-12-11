@@ -33,6 +33,7 @@ pub(super) mod item_stock;
 mod item_stock_tests;
 pub(super) mod journal_entry;
 pub(super) mod journal_actions;
+pub(super) mod exchange_rate_revaluation;
 pub(crate) mod stock_warehouses;
 mod source_picker;
 pub(super) mod payment_outstanding;
