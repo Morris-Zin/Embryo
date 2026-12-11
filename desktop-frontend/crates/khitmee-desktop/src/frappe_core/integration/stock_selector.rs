@@ -12,6 +12,7 @@ const LEDGERS: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_
 const ADD: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.add_serial_batch_ledgers";
 const EXISTS: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.is_serial_batch_no_exists";
 const SERIAL_BATCH: &str = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle.get_batch_no_from_serial_no";
+const BATCH_QTY: &str = "erpnext.stock.doctype.batch.batch.get_batch_qty";
 
 #[derive(Clone)]
 struct Selection {
@@ -265,6 +266,10 @@ fn set_entries(prompt: &mut QuickEntryState, entries: Vec<Value>) {
             prompt.fields.push(field(&key, &format!("{label} {}", index + 1), kind, options, &entry[column]));
             prompt.draft_doc[&key] = entry[column].clone();
         }
+        if index < entries.len() {
+            let key = format!("entry_{index}_delete");
+            prompt.fields.push(field(&key, &format!("Delete Row {}", index + 1), "Button", "", &Value::Null));
+        }
     }
     prompt.draft_doc["entries"] = json!(entries);
 }
@@ -293,6 +298,12 @@ pub(super) fn edited(prompt: &mut QuickEntryState, key: &str) {
             _ => {}
         }
     }
+}
+
+fn entry_key(key: &str) -> Option<(usize, &str)> {
+    let rest = key.strip_prefix("entry_")?;
+    let (index, column) = rest.split_once('_')?;
+    Some((index.parse().ok()?, column))
 }
 
 fn entries(prompt: &QuickEntryState) -> Vec<Value> {
@@ -416,6 +427,24 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
         sync_write_dialogs_to_ui(app, desk);
         return;
     }
+    if let Some((index, column)) = entry_key(key) {
+        let mut rows = entries(prompt);
+        if column == "delete" {
+            if index < rows.len() { rows.remove(index); }
+            set_entries(prompt, rows);
+            sync_write_dialogs_to_ui(app, desk);
+            return;
+        }
+        let edited = rows.get(index).cloned();
+        set_entries(prompt, rows);
+        sync_write_dialogs_to_ui(app, desk);
+        if column == "batch_no" {
+            if let Some(row) = edited.filter(|row| truthy(&row["batch_no"]) && number(&row["qty"]) == 0.0) {
+                fetch_batch_qty(app, state, desk, index, row);
+            }
+        }
+        return;
+    }
     let fetch = matches!(key, "warehouse" | "qty" | "based_on");
     if !(fetch || matches!(key, "scan_serial_no" | "scan_batch_no" | "download_csv" | "attach_serial_batch_csv")) { return; }
     let (Some(selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return };
@@ -487,6 +516,46 @@ pub(super) fn action(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
                 if fetch { prompt.draft_doc["last_fetch"] = Value::Null; }
                 prompt.error_message = error;
             }
+        }
+        sync_write_dialogs_to_ui(app, desk);
+    }) {
+        desk.write.state.quick_entry.busy = true;
+        sync_write_dialogs_to_ui(app, desk);
+    }
+}
+
+fn fetch_batch_qty(app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers, index: usize, row: Value) {
+    let prompt = &desk.write.state.quick_entry;
+    let (Some(selection), Some(client)) = (selection(state, prompt), state.erp_client.clone()) else { return };
+    if !selection.outward() { return; }
+    let warehouse = ["s_warehouse", "t_warehouse", "warehouse"].into_iter()
+        .map(|key| &selection.row[key]).find(|value| truthy(value)).cloned().unwrap_or(Value::Null);
+    let batch = row["batch_no"].clone();
+    let mut args = json!({"batch_no": batch.clone(), "warehouse": warehouse, "item_code": selection.row["item_code"]});
+    for key in ["posting_date", "posting_time"] {
+        if let Some(value) = selection.doc.get(key) { args[key] = value.clone(); }
+    }
+    if spawn_form_operation(app, desk, move || {
+        client.post_method(BATCH_QTY, &args).map_err(|error| friendly_message(error.as_ref()))
+    }, move |app, _, desk, result| {
+        let prompt = &mut desk.write.state.quick_entry;
+        if !prompt.open || prompt.doctype != TITLE { return; }
+        prompt.busy = false;
+        match result {
+            Ok(qty) if number(&qty) != 0.0 => {
+                if prompt.draft_doc["entries"].get(index).is_some_and(|entry| entry["batch_no"] == batch) {
+                    prompt.draft_doc["entries"][index]["qty"] = qty.clone();
+                    let key = format!("entry_{index}_qty");
+                    let value = json_value_to_display_string(Some(&qty));
+                    if prompt.fields.iter().any(|field| field.key == key) {
+                        prompt.update_field(&key, &value);
+                    } else {
+                        prompt.draft_doc[&key] = qty;
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) => prompt.error_message = error,
         }
         sync_write_dialogs_to_ui(app, desk);
     }) {
@@ -860,6 +929,59 @@ mod tests {
                     "child_row":doc["items"][0],"doc":doc,"warehouse":"Stores"
                 }));
             }
+        });
+    }
+
+    #[test]
+    fn stock_selector_entry_grid_edits_adds_deletes_and_fetches_batch_qty() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route.starts_with("GET /api/method/frappe.client.get_value?") {
+                    json!({"has_serial_no":0,"has_batch_no":1})
+                } else if request.route.ends_with(".get_auto_data") {
+                    json!([])
+                } else if request.route.ends_with("batch.batch.get_batch_qty") {
+                    json!(7.5)
+                } else if request.route.ends_with(".add_serial_batch_ledgers") {
+                    json!({"name":"BUNDLE-1","total_qty":-4,"avg_rate":7.25})
+                } else { json!({}) };
+                DeskReply::json(json!({"message":message}))
+            });
+            let button = "add_serial_batch_bundle";
+            let fixture = fixture(&server, "Stock Entry", "Stock Entry Detail", button,
+                json!({"s_warehouse":"Stores","transfer_qty":4,"conversion_factor":1}));
+            open_dialog(&fixture, &events, button);
+
+            edit(&fixture, "entry_0_batch_no", "B1");
+            events.until("batch quantity fetched", || !fixture.app.get_quick_entry_busy());
+            assert_eq!(requests(&server, BATCH_QTY), [json!({
+                "batch_no":"B1","warehouse":"Stores","item_code":"PART",
+                "posting_date":"2026-12-09","posting_time":"09:30:00"
+            })]);
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["entries"][0]["qty"], 7.5);
+
+            edit(&fixture, "entry_0_qty", "2");
+            assert!(fixture.desk.borrow().write.state.quick_entry.fields.iter()
+                .any(|field| field.key == "entry_1_batch_no"));
+            edit(&fixture, "entry_1_batch_no", "B2");
+            events.until("second batch quantity fetched", || !fixture.app.get_quick_entry_busy());
+            edit(&fixture, "entry_1_qty", "2");
+            fixture.app.invoke_stock_selector_field_committed("entry_0_delete".into());
+            assert!(fixture.desk.borrow().write.state.quick_entry.fields.iter()
+                .all(|field| field.key != "entry_2_batch_no"));
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["entries"].as_array().unwrap().len(), 1);
+            assert_eq!(fixture.desk.borrow().write.state.quick_entry.draft_doc["entries"][0]["batch_no"], "B2");
+
+            edit(&fixture, "entry_1_batch_no", "B3");
+            events.until("replacement batch quantity fetched", || !fixture.app.get_quick_entry_busy());
+            edit(&fixture, "entry_1_qty", "2");
+            let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            fixture.app.invoke_quick_entry_save_clicked();
+            events.until("bundle applied", || !fixture.app.get_quick_entry_open());
+            assert_eq!(requests(&server, ADD), [json!({
+                "entries":[{"batch_no":"B2","qty":2.0},{"batch_no":"B3","qty":2.0}],
+                "child_row":doc["items"][0],"doc":doc,"warehouse":"Stores"
+            })]);
         });
     }
 
