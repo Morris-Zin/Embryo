@@ -1340,6 +1340,7 @@ struct ListPreferences {
 impl ListPreferences {
     fn restore(
         client: &ErpClient,
+        user_settings: Option<serde_json::Map<String, serde_json::Value>>,
         doctype: &str,
         metadata: &serde_json::Value,
         meta: &serde_json::Value,
@@ -1348,8 +1349,7 @@ impl ListPreferences {
         page_size: usize,
         has_route_filters: bool,
     ) -> Self {
-        let user_settings = retry_when_busy(|| client.get_user_settings(doctype)).ok()
-            .map(serde_json::Value::Object)
+        let user_settings = user_settings.map(serde_json::Value::Object)
             .or_else(|| frappe_user_settings(metadata));
         let settings = user_settings.as_ref().and_then(|settings| settings.get("List"));
         // Frappe starts each new list view at the screen-size default.
@@ -1652,24 +1652,11 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
     super::integration::spawn_desk_load(
         app,
         &state.desk_loads.list,
-        move || {
-            let (metadata, stale_metadata) = super::route_cache::load_metadata(&client, &target, metadata)
-                .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
-            let meta = frappe_root_meta(&metadata, &target)
-                .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
-            let boot = super::boot::route_boot(&client, boot);
-            let data = if frappe_boolish(meta.get("issingle")) {
-                BrowserData::Single
-            } else if screen == 7 || (load_request.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
-                BrowserData::Tree(super::tree::load_frappe_tree(&client, &meta, &target, expanded.as_deref(), include_disabled))
-            } else {
-                BrowserData::List(load_frappe_list(&client, &target, &metadata, &meta, boot.as_ref(), &load_request)?)
-            };
-            let sprites = super::boot::load_route_sprites(&client, boot.as_ref(), &meta, &target, &known_paths);
-            Ok((metadata, meta, boot, sprites, data, stale_metadata))
-        },
-        move |app, state, desk, result: Result<_, String>| match result {
-            Ok((metadata, meta, boot, sprites, data, stale_metadata)) => {
+        move || load_browser_route(&client, &target, metadata, boot, BrowserRouteRequest {
+            screen, list: &load_request, expanded: expanded.as_deref(), include_disabled, known_paths: &known_paths,
+        }),
+        move |app, state, desk, result: Result<LoadedBrowserRoute, String>| match result {
+            Ok(LoadedBrowserRoute { metadata, meta, boot, sprites, data, stale_metadata }) => {
                 if stale_metadata {
                     super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
                 }
@@ -1730,6 +1717,53 @@ fn refresh_frappe_browser(app: &AppWindow, state: &mut PilotState, expand_all: b
             Err(error) => show_browser_error(app, &error),
         },
     );
+}
+
+struct BrowserRouteRequest<'a> {
+    screen: i32,
+    list: &'a ListRequest,
+    expanded: Option<&'a [String]>,
+    include_disabled: bool,
+    known_paths: &'a [String],
+}
+
+struct LoadedBrowserRoute {
+    metadata: serde_json::Value,
+    meta: serde_json::Value,
+    boot: Option<serde_json::Value>,
+    sprites: HashMap<String, String>,
+    data: BrowserData,
+    stale_metadata: bool,
+}
+
+fn load_browser_route(
+    client: &ErpClient,
+    target: &str,
+    metadata: Option<serde_json::Value>,
+    boot: Option<serde_json::Value>,
+    request: BrowserRouteRequest<'_>,
+) -> Result<LoadedBrowserRoute, String> {
+    let (metadata, boot) = std::thread::scope(|scope| {
+        let boot = scope.spawn(|| super::boot::route_boot(client, boot));
+        let metadata = super::route_cache::load_metadata(client, target, metadata);
+        (metadata, boot.join().expect("Desk boot request"))
+    });
+    let (metadata, stale_metadata) = metadata
+        .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
+    let meta = frappe_root_meta(&metadata, target)
+        .ok_or_else(|| format!("DocType metadata for {target} is incomplete."))?;
+    let (data, sprites) = std::thread::scope(|scope| {
+        let sprites = scope.spawn(|| super::boot::load_route_sprites(client, boot.as_ref(), &meta, target, request.known_paths));
+        let data = if frappe_boolish(meta.get("issingle")) {
+            Ok(BrowserData::Single)
+        } else if request.screen == 7 || (request.list.route_filters.is_none() && frappe_meta_is_tree_view(&metadata, &meta)) {
+            Ok(BrowserData::Tree(super::tree::load_frappe_tree(client, &meta, target, request.expanded, request.include_disabled)))
+        } else {
+            load_frappe_list(client, target, &metadata, &meta, boot.as_ref(), request.list).map(BrowserData::List)
+        };
+        (data, sprites.join().expect("Desk icon sprite requests"))
+    });
+    Ok(LoadedBrowserRoute { metadata, meta, boot, sprites, data: data?, stale_metadata })
 }
 
 fn restore_list_scroll(app: &AppWindow, state: &mut PilotState) {
@@ -1811,12 +1845,17 @@ fn load_frappe_list(
     request: &ListRequest,
 ) -> Result<LoadedList, String> {
     let list_js = frappe_parse_list_js(&meta);
-    let list_settings = retry_when_busy(|| client.get_method(
-        "frappe.desk.listview.get_list_settings", &[("doctype", doctype)],
-    )).unwrap_or_default();
+    let (list_settings, user_settings) = std::thread::scope(|scope| {
+        let user_settings = request.preferences.is_none()
+            .then(|| scope.spawn(|| retry_when_busy(|| client.get_user_settings(doctype)).ok()));
+        let list_settings = retry_when_busy(|| client.get_method(
+            "frappe.desk.listview.get_list_settings", &[("doctype", doctype)],
+        )).unwrap_or_default();
+        (list_settings, user_settings.and_then(|handle| handle.join().expect("Desk user settings request")))
+    });
     let preferences = request.preferences.clone().unwrap_or_else(|| {
         ListPreferences::restore(
-            client, doctype, metadata_payload, meta, &list_settings, &list_js, request.default_page_size,
+            client, user_settings, doctype, metadata_payload, meta, &list_settings, &list_js, request.default_page_size,
             request.route_filters.as_ref().is_some_and(|filters| !filters.is_empty()),
         )
     });
@@ -1910,16 +1949,37 @@ fn load_frappe_list(
     if !matches!(preferences.sort_field.as_str(), "name" | "creation" | "modified") {
         order_by.push_str(&format!(", name {order}"));
     }
-    let payload = retry_when_busy(|| {
-        client.document_list_raw(
-            doctype,
-            &query_fieldnames,
-            query_filters.clone(),
-            0,
-            preferences.limit,
-            &order_by,
-        )
-    }).map_err(|error| format!("List query failed: {error}"))?;
+    let link_targets = definition.iter()
+        .filter(|(fieldname, _, _, _, _)| fieldname != "_status" && frappe_field_type_and_precision(meta, fieldname).0 == "Link")
+        .filter_map(|(fieldname, _, _, _, _)| {
+            let target = frappe_fields(meta).iter()
+                .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname.as_str()))?
+                .get("options")?.as_str()?;
+            let title_doctypes = boot.and_then(|boot| boot.get("link_title_doctypes")).and_then(|value| value.as_array());
+            title_doctypes.is_none_or(|doctypes| doctypes.iter().any(|value| value.as_str() == Some(target)))
+                .then(|| (fieldname.clone(), target.to_owned()))
+        })
+        .collect::<Vec<_>>();
+    let (payload, title_fields) = std::thread::scope(|scope| {
+        let title_fields = link_targets.iter().map(|(fieldname, target)| {
+            scope.spawn(move || link_title_field(client, target).map(|title_field| (fieldname.as_str(), target.as_str(), title_field)))
+        }).collect::<Vec<_>>();
+        let payload = retry_when_busy(|| {
+            client.document_list_raw(
+                doctype,
+                &query_fieldnames,
+                query_filters.clone(),
+                0,
+                preferences.limit,
+                &order_by,
+            )
+        });
+        let title_fields = title_fields.into_iter()
+            .filter_map(|handle| handle.join().expect("Desk link title metadata request"))
+            .collect::<Vec<_>>();
+        (payload, title_fields)
+    });
+    let payload = payload.map_err(|error| format!("List query failed: {error}"))?;
     let keys = payload
         .get("keys")
         .and_then(|value| value.as_array())
@@ -1930,99 +1990,90 @@ fn load_frappe_list(
         .and_then(|value| value.as_array())
         .cloned()
         .unwrap_or_default();
-    // generic link-title resolution: original Frappe list views display the
-    // linked document's title_field value instead of the raw docname whenever
-    // the target doctype declares a title_field (e.g. Scheduled Job Type shows
-    // its dotted `method`, not the hash name).
-    let mut link_titles: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
-    for (fieldname, _, _, _, _) in definition.iter() {
-        if fieldname == "_status" || frappe_field_type_and_precision(&meta, fieldname).0 != "Link" {
-            continue;
-        }
-        let Some(target) = frappe_fields(&meta)
-            .iter()
-            .find(|field| field.get("fieldname").and_then(|value| value.as_str()) == Some(fieldname.as_str()))
-            .and_then(|field| field.get("options").and_then(|value| value.as_str()))
-        else {
-            continue;
+    let (link_titles, total_count) = std::thread::scope(|scope| {
+        // Desk requests a count separately. A short first page already establishes
+        // the count without another request.
+        let total_count = if preferences.limit <= 1000 && values.len() < preferences.limit {
+            None
+        } else {
+            Some(scope.spawn(|| client.document_count_raw(doctype, query_filters.clone()).ok()))
         };
-        if let Some(title_doctypes) = boot.and_then(|boot| boot.get("link_title_doctypes")).and_then(|value| value.as_array()) {
-            if !title_doctypes.iter().any(|value| value.as_str() == Some(target)) {
-                continue;
-            }
-        }
-        let target_meta_payload = client.doctype_metadata(target).unwrap_or_default();
-        let target_meta = target_meta_payload
-            .get("docs")
-            .and_then(|value| value.as_array())
-            .and_then(|docs| docs.first())
-            .cloned()
-            .or_else(|| target_meta_payload.get("data").cloned())
-            .unwrap_or(target_meta_payload);
-        // oracle list_view.js rule: link titles resolve only when the target doctype
-        // opts in via show_title_field_in_link (surfaced in boot as link_title_doctypes);
-        // otherwise the raw docname renders even when a title_field exists (e.g. Item).
-        if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
-            continue;
-        }
-        let Some(title_field) = target_meta
-            .get("title_field")
-            .and_then(|value| value.as_str())
-            .filter(|value| !value.trim().is_empty() && *value != "name")
-        else {
-            continue;
+        let titles = title_fields.iter().filter_map(|(fieldname, target, title_field)| {
+            let key_pos = keys.iter().position(|key| key.as_str() == Some(*fieldname))?;
+            let mut unique_values = values
+                .iter()
+                .filter_map(|row| row.as_array().and_then(|cells| cells.get(key_pos)).and_then(|value| value.as_str()).map(|text| text.to_owned()))
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>();
+            unique_values.sort();
+            unique_values.dedup();
+            (!unique_values.is_empty()).then(|| scope.spawn(move || link_titles_for(client, fieldname, target, title_field, unique_values)))
+        }).collect::<Vec<_>>();
+        let link_titles = titles.into_iter()
+            .flat_map(|handle| handle.join().expect("Desk link title request"))
+            .collect::<HashMap<_, _>>();
+        let total_count = match total_count {
+            Some(handle) => handle.join().expect("Desk count request"),
+            None => Some(values.len() as i64),
         };
-        let Some(key_pos) = keys.iter().position(|key| key.as_str() == Some(fieldname.as_str())) else {
-            continue;
-        };
-        let mut unique_values = values
-            .iter()
-            .filter_map(|row| row.as_array().and_then(|cells| cells.get(key_pos)).and_then(|value| value.as_str()).map(|text| text.to_owned()))
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>();
-        unique_values.sort();
-        unique_values.dedup();
-        if unique_values.is_empty() {
-            continue;
-        }
-        let value_count = unique_values.len();
-        let title_filters = serde_json::json!([[target, "name", "in", unique_values]]);
-        if let Ok(title_payload) = client.document_list_raw(
-            target,
-            &[title_field.to_owned()],
-            title_filters,
-            0,
-            value_count,
-            "name asc",
-        ) {
-            let title_keys = title_payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
-            let name_pos = title_keys.iter().position(|key| key.as_str() == Some("name"));
-            let title_pos = title_keys.iter().position(|key| key.as_str() == Some(title_field));
-            if let (Some(name_pos), Some(title_pos)) = (name_pos, title_pos) {
-                for row in title_payload.get("values").and_then(|value| value.as_array()).cloned().unwrap_or_default() {
-                    let Some(row) = row.as_array() else { continue };
-                    let raw = row.get(name_pos).and_then(|value| value.as_str()).unwrap_or_default();
-                    let title = row.get(title_pos).and_then(|value| value.as_str()).unwrap_or_default();
-                    if !raw.is_empty() && !title.is_empty() {
-                        link_titles.insert((fieldname.clone(), raw.to_owned()), title.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    // Desk requests a count separately. A short first page already establishes
-    // the count without another request.
-    let total_count = if preferences.limit <= 1000 && values.len() < preferences.limit {
-        Some(values.len() as i64)
-    } else {
-        client.document_count_raw(doctype, query_filters).ok()
-    };
+        (link_titles, total_count)
+    });
     if let Some(name_pos) = keys.iter().position(|key| key.as_str() == Some("name")) {
         values.retain(|row| row.get(name_pos).and_then(|value| value.as_str()).is_some_and(|name| !name.is_empty()));
     } else {
         values.clear();
     }
     Ok(LoadedList { preferences, definition, list_js, keys, values, link_titles, base_filter_count, total_count })
+}
+
+// oracle list_view.js rule: original Frappe list views display a linked document's
+// title_field only when the target doctype opts in via show_title_field_in_link
+// (surfaced in boot as link_title_doctypes); otherwise the raw docname renders.
+fn link_title_field(client: &ErpClient, target: &str) -> Option<String> {
+    let target_meta_payload = client.doctype_metadata(target).unwrap_or_default();
+    let target_meta = target_meta_payload
+        .get("docs")
+        .and_then(|value| value.as_array())
+        .and_then(|docs| docs.first())
+        .cloned()
+        .or_else(|| target_meta_payload.get("data").cloned())
+        .unwrap_or(target_meta_payload);
+    if !frappe_boolish(target_meta.get("show_title_field_in_link")) {
+        return None;
+    }
+    target_meta
+        .get("title_field")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty() && *value != "name")
+        .map(str::to_owned)
+}
+
+fn link_titles_for(
+    client: &ErpClient,
+    fieldname: &str,
+    target: &str,
+    title_field: &str,
+    names: Vec<String>,
+) -> Vec<((String, String), String)> {
+    let value_count = names.len();
+    let title_filters = serde_json::json!([[target, "name", "in", names]]);
+    let Ok(title_payload) = client.document_list_raw(target, &[title_field.to_owned()], title_filters, 0, value_count, "name asc") else {
+        return Vec::new();
+    };
+    let title_keys = title_payload.get("keys").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+    let name_pos = title_keys.iter().position(|key| key.as_str() == Some("name"));
+    let title_pos = title_keys.iter().position(|key| key.as_str() == Some(title_field));
+    let (Some(name_pos), Some(title_pos)) = (name_pos, title_pos) else {
+        return Vec::new();
+    };
+    title_payload.get("values").and_then(|value| value.as_array()).into_iter().flatten()
+        .filter_map(|row| {
+            let row = row.as_array()?;
+            let raw = row.get(name_pos).and_then(|value| value.as_str()).unwrap_or_default();
+            let title = row.get(title_pos).and_then(|value| value.as_str()).unwrap_or_default();
+            (!raw.is_empty() && !title.is_empty()).then(|| ((fieldname.to_owned(), raw.to_owned()), title.to_owned()))
+        })
+        .collect()
 }
 
 fn apply_browser_chrome(
@@ -2716,3 +2767,7 @@ mod list_format_tests {
         assert!(list_group_by_fields(Some(&serde_json::json!({"group_by_fields": []}))).is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "list_load_tests.rs"]
+mod list_load_tests;
