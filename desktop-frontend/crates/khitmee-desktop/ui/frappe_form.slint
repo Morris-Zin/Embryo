@@ -141,6 +141,7 @@ component FormTextArea inherits DeskInputAccessibility {
 
 component FormFieldControl inherits Rectangle {
     in property <bool> stock-scan: false;
+    in property <bool> stock-finished-quantity: false;
     in property <bool> journal-entry: false;
     in property <bool> commit-on-blur: false;
     callback pending-payment-edit(string, string);
@@ -282,13 +283,15 @@ component FormFieldControl inherits Rectangle {
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
-            commit-on-blur: root.commit-on-blur || root.stock-scan;
-            pending-edited(value) => { if !root.stock-scan { root.pending-payment-edit(field.key, value); } }
+            commit-on-blur: root.commit-on-blur || root.stock-scan || root.stock-finished-quantity;
+            pending-edited(value) => { if root.commit-on-blur { root.pending-payment-edit(field.key, value); } }
             edit-finished => {
                 if root.stock-scan {
                     let barcode = self.text;
                     self.text = "";
                     if barcode != "" { root.field-edited(field.key, barcode); }
+                } else if root.stock-finished-quantity {
+                    if self.text != field.value { root.field-edited(field.key, self.text); }
                 } else {
                     root.payment-edit-finished(field.key);
                 }
@@ -743,7 +746,7 @@ export component FrappeFormView inherits Rectangle {
                 picked(index, name) => { root.action-selected(name); }
             }
             if root.create-actions.length > 0: PageHeadMenu {
-                text: "Create";
+                text: root.doctype-title == "Journal Entry" ? "Make" : "Create";
                 primary: root.create-primary;
                 items: root.create-actions;
                 picked(index, name) => { root.action-selected(name); }
@@ -1045,6 +1048,7 @@ export component FrappeFormView inherits Rectangle {
             }
             for field in root.fields: FormFieldControl {
                 stock-scan: root.doctype-title == "Stock Entry" && field.key == "scan_barcode";
+                stock-finished-quantity: root.doctype-title == "Stock Entry" && field.key == "fg_completed_qty";
                 journal-entry: root.doctype-title == "Journal Entry";
                 commit-on-blur: root.doctype-title == "Payment Entry" &&
                     (field.key == "paid_amount" || field.key == "received_amount" ||

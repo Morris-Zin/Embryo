@@ -1080,6 +1080,8 @@ pub(crate) fn frappe_field_is_read_only(
 ) -> bool {
     let fieldname = field.get("fieldname").and_then(|value| value.as_str()).unwrap_or_default();
     form_read_only
+        || super::integration::stock_manufacturing::field_read_only(document, fieldname)
+        || super::integration::journal_actions::reversal_field_locked(document, fieldname)
         || frappe_boolish(field.get("read_only"))
         || field
             .get("read_only_depends_on")
@@ -1410,7 +1412,8 @@ pub(crate) fn append_frappe_child_table(
         .get("fieldname")
         .and_then(|value| value.as_str())
         .unwrap_or("items");
-    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"));
+    let table_read_only = form_read_only || frappe_boolish(table.get("read_only"))
+        || super::integration::journal_actions::reversal_field_locked(document, table_fieldname);
     let table_title = table.get("label").and_then(|value| value.as_str()).unwrap_or(table_fieldname);
     let child_title = table["label"].as_str().unwrap_or_default();
     let allow_add = !table_read_only && !frappe_boolish(table.get("cannot_add_rows"));
@@ -2361,6 +2364,11 @@ pub(crate) fn refresh_frappe_form_with_document(
                                 }
                             }
                         }
+                        if target == "Stock Entry" && super::integration::stock_entry::legacy_tracking_preferred(boot.as_ref()) {
+                            for row in doc["items"].as_array_mut().into_iter().flatten() {
+                                super::integration::stock_entry::inherit_tracking_preference(row, true);
+                            }
+                        }
                         doc
                     }
                 }
@@ -2755,12 +2763,12 @@ fn load_form_extras(
                 .ok().map(|filters| (item.to_owned(), filters));
         }
     }
+    if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
+        extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
+    }
     if !name.is_empty() && !frappe_truthy(document.get("__islocal")) {
         if doctype == "Item" && extras.onload.is_none() {
             extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
-        }
-        if doctype == "Item" && frappe_truthy(document.get("is_fixed_asset")) {
-            extras.item_asset_naming_series = super::integration::desk_writes::item_asset_series(client).ok().flatten();
         }
         extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
@@ -3058,6 +3066,9 @@ fn apply_frappe_form(
         .or_else(|| super::boot::frappe_company_currency(boot.as_ref(), document));
     let fallback_currency = company_currency.unwrap_or(&state.sysdefaults.default_currency).to_owned();
     let mut form_js_hidden_fields = frappe_form_js_hidden_fields(&meta, boot.as_ref(), document, company_currency);
+    if super::integration::stock_manufacturing::hide_get_items(document) {
+        form_js_hidden_fields.insert("get_items".into());
+    }
     let mut form_js_read_only_fields = frappe_form_js_read_only_fields(&meta, boot.as_ref(), &document);
     let item_onload = document.get("__onload").or(extras.onload.as_ref());
     if doctype == "Item" {
@@ -3147,6 +3158,8 @@ fn apply_frappe_form(
         actions.push("Duplicate".into());
     }
     use super::integration::page_head::{ActionGroup, visible_mapped_actions};
+    use super::integration::stock_production;
+    use super::integration::journal_actions;
     let (view_actions, create_actions, grouped_actions): (&[_], &[_], &[_]) =
         match (doctype, is_unsaved_new, docstatus) {
             ("Sales Invoice", false, 1) => (
@@ -3207,6 +3220,10 @@ fn apply_frappe_form(
         frappe_boot_user_can(boot.as_ref(), "can_create", target)
             .then(|| SharedString::from(label))
     }).chain(mapped(ActionGroup::Create))
+        .chain(stock_production::inspection_available(document).then(|| stock_production::INSPECTIONS.into()))
+        .chain(super::integration::stock_manufacturing::disassemble_available(document)
+            .then(|| super::integration::stock_manufacturing::DISASSEMBLE.into()))
+        .chain(journal_actions::intercompany_available(document).then(|| journal_actions::INTERCOMPANY.into()))
         .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
             state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
         .chain(
@@ -3228,6 +3245,7 @@ fn apply_frappe_form(
     app.set_frappe_form_custom_buttons(slint_model(
         custom_buttons.iter().copied().map(SharedString::from)
             .chain(mapped(ActionGroup::Standalone))
+            .chain(journal_actions::quick_available(document).then(|| journal_actions::QUICK.into()))
             .chain(update_items.then(|| super::integration::update_items::LABEL.into()))
             .collect(),
     ));
@@ -3242,6 +3260,8 @@ fn apply_frappe_form(
         && super::integration::item_opening::can_open(document, boot.as_ref(), onload);
     let group_details = (!is_unsaved_new).then(|| super::integration::party_groups::action_label(document)).flatten();
     app.set_frappe_form_grouped_actions(slint_model(grouped_actions.iter().copied()
+        .chain(stock_production::mapping_available(document).then_some(stock_production::MAPPING))
+        .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .chain(group_details)
         .chain(party_link)
@@ -3264,6 +3284,7 @@ fn apply_frappe_form(
     }));
     app.set_frappe_form_create_primary(
         (doctype == "Sales Invoice" && docstatus == 1)
+            || stock_production::inspection_available(document)
             || (doctype == "Material Request" && app.get_frappe_form_create_actions().row_count() > 0)
             || (doctype == "Delivery Note" && mapped(ActionGroup::Create).any(|label| label == "Credit Note"))
             || (doctype == "Purchase Receipt" && mapped(ActionGroup::Create).any(|label| matches!(label.as_str(), "Purchase Return" | "Debit Note"))),

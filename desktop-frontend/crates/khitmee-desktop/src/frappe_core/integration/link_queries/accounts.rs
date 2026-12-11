@@ -160,11 +160,7 @@ fn payment_reference(c: &Context<'_>) -> Query {
 }
 
 fn journal_account(c: &Context<'_>) -> Query {
-    let mut filters = json!({"company":c.doc["company"],"is_group":0});
-    if !value_is_truthy(c.doc.get("multi_currency")) {
-        filters["account_currency"] = json!(["in",[c.company()["default_currency"], Value::Null]]);
-    }
-    filtered(filters)
+    filtered(super::super::journal_actions::account_filters(c.doc, &c.company()["default_currency"]))
 }
 
 fn journal_reference(c: &Context<'_>) -> Query {

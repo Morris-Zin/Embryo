@@ -1,5 +1,5 @@
 import { CheckBox, ComboBox } from "std-widgets.slint";
-import { ActionHitTarget, Button } from "design-system.slint";
+import { ActionHitTarget, Button, Select } from "design-system.slint";
 import { Design, Theme } from "theme.slint";
 import { DeskCheck } from "generated/desk_controls.slint";
 import { FrappeTokens } from "frappe.slint";
@@ -181,6 +181,7 @@ component DialogMultiLineField inherits Rectangle {
     forward-focus: input;
     accessible-role: text-input;
     accessible-label: accessible-name != "" ? accessible-name : placeholder-text;
+    accessible-value: root.text;
     accessible-enabled: !read-only;
 
     input := TextInput {
@@ -550,6 +551,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> primary-label: "Save";
     in property <bool> primary-enabled: true;
     in property <bool> selection-dialog: false;
+    in property <string> secondary-label: root.selection-dialog ? "" : "Edit Full Form";
     in property <string> description: "";
     in property <string> error-message: "";
     in property <bool> busy: false;
@@ -718,13 +720,18 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             edited(val) => { root.field-edited(field.key, val); }
                         }
 
-                        if field.fieldtype == "Select": ComboBox {
-                            model: field.select-options;
-                            current-index: field.select-index;
-                            current-value: field.value;
-                            accessible-label: field.label;
-                            enabled: !root.busy && !field.read-only;
-                            selected(value) => { root.field-edited(field.key, value); }
+                        if field.fieldtype == "Select": Rectangle {
+                            height: 32px;
+                            Select {
+                                width: parent.width;
+                                height: parent.height;
+                                model: field.select-options;
+                                selected-index: field.select-index;
+                                accessible-name: field.label;
+                                placeholder-text: "";
+                                enabled: !root.busy && !field.read-only;
+                                selected(value) => { root.field-edited(field.key, value); }
+                            }
                         }
 
                         if field.fieldtype != "Select" && field.fieldtype != "Check" && field.fieldtype != "Small Text" && field.fieldtype != "Text" && field.fieldtype != "Long Text": DialogTextField {
@@ -732,7 +739,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             placeholder-text: field.fieldtype == "Link" ? ("Select " + field.options) : field.description;
                             accessible-name: field.label;
                             read-only: field.read-only;
-                            show-search-affordance: field.fieldtype == "Link";
+                            show-search-affordance: field.fieldtype == "Link" && !field.read-only;
                             edited(val) => { root.field-edited(field.key, val); }
                             accepted(_) => { root.field-committed(field.key); }
                             focus-lost(_) => { root.field-committed(field.key); }
@@ -747,8 +754,8 @@ export component FrappeQuickEntryDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
 
-                if !root.selection-dialog: DialogActionButton {
-                    text: "Edit Full Form";
+                if root.secondary-label != "": DialogActionButton {
+                    text: root.secondary-label;
                     width: 124px;
                     enabled: !root.busy;
                     clicked => { root.edit-full-form-clicked(); }
