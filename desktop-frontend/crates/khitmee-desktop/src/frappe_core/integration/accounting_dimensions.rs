@@ -1,4 +1,4 @@
-use super::{super::form::FormExtras, ErpClient, frappe_fields};
+use super::{super::form::{FormExtras, frappe_truthy}, ErpClient, frappe_fields};
 use khitmee_erp::write_path::{extract_doctype_meta, value_is_truthy};
 use serde_json::{json, Value};
 
@@ -41,12 +41,12 @@ impl Dimensions {
         }
         let Some(defaults) = doc["company"].as_str().filter(|name| !name.is_empty()).and_then(|name| self.defaults.get(name)) else { return };
         let names = || self.fields.iter().filter_map(|field| field["fieldname"].as_str());
-        if value_is_truthy(doc["__onload"].get("load_after_mapping")) && names().any(|key| value_is_truthy(doc.get(key))) {
+        if value_is_truthy(doc["__onload"].get("load_after_mapping")) && names().any(|key| frappe_truthy(doc.get(key))) {
             return;
         }
         let meta = extract_doctype_meta(metadata, doctype).unwrap_or_default();
         let table = if doc["items"].is_array() { "items" } else { "accounts" };
-        for key in names().filter(|key| value_is_truthy(defaults.get(*key))) {
+        for key in names().filter(|key| frappe_truthy(defaults.get(*key))) {
             if frappe_fields(&meta).iter().any(|field| field["fieldname"] == key) {
                 doc[key] = defaults[key].clone();
             }
