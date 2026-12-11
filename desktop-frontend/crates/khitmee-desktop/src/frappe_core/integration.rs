@@ -40,6 +40,7 @@ pub(super) mod party_cards;
 pub(super) mod party_groups;
 #[cfg(test)]
 mod master_group_tests;
+pub(super) mod unreconcile;
 pub(super) mod update_items;
 pub(super) mod procurement;
 #[cfg(test)]
@@ -1289,6 +1290,7 @@ pub struct FullDeskControllers {
     session_store: std::sync::Arc<dyn crate::app_state::SessionCredentialStore>,
     pub report: ReportController,
     pub write: FrappeWriteController,
+    unreconcile: Vec<serde_json::Value>,
     update_items: Option<update_items::UpdateItems>,
     source_picker: Option<source_picker::SourcePicker>,
     source_search: RouteGeneration,
@@ -1362,6 +1364,7 @@ impl FullDeskControllers {
             session_store,
             report: ReportController::new("MMK"),
             write: FrappeWriteController::new(),
+            unreconcile: Vec::new(),
             update_items: None,
             source_picker: None,
             source_search: RouteGeneration::default(),
@@ -2140,6 +2143,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
+    unreconcile::close(app, desk);
     update_items::close(app, desk);
     source_picker::close(app, desk);
     app.set_link_popup_open(false);
@@ -4256,6 +4260,7 @@ pub fn bind_full_desk_callbacks(
 
     // --- Shard 3: Write Path Dialogs & Collaboration ---
     desk_writes::bind_grid(app, state, desk);
+    unreconcile::bind(app);
     update_items::bind(app, state, desk);
     app.on_frappe_link_search({
         let app = app.as_weak();
