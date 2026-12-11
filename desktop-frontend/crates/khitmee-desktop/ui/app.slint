@@ -381,10 +381,12 @@ export component AppWindow inherits Window {
     in property <bool> quick-entry-busy: false;
     in-out property <bool> child-modal-open: false;
     in property <string> child-modal-title: "";
+    in property <string> child-modal-table: "";
     in property <int> child-modal-row-index: 0;
     in property <int> child-modal-total-rows: 0;
     in property <[FrappeDialogField]> child-modal-fields: [];
     in property <bool> child-modal-read-only: false;
+    in property <bool> item-uom-lookup-pending: false;
     in-out property <bool> payment-schedule-dialog-open: false;
     in property <bool> request-transit-open: false;
     in property <string> request-transit-warehouse;
@@ -1609,7 +1611,8 @@ export component AppWindow inherits Window {
         fields: root.child-modal-fields;
         read-only: root.child-modal-read-only || (root.frappe-form-busy
             && (root.frappe-document-doctype == "Stock Entry" || root.frappe-document-doctype == "Journal Entry"
-                || root.frappe-document-doctype == "Item"));
+                || (root.frappe-document-doctype == "Item"
+                    && !(root.child-modal-table == "uoms" && root.item-uom-lookup-pending))));
         field-edited(k, v) => { root.child-modal-field-edited(k, v); }
         field-accepted(k, v) => { root.child-modal-field-accepted(k, v); }
         field-committed(k, v) => { root.child-modal-field-committed(k, v); }

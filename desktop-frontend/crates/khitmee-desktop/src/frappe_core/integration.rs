@@ -1292,6 +1292,7 @@ pub struct FullDeskControllers {
     view_generation: RouteGeneration,
     form_draft: FormDraft,
     pending_attachments: attachments::PendingAttachments,
+    pending_item_uoms: RefCell<std::collections::VecDeque<crate::frappe_write::state::GridLinkCell>>,
     payment_schedules: Vec<serde_json::Value>,
     payment_allocate: Cell<Option<i64>>,
     payment_save_after_account: bool,
@@ -1366,6 +1367,7 @@ impl FullDeskControllers {
             uncommitted_tax_account: None,
             pending_tax_accounts: Default::default(),
             pending_attachments: attachments::PendingAttachments::default(),
+            pending_item_uoms: Default::default(),
             payment_schedules: Vec::new(),
             payment_allocate: Cell::new(None),
             payment_save_after_account: false,
@@ -2097,6 +2099,8 @@ impl FormView {
 fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
     app.set_item_stock_dialog_open(false);
     app.set_item_valuation_cancel_value("".into());
+    app.set_item_uom_lookup_pending(false);
+    desk.pending_item_uoms.get_mut().clear();
     app.set_item_opening_stock_open(false);
     app.set_customer_credit_open(false);
     desk.form_draft.open();
@@ -2697,6 +2701,7 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
 
     app.set_child_modal_open(ws.child_row_modal.open);
     app.set_child_modal_title(ws.child_row_modal.table_title.clone().into());
+    app.set_child_modal_table(ws.child_row_modal.table_fieldname.clone().into());
     app.set_child_modal_row_index(ws.child_row_modal.row_index as i32);
     app.set_child_modal_total_rows(ws.child_row_modal.total_rows as i32);
     app.set_child_modal_read_only(ws.child_row_modal.read_only);
@@ -4657,7 +4662,8 @@ pub fn bind_full_desk_callbacks(
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
             let modal = &desk.write.state.child_row_modal;
-            if !modal.open || modal.read_only || app.get_frappe_form_busy() {
+            let uom_lookup = app.get_item_uom_lookup_pending() && modal.table_fieldname == "uoms" && key == "uom";
+            if !modal.open || modal.read_only || (app.get_frappe_form_busy() && !uom_lookup) {
                 return;
             }
             let Some(field) = modal.fields.iter().find(|field| field.key == key.as_str()) else { return };
