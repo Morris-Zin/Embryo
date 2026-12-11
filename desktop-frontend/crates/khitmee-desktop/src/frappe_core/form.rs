@@ -1189,6 +1189,9 @@ pub(crate) fn frappe_form_js_hidden_fields(
     company_currency: Option<&str>,
 ) -> std::collections::HashSet<String> {
     let mut hidden = std::collections::HashSet::new();
+    if document["doctype"] == "Stock Entry" && document["purpose"] == "Material Issue" {
+        hidden.extend(["additional_costs", "total_additional_costs", "additional_costs_section"].map(str::to_owned));
+    }
     let mut locals = std::collections::HashMap::new();
     let one_company = boot.and_then(|boot| boot["docs"].as_array()).is_some_and(|docs| {
         docs.iter().filter(|doc| doc["doctype"] == ":Company").take(2).count() == 1
@@ -3315,6 +3318,8 @@ fn apply_frappe_form(
             .collect(),
     ));
     app.set_frappe_form_view_actions(slint_model(view_actions.iter().chain(variant_views).copied()
+        .chain(super::integration::page_head::can_view_received_stock_entries(document)
+            .then_some(super::integration::page_head::RECEIVED_STOCK_ENTRIES))
         .map(SharedString::from).collect()));
     app.set_frappe_form_create_actions(slint_model(visible_create));
     let party_link = (!is_unsaved_new).then(|| {

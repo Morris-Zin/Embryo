@@ -12,9 +12,51 @@ const SAMPLE: &str = "erpnext.stock.doctype.stock_entry.stock_entry.validate_sam
 const RATE: &str = "erpnext.stock.utils.get_incoming_rate";
 
 pub(super) fn handles(doc: &Value, table: &str, field: &str) -> bool {
-    doc["doctype"] == STOCK_ENTRY && table == "items"
-        && matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate"
-            | "serial_no" | "batch_no" | "sample_quantity")
+    doc["doctype"] == STOCK_ENTRY && match table {
+        "items" => matches!(field, "item_code" | "uom" | "qty" | "conversion_factor" | "transfer_qty" | "basic_rate"
+            | "serial_no" | "batch_no" | "sample_quantity"),
+        "additional_costs" => matches!(field, "expense_account" | "amount"),
+        _ => false,
+    }
+}
+
+pub(super) fn edit_additional_cost(
+    client: &ErpClient, doc: &mut Value, index: usize, field: &str, boot: Option<&Value>,
+    precision: &TransactionPrecision<'_>,
+) -> Result<(), String> {
+    if field == "amount" {
+        let row = &mut doc["additional_costs"][index];
+        row["base_amount"] = json!(rounded_field(
+            number(&row["amount"]) * number(&row["exchange_rate"]), "base_amount", row, precision,
+        ));
+        return Ok(());
+    }
+    let row = &doc["additional_costs"][index];
+    let Some(account) = row["expense_account"].as_str().filter(|account| !account.is_empty()) else {
+        return Ok(());
+    };
+    let values = client.get_method("frappe.client.get_value", &[
+        ("doctype", "Account"), ("filters", account), ("fieldname", "account_currency"),
+    ]).map_err(|error| friendly_message(error.as_ref()))?;
+    let currency = &values["account_currency"];
+    let rate = if currency.as_str().is_some_and(|currency| {
+        super::super::boot::frappe_company_currency(boot, doc) == Some(currency)
+    }) {
+        json!(1)
+    } else if !truthy(&row["exchange_rate"]) || number(&row["exchange_rate"]) == 1.0 {
+        client.post_method("erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate", &json!({
+            "posting_date":doc["posting_date"], "account":account, "account_currency":currency,
+            "company":doc["company"],
+        })).map_err(|error| friendly_message(error.as_ref()))?
+    } else {
+        Value::Null
+    };
+    let row = &mut doc["additional_costs"][index];
+    row["account_currency"] = currency.clone();
+    if truthy(&rate) {
+        row["exchange_rate"] = rate;
+    }
+    Ok(())
 }
 
 pub(super) fn edit_row(
@@ -279,6 +321,7 @@ mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
+    use slint::Model;
     use std::collections::HashMap;
 
     const ITEM: &str = "POST /api/method/run_doc_method";
@@ -743,6 +786,233 @@ mod tests {
             assert!(state.frappe_form_dirty);
             assert!(!server.requests.lock().unwrap().iter()
                 .any(|request| matches!(request.route.as_str(), ITEM | UOM | RATE)));
+        });
+    }
+
+    #[test]
+    fn stock_entry_outgoing_link_replaces_rows_from_the_stock_in_document_method() {
+        run_ui(|events| {
+            let items = json!([{"doctype":"Stock Entry Detail","item_code":"SKU","qty":3,
+                "s_warehouse":"Transit","against_stock_entry":"STE-OUT","ste_detail":"out-line",
+                "uom":"Box","stock_uom":"Nos","conversion_factor":2}]);
+            let mapped = items.clone();
+            let server = DeskServer::new(move |request| {
+                if request.route == ITEM {
+                    let form = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                    let fields: HashMap<_, _> = form.query_pairs().collect();
+                    let mut doc: Value = serde_json::from_str(&fields["docs"]).unwrap();
+                    assert_eq!(fields["method"], "set_items_for_stock_in");
+                    assert!(!fields.contains_key("args"));
+                    assert_eq!(doc["purpose"], "Material Transfer");
+                    assert_eq!(doc["to_warehouse"], "Destination");
+                    doc["items"] = if doc["outgoing_stock_entry"] == "STE-OUT" { mapped.clone() } else {
+                        assert_eq!(doc["outgoing_stock_entry"], "");
+                        json!([])
+                    };
+                    DeskReply::json(json!({"docs":[doc]}))
+                } else {
+                    DeskReply::json(json!({"message":{"name":"STE-OUT"}}))
+                }
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            let read = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Material Transfer");
+                doc["to_warehouse"] = json!("Destination");
+            }
+            super::super::desk_writes::choose_form_link(app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                "outgoing_stock_entry".into(), "Stock Entry".into(), "STE-OUT".into());
+            events.until("receive from transit", || !app.get_frappe_form_busy());
+            assert_eq!(read()["items"], items);
+            assert_eq!(read()["outgoing_stock_entry"], "STE-OUT");
+            super::super::desk_writes::choose_form_link(app, &fixture.state.borrow(), &fixture.desk.borrow(),
+                "outgoing_stock_entry".into(), "Stock Entry".into(), "STE-OUT".into());
+            events.until("reselect outbound link", || !app.get_frappe_form_busy());
+            assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
+                &fixture.desk.borrow(), "outgoing_stock_entry", "Link", ""));
+            events.until("clear outbound link", || !app.get_frappe_form_busy());
+            assert_eq!(read()["items"], json!([]));
+            assert_eq!(server.requests.lock().unwrap().iter().filter(|req| req.route == ITEM).count(), 2);
+        });
+    }
+
+    #[test]
+    fn stock_entry_putaway_rebuilds_split_rows_and_runs_web_qty_handler() {
+        run_ui(|events| {
+            const PUTAWAY: &str = "POST /api/method/erpnext.stock.doctype.putaway_rule.putaway_rule.apply_putaway_rule";
+            let server = DeskServer::new(|request| {
+                let message = if request.route == PUTAWAY {
+                    let args: Value = serde_json::from_str(&request.body).unwrap();
+                    let mut first = args["items"][0].clone();
+                    first["qty"] = json!(1);
+                    first["t_warehouse"] = json!("Bin A");
+                    let mut second = first.clone();
+                    second["qty"] = json!(2);
+                    second["t_warehouse"] = json!("Bin B");
+                    json!([first, second])
+                } else { json!(4.5) };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            for purpose in ["Material Transfer", "Material Receipt"] {
+                let original = {
+                    let mut state = fixture.state.borrow_mut();
+                    let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                    doc["purpose"] = json!(purpose);
+                    doc["apply_putaway_rule"] = json!(0);
+                    doc["items"] = json!([{"name":"old-row","doctype":"Stock Entry Detail","item_code":"SKU",
+                        "idx":1,"qty":3,"conversion_factor":2,"s_warehouse":if purpose == "Material Transfer" {"Stores"} else {""},
+                        "t_warehouse":"Old","basic_rate":4.5}]);
+                    doc["items"].clone()
+                };
+                server.requests.lock().unwrap().clear();
+                assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
+                    &fixture.desk.borrow(), "apply_putaway_rule", "Check", "1"));
+                events.until("apply putaway rules", || !app.get_frappe_form_busy());
+                let doc = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+                assert_eq!(doc["apply_putaway_rule"], 1);
+                let requests = server.requests.lock().unwrap();
+                let putaway = requests.iter().find(|req| req.route == PUTAWAY).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&putaway.body).unwrap(), json!({
+                    "doctype":"Stock Entry","company":"Co","purpose":purpose,"sync":true,"items":original,
+                }));
+                let rates: Vec<_> = requests.iter().filter(|req| req.route == RATE).collect();
+                assert_eq!(rates.len(), if purpose == "Material Transfer" {2} else {0});
+                for (i, (bin, qty, amount)) in [("Bin A", 2.0, 9.0), ("Bin B", 4.0, 18.0)].into_iter().enumerate() {
+                    let row = &doc["items"][i];
+                    assert_eq!(row["idx"], i + 1);
+                    assert_ne!(row["name"], "old-row");
+                    assert_eq!(row["t_warehouse"], bin);
+                    assert_eq!(row["transfer_qty"], json!(qty));
+                    assert_eq!(row["basic_amount"], json!(amount));
+                    if let Some(rate) = rates.get(i) {
+                        assert_eq!(serde_json::from_str::<Value>(&rate.body).unwrap(), json!({"args":{
+                            "item_code":"SKU","posting_date":"2026-12-09","posting_time":"10:00:00",
+                            "warehouse":"Stores","qty":-qty,"company":"Co","voucher_type":"Stock Entry",
+                            "voucher_no":row["name"],"allow_zero_valuation":1,
+                        }}));
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn stock_entry_additional_costs_use_account_currency_and_desk_exchange_rate() {
+        run_ui(|events| {
+            const ACCOUNT: &str = "GET /api/method/frappe.client.get_value?doctype=Account&filters=";
+            const EXCHANGE: &str = "POST /api/method/erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate";
+            const SAVE: &str = "POST /api/method/frappe.desk.form.save.savedocs";
+            let server = DeskServer::new(|request| {
+                let message = match request.route.as_str() {
+                    SAVE => {
+                        let form = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                        let fields: HashMap<_, _> = form.query_pairs().collect();
+                        let mut doc: Value = serde_json::from_str(&fields["doc"]).unwrap();
+                        assert_eq!(fields["action"], "Save");
+                        assert_eq!(doc["additional_costs"][0]["amount"], 12.34);
+                        assert_eq!(doc["additional_costs"][0]["exchange_rate"], 1);
+                        doc["total_additional_costs"] = json!(12.34);
+                        doc["items"][0]["additional_cost"] = json!(12.34);
+                        return DeskReply::json(json!({"docs":[doc]}));
+                    }
+                    EXCHANGE => json!(2.5),
+                    route if route.starts_with(ACCOUNT) => {
+                        json!({"account_currency":if route.contains("Foreign") { "EUR" } else { "USD" }})
+                    }
+                    _ => json!({}),
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_boot = Some(json!({"docs":[{"doctype":":Company","name":"Co","default_currency":"USD"}]}));
+                let docs = state.frappe_metadata.get_mut("Stock Entry").unwrap()["docs"].as_array_mut().unwrap();
+                docs[0]["fields"].as_array_mut().unwrap().push(json!({"fieldname":"additional_costs",
+                    "fieldtype":"Table","options":"Landed Cost Taxes and Charges"}));
+                docs.push(json!({"name":"Landed Cost Taxes and Charges","fields":[
+                    {"fieldname":"expense_account","fieldtype":"Link","options":"Account","in_list_view":1},
+                    {"fieldname":"account_currency","fieldtype":"Link","options":"Currency","read_only":1},
+                    {"fieldname":"exchange_rate","fieldtype":"Float"},
+                    {"fieldname":"amount","fieldtype":"Currency","in_list_view":1},
+                    {"fieldname":"base_amount","fieldtype":"Currency","precision":"2","read_only":1}
+                ]}));
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                let hidden = crate::frappe_core::form::frappe_form_js_hidden_fields(&json!({}), None, doc, None);
+                assert!(hidden.contains("additional_costs"));
+                doc["purpose"] = json!("Material Receipt");
+                doc["items"][0]["s_warehouse"] = json!("");
+                doc["items"][0]["t_warehouse"] = json!("Stores");
+                doc["additional_costs"] = json!([{"doctype":"Landed Cost Taxes and Charges","name":"cost","exchange_rate":1}]);
+            }
+            let app = &fixture.app;
+            let read = || fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["additional_costs"][0].clone();
+            app.invoke_frappe_grid_edit("additional_costs".into(), 0, "expense_account".into(), "Foreign".into());
+            events.until("foreign cost account", || !app.get_frappe_form_busy());
+            assert_eq!(read()["account_currency"], "EUR");
+            assert_eq!(read()["exchange_rate"], 2.5);
+            app.set_frappe_show_primary_action(true);
+            app.invoke_frappe_grid_open("additional_costs".into(), 0);
+            assert!(app.get_child_modal_fields().iter().any(|field| field.key == "exchange_rate"));
+            app.invoke_child_modal_field_committed("amount".into(), "12.34".into());
+            events.until("base cost amount", || !app.get_frappe_form_busy());
+            assert_eq!(read()["base_amount"], 30.85);
+            app.invoke_child_modal_field_accepted("expense_account".into(), "Domestic".into());
+            events.until("domestic cost account", || !app.get_frappe_form_busy());
+            assert_eq!(read()["account_currency"], "USD");
+            assert_eq!(read()["exchange_rate"], 1);
+            assert!(!app.get_child_modal_fields().iter().any(|field| field.key == "exchange_rate"));
+            crate::frappe_core::form::save_frappe_form(app, &mut fixture.state.borrow_mut(), &mut fixture.desk.borrow_mut());
+            events.until("saved server-allocated costs", || app.get_frappe_banner_text() == "Saved"
+                && fixture.state.borrow().frappe_current_document_payload.is_some());
+            let saved = fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
+            assert_eq!(saved["total_additional_costs"], 12.34);
+            assert_eq!(saved["items"][0]["additional_cost"], 12.34);
+            let requests = server.requests.lock().unwrap();
+            let calls: Vec<_> = requests.iter().filter(|req| req.route == EXCHANGE || req.route.starts_with(ACCOUNT)).collect();
+            assert_eq!(calls.iter().map(|req| req.route.clone()).collect::<Vec<_>>(), [
+                format!("{ACCOUNT}Foreign&fieldname=account_currency"), EXCHANGE.to_owned(),
+                format!("{ACCOUNT}Domestic&fieldname=account_currency"),
+            ]);
+            assert_eq!(serde_json::from_str::<Value>(&calls[1].body).unwrap(), json!({
+                "posting_date":"2026-12-09","account":"Foreign","account_currency":"EUR","company":"Co",
+            }));
+        });
+    }
+
+    #[test]
+    fn stock_entry_received_entries_open_a_list_excluding_cancelled_receipts() {
+        run_ui(|events| {
+            const LIST: &str = "POST /api/method/frappe.desk.reportview.get";
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{"keys":["name"],"values":[]}})));
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            let label = super::super::page_head::RECEIVED_STOCK_ENTRIES;
+            fixture.state.borrow_mut().desk_loads.form_extras = Some(Default::default());
+            for percent in [0, 35] {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["docstatus"] = json!(1);
+                doc["per_transferred"] = json!(percent);
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                assert_eq!(app.get_frappe_form_view_actions().iter().any(|action| action == label), percent > 0);
+            }
+            app.invoke_frappe_action_selected(label.into());
+            assert_eq!(fixture.desk.borrow().router.current(), &Route::List { doctype: "Stock Entry".into() });
+            events.until("received entries list", || server.requests.lock().unwrap().iter().any(|req| req.route == LIST));
+            let requests = server.requests.lock().unwrap();
+            let call = requests.iter().find(|req| req.route == LIST).unwrap();
+            let body: Value = serde_json::from_str(&call.body).unwrap();
+            assert_eq!(body["doctype"], "Stock Entry");
+            assert_eq!(body["filters"], json!([
+                ["Stock Entry", "outgoing_stock_entry", "=", "STE-1"],
+                ["Stock Entry", "docstatus", "!=", 2],
+            ]));
         });
     }
 

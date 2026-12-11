@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 
 pub(super) fn handles(doc: &Value, field: &str) -> bool {
     doc["doctype"] == "Stock Entry"
-        && matches!(field, "stock_entry_type" | "from_warehouse" | "to_warehouse" | "add_to_transit")
+        && matches!(field, "stock_entry_type" | "from_warehouse" | "to_warehouse" | "add_to_transit"
+            | "outgoing_stock_entry" | "apply_putaway_rule")
 }
 
 pub(super) fn inherit_row_defaults(doc: &mut Value, index: usize) {
@@ -33,6 +34,20 @@ pub(super) fn apply_header(
     previous_purpose: &Value,
     precision: &TransactionPrecision<'_>,
 ) -> Result<(), String> {
+    match field {
+        "outgoing_stock_entry" => {
+            doc["__unsaved"] = json!(1);
+            let response = client.call_document_method(doc, "set_items_for_stock_in", &Value::Null)
+                .map_err(|error| friendly_message(error.as_ref()))?;
+            let updated = response["docs"].as_array().into_iter().flatten()
+                .find(|updated| updated["doctype"] == doc["doctype"] && updated["name"] == doc["name"])
+                .ok_or("Set Items for Stock In did not return the draft.")?;
+            doc["items"] = updated.get("items").cloned().unwrap_or_else(|| json!([]));
+            return Ok(());
+        }
+        "apply_putaway_rule" => return apply_putaway_rule(client, doc, precision),
+        _ => {}
+    }
     if field == "stock_entry_type" && &doc["purpose"] != previous_purpose {
         let enabled = retry_when_busy(|| client.post_method(
             "erpnext.manufacturing.doctype.manufacturing_settings.manufacturing_settings.is_material_consumption_enabled",
@@ -88,6 +103,36 @@ pub(super) fn apply_header(
     };
     if let Some(warehouse) = doc[field].as_str().filter(|warehouse| !warehouse.is_empty()).map(str::to_owned) {
         spread_warehouse(client, doc, child, &warehouse, precision)?;
+    }
+    Ok(())
+}
+
+fn apply_putaway_rule(
+    client: &ErpClient, doc: &mut Value, precision: &TransactionPrecision<'_>,
+) -> Result<(), String> {
+    if !truthy(&doc["apply_putaway_rule"]) {
+        return Ok(());
+    }
+    if !truthy(&doc["company"]) {
+        return Err("Please select a Company first.".into());
+    }
+    if doc["items"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(());
+    }
+    let result = client.post_method(
+        "erpnext.stock.doctype.putaway_rule.putaway_rule.apply_putaway_rule",
+        &json!({"doctype":"Stock Entry", "items":doc["items"], "company":doc["company"],
+            "sync":true, "purpose":doc["purpose"]}),
+    ).map_err(|error| friendly_message(error.as_ref()))?;
+    let Some(rows) = result.as_array() else { return Ok(()) };
+    doc["items"] = json!([]);
+    for mut row in rows.iter().filter_map(Value::as_object).cloned() {
+        row.remove("name");
+        let index = crate::frappe_write::child_table::add_child_row(doc, "items", "Stock Entry Detail", None);
+        let child = doc["items"][index].as_object_mut().unwrap();
+        child.append(&mut row);
+        child.insert("idx".into(), json!(index + 1));
+        super::stock_entry::edit_row(client, doc, index, "qty", precision)?;
     }
     Ok(())
 }

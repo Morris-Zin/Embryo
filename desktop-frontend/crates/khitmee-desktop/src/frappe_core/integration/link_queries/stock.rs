@@ -50,6 +50,11 @@ pub(super) const RULES: &[Rule] = &[
     rule(ENTRY, "items", "t_warehouse", target_warehouse),
     rule(ENTRY, "", "bom_no", |_| filtered(json!({"docstatus":1,"is_active":1}))),
     rule(ENTRY, "items", "expense_account", perpetual_account),
+    rule(ENTRY, "additional_costs", "expense_account", |c| filtered(json!({
+        "company": c.doc["company"], "account_type": ["in", ["Tax", "Chargeable", "Income Account",
+            "Expenses Included In Valuation", "Expenses Included In Asset Valuation", "Expense Account",
+            "Direct Expense", "Indirect Expense", "Stock Received But Not Billed"]],
+    }))),
     rule(RECONCILIATION, "", "expense_account", perpetual_account),
     rule(RECONCILIATION, "items", "batch_no", |c| filtered(json!({"item":c.row["item_code"]}))),
     rule(ENTRY, "", "project", stock_project),
@@ -317,6 +322,10 @@ mod tests {
             ("Stock Entry","items","s_warehouse","Warehouse",json!({}),None,warehouse),
             ("Stock Entry","","bom_no","BOM",json!({}),None,json!({"docstatus":1,"is_active":1})),
             ("Stock Entry","items","expense_account","Account",json!({}),None,company_leaves.clone()),
+            ("Stock Entry","additional_costs","expense_account","Account",json!({}),None,json!({
+                "company":"Co","account_type":["in",["Tax","Chargeable","Income Account","Expenses Included In Valuation",
+                    "Expenses Included In Asset Valuation","Expense Account","Direct Expense","Indirect Expense","Stock Received But Not Billed"]],
+            })),
             ("Stock Reconciliation","","expense_account","Account",json!({}),None,company_leaves),
             ("Stock Entry","","project","Project",json!({}),Some(project),json!({"company":"Co"})),
             ("Stock Entry","items","project","Project",json!({}),Some(project),json!({"company":"Co"})),
