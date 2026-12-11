@@ -336,6 +336,13 @@ mod tests {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_doctypes = vec![doctype.into()];
                     state.frappe_current_document = "PARTY".into();
+                    state.frappe_current_document_payload = Some(json!({"doctype": doctype, "name": "PARTY"}));
+                    state.frappe_metadata.insert(doctype.into(), json!({"docs": [{
+                        "name": doctype, "doctype": "DocType", "fields": [
+                            {"fieldname": "overview_tab", "fieldtype": "Tab Break", "label": "Overview"},
+                            {"fieldname": "overview_html", "fieldtype": "HTML"},
+                        ],
+                    }]}));
                     state.frappe_boot = Some(json!({"user": {"can_read": [invoice, "GL Entry"]}}));
                     let (companies, overview) = load(state.erp_client.as_ref().unwrap(), doctype, "PARTY", state.frappe_boot.as_ref());
                     let extras = state.desk_loads.form_extras.get_or_insert_with(Default::default);
@@ -344,17 +351,20 @@ mod tests {
                 }
                 let change = |field: &str, value: &str| fixture.app.invoke_frappe_party_overview_changed(field.into(), value.into());
                 let snapshot = || current(&fixture.state.borrow());
+                let panel = || fixture.app.get_frappe_form_panels().iter()
+                    .find(|panel| panel.kind == "party-overview").unwrap().party_overview;
                 change("company", "West");
                 events.until("company data", || snapshot().sales["trend"].is_object()
                     && snapshot().balances["outstanding"].is_object() && snapshot().recent.is_array());
-                assert_eq!(snapshot().company, "West");
+                assert_eq!(panel().company, "West");
                 change("period", "This Quarter");
                 events.until("period data", || snapshot().sales["trend"].is_object());
-                assert_eq!(snapshot().period, "This Quarter");
-                assert_eq!(snapshot().charts(doctype)[0].labels.row_data(0).unwrap(), "Sep 2026");
+                assert_eq!(panel().period, "This Quarter");
+                assert_eq!(panel().charts.row_data(0).unwrap().labels.row_data(0).unwrap(), "Sep 2026");
                 assert_eq!(snapshot().balances["outstanding"]["value"], 20);
                 change("doc_type", order);
                 events.until("type data", || snapshot().recent[0]["name"] == order);
+                assert_eq!(panel().recent.row_data(0).unwrap().name, order);
 
                 let requests = server.requests.lock().unwrap();
                 let payloads = |suffix: &str| requests.iter().filter(|request| request.route.ends_with(suffix))
