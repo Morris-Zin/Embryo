@@ -142,7 +142,7 @@ component FormTextArea inherits DeskInputAccessibility {
 
 component FormFieldControl inherits Rectangle {
     in property <bool> stock-scan: false;
-    in property <bool> stock-finished-quantity: false;
+    in property <bool> commit-field-on-blur: false;
     in property <bool> journal-entry: false;
     in property <bool> commit-on-blur: false;
     callback pending-payment-edit(string, string);
@@ -284,14 +284,14 @@ component FormFieldControl inherits Rectangle {
             bold: field.bold;
             reserve-end: root.has-link;
             numeric: root.numeric;
-            commit-on-blur: root.commit-on-blur || root.stock-scan || root.stock-finished-quantity;
+            commit-on-blur: root.commit-on-blur || root.stock-scan || root.commit-field-on-blur;
             pending-edited(value) => { if root.commit-on-blur { root.pending-payment-edit(field.key, value); } }
             edit-finished => {
                 if root.stock-scan {
                     let barcode = self.text;
                     self.text = "";
                     if barcode != "" { root.field-edited(field.key, barcode); }
-                } else if root.stock-finished-quantity {
+                } else if root.commit-field-on-blur {
                     if self.text != field.value { root.field-edited(field.key, self.text); }
                 } else {
                     root.payment-edit-finished(field.key);
@@ -387,6 +387,14 @@ export struct PartyRecentTransaction {
     outstanding: string,
 }
 
+export struct PartyOverviewCard {
+    label: string,
+    value: string,
+    caption: string,
+    target: string,
+    loading: bool,
+}
+
 export struct PartyOverviewDetails {
     companies: [string],
     company: string,
@@ -398,9 +406,33 @@ export struct PartyOverviewDetails {
     doc-type: string,
     outstanding-label: string,
     actions: [FrappeFormPanelAction],
+    position: [PartyOverviewCard],
+    pipeline: [PartyOverviewCard],
+    pipeline-status: string,
+    pipeline-note: string,
     charts: [ReportChartPlot],
     recent: [PartyRecentTransaction],
     recent-status: string,
+}
+
+component PartyStatCard inherits Rectangle {
+    in property <PartyOverviewCard> card;
+    callback clicked();
+    height: 74px; min-width: 0px; horizontal-stretch: 1;
+    background: hit.has-hover && card.target != "" ? Theme.surface-hover : Theme.surface;
+    border-width: 1px; border-color: Theme.border; border-radius: Theme.radius-md;
+    VerticalLayout {
+        padding: 8px; spacing: 2px;
+        Text { text: root.card.label; color: Theme.text; overflow: elide; }
+        Text { text: root.card.loading ? "Loading…" : root.card.value; color: Theme.text; overflow: elide; font-size: 18px; }
+        Text { text: root.card.caption; color: Theme.text-muted; overflow: elide; }
+    }
+    hit := ActionHitTarget {
+        width: parent.width; height: parent.height;
+        enabled: root.card.target != "";
+        label: root.card.label + " " + root.card.value + " " + root.card.caption;
+        activated => { root.clicked(); }
+    }
 }
 
 export struct FrappeFormPanel {
@@ -584,6 +616,7 @@ export component FrappeFormView inherits Rectangle {
     in property <bool> show-avatar;
     in property <bool> show-submit-banner;
     in property <string> banner-text: "";
+    in property <string> reconciliation-job: "";
     in property <string> primary-action-text: "Save";
     in property <bool> show-primary-action: true;
     in property <bool> show-sidebar: true;
@@ -765,8 +798,9 @@ export component FrappeFormView inherits Rectangle {
                 }
                 Rectangle { min-width: 0px; horizontal-stretch: 1; }
             }
-            for label in root.custom-buttons: PageHeadButton {
+            for label[index] in root.custom-buttons: PageHeadButton {
                 text: label;
+                primary: root.doctype-title == "Payment Reconciliation" && index == root.custom-buttons.length - 1;
                 clicked => { root.action-selected(label); }
             }
             if root.view-actions.length > 0: PageHeadMenu {
@@ -840,15 +874,21 @@ export component FrappeFormView inherits Rectangle {
         interactive: self.content-height > self.height;
         Rectangle {
             x: 0px; y: 0px; width: root.main-width; height: root.banner-content-height;
-            background: Theme.info-soft;
+            background: root.reconciliation-job != "" ? Theme.warning-soft : Theme.info-soft;
             Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Theme.info-border; }
             banner-copy := Text {
                 x: root.layout-x; width: root.layout-width; height: parent.height;
                 text: root.banner-text != "" ? root.banner-text : "Submit this document to confirm";
                 accessible-role: text; accessible-label: self.text;
                 accessible-live-region: AccessibleLiveness.polite;
-                color: Theme.info; font-family: Theme.font-family; font-size: Theme.font-size-14;
+                color: root.reconciliation-job != "" ? Theme.text : Theme.info;
+                font-family: Theme.font-family; font-size: Theme.font-size-14;
                 vertical-alignment: center; wrap: word-wrap; overflow: clip;
+            }
+            if root.reconciliation-job != "": ActionHitTarget {
+                x: banner-copy.x; width: banner-copy.width; height: banner-copy.height;
+                label: "Open Payment Reconciliation Job " + root.reconciliation-job;
+                activated => { root.action-selected("Open Reconciliation Job"); }
             }
         }
     }
@@ -999,7 +1039,7 @@ export component FrappeFormView inherits Rectangle {
                 }
                 if panel.kind == "party-overview": VerticalLayout {
                     y: 32px; width: parent.width; spacing: 6px; alignment: start;
-                    HorizontalLayout {
+                    if panel.party-overview.companies.length > 1 || panel.party-overview.periods.length > 0: HorizontalLayout {
                         height: 28px; spacing: 8px; alignment: start;
                         if panel.party-overview.companies.length > 1: PageHeadMenu {
                             text: panel.party-overview.company; accessible-name: "Company: " + self.text;
@@ -1015,6 +1055,13 @@ export component FrappeFormView inherits Rectangle {
                             text: panel.party-overview.period-range; color: Theme.text-muted; vertical-alignment: center;
                         }
                     }
+                    if panel.party-overview.position.length > 0: HorizontalLayout {
+                        height: 74px; spacing: 6px;
+                        for stat in panel.party-overview.position: PartyStatCard {
+                            card: stat;
+                            clicked => { root.dashboard-create(stat.target, "party_overview"); }
+                        }
+                    }
                     if panel.party-overview.actions.length > 0: HorizontalLayout {
                         height: 28px; spacing: 6px; alignment: start;
                         for action in panel.party-overview.actions: PageHeadButton {
@@ -1025,6 +1072,20 @@ export component FrappeFormView inherits Rectangle {
                     for chart in panel.party-overview.charts: QueryReportChart {
                         height: 280px;
                         plot: chart;
+                    }
+                    Text { height: 22px; text: "Open Pipeline"; color: Theme.text; }
+                    if panel.party-overview.pipeline-status != "": Text {
+                        height: 24px; text: panel.party-overview.pipeline-status; color: Theme.danger-hover;
+                    }
+                    if panel.party-overview.pipeline.length > 0: HorizontalLayout {
+                        height: 74px; spacing: 6px;
+                        for stat in panel.party-overview.pipeline: PartyStatCard {
+                            card: stat;
+                            clicked => { root.dashboard-create(stat.target, "party_overview_pipeline"); }
+                        }
+                    }
+                    if panel.party-overview.pipeline-note != "": Text {
+                        height: 20px; text: panel.party-overview.pipeline-note; color: Theme.text-muted; overflow: elide;
                     }
                     HorizontalLayout {
                         height: 28px;
@@ -1139,7 +1200,10 @@ export component FrappeFormView inherits Rectangle {
             }
             for field in root.fields: FormFieldControl {
                 stock-scan: root.doctype-title == "Stock Entry" && field.key == "scan_barcode";
-                stock-finished-quantity: root.doctype-title == "Stock Entry" && field.key == "fg_completed_qty";
+                commit-field-on-blur:
+                    (root.doctype-title == "Stock Entry" && field.key == "fg_completed_qty")
+                    || (root.doctype-title == "Payment Reconciliation" &&
+                        (field.key == "invoice_name" || field.key == "payment_name"));
                 journal-entry: root.doctype-title == "Journal Entry";
                 commit-on-blur: root.doctype-title == "Payment Entry" &&
                     (field.key == "paid_amount" || field.key == "received_amount" ||

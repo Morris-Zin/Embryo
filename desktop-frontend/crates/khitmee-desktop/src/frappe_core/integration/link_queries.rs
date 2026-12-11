@@ -74,6 +74,30 @@ const BUYING: &[&str] = &[
     "Purchase Invoice",
 ];
 const CONTROLLER_QUERIES: &[Rule] = &[
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "party_type", |c| {
+        let types: Vec<_> = c.boot["party_account_types"].as_object().into_iter().flat_map(|types| types.keys()).collect();
+        filtered(json!({"name": ["in", types]}))
+    }),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "receivable_payable_account", |c| {
+        let party_type = string(&c.doc["party_type"]);
+        let (account, root) = match party_type {
+            "Employee" => (json!(["in", ["Receivable", "Payable"]]), json!(["in", ["Asset", "Liability"]])),
+            "Customer" => (c.boot["party_account_types"][party_type].clone(), json!("Asset")),
+            _ => (c.boot["party_account_types"][party_type].clone(), json!("Liability")),
+        };
+        filtered(json!({"company": c.doc["company"], "is_group": 0, "account_type": account, "root_type": root}))
+    }),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "default_advance_account", |c| {
+        let (account, root) = if c.doc["party_type"] == "Customer" { ("Receivable", "Liability") } else { ("Payable", "Asset") };
+        filtered(json!({"company": c.doc["company"], "is_group": 0, "account_type": account, "root_type": root}))
+    }),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "bank_cash_account", |c| filtered(json!([
+        ["Account", "company", "=", c.doc["company"]], ["Account", "is_group", "=", 0],
+        ["Account", "account_type", "in", ["Bank", "Cash"]],
+    ]))),
+    rule(&[super::payment_reconciliation::DOCTYPE], "", "cost_center", company_leaf),
+    rule(&[super::payment_reconciliation::DOCTYPE], "payments", "cost_center", company_leaf),
+    rule(&[super::payment_reconciliation::DOCTYPE], "allocation", "cost_center", company_leaf),
     rule(&["Item"], "", "item_group", |_| filtered(json!({"is_group":0}))),
     rule(&["Customer"], "", "customer_primary_address", customer_primary),
     rule(&["Customer"], "", "customer_primary_contact", customer_primary),
