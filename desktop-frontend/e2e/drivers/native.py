@@ -260,7 +260,10 @@ class NativeDriver:
         launch = launch_environment(route)
         fixtures = set(self.context.get("fixtures", {}).values())
         fixtures.add(self.context.get("document"))
-        if launch["document"] and launch["document"] not in fixtures:
+        reconciliation = launch["screen"] == "frappe-form" and (
+            launch["doctype"] == launch["document"] == "Payment Reconciliation"
+        )
+        if launch["document"] and launch["document"] not in fixtures and not reconciliation:
             raise ActionError("Native form launch requires a disposable fixture document")
         self.builder_heading = (
             f"Report: {launch['doctype']}" if launch["screen"] == "frappe-report" else ""
