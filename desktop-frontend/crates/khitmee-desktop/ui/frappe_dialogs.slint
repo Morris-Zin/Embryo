@@ -1,5 +1,5 @@
 import { CheckBox, ComboBox } from "std-widgets.slint";
-import { ActionHitTarget, Button } from "design-system.slint";
+import { ActionHitTarget, Button, Select } from "design-system.slint";
 import { Design, Theme } from "theme.slint";
 import { DeskCheck } from "generated/desk_controls.slint";
 import { FrappeTokens } from "frappe.slint";
@@ -181,6 +181,7 @@ component DialogMultiLineField inherits Rectangle {
     forward-focus: input;
     accessible-role: text-input;
     accessible-label: accessible-name != "" ? accessible-name : placeholder-text;
+    accessible-value: root.text;
     accessible-enabled: !read-only;
 
     input := TextInput {
@@ -717,11 +718,13 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                             edited(val) => { root.field-edited(field.key, val); }
                         }
 
-                        if field.fieldtype == "Select": ComboBox {
+                        if field.fieldtype == "Select": Select {
+                            width: parent.width;
+                            height: 32px;
                             model: field.select-options;
-                            current-index: field.select-index;
-                            current-value: field.value;
-                            accessible-label: field.label;
+                            selected-index: field.select-index;
+                            accessible-name: field.label;
+                            placeholder-text: "";
                             enabled: !root.busy && !field.read-only;
                             selected(value) => { root.field-edited(field.key, value); }
                         }
