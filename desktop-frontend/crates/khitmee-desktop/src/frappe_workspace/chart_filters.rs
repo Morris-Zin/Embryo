@@ -41,7 +41,16 @@ impl ChartFilterDialog {
             _ => return Err("This chart uses document filters".into()),
         };
         let mut values = config.get("filters").unwrap_or(effective_filters).as_object().cloned().unwrap_or_default();
-        let mut definitions = dashboard_filter_definitions(&bundle, boot);
+        let script = bundle.as_str().or_else(|| bundle["script"].as_str()).unwrap_or_default();
+        let local = dashboard_filter_definitions(&bundle, boot);
+        let mut definitions: Vec<_> = ["sales_trends_filters", "purchase_trends_filters"].into_iter()
+            .filter(|name| script.contains(&format!("erpnext.{name}")))
+            .filter_map(|name| client.get_bytes(&format!("/assets/erpnext/js/{name}.js")).ok())
+            .filter_map(|source| String::from_utf8(source).ok())
+            .flat_map(|source| dashboard_filter_definitions(&Value::String(source), boot))
+            .filter(|def| !local.iter().any(|entry| entry.filter.fieldname == def.filter.fieldname))
+            .collect();
+        definitions.extend(local);
         definitions.retain(|def| !matches!(def.filter.fieldtype.as_str(), "Section Break" | "Column Break" | "Break"));
         values.retain(|key, _| definitions.iter().any(|def| def.filter.fieldname == *key));
         let fields = definitions.into_iter().filter_map(|DashboardFilterDef { filter: def, read_only }| {

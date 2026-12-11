@@ -75,12 +75,17 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
             }]})),
             "POST /api/method/frappe.desk.query_report.get_script" => DeskReply::json(json!({"message": {"script": r#"
                 frappe.query_reports['Task Activity'] = { filters: [
+                    ...erpnext.sales_trends_filters.filters,
                     {fieldname: "status", fieldtype: "Data", label: "Status", reqd: 1},
-                    {fieldname: "scope", fieldtype: "Data", hidden: 1},
-                    {fieldname: "based_on", fieldtype: "Select", default: "Item",
-                        dashboard_config: {read_only: 1}}
+                    {fieldname: "scope", fieldtype: "Data", hidden: 1}
                 ] };
             "#}})),
+            "GET /assets/erpnext/js/sales_trends_filters.js" => DeskReply::download(r#"
+                erpnext.sales_trends_filters = { filters: [
+                    {fieldname: "based_on", fieldtype: "Select", options: "Item\nCustomer",
+                        default: "Item", dashboard_config: {read_only: 1}}
+                ] };
+            "#),
             route if route.starts_with("GET /api/method/frappe.desk.reportview.get_list?") => DeskReply::json(json!({
                 "message": [{"chart_config": json!({"Activity": {"timespan": "Last Year", "filters": {"status": "Open", "scope": "Accounts", "obsolete": "inactive"}}}).to_string()}]
             })),
@@ -104,8 +109,9 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
         use slint::Model;
         let fields = fixture.app.get_workspace_chart_filter_fields();
         assert_eq!(fields.row_count(), 2);
-        assert_eq!(fields.row_data(0).unwrap().value, "Open");
-        let based_on = fields.row_data(1).unwrap();
+        let status = fields.iter().find(|field| field.key == "status").unwrap();
+        assert_eq!(status.value, "Open");
+        let based_on = fields.iter().find(|field| field.key == "based_on").unwrap();
         assert_eq!(based_on.value, "Item");
         assert!(based_on.read_only);
         fixture.app.invoke_workspace_chart_filter_edit("based_on".into(), "Customer".into());
@@ -130,6 +136,7 @@ fn workspace_chart_filter_edits_save_the_user_config_and_refresh_report_data() {
             ("fields", r#"["*"]"#), ("limit", "20"),
         ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect());
         let save = requests.iter().position(|request| request.route == SAVE).unwrap();
+        assert!(requests[..save].iter().any(|request| request.route == "GET /assets/erpnext/js/sales_trends_filters.js"));
         assert_eq!(serde_json::from_str::<Value>(&requests[save].body).unwrap(), json!({
             "reset": 0, "chart_name": "Activity", "config": {"timespan": "Last Year", "filters": {"status": "Closed", "scope": "Accounts", "based_on": "Item"}}
         }));
