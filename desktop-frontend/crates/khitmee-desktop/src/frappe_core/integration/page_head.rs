@@ -384,6 +384,70 @@ pub(in crate::frappe_core) fn sales_order_status_labels(doc: &Value) -> impl Ite
     SalesOrderStatusAction::ALL.into_iter().filter(|action| action.visible(doc)).map(SalesOrderStatusAction::label)
 }
 
+#[derive(Clone, Copy)]
+enum MaterialRequestStatusAction {
+    Stop,
+    Reopen,
+}
+
+impl MaterialRequestStatusAction {
+    const ALL: [Self; 2] = [Self::Stop, Self::Reopen];
+    const METHOD: &str = "erpnext.stock.doctype.material_request.material_request.update_status";
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Stop => "Stop",
+            Self::Reopen => "Re-open",
+        }
+    }
+
+    fn visible(self, doc: &Value, boot: Option<&Value>) -> bool {
+        if number(&doc["docstatus"]) != 1.0 {
+            return false;
+        }
+        match self {
+            Self::Stop => {
+                let precision = boot.and_then(|boot| boot["sysdefaults"].get("float_precision"))
+                    .map_or(3.0, number).clamp(0.0, 15.0) as i32;
+                let factor = 10_f64.powi(precision);
+                doc["status"] != "Stopped" && (number(&doc["per_received"]) * factor).round() < 100.0 * factor
+            }
+            Self::Reopen => doc["status"] == "Stopped",
+        }
+    }
+
+    fn args(self, name: &str) -> Value {
+        let status = match self {
+            Self::Stop => "Stopped",
+            Self::Reopen => "Submitted",
+        };
+        json!({"name": name, "status": status})
+    }
+}
+
+pub(in crate::frappe_core) fn material_request_status_labels<'a>(
+    doc: &'a Value,
+    boot: Option<&'a Value>,
+) -> impl Iterator<Item = &'static str> + 'a {
+    MaterialRequestStatusAction::ALL.into_iter()
+        .filter(move |action| action.visible(doc, boot))
+        .map(MaterialRequestStatusAction::label)
+}
+
+fn change_material_request_status(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, action: MaterialRequestStatusAction) {
+    let Some(client) = state.erp_client.clone() else { return };
+    let name = state.frappe_current_document.clone();
+    let args = action.args(&name);
+    spawn_form_write(app, desk, move || {
+        client.post_method(MaterialRequestStatusAction::METHOD, &args)
+            .map_err(|error| friendly_message(error.as_ref()))?;
+        Ok((("Material Request".into(), name.clone()), name))
+    }, move |app, state, _, result| match result {
+        Ok(name) => crate::frappe_core::form::refresh_frappe_form(app, state, &name),
+        Err(message) => show_alert(message, "red"),
+    });
+}
+
 fn change_sales_order_status(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, action: SalesOrderStatusAction) {
     let Some(client) = state.erp_client.clone() else { return };
     let name = state.frappe_current_document.clone();
@@ -810,6 +874,14 @@ pub(super) fn form_action(
     let Some(document) = state.frappe_current_document_payload.as_ref() else {
         return;
     };
+    if doctype == "Material Request" {
+        if let Some(status_action) = MaterialRequestStatusAction::ALL.into_iter().find(|entry| entry.label() == action) {
+            if !docname.is_empty() && status_action.visible(document, state.frappe_boot.as_ref()) {
+                change_material_request_status(app, state, desk, status_action);
+            }
+            return;
+        }
+    }
     if doctype == "Sales Order" {
         if let Some(status_action) = SalesOrderStatusAction::ALL.into_iter().find(|entry| entry.label() == action) {
             if !docname.is_empty() && status_action.visible(document) {
@@ -2191,6 +2263,71 @@ mod tests {
                 }
                 assert!(server.requests.lock().unwrap().iter().all(|request| !request.route.contains("make_mapped_doc")));
             }
+        });
+    }
+
+    #[test]
+    fn material_request_status_actions_send_desk_status_and_reload() {
+        run_ui(|events| {
+            for (label, before, after) in [("Stop", "Pending", "Stopped"), ("Re-open", "Stopped", "Submitted")] {
+                const UPDATE: &str = "POST /api/method/erpnext.stock.doctype.material_request.material_request.update_status";
+                let result = json!({"name": "MR-1", "doctype": "Material Request", "docstatus": 1, "status": after});
+                let server = DeskServer::new(move |request| match request.route.as_str() {
+                    "GET /api/resource/Material%20Request/MR-1" => DeskReply::json(json!({"data": result})),
+                    _ => DeskReply::json(json!({"message": {}})),
+                });
+                let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                    doctype: "Material Request".into(), name: "MR-1".into(),
+                });
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_doctypes = vec!["Material Request".into()];
+                    state.frappe_current_document = "MR-1".into();
+                    state.frappe_boot = Some(json!({"user": {"name": "Administrator"}, "sysdefaults": {"float_precision": 2}}));
+                    state.frappe_metadata.insert("Material Request".into(), json!({"docs": [
+                        {"doctype": "DocType", "name": "Material Request", "fields": []}
+                    ]}));
+                    state.frappe_current_document_payload = Some(json!({
+                        "doctype": "Material Request", "name": "MR-1", "docstatus": 1, "status": before,
+                        "per_received": if label == "Stop" { 40.0 } else { 0.0 }
+                    }));
+                    state.desk_loads.form_extras = Some(Default::default());
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert_eq!(app.get_frappe_form_status_actions().row_data(0).unwrap(), label);
+                app.invoke_frappe_action_selected(label.into());
+                events.until(label, || fixture.state.borrow().frappe_current_document_payload
+                    .as_ref().is_some_and(|doc| doc["status"] == after));
+                let requests = server.requests.lock().unwrap();
+                let writes = requests.iter().filter(|request| request.route == UPDATE).collect::<Vec<_>>();
+                assert_eq!(writes.len(), 1);
+                assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(),
+                    json!({"name": "MR-1", "status": after}));
+            }
+        });
+    }
+
+    #[test]
+    fn material_request_stop_hides_once_fully_received() {
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+            let fixture = DeskFixture::signed_in(&server.url, Route::Form {
+                doctype: "Material Request".into(), name: "MR-1".into(),
+            });
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec!["Material Request".into()];
+            state.frappe_current_document = "MR-1".into();
+            state.frappe_boot = Some(json!({"user": {"name": "Administrator"}, "sysdefaults": {"float_precision": 2}}));
+            state.frappe_metadata.insert("Material Request".into(), json!({"docs": [
+                {"doctype": "DocType", "name": "Material Request", "fields": []}
+            ]}));
+            state.frappe_current_document_payload = Some(json!({
+                "doctype": "Material Request", "name": "MR-1", "docstatus": 1, "status": "Pending", "per_received": 100.0
+            }));
+            state.desk_loads.form_extras = Some(Default::default());
+            crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+            assert_eq!(fixture.app.get_frappe_form_status_actions().row_count(), 0);
         });
     }
 

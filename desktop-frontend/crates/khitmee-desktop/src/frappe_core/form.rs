@@ -3349,10 +3349,14 @@ fn apply_frappe_form(
         .chain(group_details)
         .chain(party_link)
         .map(SharedString::from).collect()));
-    app.set_frappe_form_status_actions(slint_model(if doctype == "Sales Order"
-        && !is_unsaved_new && has_form_permission("submit")
-    {
-        super::integration::page_head::sales_order_status_labels(document).map(SharedString::from).collect()
+    app.set_frappe_form_status_actions(slint_model(if !is_unsaved_new && has_form_permission("submit") {
+        match doctype {
+            "Sales Order" => super::integration::page_head::sales_order_status_labels(document)
+                .map(SharedString::from).collect(),
+            "Material Request" => super::integration::page_head::material_request_status_labels(document, boot.as_ref())
+                .map(SharedString::from).collect(),
+            _ => Vec::new(),
+        }
     } else {
         Vec::new()
     }));
