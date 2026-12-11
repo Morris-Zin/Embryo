@@ -108,6 +108,20 @@ pub(crate) fn row_button(key: &str, doctype: &Value) -> bool {
     }
 }
 
+pub(super) fn disabled(boot: Option<&Value>) -> bool {
+    boot.is_some_and(|boot| truthy(&boot["sysdefaults"]["disable_serial_no_and_batch_selector"]))
+}
+
+// transaction.js: show_batch_dialog_if_required
+pub(super) fn transaction_autopens(doc: &Value, row: &Value, boot: Option<&Value>) -> bool {
+    let show = match doc["doctype"].as_str() {
+        Some("Sales Invoice" | "Purchase Invoice") => truthy(&doc["update_stock"]),
+        Some("Purchase Receipt" | "Delivery Note") => true,
+        _ => false,
+    };
+    show && !truthy(&row["use_serial_batch_fields"]) && !disabled(boot)
+}
+
 pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &FullDeskControllers, index: usize, rejected: bool) {
     let (Some(mut selection), Some(client)) = (Selection::load(state, index, rejected), state.erp_client.clone()) else { return };
     if desk.write.state.quick_entry.open { return; }
@@ -732,9 +746,9 @@ pub(super) fn submit(app: &AppWindow, state: &PilotState, desk: &mut FullDeskCon
             defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref(),
         };
         let precision = settings.precision(&selection.doc);
-        let mut basic_rate_changed = false;
-        let mut quantity_changed = false;
-        let mut warehouse_changed = false;
+        let basic_rate_changed;
+        let quantity_changed;
+        let warehouse_changed;
         {
             let row = &mut selection.doc["items"][selection.index];
             row[&bundle_field] = json!(name);
@@ -852,8 +866,13 @@ mod tests {
             state.frappe_current_document = "DOC".into();
             state.frappe_metadata.insert(doctype.into(), json!({"docs":[
                 {"name":doctype,"fields":[{"fieldname":"items","fieldtype":"Table","options":child}]},
-                {"name":child,"fields":[{"fieldname":button,"fieldtype":"Button","label":"Add Serial / Batch No",
-                    "depends_on":"eval:doc.use_serial_batch_fields === 0 && parent.docstatus == 0"}]}
+                {"name":child,"fields":[
+                    {"fieldname":"item_code","fieldtype":"Link","options":"Item"},
+                    {"fieldname":"qty","fieldtype":"Float"},
+                    {"fieldname":"warehouse","fieldtype":"Link","options":"Warehouse"},
+                    {"fieldname":button,"fieldtype":"Button","label":"Add Serial / Batch No",
+                    "depends_on":"eval:doc.use_serial_batch_fields === 0 && parent.docstatus == 0"}
+                ]}
             ]}));
             state.frappe_current_document_payload = Some(json!({
                 "doctype":doctype,"name":"DOC","docstatus":0,"company":"Co","purpose":"Material Issue",
@@ -886,6 +905,69 @@ mod tests {
         fixture.app.invoke_quick_entry_save_clicked();
         events.until("bundle applied", || !fixture.app.get_quick_entry_open());
         fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["items"][0].clone()
+    }
+
+    #[test]
+    fn stock_selector_opens_automatically_only_when_transaction_requires_it() {
+        run_ui(|events| {
+            const RUN: &str = "POST /api/method/run_doc_method";
+            for (label, doctype, child, button, values, update_stock, disabled, expected) in [
+                ("delivery note", "Delivery Note", "Delivery Note Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 1, false, true),
+                ("delivery note legacy fields", "Delivery Note", "Delivery Note Item", "pick_serial_and_batch", json!({"warehouse":"Stores","use_serial_batch_fields":1}), 1, false, false),
+                ("sales order", "Sales Order", "Sales Order Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 1, false, false),
+                ("invoice without stock update", "Sales Invoice", "Sales Invoice Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 0, false, false),
+                ("disabled selector", "Sales Invoice", "Sales Invoice Item", "pick_serial_and_batch", json!({"warehouse":"Stores"}), 1, true, false),
+                ("purchase receipt", "Purchase Receipt", "Purchase Receipt Item", "add_serial_batch_bundle", json!({"warehouse":"Stores"}), 1, false, true),
+            ] {
+                let server = DeskServer::new(|request| {
+                    match request.route.as_str() {
+                        RUN => {
+                            let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                            let fields: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+                            assert_eq!(fields["method"], "process_item_selection");
+                            assert_eq!(serde_json::from_str::<Value>(&fields["args"]).unwrap(), json!({
+                                "item_idx":1,"reset_item_details":true,"parentfield":"items"
+                            }));
+                            let mut doc: Value = serde_json::from_str(&fields["docs"]).unwrap();
+                            doc["items"][0]["item_name"] = json!("Part");
+                            DeskReply::json(json!({"docs":[doc]}))
+                        }
+                        route if route.starts_with("GET /api/method/frappe.client.get_value?") =>
+                            DeskReply::json(json!({"message":{"has_serial_no":0,"has_batch_no":1}})),
+                        route if route.ends_with(".get_auto_data") =>
+                            DeskReply::json(json!({"message":[{"batch_no":"B1","qty":2}]})),
+                        _ => DeskReply::json(json!({"message":{}})),
+                    }
+                });
+                let fixture = fixture(&server, doctype, child, button, values);
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload.as_mut().unwrap()["update_stock"] = json!(update_stock);
+                    if disabled {
+                        state.frappe_boot = Some(json!({
+                            "user":{"can_read":[doctype]},
+                            "sysdefaults":{"disable_serial_no_and_batch_selector":1}
+                        }));
+                    }
+                }
+                fixture.app.invoke_frappe_grid_edit("items".into(), 0, "item_code".into(), "PART".into());
+                events.until("item selection settled", || !fixture.app.get_frappe_form_busy());
+                assert_eq!(fixture.app.get_quick_entry_open(), expected, "{label}");
+                let value_calls = server.requests.lock().unwrap().iter()
+                    .filter(|request| request.route.starts_with("GET /api/method/frappe.client.get_value?"))
+                    .map(|request| request.route.clone()).collect::<Vec<_>>();
+                assert_eq!(value_calls.len(), usize::from(expected), "{label}");
+                if expected {
+                    let query = value_calls[0].split_once('?').unwrap().1;
+                    let url = reqwest::Url::parse(&format!("http://localhost/?{query}")).unwrap();
+                    let fields: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+                    assert_eq!(fields["doctype"], "Item");
+                    assert_eq!(fields["filters"], "PART");
+                    assert_eq!(fields["fieldname"], r#"["has_batch_no","has_serial_no"]"#);
+                    assert_eq!(requests(&server, AUTO).len(), usize::from(doctype == "Delivery Note"), "{label}");
+                }
+            }
+        });
     }
 
     #[test]

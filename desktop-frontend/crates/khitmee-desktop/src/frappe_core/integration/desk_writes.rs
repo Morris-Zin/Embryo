@@ -1063,7 +1063,7 @@ fn edit_stock_entry_row(
         if state.frappe_current_document_payload.as_ref() != Some(&original) {
             return;
         }
-        let select = item_changed && result.as_ref().is_ok_and(|doc| {
+        let select = item_changed && !stock_selector::disabled(state.frappe_boot.as_ref()) && result.as_ref().is_ok_and(|doc| {
             let row = &doc["items"][index];
             frappe_js_truthy(&row["has_serial_no"]) || frappe_js_truthy(&row["has_batch_no"])
         });
@@ -1260,7 +1260,15 @@ pub(super) fn process_grid_item(
             return;
         }
         match result {
-            Ok(Some(doc)) => show_transaction_item_result(app, state, desk, doc, Some((index, Some(index))), None),
+            Ok(Some(doc)) => {
+                let select = stock_selector::transaction_autopens(
+                    &doc, &doc["items"][index], state.frappe_boot.as_ref(),
+                );
+                show_transaction_item_result(app, state, desk, doc, Some((index, Some(index))), None);
+                if select {
+                    stock_selector::open(app, state, desk, index, false);
+                }
+            }
             Ok(None) => {}
             Err(error) => show_alert(error, "red"),
         }
@@ -1845,8 +1853,7 @@ fn scan_stock_entry(app: &AppWindow, state: &PilotState, desk: &FullDeskControll
     let defaults = state.sysdefaults.clone();
     let boot = state.frappe_boot.clone();
     let metadata = state.frappe_metadata.get("Stock Entry").cloned();
-    let selector_enabled = !boot.as_ref().is_some_and(|boot|
-        frappe_js_truthy(&boot["sysdefaults"]["disable_serial_no_and_batch_selector"]));
+    let selector_enabled = !stock_selector::disabled(boot.as_ref());
     let input = input.to_owned();
     spawn_form_operation(app, desk, move || {
         let settings = TransactionSettings { defaults: &defaults, boot: boot.as_ref(), metadata: metadata.as_ref() };
