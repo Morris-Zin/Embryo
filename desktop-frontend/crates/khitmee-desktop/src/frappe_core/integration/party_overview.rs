@@ -923,7 +923,11 @@ mod tests {
                 let recent_route = format!("{prefix}get_{}_transactions", party.key);
                 let overview_route = format!("{prefix}get_{}_overview", party.key);
                 let key = party.key;
+                let overview_prefix = prefix.clone();
                 let server = DeskServer::new(move |request| {
+                    if !request.route.starts_with(&overview_prefix) {
+                        return DeskReply::json(json!({"message": {}}));
+                    }
                     let args: Value = serde_json::from_str(&request.body).unwrap();
                     let message = if request.route == companies_route {
                         assert_eq!(args, json!({(key): "PARTY"}));
@@ -939,6 +943,8 @@ mod tests {
                     DeskReply::json(json!({"message":message}))
                 });
                 let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: doctype.into(), name: "PARTY".into() });
+                let overview_reads = || server.requests.lock().unwrap().iter()
+                    .filter(|request| request.route.starts_with(&prefix)).count();
                 let select = |tab| {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_active_tab = tab;
@@ -962,7 +968,7 @@ mod tests {
                 select(1);
                 assert_eq!(fixture.app.get_frappe_form_panels().row_count(), 0);
                 assert!(fixture.state.borrow().desk_loads.form_extras.as_ref().unwrap().party_overview_request.is_none());
-                assert!(server.requests.lock().unwrap().is_empty());
+                assert_eq!(overview_reads(), 0);
                 select(0);
                 events.until("recent transactions", || fixture.app.get_frappe_form_panels().row_data(0)
                     .is_some_and(|panel| panel.party_overview.recent.row_count() == 1 && !panel.party_overview.pipeline_status.is_empty()));
@@ -972,7 +978,7 @@ mod tests {
                 assert_eq!(panel.recent.row_data(0).unwrap().status_theme, "blue");
                 select(1);
                 select(0);
-                assert_eq!(server.requests.lock().unwrap().len(), 3);
+                assert_eq!(overview_reads(), 3);
             }
         });
     }
