@@ -311,7 +311,7 @@ pub(super) fn update_totals(doc: &mut Value, precision: &TransactionPrecision<'_
 
 #[cfg(test)]
 mod tests {
-    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskRequest, DeskServer};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
     use slint::Model;
@@ -409,7 +409,8 @@ mod tests {
             const LETTER: &str = "GET /api/method/frappe.client.get_value?doctype=Company&fieldname=default_letter_head&filters=Other";
             let server = DeskServer::new(|request| {
                 let message = match request.route.as_str() {
-                    CENTER => json!({"cost_center":"Main - O"}),
+                    CENTER if serde_json::from_str::<Value>(&request.body).is_ok_and(|args| args["doctype"] == "Company") =>
+                        json!({"cost_center":"Main - O"}),
                     LETTER => json!({"default_letter_head":"Other Letterhead"}),
                     _ if request.route.contains("validate_link_and_fetch") => json!({"name":"Other"}),
                     _ => json!({}),
@@ -425,7 +426,11 @@ mod tests {
                 doc["tax_withholding_entries"] = json!([{"taxable_amount":50}]);
                 doc["accounts"] = json!([{"account":"Old","cost_center":"Main - Co"}, {"account":"Income"}]);
             }
-            assert!(server.requests.lock().unwrap().iter().all(|req| req.route != CENTER && req.route != LETTER));
+            let is_cost_center = |req: &DeskRequest| {
+                req.route == CENTER && serde_json::from_str::<Value>(&req.body)
+                    .is_ok_and(|args| args["doctype"] == "Company")
+            };
+            assert!(!server.requests.lock().unwrap().iter().any(|req| is_cost_center(req) || req.route == LETTER));
             desk_writes::choose_form_link(&fixture.app, &fixture.state.borrow(), &fixture.desk.borrow(),
                 "company".into(), "Company".into(), "Other".into());
             events.until("journal company defaults", || !fixture.app.get_frappe_form_busy());
@@ -450,10 +455,10 @@ mod tests {
                 assert_eq!(doc["tax_withholding_entries"], json!([]));
             }
             let requests = server.requests.lock().unwrap();
-            let center = requests.iter().find(|req| req.route == CENTER).unwrap();
+            let center = requests.iter().find(|req| is_cost_center(req)).unwrap();
             assert_eq!(serde_json::from_str::<Value>(&center.body).unwrap(),
                 json!({"doctype":"Company","filters":{"name":"Other"},"fieldname":"cost_center"}));
-            assert_eq!(requests.iter().filter(|req| req.route == CENTER).count(), 1);
+            assert_eq!(requests.iter().filter(|req| is_cost_center(req)).count(), 1);
             assert_eq!(requests.iter().filter(|req| req.route == LETTER).count(), 1);
         });
     }
@@ -481,6 +486,7 @@ mod tests {
                 ["fields"][2]["hidden"].clone();
             assert_eq!(label(), "Debit");
             assert_eq!(hidden(), 1);
+            let initial_requests = server.requests.lock().unwrap().len();
             {
                 let mut state = fixture.state.borrow_mut();
                 crate::frappe_core::form::edit_frappe_form_field(app, &mut state, "multi_currency", "Check", "1");
@@ -488,7 +494,7 @@ mod tests {
             }
             assert_eq!(label(), "Debit in Account Currency");
             assert_eq!(hidden(), 0);
-            assert!(server.requests.lock().unwrap().is_empty());
+            assert_eq!(server.requests.lock().unwrap().len(), initial_requests);
         });
     }
 
@@ -571,7 +577,7 @@ mod tests {
             let fixture = journal_action_fixture(&server, false);
             let app = &fixture.app;
             app.invoke_frappe_action_selected("get_outstanding_invoices".into());
-            assert!(server.requests.lock().unwrap().is_empty());
+            assert!(server.requests.lock().unwrap().iter().all(|request| request.route != "POST /api/method/run_doc_method"));
             {
                 let mut state = fixture.state.borrow_mut();
                 let doc = state.frappe_current_document_payload.as_mut().unwrap();

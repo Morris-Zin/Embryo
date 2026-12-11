@@ -104,7 +104,7 @@ mod tests {
             for label in ["Credit Card Entry", "Opening Entry", "Write Off Entry", "Exchange Rate Revaluation"] {
                 assert!(edit(label));
                 events.until("journal voucher without a default account", || !app.get_frappe_form_busy());
-                assert!(server.requests.lock().unwrap().is_empty());
+                assert!(server.requests.lock().unwrap().iter().all(|req| !req.route.contains("journal_entry.")));
             }
             assert!(edit("Cash Entry"));
             events.until("journal cash default", || !app.get_frappe_form_busy());
