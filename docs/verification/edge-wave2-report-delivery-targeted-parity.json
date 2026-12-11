@@ -1,12 +1,12 @@
 {
   "baseline_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
   "branch": "t3/edge-report-delivery-e2e",
-  "candidate_binary_sha256": "24acd9e0cc0cb6ed1759d86ff8203a69fd0d23cc552ec5f1f0fb6efebe1ba27e",
-  "candidate_commit": "8aa369c4",
+  "candidate_binary_sha256": "25f12fbe81c81d109fd392a5e8010d79da18af7e825148ba1e11afa31f9d8343",
+  "candidate_commit": "cccfd4eb",
   "candidate_path": "candidate frontend nginx -> candidate edge unix socket -> shared MariaDB/backend; response required x-khitmee-handled-by=khitmee-edge",
   "command": "python3 tools/report_delivery_oracle_compare.py --oracle-url http://127.0.0.1:18215 --candidate-url http://127.0.0.1:18213 --env-file /tmp/khitmee-w2-report-delivery/docker-env --out /tmp/khitmee-w2-report-delivery/final/oracle-compare-pure-python-final.json",
   "comparison": "canonical JSON equality after removing only the inherently run-dependent execution_time field; result values, columns, row/column key order, top-level key order, and message key order all checked",
-  "created_utc": "2026-12-11T10:40:49.847589+00:00",
+  "created_utc": "2026-12-11T10:49:10.883474+00:00",
   "oracle_path": "temporary nginx -> shared backend with X-Khitmee-Handled-By reentrant header, forcing the Python ERPNext oracle path",
   "result": {
     "cases": {
@@ -24,9 +24,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 59.070482006063685,
+        "candidate_ms": 32.22089300106745,
         "candidate_rows": 14,
-        "candidate_sha256": "1bb5956b2c621d2e77ab5a49200e1324c448155e2fe0150c9c68b0583ee8de80",
+        "candidate_sha256": "5111a7fb5f999790cdd04a36b31c966967de189c2eed09cbcbc79b94c17cc141",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -50,9 +50,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 3745.8612990012625,
+        "oracle_ms": 4100.333038993995,
         "oracle_rows": 14,
-        "oracle_sha256": "55608e3cd82bb63269808ef6ceed981784d9a04f8eb20fae0c119ac70948a16d",
+        "oracle_sha256": "7ec919db341658e28348dce82d5728b6b56ef67b73ef4a9cb262792fb3f87986",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -76,9 +76,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 523.7463580124313,
+        "candidate_ms": 630.9606159920804,
         "candidate_rows": 14,
-        "candidate_sha256": "700745ebe3f62dbbe14d707d766550a7bab22e0a6e697124512886aa1a65ff96",
+        "candidate_sha256": "549fafefa0610336491cb5a00520693d6523a28e6f87fa4123aed4730f363a0d",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -102,9 +102,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 4269.706988998223,
+        "oracle_ms": 4748.311389994342,
         "oracle_rows": 14,
-        "oracle_sha256": "3eb9163bf1980aa3c819976bcb94883329627376f22cb3d0e157cea6d8beb7b5",
+        "oracle_sha256": "00ff9717eb9858db78bb6c95db987ab0b9a0a8d8576bab27e510fee84f4c1208",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -128,9 +128,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 369.67579599877354,
+        "candidate_ms": 426.5957940078806,
         "candidate_rows": 14,
-        "candidate_sha256": "c14f299e52c73bb4ec896e8ae7630b96ff7bd6bc3390d37b57713c50d1bfc5c1",
+        "candidate_sha256": "23d6e75a3eeaa529a051625ff1e353f52a2cc0ab660deba928c3c4f242afef7e",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -143,7 +143,7 @@
           "warehouse": "Shop 1 - KMD"
         },
         "message_key_order_equal": true,
-        "oracle_bytes": 3968,
+        "oracle_bytes": 3967,
         "oracle_message_keys": [
           "result",
           "columns",
@@ -155,9 +155,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 3663.309149007546,
+        "oracle_ms": 4250.943945007748,
         "oracle_rows": 14,
-        "oracle_sha256": "740858bc9ee6bf9269bf95aa7f7e91b611e9784645eb68fb5a64879fbce59b2f",
+        "oracle_sha256": "a0c2c21a07ddf288a5a56e7e83e86193d362ed69dac80a3a7f3cde98d4862858",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -181,9 +181,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 6.74701199750416,
+        "candidate_ms": 6.685815009404905,
         "candidate_rows": 3,
-        "candidate_sha256": "77f4a45388fe78d0120928375d73704dfb845af87b7c64b38930bf0125170845",
+        "candidate_sha256": "a46abe35e8028b0d265c02cf0e1c0cf6ce369fc023255d708b96122820ee1207",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -207,9 +207,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 312.47610598802567,
+        "oracle_ms": 51.875135002774186,
         "oracle_rows": 3,
-        "oracle_sha256": "9a81d04c254bb171b3346809c782b6510cffd023e1123c20b204eca7ae4b102a",
+        "oracle_sha256": "d44979ad8014413a58e52865e695b8e804fc5b1f37cd9dea863feb727538bb13",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -233,9 +233,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 21.740551994298585,
+        "candidate_ms": 17.560256994329393,
         "candidate_rows": 3,
-        "candidate_sha256": "f2ec89bc4685d27d3e1e1e8b8594b1a78e6ebf6a5d7e7c36f884ff32d7747dd0",
+        "candidate_sha256": "b6e272a7274b44dedf4437ab17a8f150c3120bd682d38cfae09adaa0b9ec8846",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -259,9 +259,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 120.76852899917867,
+        "oracle_ms": 81.4067809988046,
         "oracle_rows": 3,
-        "oracle_sha256": "d38ee710eb5db67dfe34f9ae0fb1d7058698aa3b45cc46a9f00fa6ae8b9862ef",
+        "oracle_sha256": "106086180b2d9f1f772b3f4114a993692d322efdbca00c9ccd5f5c455915e9f1",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -272,7 +272,7 @@
         "top_key_order_equal": true
       },
       "warehouse-1y-ret0": {
-        "candidate_bytes": 2620,
+        "candidate_bytes": 2619,
         "candidate_handled_by": "khitmee-edge",
         "candidate_message_keys": [
           "result",
@@ -285,9 +285,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 59.54648299666587,
+        "candidate_ms": 20.960779002052732,
         "candidate_rows": 7,
-        "candidate_sha256": "6ced90b9fc8ffd799e0b157c44757125f2cbfc072d7d4118ebfa743f5c649d67",
+        "candidate_sha256": "845daceca6b1bfe1d5172c94fcf7b6f286e35707cb67800f9d01f1dc33466ee6",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -311,9 +311,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 3664.2285770067247,
+        "oracle_ms": 3661.130709006102,
         "oracle_rows": 7,
-        "oracle_sha256": "5119d3acf2f7c1568d5ecd95be59367da1e864334746ed9bd6b4b0e4a4e47c2c",
+        "oracle_sha256": "e29f2309980dd8600d7b52bf032f42647bd9fc1e7061f60f9d076e27c4e050c0",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -324,7 +324,7 @@
         "top_key_order_equal": true
       },
       "warehouse-1y-ret1": {
-        "candidate_bytes": 2624,
+        "candidate_bytes": 2625,
         "candidate_handled_by": "khitmee-edge",
         "candidate_message_keys": [
           "result",
@@ -337,9 +337,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 572.7195110084722,
+        "candidate_ms": 766.0970649885712,
         "candidate_rows": 7,
-        "candidate_sha256": "9d2cbe7cb1e49f8c70521665f23bdfe273cec86dceb7fdc3fec05e5c8a64e7b2",
+        "candidate_sha256": "f50db655c71253a2b3a1b126ba25de2affe574b0f20c02e0bf8b891ad4db541d",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -351,7 +351,7 @@
           "to_date": "2026-11-26"
         },
         "message_key_order_equal": true,
-        "oracle_bytes": 2621,
+        "oracle_bytes": 2622,
         "oracle_message_keys": [
           "result",
           "columns",
@@ -363,9 +363,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 4432.2254939907,
+        "oracle_ms": 4830.758619995322,
         "oracle_rows": 7,
-        "oracle_sha256": "7079a1c7eebcc408c3c5736187a042490d51723ba76327ba969adf13c6802bd5",
+        "oracle_sha256": "4c60a70d2c75c92d40d798b4968d91829791c4870000cba1056328b197c5b4bc",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -389,9 +389,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 384.83255900791846,
+        "candidate_ms": 421.03514198970515,
         "candidate_rows": 2,
-        "candidate_sha256": "f7dd28b232fd38b3501935e874479a3e8fad1d85544f81c35295cb89438c1c61",
+        "candidate_sha256": "cf8de1792d76bb9bcd3434680e8d9d3fe563490e70d93b6c73f490d8e91dcabf",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -416,9 +416,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 3718.207416997757,
+        "oracle_ms": 4139.175955991959,
         "oracle_rows": 2,
-        "oracle_sha256": "4f288fcaa6aa6bcc51624e4880ec717d72d89ee293bd5feb2b49bffd19a5367c",
+        "oracle_sha256": "77f0a3f32ff3cb63d7c52903bed4b6710cab3e171abfd8b7799dc07fd8ec1070",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -442,9 +442,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 21.765215991763398,
+        "candidate_ms": 20.92008199542761,
         "candidate_rows": 7,
-        "candidate_sha256": "07307d0acfe31ef1478e0fe4766ecf3867b3f27c5bf1460cb3bb3452a70948ef",
+        "candidate_sha256": "f55351aec68fa97b47404f518bba207d97e29f5a8f97d6d050c126542609228f",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -468,9 +468,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 575.812205002876,
+        "oracle_ms": 332.1919049922144,
         "oracle_rows": 7,
-        "oracle_sha256": "99efd1c3bde6a701079cdf3bd799421110865f72d50a412d57dc81e1cacada31",
+        "oracle_sha256": "3c1256cbee743302b7e042f26e5a3e41d50ca3a77945c58b8be01f11b9953a41",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
@@ -494,9 +494,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "candidate_ms": 29.269796999869868,
+        "candidate_ms": 19.871263997629285,
         "candidate_rows": 7,
-        "candidate_sha256": "7df0dbd1e2fc363301f5b33fbcab6cbf61fdaa92e97ce0ce49e16f81ef6b664b",
+        "candidate_sha256": "ce9f0e82770a68c7da0caebcc94152bde19422ffc168a804117cc9e04a8c929a",
         "canonical_equal_except_execution_time": true,
         "column_key_order_equal": true,
         "columns_equal": true,
@@ -520,9 +520,9 @@
           "execution_time",
           "add_total_row"
         ],
-        "oracle_ms": 231.5779540076619,
+        "oracle_ms": 105.61643399705645,
         "oracle_rows": 7,
-        "oracle_sha256": "4da158fcbdf19a9c64beae1ccb6cd17e7b2bce33ae0819e86622a82666812cc9",
+        "oracle_sha256": "79f9248f5868cd70621b5d8da79b0f8e84a495ed08ce63ecdda9d894356c998e",
         "raw_equal": false,
         "result_equal": true,
         "result_key_order_equal": true,
