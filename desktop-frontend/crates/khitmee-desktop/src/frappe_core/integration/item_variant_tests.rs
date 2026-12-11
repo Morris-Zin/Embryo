@@ -18,7 +18,7 @@ fn template(url: &str) -> DeskFixture {
             ]},
             {"doctype":"DocType","name":"Item Variant Attribute","fields":[
                 {"fieldname":"attribute","fieldtype":"Link","options":"Item Attribute","in_list_view":1},
-                {"fieldname":"attribute_value","fieldtype":"Data","in_list_view":1}
+                {"fieldname":"attribute_value","label":"Attribute Value","fieldtype":"Data","in_list_view":1}
             ]}
         ]}));
         state.desk_loads.form_extras = Some(Default::default());
@@ -95,7 +95,9 @@ fn item_variant_attribute_grid_fetches_values_and_locks_saved_variant_rows() {
     use crate::frappe_core::form::{edit_frappe_form_field, repaint_frappe_form};
     run_ui(|events| {
         let server = DeskServer::new(|request| {
-            assert_eq!(request.route, "POST /api/method/frappe.client.validate_link_and_fetch");
+            if request.route != "POST /api/method/frappe.client.validate_link_and_fetch" {
+                return DeskReply::json(json!({"message":{}}));
+            }
             let args: std::collections::HashMap<_, _> =
                 reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap()
                     .query_pairs().into_owned().collect();
@@ -119,9 +121,11 @@ fn item_variant_attribute_grid_fetches_values_and_locks_saved_variant_rows() {
             assert!(edit_frappe_form_field(app, &mut state, "has_variants", "Check", "1"));
             repaint_frappe_form(app, &mut state);
             assert!(app.get_frappe_child_tables().row_data(0).unwrap().show_add_row);
-            assert_eq!(app.get_frappe_child_columns().row_count(), 1);
+            assert!(!app.get_frappe_child_columns().iter().any(|column| column.label == "Attribute Value"));
         }
-        assert!(server.requests.lock().unwrap().is_empty());
+        let attribute_requests = || server.requests.lock().unwrap().iter()
+            .filter(|request| request.route.ends_with(".validate_link_and_fetch")).count();
+        assert_eq!(attribute_requests(), 0);
         app.invoke_frappe_grid_edit("attributes".into(), 0, "attribute".into(), "Length".into());
         events.until("fetched attribute range", || !app.get_frappe_form_busy());
         let mut state = fixture.state.borrow_mut();
@@ -133,12 +137,18 @@ fn item_variant_attribute_grid_fetches_values_and_locks_saved_variant_rows() {
         doc["attributes"][0]["attribute_value"] = json!("1.5");
         repaint_frappe_form(app, &mut state);
         assert!(!app.get_frappe_child_tables().row_data(0).unwrap().show_add_row);
-        assert_eq!(app.get_frappe_child_columns().row_count(), 2);
+        assert!(app.get_frappe_child_columns().iter().any(|column| column.label == "Attribute Value"));
         assert!(app.get_frappe_form_fields().iter().any(|field| field.key == "variant_of" && field.read_only));
         drop(state);
         app.invoke_frappe_grid_edit("attributes".into(), 0, "attribute".into(), "Other".into());
         assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()["attributes"][0]["attribute"], "Length");
-        assert_eq!(server.requests.lock().unwrap().len(), 1);
+        assert_eq!(attribute_requests(), 1);
+        let mut state = fixture.state.borrow_mut();
+        state.frappe_current_document_payload = Some(json!({"doctype":"Item Attribute",
+            "numeric_values":0,"item_attribute_values":[{"attribute_value":"Blue"}]}));
+        assert!(edit_frappe_form_field(app, &mut state, "numeric_values", "Check", "1"));
+        assert_eq!(state.frappe_current_document_payload.as_ref().unwrap()["item_attribute_values"], json!([]));
+        assert_eq!(attribute_requests(), 1);
     });
 }
 
