@@ -16,6 +16,18 @@ if str(TOOLS_DIR) not in sys.path:
 import fast_check as fc
 
 
+class TestTimingBudget(unittest.TestCase):
+	def test_only_github_actions_gets_the_hosted_budget(self):
+		for env, seconds in [
+			({}, 60),
+			({"CI": "true"}, 60),
+			({"GITHUB_ACTIONS": "false"}, 60),
+			({"GITHUB_ACTIONS": "true"}, 90),
+		]:
+			with self.subTest(env=env), mock.patch.dict(os.environ, env, clear=True):
+				self.assertEqual(fc.timing_budget_seconds(), seconds)
+
+
 def write_source(root, rel, source):
 	path = root / rel
 	path.parent.mkdir(parents=True, exist_ok=True)
