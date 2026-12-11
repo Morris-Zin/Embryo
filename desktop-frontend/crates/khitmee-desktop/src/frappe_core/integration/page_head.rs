@@ -761,6 +761,9 @@ pub(super) fn form_action(
         return;
     }
     if doctype == "Journal Entry" {
+        if super::journal_actions::invoke(app, state, desk, action) {
+            return;
+        }
         let method = match action {
             "get_balance" => Some("get_balance"),
             "get_balance_for_periodic_accounting" => Some("get_balance_for_periodic_accounting"),

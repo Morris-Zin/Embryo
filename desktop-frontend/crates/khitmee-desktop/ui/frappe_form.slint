@@ -740,7 +740,7 @@ export component FrappeFormView inherits Rectangle {
                 picked(index, name) => { root.action-selected(name); }
             }
             if root.create-actions.length > 0: PageHeadMenu {
-                text: "Create";
+                text: root.doctype-title == "Journal Entry" ? "Make" : "Create";
                 primary: root.create-primary;
                 items: root.create-actions;
                 picked(index, name) => { root.action-selected(name); }
