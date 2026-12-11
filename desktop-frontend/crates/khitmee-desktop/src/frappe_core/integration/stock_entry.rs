@@ -319,14 +319,175 @@ fn activate_legacy_fields(row: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
+    use super::super::stock_entry_actions::{ALTERNATE, MATERIAL_REQUEST, RETENTION};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
-    use slint::Model;
+    use slint::{ComponentHandle, Model};
     use std::collections::HashMap;
 
     const ITEM: &str = "POST /api/method/run_doc_method";
     const UOM: &str = "POST /api/method/erpnext.stock.doctype.stock_entry.stock_entry.get_uom_details";
     const RATE: &str = "POST /api/method/erpnext.stock.utils.get_incoming_rate";
+
+    #[test]
+    fn stock_entry_alternate_item_searches_and_refreshes_the_existing_row() {
+        run_ui(|events| {
+            const STOCK_QTY: &str = "POST /api/method/erpnext.stock.utils.get_latest_stock_qty";
+            let server = DeskServer::new(|request| {
+                let message = match request.route.as_str() {
+                    route if route.contains("search_link") => json!([{"value":"ALT","description":""}]),
+                    route if route.contains("validate_link_and_fetch") => {
+                        json!({"name":if route.contains("docname=ALT") {"ALT"} else {"Other Store"}})
+                    }
+                    STOCK_QTY => json!(18),
+                    ITEM => json!({"item_name":"Alternate part"}),
+                    _ => Value::Null,
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Manufacture");
+                doc["items"][0]["allow_alternative_item"] = json!(1);
+                doc["items"][0]["actual_qty"] = json!(7);
+                doc["items"].as_array_mut().unwrap().push(json!({"item_code":"FINISHED", "allow_alternative_item":1}));
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            assert!(app.get_frappe_form_grouped_actions().iter().any(|label| label == ALTERNATE));
+            app.invoke_frappe_action_selected(ALTERNATE.into());
+            assert_eq!(app.get_quick_entry_prompt_title(), "Select Alternate Item");
+            assert_eq!(app.get_quick_entry_fields().row_count(), 4);
+            assert_eq!(app.get_quick_entry_fields().row_data(3).unwrap().value, "7");
+            for (field, target, value) in [("warehouse", "Warehouse", "Other Store"), ("alternate_item", "Item", "ALT")] {
+                app.invoke_quick_entry_link_search_requested(format!("{field}:0").into(), target.into());
+                events.until("alternate item lookup", || !app.get_link_popup_loading());
+                app.invoke_link_popup_option_selected(value.into());
+                events.until("alternate stock quantity", || !app.get_quick_entry_busy());
+                assert_eq!(app.get_quick_entry_fields().row_data(3).unwrap().value, "18");
+            }
+            app.invoke_quick_entry_save_clicked();
+            events.until("alternate item details", || !app.get_frappe_form_busy());
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["items"][0]["item_code"], "ALT");
+            assert_eq!(doc["items"][0]["original_item"], "OLD");
+            assert_eq!(doc["items"][0]["item_name"], "Alternate part");
+            assert_eq!(doc["items"][0]["qty"], 3);
+            assert_eq!(doc["items"][0]["s_warehouse"], "Stores");
+            assert_eq!(doc["items"][1]["item_code"], "FINISHED");
+            let requests = server.requests.lock().unwrap();
+            let search = requests.iter().find(|request| request.route.contains("get_alternative_items")).unwrap();
+            let url = reqwest::Url::parse(&format!("http://localhost{}", search.route.split_once(' ').unwrap().1)).unwrap();
+            let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
+            assert_eq!(params["doctype"], "Item");
+            assert_eq!(params["link_fieldname"], "alternate_item");
+            assert_eq!(params["query"], "erpnext.stock.doctype.item_alternative.item_alternative.get_alternative_items");
+            assert_eq!(params["filters"], r#"{"item_code":"OLD"}"#);
+            let quantities: Vec<Value> = requests.iter().filter(|request| request.route == STOCK_QTY)
+                .map(|request| serde_json::from_str(&request.body).unwrap()).collect();
+            assert_eq!(quantities, vec![json!({"item_code":"OLD","warehouse":"Other Store"}),
+                json!({"item_code":"ALT","warehouse":"Other Store"})]);
+            let item = requests.iter().find(|request| request.route == ITEM).unwrap();
+            let args = reqwest::Url::parse(&format!("http://localhost/?{}", item.body)).unwrap();
+            assert!(args.query_pairs().any(|(key, value)| key == "method" && value == "get_item_details"));
+            let payload: Value = serde_json::from_str(&args.query_pairs().find(|(key, _)| key == "args").unwrap().1).unwrap();
+            assert_eq!(payload, json!({"warehouse":"Stores","company":"Co","voucher_type":"Stock Entry",
+                "voucher_no":"line","allow_zero_valuation":1,"item_code":"ALT","transfer_qty":3,"serial_no":"",
+                "batch_no":"","bom_no":"","expense_account":"","cost_center":"Main","qty":3}));
+        });
+    }
+
+    #[test]
+    fn stock_entry_creates_material_request_from_selected_rows_or_all_rows() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"docs":[{"name":"Material Request","fields":[
+                {"fieldname":"material_request_type","fieldtype":"Select","default":"Purchase"},
+            ]}]})));
+            for selected in [false, true] {
+                let fixture = fixture(&server);
+                let app = &fixture.app;
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                    doc["work_order"] = json!("WO-1");
+                    doc["items"].as_array_mut().unwrap().push(json!({"name":"other","item_code":"OTHER","qty":2}));
+                    doc["subcontracting_inward_order"] = json!("SIO-1");
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    assert!(!app.get_frappe_form_create_actions().iter().any(|label| label == MATERIAL_REQUEST));
+                    state.frappe_current_document_payload.as_mut().unwrap()["subcontracting_inward_order"] = Value::Null;
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                }
+                assert!(app.get_frappe_form_create_actions().iter().any(|label| label == MATERIAL_REQUEST));
+                if selected {
+                    app.set_frappe_child_rows(super::super::slint_model(vec![crate::FrappeChildRow {
+                        table_key: "items".into(), row_index: 0, selected: true, ..Default::default()
+                    }]));
+                }
+                app.invoke_frappe_action_selected(MATERIAL_REQUEST.into());
+                events.until("new Material Request", || !app.get_frappe_form_busy());
+                assert_eq!(fixture.desk.borrow().router.current(), &Route::NewForm { doctype: MATERIAL_REQUEST.into() });
+                let state = fixture.state.borrow();
+                let draft = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(draft["material_request_type"], "Purchase");
+                assert_eq!(draft["work_order"], "WO-1");
+                assert_eq!(draft["items"].as_array().unwrap().len(), if selected { 1 } else { 2 });
+                let item = &draft["items"][0];
+                assert_eq!(item["item_code"], "OLD");
+                assert_eq!(item["warehouse"], "Stores");
+                assert_eq!(item["qty"], 3);
+                assert_eq!(item["conversion_factor"], 1);
+                assert_eq!(item["required_date"], chrono::Utc::now().date_naive().to_string());
+            }
+            let requests = server.requests.lock().unwrap();
+            assert!(requests.iter().any(|req| req.route == "GET /api/method/frappe.desk.form.load.getdoctype?doctype=Material+Request&with_parent=1"));
+            assert!(requests.iter().all(|req| !req.route.contains("make_mapped_doc")));
+        });
+    }
+
+    #[test]
+    fn stock_entry_sample_retention_sends_submitted_rows_and_opens_transfer_draft() {
+        run_ui(|events| {
+            const MOVE: &str = "POST /api/method/erpnext.stock.doctype.stock_entry.stock_entry.move_sample_to_retention_warehouse";
+            let server = DeskServer::new(|request| {
+                let message = if request.route == MOVE { json!({"doctype":"Stock Entry","docstatus":0,"purpose":"Material Transfer",
+                    "items":[{"item_code":"OLD","qty":1,"s_warehouse":"Stores","t_warehouse":"Retention"}]}) }
+                    else { Value::Null };
+                DeskReply::json(json!({"message":message}))
+            });
+            for purpose in ["Material Receipt", "Manufacture"] {
+                let fixture = fixture(&server);
+                let app = &fixture.app;
+                let items = {
+                    let mut state = fixture.state.borrow_mut();
+                    let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                    doc["purpose"] = json!(purpose);
+                    doc["docstatus"] = json!(1);
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    assert!(!app.get_frappe_form_create_actions().iter().any(|label| label == RETENTION));
+                    let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                    doc["items"][0]["sample_quantity"] = json!(1);
+                    doc["items"][0]["serial_and_batch_bundle"] = json!("BUNDLE-1");
+                    let items = doc["items"].clone();
+                    crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+                    items
+                };
+                assert!(app.get_frappe_form_create_actions().iter().any(|label| label == RETENTION));
+                app.invoke_frappe_action_selected(RETENTION.into());
+                events.until("sample retention draft", || !app.get_frappe_form_busy());
+                assert_eq!(fixture.desk.borrow().router.current(), &Route::NewForm { doctype: "Stock Entry".into() });
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc["purpose"], "Material Transfer");
+                assert_eq!(doc["items"][0]["t_warehouse"], "Retention");
+                let requests = server.requests.lock().unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&requests.iter().rfind(|req| req.route == MOVE).unwrap().body).unwrap(),
+                    json!({"company":"Co","items":items}));
+            }
+        });
+    }
 
     #[test]
     fn stock_entry_barcode_opens_bundle_only_for_incomplete_tracking() {
@@ -942,6 +1103,33 @@ mod tests {
     }
 
     #[test]
+    fn stock_entry_putaway_displays_capacity_feedback_returned_by_save() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                if !request.route.ends_with("savedocs") { return DeskReply::json(json!({})); }
+                let form = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                let args: HashMap<_, _> = form.query_pairs().into_owned().collect();
+                let doc: Value = serde_json::from_str(&args["doc"]).unwrap();
+                assert_eq!(doc["apply_putaway_rule"], 1);
+                assert_eq!(args["action"], "Save");
+                let warning = json!({"title":"Insufficient Capacity","message":"SKU<br>Unassigned Qty: 2"});
+                DeskReply::json(json!({"docs":[doc],"_server_messages":json!([warning.to_string()]).to_string()}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            app.set_frappe_primary_action_text("Save".into());
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_form_dirty = true;
+            state.frappe_current_document_payload.as_mut().unwrap()["apply_putaway_rule"] = json!(1);
+            crate::frappe_core::form::save_frappe_form(app, &mut state, &mut fixture.desk.borrow_mut());
+            drop(state);
+            events.until("capacity warning from save", || app.get_frappe_message_open());
+            assert_eq!(app.get_frappe_message_title(), "Insufficient Capacity");
+            assert_eq!(app.get_frappe_message_text(), "SKU\nUnassigned Qty: 2");
+        });
+    }
+
+    #[test]
     fn stock_entry_header_cost_center_fills_only_blank_rows() {
         run_ui(|events| {
             let server = DeskServer::new(|_| DeskReply::json(json!({"message":{"name":"Production"}})));
@@ -956,9 +1144,9 @@ mod tests {
             assert_eq!(doc["cost_center"], "Production");
             assert_eq!(doc["items"], json!([{"cost_center":"Existing"},{"cost_center":"Production"},{"cost_center":"Production"}]));
             let requests = server.requests.lock().unwrap();
-            assert_eq!(requests.len(), 1);
-            assert!(requests[0].route.ends_with("validate_link_and_fetch"));
-            assert!(requests[0].body.contains("docname=Production"));
+            let edits: Vec<_> = requests.iter().filter(|req| req.route.ends_with("validate_link_and_fetch")).collect();
+            assert_eq!(edits.len(), 1);
+            assert!(edits[0].body.contains("docname=Production"));
         });
     }
 
@@ -1105,6 +1293,8 @@ mod tests {
             Route::Form { doctype:"Stock Entry".into(), name:"STE-1".into() });
         {
             let mut state = fixture.state.borrow_mut();
+            state.desk_loads.form_extras = Some(Default::default());
+            state.frappe_boot = Some(json!({"user":{"can_write":["Stock Entry"]}}));
             state.frappe_doctypes = vec!["Stock Entry".into()];
             state.frappe_current_document = "STE-1".into();
             state.frappe_metadata.insert("Stock Entry".into(), json!({"docs":[

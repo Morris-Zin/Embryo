@@ -21,6 +21,7 @@ pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
 pub(super) mod stock_entry;
+pub(super) mod stock_entry_actions;
 pub(crate) mod stock_production;
 pub(super) mod stock_manufacturing;
 pub(crate) mod stock_selector;
@@ -2694,7 +2695,8 @@ pub fn sync_write_dialogs_to_ui(app: &AppWindow, desk: &FullDeskControllers) {
     app.set_link_popup_query(ws.link_popup.query.clone().into());
     app.set_link_popup_selected_index(ws.link_popup.selected_index as i32);
     app.set_link_popup_loading(ws.link_popup.loading);
-    app.set_link_popup_allow_clear(ws.link_popup.grid_cell.is_some());
+    app.set_link_popup_allow_clear(ws.link_popup.grid_cell.is_some()
+        || stock_entry_actions::can_clear(&ws.quick_entry, &ws.link_popup.field_key));
     app.set_link_popup_options(slint_model(
         ws.link_popup
             .options
@@ -4331,6 +4333,7 @@ pub fn bind_full_desk_callbacks(
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
                 } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "warehouse" {
                     stock_selector::action(&app, &state.borrow(), &mut desk_ref, &key);
+                } else if stock_entry_actions::link_selected(&app, &state.borrow(), &mut desk_ref, &key, &chosen) {
                 } else if item_variants::is_attribute_search(&desk_ref, &key, &target) {
                     item_variants::edited(&mut desk_ref);
                 } else if !desk_ref.write.state.quick_entry.open {
@@ -4448,10 +4451,12 @@ pub fn bind_full_desk_callbacks(
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
             if let Some(client) = active_client(&mut state_ref, &desk_ref) {
+                let label = desk_ref.write.state.quick_entry.fields.iter()
+                    .find(|field| field.key == key.as_str()).map_or_else(|| key.to_string(), |field| field.label.clone());
                 desk_writes::start_link_search(
                     &app, &mut desk_ref, client,
                     key.as_str(),
-                    key.as_str(),
+                    &label,
                     target_dt.as_str(),
                     "",
                     &state_ref,
@@ -4471,6 +4476,9 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             if stock_production::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
+            if stock_entry_actions::submit(&app, &state.borrow(), &mut desk) {
                 return;
             }
             if stock_manufacturing::submit(&app, &mut state.borrow_mut(), &mut desk) {

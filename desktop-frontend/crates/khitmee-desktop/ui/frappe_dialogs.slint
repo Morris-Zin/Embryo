@@ -551,6 +551,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     in property <string> primary-label: "Save";
     in property <bool> primary-enabled: true;
     in property <bool> stock-selector: false;
+    in property <bool> alternate-items: false;
     in property <bool> selection-dialog: false;
     in property <string> secondary-label: root.selection-dialog ? "" : "Edit Full Form";
     in property <string> description: "";
@@ -571,7 +572,7 @@ export component FrappeQuickEntryDialog inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: max(24px, (parent.height - self.height) / 2);
-        width: min(560px, parent.width - 48px);
+        width: min(root.alternate-items ? 820px : 560px, parent.width - 48px);
         height: min(root.selection-dialog ? 640px : 560px, parent.height - 64px);
         border-radius: 12px;
         border-width: 1px;
@@ -660,7 +661,47 @@ export component FrappeQuickEntryDialog inherits Rectangle {
                     spacing: 10px;
                     padding-right: 4px;
 
-                    for field in root.fields: VerticalLayout {
+                    if root.alternate-items: HorizontalLayout {
+                        spacing: 8px;
+                        for label in ["Item Code", "Alternate Item", "Warehouse", "Available Qty"]: Text {
+                            text: label;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                            color: FrappeTokens.text-strong;
+                            font-size: 12px;
+                            font-weight: 600;
+                        }
+                    }
+                    for field[i] in root.alternate-items ? root.fields : []: HorizontalLayout {
+                        visible: mod(i, 4) == 0;
+                        spacing: 8px;
+                        for column in 4: Rectangle {
+                            property <FrappeDialogField> cell: root.fields[i - mod(i, 4) + column];
+                            horizontal-stretch: 1;
+                            height: 32px;
+                            border-radius: 6px;
+                            background: cell.read-only ? FrappeTokens.muted-bg : FrappeTokens.control-bg;
+                            Text {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                color: FrappeTokens.text;
+                                font-size: 13px;
+                                text: cell.value != "" ? cell.value : cell.read-only ? "" : "Select " + cell.options;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            if !cell.read-only: ActionHitTarget {
+                                width: parent.width;
+                                height: parent.height;
+                                label: cell.label + " for " + field.value;
+                                enabled: !root.busy;
+                                activated => { root.link-search-requested(cell.key, cell.options); }
+                            }
+                        }
+                    }
+                    for field in root.alternate-items ? [] : root.fields: VerticalLayout {
                         spacing: 4px;
 
                         if field.fieldtype != "Check" && field.fieldtype != "Button": Text {

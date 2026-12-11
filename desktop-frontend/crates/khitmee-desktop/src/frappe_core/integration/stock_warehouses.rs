@@ -158,7 +158,7 @@ pub(super) fn apply_putaway_rule(
     Ok(result)
 }
 
-pub(super) fn show_putaway_feedback(app: &AppWindow, result: &Value) {
+pub(crate) fn show_putaway_feedback(app: &AppWindow, result: &Value) {
     let Some(messages) = result["_server_messages"].as_str()
         .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok()) else { return };
     for message in messages {
