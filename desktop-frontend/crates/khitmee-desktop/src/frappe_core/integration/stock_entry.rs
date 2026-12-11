@@ -518,6 +518,144 @@ mod tests {
         });
     }
 
+    #[test]
+    fn stock_entry_manufacturing_sources_fetch_details_then_document_items() {
+        run_ui(|events| {
+            for (field, value, purpose, endpoint, request_args) in [
+                ("work_order", "WO-1", "Manufacture", ".get_work_order_details", json!({"work_order":"WO-1","company":"Co"})),
+                ("source_stock_entry", "STE-PAST", "Disassemble", ".get_disassembly_available_qty", json!({"stock_entry_name":"STE-PAST"})),
+            ] {
+                let server = DeskServer::new(move |request| {
+                    if request.route.ends_with(endpoint) {
+                        DeskReply::json(json!({"message":if field == "work_order" {
+                            json!({"from_bom":1,"bom_no":"BOM-1","fg_completed_qty":3,"use_multi_level_bom":1,
+                                "wip_warehouse":"WIP","fg_warehouse":"Finished"})
+                        } else { json!(3) }}))
+                    } else if request.route == ITEM {
+                        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                        let form: HashMap<_, _> = url.query_pairs().collect();
+                        let mut doc: Value = serde_json::from_str(&form["docs"]).unwrap();
+                        doc["items"] = json!([{"doctype":"Stock Entry Detail","item_code":"MAPPED","qty":3}]);
+                        DeskReply::json(json!({"docs":[doc]}))
+                    } else {
+                        DeskReply::json(json!({"message":{}}))
+                    }
+                });
+                let fixture = fixture(&server);
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload.as_mut().unwrap()["purpose"] = json!(purpose);
+                }
+                let app = &fixture.app;
+                assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
+                    &fixture.desk.borrow(), field, "Link", value));
+                events.until("manufacturing items", || !app.get_frappe_form_busy());
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc["items"][0]["item_code"], "MAPPED");
+                assert_eq!(doc["fg_completed_qty"], 3);
+                let requests = server.requests.lock().unwrap();
+                let rpc = requests.iter().find(|req| req.route.ends_with(endpoint)).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&rpc.body).unwrap(), request_args);
+                let rpc = requests.iter().find(|req| req.route == ITEM).unwrap();
+                let url = reqwest::Url::parse(&format!("http://localhost/?{}", rpc.body)).unwrap();
+                let form: HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(form["method"], "get_items");
+                assert!(!form.contains_key("args"));
+                let sent: Value = serde_json::from_str(&form["docs"]).unwrap();
+                assert_eq!(sent["__unsaved"], 1);
+                assert_eq!(sent[field], value);
+                assert_eq!(sent["fg_completed_qty"], 3);
+                if field == "work_order" {
+                    assert_eq!(sent["bom_no"], "BOM-1");
+                    assert_eq!(sent["from_warehouse"], "WIP");
+                    assert_eq!(sent["to_warehouse"], "Finished");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn stock_entry_disassemble_from_work_order_opens_mapped_draft() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route.ends_with(".get_disassembly_available_qty") {
+                    json!(4)
+                } else if request.route.ends_with(".make_stock_entry") {
+                    json!({"doctype":"Stock Entry","name":"new-stock-entry-1","__islocal":1,"docstatus":0,
+                        "purpose":"Disassemble","work_order":"WO-1","source_stock_entry":"STE-1","fg_completed_qty":2})
+                } else {
+                    json!({})
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["docstatus"] = json!(1);
+                doc["purpose"] = json!("Manufacture");
+                doc["work_order"] = json!("WO-1");
+                crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+            }
+            let app = &fixture.app;
+            app.invoke_frappe_action_selected("Disassemble".into());
+            events.until("disassemble prompt", || app.get_quick_entry_prompt_title() == "Disassemble");
+            app.invoke_quick_entry_field_edited("qty".into(), "2".into());
+            app.invoke_quick_entry_save_clicked();
+            events.until("disassembly draft", || matches!(fixture.desk.borrow().router.current(), Route::NewForm { .. }));
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["source_stock_entry"], "STE-1");
+            assert_eq!(doc["fg_completed_qty"], 2);
+            let requests = server.requests.lock().unwrap();
+            for (endpoint, expected) in [
+                (".get_disassembly_available_qty", json!({"stock_entry_name":"STE-1"})),
+                (".make_stock_entry", json!({"work_order_id":"WO-1","purpose":"Disassemble","qty":2.0,"source_stock_entry":"STE-1"})),
+            ] {
+                let request = requests.iter().find(|request| request.route.ends_with(endpoint)).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), expected);
+            }
+        });
+    }
+
+    #[test]
+    fn stock_entry_csv_upload_applies_cells_without_item_selection_requests() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route == ITEM {
+                    json!({"uom": "Nos", "stock_uom": "Nos", "qty": 2, "conversion_factor": 1, "transfer_qty": 2})
+                } else {
+                    json!({})
+                };
+                DeskReply::json(json!({"message": message}))
+            });
+            let fixture = fixture(&server);
+            {
+                let mut state = fixture.state.borrow_mut();
+                let meta = state.frappe_metadata.get_mut("Stock Entry").unwrap();
+                meta["docs"][0]["fields"][0]["allow_bulk_edit"] = json!(1);
+                meta["docs"][1]["fields"].as_array_mut().unwrap().extend([
+                    json!({"fieldname":"uom", "fieldtype":"Link", "options":"UOM"}),
+                    json!({"fieldname":"conversion_factor", "fieldtype":"Float"}),
+                ]);
+            }
+            let app = &fixture.app;
+            assert!(app.invoke_frappe_grid_bulk_add("items".into(), true,
+                "item_code,qty,uom,conversion_factor\nSKU,2,Box,12\n".into()));
+            events.until("stock CSV applied", || fixture.state.borrow().desk_loads.form_enriched);
+            let state = fixture.state.borrow();
+            let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][1];
+            assert_eq!(row["item_code"], "SKU");
+            assert_eq!(row["qty"].as_f64(), Some(2.0));
+            assert_eq!(row["uom"], "Box");
+            assert_eq!(row["conversion_factor"].as_f64(), Some(12.0));
+            assert!(state.frappe_form_dirty);
+            assert!(!server.requests.lock().unwrap().iter()
+                .any(|request| matches!(request.route.as_str(), ITEM | UOM | RATE)));
+        });
+    }
+
     fn fixture(server: &DeskServer) -> DeskFixture {
         let fixture = DeskFixture::signed_in(&server.url,
             Route::Form { doctype:"Stock Entry".into(), name:"STE-1".into() });
