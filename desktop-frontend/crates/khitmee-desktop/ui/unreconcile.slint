@@ -1,0 +1,80 @@
+import { Button } from "design-system.slint";
+import { FrappeTokens } from "frappe.slint";
+import { DeskCheck } from "generated/desk_controls.slint";
+import { Design } from "theme.slint";
+
+export struct UnreconcileRow {
+    company: string,
+    voucher-type: string,
+    voucher-no: string,
+    amount: string,
+    checked: bool,
+}
+
+component AllocationCheck inherits DeskCheck {
+    in property <bool> selected;
+    checked: selected;
+    changed selected => { self.checked = self.selected; }
+}
+
+component AllocationCells inherits HorizontalLayout {
+    in property <[string]> columns;
+    in property <bool> header;
+    spacing: 8px; horizontal-stretch: 1;
+    for cell in root.columns: Text {
+        min-width: 0px; preferred-width: 0px; horizontal-stretch: 1;
+        text: cell; overflow: elide; vertical-alignment: center;
+        color: FrappeTokens.text-strong; font-weight: root.header ? 600 : 400;
+    }
+}
+
+export component UnreconcileDialog inherits Rectangle {
+    in property <[UnreconcileRow]> rows;
+    in property <bool> all-checked;
+    callback event(string, int);
+    background: Design.text.with-alpha(0.35);
+    TouchArea { clicked => { root.event("close", -1); } }
+    keys := FocusScope {
+        width: min(800px, parent.width - 48px);
+        height: min(parent.height - 48px, min(500px, 145px + root.rows.length * 36px));
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        init => { self.focus(); }
+        capture-key-pressed(key) => {
+            if key.text == Key.Escape { root.event("close", -1); return accept; }
+            return reject;
+        }
+        Rectangle {
+            background: FrappeTokens.surface; border-radius: 12px;
+            TouchArea {}
+            VerticalLayout {
+                padding: 18px; spacing: 8px;
+                Text { text: "UnReconcile Allocations"; color: FrappeTokens.text-strong; font-size: 17px; font-weight: 600; }
+                HorizontalLayout {
+                    height: 24px; spacing: 8px;
+                    AllocationCheck { width: 28px; selected: root.all-checked; enabled: root.rows.length > 0;
+                        accessible-name: "Select all allocations"; toggled => { root.event("toggle", -1); } }
+                    AllocationCells { header: true; columns: ["Company", "Voucher Type", "Voucher No", "Allocated Amount"]; }
+                }
+                Flickable {
+                    vertical-stretch: 1; content-width: self.width; content-height: rows-layout.preferred-height;
+                    rows-layout := VerticalLayout {
+                        width: parent.width; height: self.preferred-height;
+                        for row[index] in root.rows: HorizontalLayout {
+                            height: 36px; spacing: 8px;
+                            AllocationCheck { width: 28px; selected: row.checked; accessible-name: "Select " + row.voucher-no;
+                                toggled => { root.event("toggle", index); } }
+                            AllocationCells { columns: [row.company, row.voucher-type, row.voucher-no, row.amount]; }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Cancel"; variant: "secondary"; clicked => { root.event("close", -1); } }
+                    Button { text: "UnReconcile"; clicked => { root.event("submit", -1); } }
+                }
+            }
+        }
+    }
+}

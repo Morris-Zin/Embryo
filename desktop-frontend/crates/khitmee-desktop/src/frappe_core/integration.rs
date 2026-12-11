@@ -41,6 +41,8 @@ pub(super) mod party_cards;
 pub(super) mod party_groups;
 #[cfg(test)]
 mod master_group_tests;
+pub(super) mod unreconcile;
+pub(super) mod accounting_dimensions;
 pub(super) mod update_items;
 pub(super) mod procurement;
 #[cfg(test)]
@@ -614,6 +616,9 @@ pub(crate) fn navigate_route(
             None
         }
     });
+    if matches!(route, Route::NewForm { .. }) {
+        if let Some(extras) = state.desk_loads.form_extras.as_mut() { extras.dimensions = None; }
+    }
     let changed = desk.router.current() != &route || desk.router.current_shell() != shell.as_deref();
     if changed || matches!(route, Route::Form { .. } | Route::NewForm { .. }) {
         reset_form_view(app, state, desk);
@@ -2142,6 +2147,7 @@ fn reset_form_view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskC
     app.set_confirm_dialog_open(false);
     app.set_quick_entry_open(false);
     app.set_payment_outstanding_action("".into());
+    unreconcile::close(app);
     update_items::close(app, desk);
     source_picker::close(app, desk);
     app.set_link_popup_open(false);
@@ -4261,6 +4267,7 @@ pub fn bind_full_desk_callbacks(
 
     // --- Shard 3: Write Path Dialogs & Collaboration ---
     desk_writes::bind_grid(app, state, desk);
+    unreconcile::bind(app);
     update_items::bind(app, state, desk);
     app.on_frappe_link_search({
         let app = app.as_weak();
@@ -4743,54 +4750,39 @@ pub fn bind_full_desk_callbacks(
             }
         }
     });
-    app.on_child_modal_add_row_clicked({
-        let app = app.as_weak();
+    for duplicate in [false, true] {
+        let weak = app.as_weak();
         let state = state.clone();
         let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
+        let add = move || {
+            let app = weak.unwrap();
+            let mut state = state.borrow_mut();
+            let mut desk = desk.borrow_mut();
+            let meta = desk_writes::grid_fields(&state, &desk.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
-            let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref())
-                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
-                {
-                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
-                    desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc["items"][index], meta.as_ref());
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state.frappe_boot.as_ref());
+            let PilotState { frappe_current_document_payload, desk_loads, .. } = &mut *state;
+            if let Some(doc) = frappe_current_document_payload.as_mut() {
+                let index = if duplicate { desk.write.duplicate_child_row_in_modal(doc, meta.as_ref()) }
+                    else { desk.write.add_child_row_in_modal(doc, meta.as_ref()) };
+                if let Some(index) = index {
+                    let modal = &mut desk.write.state.child_row_modal;
+                    let table = &modal.table_fieldname;
+                    if doc["doctype"] == "Stock Entry" && table == "items" {
+                        stock_entry::inherit_tracking_preference(&mut doc[table][index], legacy_tracking);
+                    }
+                    if let Some(meta) = meta.as_ref() {
+                        accounting_dimensions::copy_first_row(desk_loads.form_extras.as_ref(), doc, table, index, meta);
+                    }
+                    modal.fields = crate::frappe_write::child_table::extract_child_row_fields(doc, &doc[table][index], meta.as_ref());
                 }
-                desk_writes::refresh_grid(&app, &mut state_ref);
+                desk_writes::refresh_grid(&app, &mut state);
             }
-            sync_write_dialogs_to_ui(&app, &desk_ref);
-        }
-    });
-    app.on_child_modal_duplicate_row_clicked({
-        let app = app.as_weak();
-        let state = state.clone();
-        let desk = desk.clone();
-        move || {
-            let app = app.unwrap();
-            let mut state_ref = state.borrow_mut();
-            let mut desk_ref = desk.borrow_mut();
-            let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
-                .map(|(_, meta)| meta);
-            let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
-            if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                if let Some(index) = desk_ref.write.duplicate_child_row_in_modal(doc, meta.as_ref())
-                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
-                {
-                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
-                    desk_ref.write.state.child_row_modal.fields =
-                        crate::frappe_write::child_table::extract_child_row_fields(&doc, &doc["items"][index], meta.as_ref());
-                }
-                desk_writes::refresh_grid(&app, &mut state_ref);
-            }
-            sync_write_dialogs_to_ui(&app, &desk_ref);
-        }
-    });
+            sync_write_dialogs_to_ui(&app, &desk);
+        };
+        if duplicate { app.on_child_modal_duplicate_row_clicked(add); }
+        else { app.on_child_modal_add_row_clicked(add); }
+    }
     app.on_child_modal_delete_row_clicked({
         let app = app.as_weak();
         let state = state.clone();

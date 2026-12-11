@@ -2292,6 +2292,8 @@ pub(super) struct FormExtras {
     pub(super) item_asset_naming_series: Option<String>,
     pub(super) variant_settings_item_meta: Option<serde_json::Value>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
+    can_unreconcile: bool,
+    pub(super) dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2350,6 +2352,8 @@ pub(crate) fn refresh_frappe_form_with_document(
     };
     let pending = state.frappe_current_document_payload.clone().filter(|_| matching);
     let draft_before_load = loaded.is_some().then(|| state.frappe_current_document_payload.clone());
+    let dimensions = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+        .and_then(|extras| extras.dimensions.clone());
     let hide_empty = state.desk_loads.hide_empty_read_only_fields;
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
@@ -2464,7 +2468,11 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else {
                 None
             };
+            let dimensions = dimensions.or_else(|| {
+                super::integration::accounting_dimensions::load(&client, &target)
+            });
             let extras = FormExtras {
+                dimensions,
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
                 company_currency,
                 timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
@@ -2493,6 +2501,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                     }) {
                         document = edited.clone();
                     }
+                }
+                if let Some(dimensions) = extras.dimensions.as_mut() {
+                    dimensions.update(&mut document, &metadata);
                 }
                 if stale_metadata {
                     super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
@@ -2858,6 +2869,7 @@ fn load_form_extras(
             extras.onload = super::integration::item_opening::preload_onload(client, document, boot);
         }
         extras.received_sales_order_items = super::integration::procurement::received_items(client, document, boot);
+        extras.can_unreconcile = super::integration::unreconcile::has_references(client, document);
         if let Some(path) = form_image_field(meta).and_then(|key| document[key].as_str())
             .filter(|path| path.starts_with("/files/") || path.starts_with("/private/files/"))
         {
@@ -3358,6 +3370,8 @@ fn apply_frappe_form(
             .then_some(stock_entry_actions::ALTERNATE))
         .chain(stock_production::mapping_available(document).then_some(stock_production::MAPPING))
         .chain(journal_actions::reverse_available(document).then_some(journal_actions::REVERSE))
+        .chain((extras.can_unreconcile && super::integration::unreconcile::eligible(document))
+            .then_some(super::integration::unreconcile::LABEL))
         .chain(opening.then_some(super::integration::item_opening::OPENING))
         .chain(group_details)
         .chain(party_link)
