@@ -256,6 +256,9 @@ export component AppWindow inherits Window {
     in property <bool> frappe-show-primary-action: true;
     in property <bool> frappe-show-form-sidebar: true;
     in property <[FrappeFormPanel]> frappe-form-panels: [];
+    in property <length> frappe-party-item-rule-search-y: -1px;
+    in property <string> frappe-party-item-rule-query;
+    callback frappe-party-item-rule-search(string);
     in property <image> frappe-form-avatar-image;
     in property <bool> frappe-form-has-avatar-image;
     in property <string> frappe-form-modified-by;
@@ -1112,6 +1115,9 @@ export component AppWindow inherits Window {
         show-primary-action: root.frappe-show-primary-action;
         show-sidebar: root.frappe-show-form-sidebar;
         panels: root.frappe-form-panels;
+        party-item-rule-search-y: root.frappe-party-item-rule-search-y;
+        party-item-rule-query: root.frappe-party-item-rule-query;
+        party-item-rule-search(query) => { root.frappe-party-item-rule-search(query); }
         avatar-image: root.frappe-form-avatar-image;
         has-avatar-image: root.frappe-form-has-avatar-image;
         modified-by: root.frappe-form-modified-by;
