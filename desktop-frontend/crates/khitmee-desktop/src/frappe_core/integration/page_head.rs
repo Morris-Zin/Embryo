@@ -770,9 +770,19 @@ pub(super) fn form_action(
         if super::journal_actions::invoke(app, state, desk, action) {
             return;
         }
+        if action == "Ledger" && matches!(doc["docstatus"].as_i64(), Some(1 | 2)) {
+            let modified_date = doc["modified"].as_str().and_then(|modified| modified.get(..10));
+            report(app, state, desk, "General Ledger", json!({
+                "voucher_no": doc["name"], "from_date": doc["posting_date"], "to_date": modified_date,
+                "company": doc["company"], "finance_book": doc["finance_book"], "categorize_by": "",
+                "show_cancelled_entries": doc["docstatus"] == 2,
+            }));
+            return;
+        }
         let method = match action {
             "get_balance" => Some("get_balance"),
             "get_balance_for_periodic_accounting" => Some("get_balance_for_periodic_accounting"),
+            "get_outstanding_invoices" if doc["voucher_type"] == "Write Off Entry" => Some("get_outstanding_invoices"),
             _ => None,
         };
         if let Some(method) = method {

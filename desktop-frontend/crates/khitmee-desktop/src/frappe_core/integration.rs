@@ -30,7 +30,7 @@ mod master_link_tests;
 pub(super) mod item_stock;
 #[cfg(test)]
 mod item_stock_tests;
-mod journal_entry;
+pub(super) mod journal_entry;
 pub(super) mod journal_actions;
 mod stock_warehouses;
 mod source_picker;
