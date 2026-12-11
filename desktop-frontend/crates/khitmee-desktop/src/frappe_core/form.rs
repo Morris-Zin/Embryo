@@ -2283,6 +2283,7 @@ pub(super) struct FormExtras {
     pub(super) item_asset_naming_series: Option<String>,
     pub(super) variant_settings_item_meta: Option<serde_json::Value>,
     pub(super) received_sales_order_items: Option<serde_json::Value>,
+    pub(super) revaluation_action: Option<super::integration::exchange_rate_revaluation::JournalAction>,
     /// `__onload` from Desk's form-load endpoint (addr_list, contact_list); the REST
     /// document read used for the form does not carry it.
     pub(super) onload: Option<serde_json::Value>,
@@ -2295,6 +2296,7 @@ struct LoadedForm {
     boot: Option<serde_json::Value>,
     stale_metadata: bool,
     round_row_wise_tax: Option<bool>,
+    journal_refresh: (bool, Option<String>),
     extras: FormExtras,
 }
 
@@ -2345,11 +2347,12 @@ pub(crate) fn refresh_frappe_form_with_document(
     let dirty = state.frappe_form_dirty;
     let metadata = state.frappe_metadata.get(&doctype).cloned();
     let boot = state.frappe_boot.clone();
+    let defaults = state.sysdefaults.clone();
     let known_sprites = state.frappe_icon_sprites.keys().cloned().collect::<Vec<_>>();
     let known_currencies = state.frappe_currency_symbols.keys().cloned().collect::<Vec<_>>();
     let target = doctype.clone();
     let write_revision = state.desk_loads.write_revision;
-    use super::integration::payment_reconciliation;
+    use super::integration::{exchange_rate_revaluation, journal_entry, payment_reconciliation};
     super::integration::spawn_desk_load(
         app,
         generation,
@@ -2376,7 +2379,7 @@ pub(crate) fn refresh_frappe_form_with_document(
             let meta = frappe_root_meta(&metadata, &target)
                 .ok_or_else(|| format!("Could not load {target} metadata."))?;
             let boot = super::boot::route_boot(&client, boot);
-            let document = if let Some(document) = loaded {
+            let mut document = if let Some(document) = loaded {
                 document
             } else if name.is_empty() {
                 match pending {
@@ -2385,6 +2388,16 @@ pub(crate) fn refresh_frappe_form_with_document(
                         let transaction = super::transaction_defaults::supported(&target);
                         let overrides = if transaction { None } else { seed.as_ref() };
                         let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
+                        if target == "Journal Entry" && doc["naming_series"].is_null() {
+                            if let Some(series) = frappe_fields(&meta).iter().find(|field| {
+                                field["fieldname"] == "naming_series" && field["fieldtype"] == "Select"
+                                    && !frappe_boolish(field.get("no_default"))
+                            }).and_then(|field| field["options"].as_str())
+                                .filter(|options| !matches!(*options, "" | "[Select]" | "Loading..."))
+                            {
+                                doc["naming_series"] = series.split('\n').next().unwrap_or_default().into();
+                            }
+                        }
                         if matches!(target.as_str(), "Customer" | "Supplier") {
                             doc["represents_company"] = "".into();
                         }
@@ -2442,6 +2455,10 @@ pub(crate) fn refresh_frappe_form_with_document(
                 }
                 document
             };
+            let journal_refresh = journal_entry::refresh_draft(&client, &mut document,
+                &super::transaction_totals::TransactionSettings {
+                    defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
+                });
             let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
                 field["collapsible_depends_on"].as_str().map(str::trim)
                     == Some(CURRENCY_SECTION_DEPENDENCY)
@@ -2458,6 +2475,7 @@ pub(crate) fn refresh_frappe_form_with_document(
             let extras = FormExtras {
                 hide_empty_read_only_fields: hide_empty.unwrap_or(true),
                 company_currency,
+                revaluation_action: exchange_rate_revaluation::action_on_refresh(&client, &document),
                 timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
                 ..FormExtras::default()
             };
@@ -2468,11 +2486,11 @@ pub(crate) fn refresh_frappe_form_with_document(
             } else {
                 None
             };
-            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, round_row_wise_tax, extras }))
+            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, extras }))
         },
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
-                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, mut extras } = loaded;
+                let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, mut extras } = loaded;
                 // An explicit preview already includes the edits that requested it.
                 // Only keep the dirty payload if it changed during that load.
                 if state.frappe_form_dirty && draft_before_load.as_ref()
@@ -2484,6 +2502,8 @@ pub(crate) fn refresh_frappe_form_with_document(
                     }) {
                         document = edited.clone();
                     }
+                } else if journal_refresh.0 {
+                    state.frappe_form_dirty = true;
                 }
                 if stale_metadata {
                     super::route_cache::revalidate_metadata(app, state, doctype.clone(), metadata.clone());
@@ -2520,6 +2540,9 @@ pub(crate) fn refresh_frappe_form_with_document(
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
+                if let Some(error) = journal_refresh.1 {
+                    show_alert(error, "red");
+                }
                 crate::runtime::perf_trace::data_applied(app.window());
                 extras.party_overview = previous_overview;
                 if doctype == payment_reconciliation::DOCTYPE {
@@ -2890,6 +2913,9 @@ fn load_form_extras(
         .map(|(_, code)| code.as_str())
         .unwrap_or(&defaults.default_currency);
     let mut load_currency = |row: &serde_json::Value, field: &serde_json::Value| {
+        if super::boot::journal_currency_fallback(boot, document).is_some() {
+            return;
+        }
         let options = field["options"].as_str().unwrap_or_default();
         let code = super::boot::frappe_currency_code(boot, row, document, options, fallback_currency);
         if !known_currencies.iter().any(|known| known == code)
@@ -3296,6 +3322,7 @@ fn apply_frappe_form(
         .chain(super::integration::stock_manufacturing::disassemble_available(document)
             .then(|| super::integration::stock_manufacturing::DISASSEMBLE.into()))
         .chain(journal_actions::intercompany_available(document).then(|| journal_actions::INTERCOMPANY.into()))
+        .chain(extras.revaluation_action.map(|action| action.label().into()))
         .chain(super::integration::procurement::label(document, boot.as_ref(), extras.received_sales_order_items.as_ref(),
             state.sysdefaults.float_precision).filter(|_| !is_unsaved_new).map(SharedString::from))
         .chain(
