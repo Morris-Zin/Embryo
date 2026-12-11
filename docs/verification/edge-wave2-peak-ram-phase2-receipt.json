@@ -46,6 +46,29 @@
       "sale_error_rate_percent_median": 1.412,
       "sale_infrastructure_error_count_median": 49.5,
       "sale_infrastructure_error_rate_percent_median": 1.384,
+      "sale_line_class_median": {
+        "20": {
+          "count": 716.0,
+          "error_count": 6.5,
+          "infrastructure_error_count": 6.5,
+          "median_seconds": 0.185,
+          "p95_seconds": 0.727
+        },
+        "200": {
+          "count": 358.5,
+          "error_count": 37.0,
+          "infrastructure_error_count": 37.0,
+          "median_seconds": 0.645,
+          "p95_seconds": 52.733
+        },
+        "3": {
+          "count": 2502.0,
+          "error_count": 7.0,
+          "infrastructure_error_count": 6.0,
+          "median_seconds": 0.063,
+          "p95_seconds": 0.558
+        }
+      },
       "sale_p95_seconds_median": 0.815,
       "sale_per_minute_median": 258.873,
       "sale_status_counts_merged": [
@@ -404,6 +427,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 711,
+            "error_count": 8,
+            "infrastructure_error_count": 8,
+            "median_seconds": 0.197854,
+            "p95_seconds": 0.73159
+          },
+          "200": {
+            "count": 356,
+            "error_count": 35,
+            "infrastructure_error_count": 35,
+            "median_seconds": 0.641287,
+            "p95_seconds": 52.944633
+          },
+          "3": {
+            "count": 2482,
+            "error_count": 5,
+            "infrastructure_error_count": 5,
+            "median_seconds": 0.063641,
+            "p95_seconds": 0.565905
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -759,6 +805,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 721,
+            "error_count": 5,
+            "infrastructure_error_count": 5,
+            "median_seconds": 0.17119,
+            "p95_seconds": 0.722336
+          },
+          "200": {
+            "count": 361,
+            "error_count": 39,
+            "infrastructure_error_count": 39,
+            "median_seconds": 0.648295,
+            "p95_seconds": 52.521566
+          },
+          "3": {
+            "count": 2522,
+            "error_count": 9,
+            "infrastructure_error_count": 7,
+            "median_seconds": 0.061846,
+            "p95_seconds": 0.550029
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -843,6 +912,29 @@
       "sale_error_rate_percent_median": 3.444,
       "sale_infrastructure_error_count_median": 14.0,
       "sale_infrastructure_error_rate_percent_median": 0.311,
+      "sale_line_class_median": {
+        "20": {
+          "count": 900.5,
+          "error_count": 31.0,
+          "infrastructure_error_count": 1.5,
+          "median_seconds": 0.194,
+          "p95_seconds": 3.151
+        },
+        "200": {
+          "count": 451.0,
+          "error_count": 100.5,
+          "infrastructure_error_count": 10.5,
+          "median_seconds": 0.497,
+          "p95_seconds": 9.245
+        },
+        "3": {
+          "count": 3148.0,
+          "error_count": 23.5,
+          "infrastructure_error_count": 2.0,
+          "median_seconds": 0.04,
+          "p95_seconds": 0.366
+        }
+      },
       "sale_p95_seconds_median": 2.581,
       "sale_per_minute_median": 406.19,
       "sale_status_counts_merged": [
@@ -1243,6 +1335,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 882,
+            "error_count": 30,
+            "infrastructure_error_count": 1,
+            "median_seconds": 0.179713,
+            "p95_seconds": 3.080475
+          },
+          "200": {
+            "count": 441,
+            "error_count": 99,
+            "infrastructure_error_count": 11,
+            "median_seconds": 0.500197,
+            "p95_seconds": 9.07435
+          },
+          "3": {
+            "count": 3081,
+            "error_count": 21,
+            "infrastructure_error_count": 1,
+            "median_seconds": 0.038025,
+            "p95_seconds": 0.332299
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -1646,6 +1761,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 919,
+            "error_count": 32,
+            "infrastructure_error_count": 2,
+            "median_seconds": 0.208302,
+            "p95_seconds": 3.221206
+          },
+          "200": {
+            "count": 461,
+            "error_count": 102,
+            "infrastructure_error_count": 10,
+            "median_seconds": 0.494309,
+            "p95_seconds": 9.415059
+          },
+          "3": {
+            "count": 3215,
+            "error_count": 26,
+            "infrastructure_error_count": 3,
+            "median_seconds": 0.042315,
+            "p95_seconds": 0.398843
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -1767,7 +1905,7 @@
   "decisions": {
     "edge_memory_materiality": "No separate Edge-side memory finding clears the materiality threshold. Edge RSS peak medians were 54.142 MiB for baseline and 47.532 MiB for admission (12.21 percent lower), but Edge is only about 7 to 8 percent of whole-stack RSS, so the projected objective-metric effect is about 1 percent. There were no Edge cgroup OOM kills.",
     "mariadb_384_mib_envelope": "Adopt jemalloc with background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0. In fixed first-180-second allocator arms it reduced MariaDB RSS median from 317.0 to 236.4 MiB versus the original jemalloc configuration (25.4 percent) and from 365.9 MiB without jemalloc (35.4 percent), with whole-stack fixed-window peak reductions of 10.7 and 14.7 percent and no material latency or workload-throughput regression. Durability, buffer-pool, temporary-table, and per-connection settings are unchanged.",
-    "python_fallback_report_admission": "Keep bounded admission as overload protection, not as a peak-RAM optimization. It reduced backend OOM kills by 48.4 percent, converted report overload into balanced retryable 503 responses, reduced sale infrastructure failures by 77.5 percent, restored customer-search availability, and shortened exact-parity export duration by 21.0 percent. However the median whole-stack process-RSS peak rose 6.38 percent and the sampled slice peak rose 1.23 percent. No remaining invoice-grouped Gross Profit or Stock Balance fallback succeeded in either arm, and every measurement-period admitted report still ended in a 502 after shared-worker failure or restart. Native execution or separate report-worker isolation is still required."
+    "python_fallback_report_admission": "Keep bounded admission as overload protection, not as a peak-RAM optimization. It reduced backend OOM kills by 48.4 percent, converted report overload into balanced retryable 503 responses, reduced sale infrastructure failures by 77.5 percent, restored customer-search availability, and shortened exact-parity export duration by 21.0 percent. Aggregate sale p95 rose to 2.581 seconds from 0.815 seconds; basket-size medians were flat or lower, 200-line p95 fell from 52.733 to 9.245 seconds, and 20-line p95 rose from 0.727 to 3.151 seconds. However the median whole-stack process-RSS peak rose 6.38 percent and the sampled slice peak rose 1.23 percent. No remaining invoice-grouped Gross Profit or Stock Balance fallback succeeded in either arm, and every measurement-period admitted report still ended in a 502 after shared-worker failure or restart. Native execution or separate report-worker isolation is still required."
   },
   "implementation": {
     "adr": "docs/adr/0015-oracle-fallback-report-admission.md",
@@ -2220,6 +2358,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 867,
+            "error_count": 24,
+            "infrastructure_error_count": 1,
+            "median_seconds": 0.225262,
+            "p95_seconds": 2.787976
+          },
+          "200": {
+            "count": 432,
+            "error_count": 69,
+            "infrastructure_error_count": 8,
+            "median_seconds": 0.705934,
+            "p95_seconds": 8.015468
+          },
+          "3": {
+            "count": 3033,
+            "error_count": 17,
+            "infrastructure_error_count": 0,
+            "median_seconds": 0.063718,
+            "p95_seconds": 0.496256
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -2641,6 +2802,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 683,
+            "error_count": 6,
+            "infrastructure_error_count": 0,
+            "median_seconds": 0.287503,
+            "p95_seconds": 0.812496
+          },
+          "200": {
+            "count": 340,
+            "error_count": 14,
+            "infrastructure_error_count": 2,
+            "median_seconds": 0.636347,
+            "p95_seconds": 3.254754
+          },
+          "3": {
+            "count": 2382,
+            "error_count": 3,
+            "infrastructure_error_count": 0,
+            "median_seconds": 0.06159,
+            "p95_seconds": 0.506829
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -3057,6 +3241,29 @@
             "worker": "summary-1"
           }
         ],
+        "sale_line_class": {
+          "20": {
+            "count": 654,
+            "error_count": 2,
+            "infrastructure_error_count": 0,
+            "median_seconds": 0.261685,
+            "p95_seconds": 0.806908
+          },
+          "200": {
+            "count": 326,
+            "error_count": 15,
+            "infrastructure_error_count": 3,
+            "median_seconds": 0.611604,
+            "p95_seconds": 4.478901
+          },
+          "3": {
+            "count": 2283,
+            "error_count": 0,
+            "infrastructure_error_count": 0,
+            "median_seconds": 0.060161,
+            "p95_seconds": 0.479518
+          }
+        },
         "sale_status_counts": [
           {
             "admission_rejection": "upstream_or_success",
@@ -3102,7 +3309,7 @@
     "bytes": 211340076,
     "sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"
   },
-  "receipt_commit": "1750cda3d3c1e6556f986b03923b7c03ec71d5a4",
+  "receipt_commit": "a425bd644c4e0b80607dc1d672962498136d1bcc",
   "runs": {},
   "schema": "edge-wave2-peak-ram-phase2-v1"
 }
