@@ -2468,10 +2468,13 @@ pub(crate) fn refresh_frappe_form_with_document(
                     .then(|| (doctype.clone(), name.clone(), std::time::Instant::now()));
                 state.frappe_current_document = name;
                 state.frappe_current_document_payload = Some(document.clone());
+                let previous_overview = state.desk_loads.form_extras.as_ref().filter(|_| matching)
+                    .and_then(|current| current.party_overview.clone());
                 state.desk_loads.form_extras = Some(extras.clone());
                 state.desk_loads.form_enriched = false;
                 repaint_frappe_form(app, state);
                 crate::runtime::perf_trace::data_applied(app.window());
+                extras.party_overview = previous_overview;
                 load_deferred_form_data(app, state, doctype, document, extras, known_sprites, known_currencies);
                 if let Some(tab) = app.get_frappe_form_tabs().row_data(state.frappe_active_tab) {
                     load_item_stock_panel(app, state, desk, &tab.label);
@@ -2591,36 +2594,32 @@ fn build_form_panels(
     };
     let mut overview_details = None;
     if fields.contains(&"overview_html") && matches!(doctype, "Customer" | "Supplier") {
-        let activity = extras.party_overview.as_ref().is_some()
-            || extras.customer_companies.as_ref().and_then(|value| value.as_array()).is_some_and(|rows| !rows.is_empty());
         let empty = if doctype == "Customer" {
             "Quotations, orders, invoices and payments for this customer will show up here."
         } else {
             "Quotations, orders, bills and payments for this supplier will show up here."
         };
-        let mut actions = if let Some(overview) = &extras.party_overview {
-            overview.cards(doctype, boot).into_iter().map(|(label, report)| {
-                action(&label, report, "party_overview", "")
-            }).collect()
-        } else { Vec::new() };
-        if activity && doctype == "Customer" && can_write {
-            actions.push(action("Set Credit Limit", "Customer", "credit_limits", ""));
-        } else if !activity {
-            let targets = if doctype == "Customer" { ["Quotation", "Sales Order"] }
-                else { ["Request for Quotation", "Purchase Order"] };
-            actions.extend(targets.into_iter().filter(|target| frappe_boot_user_can(boot, "can_create", target))
-                .map(|target| action(&format!("New {target}"), target, "", "")));
-        }
         if let Some(overview) = &extras.party_overview {
-            let mut details = overview.project(doctype, extras.customer_companies.as_ref());
-            details.actions = slint_model(actions);
-            let height = 174.0 + 286.0 * details.charts.row_count() as f32 + 34.0 * details.recent.row_count() as f32;
+            let name = doc["name"].as_str().unwrap_or_default();
+            let mut details = overview.project(doctype, name, extras.customer_companies.as_ref(), boot);
+            if doctype == "Customer" && can_write {
+                details.actions = slint_model(vec![action("Set Credit Limit", "Customer", "credit_limits", "")]);
+            }
+            let height = 282.0 + if details.position.row_count() > 0 { 80.0 } else { 0.0 }
+                + if details.pipeline_note.is_empty() { 0.0 } else { 26.0 }
+                + 286.0 * details.charts.row_count() as f32 + 34.0 * details.recent.row_count() as f32;
             push("party-overview", "Overview", "", Vec::new(), y, height);
             overview_details = Some(details);
             y += height;
-        } else {
+        } else if extras.customer_companies.as_ref().and_then(serde_json::Value::as_array).is_some_and(Vec::is_empty) {
+            let actions = super::integration::party_overview::empty_actions(doctype, boot)
+                .map(|target| action(&format!("New {target}"), target, "party_overview_create", "")).collect();
             push("overview", "No activity yet", empty, actions, y, 194.0);
             y += 194.0;
+        } else {
+            let title = if extras.customer_companies.is_none() { "Loading overview…" } else { "Could not load overview" };
+            push("overview", title, "", Vec::new(), y, 160.0);
+            y += 160.0;
         }
     }
     let mut address_height = 0.0f32;
@@ -2791,7 +2790,7 @@ fn load_form_extras(
         let has_field = |name: &str| frappe_fields(meta).iter().any(|field| field["fieldname"] == name);
         if has_field("overview_html") {
             (extras.customer_companies, extras.party_overview) =
-                super::integration::party_overview::load(client, doctype, name, boot);
+                super::integration::party_overview::load(client, doctype, name, boot, extras.party_overview.as_ref());
         }
         if (has_field("address_html") || has_field("contact_html")) && document.get("__onload").is_none() {
             extras.onload = client.load_doc_with_info(doctype, name).ok()
