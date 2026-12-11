@@ -59,9 +59,12 @@ def analyze_samples(path, containers):
     events = data["events"]
     enqueue = None
     for event in events:
-        if event["kind"] == "export_enqueue" and event.get("status_body") in {"Queued", "Running", "Completed"}:
-            if enqueue is None or event["start"] < enqueue["start"]:
-                enqueue = event
+        if (
+            event["kind"] == "export_enqueue"
+            and event.get("status_body") in {"Queued", "Running", "Completed"}
+            and (enqueue is None or event["start"] < enqueue["start"])
+        ):
+            enqueue = event
     downloads = [event for event in events if event["kind"] == "export_download"]
     if enqueue is None:
         return {}

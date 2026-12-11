@@ -42,7 +42,32 @@ capture_db_status() {
     db_name=$(python3 -c "import json; print(json.load(open('$cfg'))['db_name'])")
     db_user=$(python3 -c "import json; print(json.load(open('$cfg'))['db_user'])")
     db_pass=$(python3 -c "import json; print(json.load(open('$cfg'))['db_password'])")
-    docker exec -e MYSQL_PWD="$db_pass" khitmee-w2-peak-ram-db mariadb -u"$db_user" -NB "$db_name" -e "SELECT VARIABLE_NAME,VARIABLE_VALUE FROM INFORMATION_SCHEMA.GLOBAL_STATUS WHERE VARIABLE_NAME IN ('Innodb_buffer_pool_pages_data','Innodb_buffer_pool_pages_dirty','Innodb_buffer_pool_pages_free','Innodb_buffer_pool_pages_total','Innodb_buffer_pool_read_requests','Innodb_buffer_pool_reads','Innodb_data_fsyncs','Innodb_row_lock_waits','Innodb_row_lock_time','Threads_connected','Max_used_connections','Created_tmp_tables','Created_tmp_disk_tables','Questions','Slow_queries','Com_commit','Com_rollback') ORDER BY VARIABLE_NAME" >"$output" 2>&1 || true
+    docker exec -e MYSQL_PWD="$db_pass" khitmee-w2-peak-ram-db mariadb -u"$db_user" -NB "$db_name" -e "SELECT VARIABLE_NAME,VARIABLE_VALUE FROM INFORMATION_SCHEMA.GLOBAL_STATUS ORDER BY VARIABLE_NAME" >"$output" 2>&1 || true
+}
+
+
+capture_db_variables() {
+    local output="$1"
+    local cfg="$SITE_ROOT_EFF/bench-loadtest.localhost/site_config.json"
+    local db_name db_user db_pass
+    db_name=$(python3 -c "import json; print(json.load(open('$cfg'))['db_name'])")
+    db_user=$(python3 -c "import json; print(json.load(open('$cfg'))['db_user'])")
+    db_pass=$(python3 -c "import json; print(json.load(open('$cfg'))['db_password'])")
+    docker exec -e MYSQL_PWD="$db_pass" khitmee-w2-peak-ram-db mariadb -u"$db_user" -NB "$db_name" -e "SELECT VARIABLE_NAME,VARIABLE_VALUE FROM INFORMATION_SCHEMA.GLOBAL_VARIABLES ORDER BY VARIABLE_NAME" >"$output" 2>&1 || true
+}
+
+capture_cgroup_memory_events() {
+    local suffix="$1"
+    local c pid cg
+    for c in db backend edge; do
+        pid=$(docker inspect -f '{{.State.Pid}}' "khitmee-w2-peak-ram-$c" 2>/dev/null || echo 0)
+        [ "$pid" != "0" ] || continue
+        cg=$(awk -F: '$2 == "" {print $3}' "/proc/$pid/cgroup" 2>/dev/null | head -1)
+        [ -n "$cg" ] || continue
+        if [ -f "/sys/fs/cgroup/${cg#/}/memory.events" ]; then
+            cp "/sys/fs/cgroup/${cg#/}/memory.events" "$RESULTS/$label-memory-events-$c-$suffix.txt" 2>/dev/null || true
+        fi
+    done
 }
 
 cleanup() {
@@ -51,6 +76,7 @@ cleanup() {
     for c in khitmee-w2-peak-ram-db khitmee-w2-peak-ram-backend khitmee-w2-peak-ram-edge khitmee-w2-peak-ram-frontend khitmee-w2-peak-ram-redis-cache khitmee-w2-peak-ram-redis-queue; do
         docker logs --tail 500 "$c" >"$logdir/$c.log" 2>&1 || true
     done
+    grep -c "was sent SIGKILL" "$logdir/khitmee-w2-peak-ram-backend.log" >"$RESULTS/$label-backend-sigkill-count.txt" 2>/dev/null || echo 0 >"$RESULTS/$label-backend-sigkill-count.txt"
     bash "$STACK" stop >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -62,6 +88,8 @@ fi
 
 bash "$STACK" start-all "$edgebin" "$port"
 capture_db_status "$RESULTS/$label-db-status-before.tsv"
+capture_db_variables "$RESULTS/$label-db-variables.tsv"
+capture_cgroup_memory_events before
 export ADMIN_PASSWORD
 ADMIN_PASSWORD=$(python3 "$REPO/tools/perf_env.py" /mnt/e/Khitmee-ERPNext/perf-suite/docker/.env ADMIN_PASSWORD)
 ACTORS_FILE=${SEASONAL_ACTOR_ENV:-/srv/khitmee-lab/operator/year-actors/8f17a82b728ccb5b5720c805ac84f0e0986fd497b204652e782296ee2b81e20a/seasonal-actor-env.json}
@@ -99,4 +127,5 @@ python3 "$REPO/tools/edge_memory_probe.py" \
 probe_rc=$?
 set -e
 capture_db_status "$RESULTS/$label-db-status-after.tsv"
+capture_cgroup_memory_events after
 exit "$probe_rc"

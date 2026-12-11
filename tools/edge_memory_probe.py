@@ -9,12 +9,11 @@ import subprocess
 import threading
 import time
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
 import requests
-
 
 EXPORT_FILTERS = {
     "company": "Khit Me Distribution",
@@ -32,7 +31,7 @@ PROTECTED_PORTS = {"18085", "18086"}
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def read_int(path):
@@ -44,7 +43,7 @@ def read_int(path):
 
 def read_status_rss(pid):
     try:
-        with open(f"/proc/{pid}/status", "r", encoding="ascii") as handle:
+        with open(f"/proc/{pid}/status", encoding="ascii") as handle:
             for line in handle:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) * 1024
@@ -57,8 +56,7 @@ def docker_inspect(name, fmt):
     result = subprocess.run(
         ["docker", "inspect", "-f", fmt, name],
         check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
     )
     return result.stdout.strip()
@@ -144,7 +142,7 @@ class ContainerSampler(threading.Thread):
             for name, spec in self.containers.items():
                 try:
                     row["containers"][name] = self.sample_container(spec)
-                except Exception as exc:
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     self.errors.append(f"{name}: {exc}")
             row["total_rss"] = sum((entry.get("rss") or 0) for entry in row["containers"].values())
             row["total_cgroup_current"] = sum((entry.get("cgroup_current") or 0) for entry in row["containers"].values())
@@ -355,7 +353,21 @@ def summary_worker(index, client, events, stop_event):
         start = time.monotonic()
         try:
             response = client.post_form("frappe.desk.query_report.run", payload, timeout=180)
-            events.add("gp_summary", start, time.monotonic(), response.ok, f"summary-{index}", response.status_code, response_size(response), {"group_by": group_by})
+            events.add(
+                "gp_summary",
+                start,
+                time.monotonic(),
+                response.ok,
+                f"summary-{index}",
+                response.status_code,
+                response_size(response),
+                {
+                    "group_by": group_by,
+                    "edge_handler": response.headers.get("X-Khitmee-Edge-Handler"),
+                    "admission_rejection": response.headers.get("X-Khitmee-Admission-Rejection"),
+                    "retry_after": response.headers.get("Retry-After"),
+                },
+            )
         except requests.RequestException as exc:
             events.add("gp_summary", start, time.monotonic(), False, f"summary-{index}", type(exc).__name__, detail={"group_by": group_by})
         sequence += 1
@@ -453,12 +465,9 @@ def summarize(samples, events, containers, export_result):
         raise RuntimeError("no memory samples captured")
     duration = samples[-1]["t"]
     export_start = None
-    export_end = None
     for event in events:
         if event["kind"] == "export_enqueue" and event.get("status_body") in {"Queued", "Running", "Completed"}:
             export_start = event["start"] if export_start is None else min(export_start, event["start"])
-        if event["kind"] == "export_download":
-            export_end = event["end"]
     pre_end = export_start if export_start is not None else min(15, duration)
     pre_samples = [row for row in samples if row["t"] >= 3 and row["t"] < pre_end]
     if not pre_samples:
