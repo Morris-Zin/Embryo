@@ -181,9 +181,25 @@ pub(super) fn edit_row(
     Ok(())
 }
 
+pub(super) struct ScanOutcome {
+    pub message: String,
+    pub selector_row: Option<usize>,
+}
+
+pub(in crate::frappe_core) fn legacy_tracking_preferred(boot: Option<&Value>) -> bool {
+    let Some(value) = boot.and_then(|boot| boot["user"]["defaults"].get("use_serial_batch_fields")) else { return false };
+    number(value.as_array().and_then(|values| values.first()).unwrap_or(value)) == 1.0
+}
+
+pub(in crate::frappe_core) fn inherit_tracking_preference(row: &mut Value, legacy_tracking: bool) {
+    if legacy_tracking && !truthy(&row["serial_and_batch_bundle"]) {
+        row["use_serial_batch_fields"] = json!(1);
+    }
+}
+
 pub(super) fn scan(
     client: &ErpClient, doc: &mut Value, input: &str, child: Option<&Value>, precision: &TransactionPrecision<'_>,
-) -> Result<String, String> {
+) -> Result<ScanOutcome, String> {
     doc["scan_barcode"] = json!("");
     let mut context = json!({});
     for field in ["company", "set_warehouse"] {
@@ -195,7 +211,10 @@ pub(super) fn scan(
     if let Some(warehouse) = data["warehouse"].as_str().filter(|value| !value.is_empty()) {
         doc["last_scanned_warehouse"] = json!(warehouse);
         let label = if warehouse_field == "t_warehouse" { "Target Warehouse" } else { "Source Warehouse" };
-        return Ok(format!("{warehouse} will be set as the {label} in subsequently scanned items"));
+        return Ok(ScanOutcome {
+            message: format!("{warehouse} will be set as the {label} in subsequently scanned items"),
+            selector_row: None,
+        });
     }
     let item = data["item_code"].as_str().filter(|value| !value.is_empty())
         .ok_or_else(|| "Cannot find Item or Warehouse with this Barcode".to_owned())?;
@@ -242,7 +261,12 @@ pub(super) fn scan(
         }
     }
     let number = index + 1;
-    Ok(if new_item { format!("Row #{number}: Item added") } else { format!("Row #{number}: Qty increased by 1") })
+    let needs_tracking = [("has_batch_no", "batch_no"), ("has_serial_no", "serial_no")]
+        .into_iter().any(|(tracked, value)| truthy(&data[tracked]) && !truthy(&data[value]));
+    Ok(ScanOutcome {
+        message: if new_item { format!("Row #{number}: Item added") } else { format!("Row #{number}: Qty increased by 1") },
+        selector_row: (new_item && needs_tracking).then_some(index),
+    })
 }
 
 fn activate_legacy_fields(row: &mut Value) {
@@ -262,103 +286,69 @@ mod tests {
     const RATE: &str = "POST /api/method/erpnext.stock.utils.get_incoming_rate";
 
     #[test]
-    fn stock_entry_manufacturing_sources_fetch_details_then_document_items() {
+    fn stock_entry_barcode_opens_bundle_only_for_incomplete_tracking() {
         run_ui(|events| {
-            for (field, value, purpose, endpoint, request_args) in [
-                ("work_order", "WO-1", "Manufacture", ".get_work_order_details", json!({"work_order":"WO-1","company":"Co"})),
-                ("source_stock_entry", "STE-PAST", "Disassemble", ".get_disassembly_available_qty", json!({"stock_entry_name":"STE-PAST"})),
-            ] {
+            for complete in [false, true] {
                 let server = DeskServer::new(move |request| {
-                    if request.route.ends_with(endpoint) {
-                        DeskReply::json(json!({"message":if field == "work_order" {
-                            json!({"from_bom":1,"bom_no":"BOM-1","fg_completed_qty":3,"use_multi_level_bom":1,
-                                "wip_warehouse":"WIP","fg_warehouse":"Finished"})
-                        } else { json!(3) }}))
-                    } else if request.route == ITEM {
-                        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
-                        let form: HashMap<_, _> = url.query_pairs().collect();
-                        let mut doc: Value = serde_json::from_str(&form["docs"]).unwrap();
-                        doc["items"] = json!([{"doctype":"Stock Entry Detail","item_code":"MAPPED","qty":3}]);
-                        DeskReply::json(json!({"docs":[doc]}))
-                    } else {
-                        DeskReply::json(json!({"message":{}}))
-                    }
+                    let message = match request.route.as_str() {
+                        "POST /api/method/erpnext.stock.utils.scan_barcode" => json!({
+                            "item_code":"TRACKED","barcode":"TRACK","has_batch_no":1,
+                            "batch_no":if complete {"B1"} else {""},
+                        }),
+                        ITEM => json!({"has_batch_no":1,"conversion_factor":1,"transfer_qty":1}),
+                        RATE => json!(5),
+                        route if route.starts_with("GET /api/method/frappe.client.get_value?") =>
+                            json!({"has_batch_no":1,"has_serial_no":0}),
+                        route if route.ends_with(".get_auto_data") => json!([{"batch_no":"B1","qty":1}]),
+                        _ => json!({}),
+                    };
+                    DeskReply::json(json!({"message":message}))
                 });
                 let fixture = fixture(&server);
-                {
-                    let mut state = fixture.state.borrow_mut();
-                    state.frappe_current_document_payload.as_mut().unwrap()["purpose"] = json!(purpose);
-                }
+                fixture.state.borrow_mut().frappe_current_document_payload.as_mut().unwrap()["from_warehouse"] = json!("Stores");
                 let app = &fixture.app;
-                assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
-                    &fixture.desk.borrow(), field, "Link", value));
-                events.until("manufacturing items", || !app.get_frappe_form_busy());
+                assert!(super::super::desk_writes::edit_transaction_header(
+                    app, &fixture.state.borrow(), &fixture.desk.borrow(), "scan_barcode", "Data", "TRACK"));
+                events.until("tracked scan settled", || !app.get_frappe_form_busy());
+                assert_eq!(app.get_quick_entry_open(), !complete);
                 let state = fixture.state.borrow();
-                let doc = state.frappe_current_document_payload.as_ref().unwrap();
-                assert_eq!(doc["items"][0]["item_code"], "MAPPED");
-                assert_eq!(doc["fg_completed_qty"], 3);
+                let row = &state.frappe_current_document_payload.as_ref().unwrap()["items"][1];
+                assert_eq!(row["item_code"], "TRACKED");
+                assert_eq!(row["qty"].as_f64(), Some(1.0));
+                if complete {
+                    assert_eq!(row["batch_no"], "B1");
+                }
                 let requests = server.requests.lock().unwrap();
-                let rpc = requests.iter().find(|req| req.route.ends_with(endpoint)).unwrap();
-                assert_eq!(serde_json::from_str::<Value>(&rpc.body).unwrap(), request_args);
-                let rpc = requests.iter().find(|req| req.route == ITEM).unwrap();
-                let url = reqwest::Url::parse(&format!("http://localhost/?{}", rpc.body)).unwrap();
-                let form: HashMap<_, _> = url.query_pairs().collect();
-                assert_eq!(form["method"], "get_items");
-                assert!(!form.contains_key("args"));
-                let sent: Value = serde_json::from_str(&form["docs"]).unwrap();
-                assert_eq!(sent["__unsaved"], 1);
-                assert_eq!(sent[field], value);
-                assert_eq!(sent["fg_completed_qty"], 3);
-                if field == "work_order" {
-                    assert_eq!(sent["bom_no"], "BOM-1");
-                    assert_eq!(sent["from_warehouse"], "WIP");
-                    assert_eq!(sent["to_warehouse"], "Finished");
+                let scan = requests.iter().find(|request| request.route.ends_with(".scan_barcode")).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&scan.body).unwrap(), json!({
+                    "search_value":"TRACK","ctx":{"company":"Co"}
+                }));
+                let auto = requests.iter().find(|request| request.route.ends_with(".get_auto_data"));
+                assert_eq!(auto.is_some(), !complete);
+                if let Some(auto) = auto {
+                    assert_eq!(serde_json::from_str::<Value>(&auto.body).unwrap(), json!({
+                        "item_code":"TRACKED","warehouse":"Stores","qty":1.0,"based_on":"FIFO",
+                        "has_serial_no":0,"has_batch_no":1,"posting_date":"2026-12-09","posting_time":"10:00:00",
+                    }));
                 }
             }
         });
     }
 
     #[test]
-    fn stock_entry_disassemble_from_work_order_opens_mapped_draft() {
-        run_ui(|events| {
-            let server = DeskServer::new(|request| {
-                let message = if request.route.ends_with(".get_disassembly_available_qty") {
-                    json!(4)
-                } else if request.route.ends_with(".make_stock_entry") {
-                    json!({"doctype":"Stock Entry","name":"new-stock-entry-1","__islocal":1,"docstatus":0,
-                        "purpose":"Disassemble","work_order":"WO-1","source_stock_entry":"STE-1","fg_completed_qty":2})
-                } else {
-                    json!({})
-                };
-                DeskReply::json(json!({"message":message}))
-            });
+    fn stock_entry_new_rows_inherit_legacy_tracking_preference() {
+        run_ui(|_| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":{}})));
             let fixture = fixture(&server);
-            {
-                let mut state = fixture.state.borrow_mut();
-                let doc = state.frappe_current_document_payload.as_mut().unwrap();
-                doc["docstatus"] = json!(1);
-                doc["purpose"] = json!("Manufacture");
-                doc["work_order"] = json!("WO-1");
-                crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
-            }
             let app = &fixture.app;
-            app.invoke_frappe_action_selected("Disassemble".into());
-            events.until("disassemble prompt", || app.get_quick_entry_prompt_title() == "Disassemble");
-            app.invoke_quick_entry_field_edited("qty".into(), "2".into());
-            app.invoke_quick_entry_save_clicked();
-            events.until("disassembly draft", || matches!(fixture.desk.borrow().router.current(), Route::NewForm { .. }));
+            fixture.state.borrow_mut().frappe_boot = Some(json!({
+                "user":{"defaults":{"use_serial_batch_fields":["1"]},"can_write":["Stock Entry"]}
+            }));
+            app.invoke_frappe_grid_add("items".into());
             let state = fixture.state.borrow();
-            let doc = state.frappe_current_document_payload.as_ref().unwrap();
-            assert_eq!(doc["source_stock_entry"], "STE-1");
-            assert_eq!(doc["fg_completed_qty"], 2);
-            let requests = server.requests.lock().unwrap();
-            for (endpoint, expected) in [
-                (".get_disassembly_available_qty", json!({"stock_entry_name":"STE-1"})),
-                (".make_stock_entry", json!({"work_order_id":"WO-1","purpose":"Disassemble","qty":2.0,"source_stock_entry":"STE-1"})),
-            ] {
-                let request = requests.iter().find(|request| request.route.ends_with(endpoint)).unwrap();
-                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), expected);
-            }
+            let rows = state.frappe_current_document_payload.as_ref().unwrap()["items"].as_array().unwrap();
+            assert!(rows[0]["use_serial_batch_fields"].is_null());
+            assert_eq!(rows[1]["use_serial_batch_fields"], 1);
         });
     }
 
@@ -618,6 +608,106 @@ mod tests {
         });
     }
 
+    #[test]
+    fn stock_entry_manufacturing_sources_fetch_details_then_document_items() {
+        run_ui(|events| {
+            for (field, value, purpose, endpoint, request_args) in [
+                ("work_order", "WO-1", "Manufacture", ".get_work_order_details", json!({"work_order":"WO-1","company":"Co"})),
+                ("source_stock_entry", "STE-PAST", "Disassemble", ".get_disassembly_available_qty", json!({"stock_entry_name":"STE-PAST"})),
+            ] {
+                let server = DeskServer::new(move |request| {
+                    if request.route.ends_with(endpoint) {
+                        DeskReply::json(json!({"message":if field == "work_order" {
+                            json!({"from_bom":1,"bom_no":"BOM-1","fg_completed_qty":3,"use_multi_level_bom":1,
+                                "wip_warehouse":"WIP","fg_warehouse":"Finished"})
+                        } else { json!(3) }}))
+                    } else if request.route == ITEM {
+                        let url = reqwest::Url::parse(&format!("http://localhost/?{}", request.body)).unwrap();
+                        let form: HashMap<_, _> = url.query_pairs().collect();
+                        let mut doc: Value = serde_json::from_str(&form["docs"]).unwrap();
+                        doc["items"] = json!([{"doctype":"Stock Entry Detail","item_code":"MAPPED","qty":3}]);
+                        DeskReply::json(json!({"docs":[doc]}))
+                    } else {
+                        DeskReply::json(json!({"message":{}}))
+                    }
+                });
+                let fixture = fixture(&server);
+                {
+                    let mut state = fixture.state.borrow_mut();
+                    state.frappe_current_document_payload.as_mut().unwrap()["purpose"] = json!(purpose);
+                }
+                let app = &fixture.app;
+                assert!(super::super::desk_writes::edit_transaction_header(app, &fixture.state.borrow(),
+                    &fixture.desk.borrow(), field, "Link", value));
+                events.until("manufacturing items", || !app.get_frappe_form_busy());
+                let state = fixture.state.borrow();
+                let doc = state.frappe_current_document_payload.as_ref().unwrap();
+                assert_eq!(doc["items"][0]["item_code"], "MAPPED");
+                assert_eq!(doc["fg_completed_qty"], 3);
+                let requests = server.requests.lock().unwrap();
+                let rpc = requests.iter().find(|req| req.route.ends_with(endpoint)).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&rpc.body).unwrap(), request_args);
+                let rpc = requests.iter().find(|req| req.route == ITEM).unwrap();
+                let url = reqwest::Url::parse(&format!("http://localhost/?{}", rpc.body)).unwrap();
+                let form: HashMap<_, _> = url.query_pairs().collect();
+                assert_eq!(form["method"], "get_items");
+                assert!(!form.contains_key("args"));
+                let sent: Value = serde_json::from_str(&form["docs"]).unwrap();
+                assert_eq!(sent["__unsaved"], 1);
+                assert_eq!(sent[field], value);
+                assert_eq!(sent["fg_completed_qty"], 3);
+                if field == "work_order" {
+                    assert_eq!(sent["bom_no"], "BOM-1");
+                    assert_eq!(sent["from_warehouse"], "WIP");
+                    assert_eq!(sent["to_warehouse"], "Finished");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn stock_entry_disassemble_from_work_order_opens_mapped_draft() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = if request.route.ends_with(".get_disassembly_available_qty") {
+                    json!(4)
+                } else if request.route.ends_with(".make_stock_entry") {
+                    json!({"doctype":"Stock Entry","name":"new-stock-entry-1","__islocal":1,"docstatus":0,
+                        "purpose":"Disassemble","work_order":"WO-1","source_stock_entry":"STE-1","fg_completed_qty":2})
+                } else {
+                    json!({})
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["docstatus"] = json!(1);
+                doc["purpose"] = json!("Manufacture");
+                doc["work_order"] = json!("WO-1");
+                crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+            }
+            let app = &fixture.app;
+            app.invoke_frappe_action_selected("Disassemble".into());
+            events.until("disassemble prompt", || app.get_quick_entry_prompt_title() == "Disassemble");
+            app.invoke_quick_entry_field_edited("qty".into(), "2".into());
+            app.invoke_quick_entry_save_clicked();
+            events.until("disassembly draft", || matches!(fixture.desk.borrow().router.current(), Route::NewForm { .. }));
+            let state = fixture.state.borrow();
+            let doc = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(doc["source_stock_entry"], "STE-1");
+            assert_eq!(doc["fg_completed_qty"], 2);
+            let requests = server.requests.lock().unwrap();
+            for (endpoint, expected) in [
+                (".get_disassembly_available_qty", json!({"stock_entry_name":"STE-1"})),
+                (".make_stock_entry", json!({"work_order_id":"WO-1","purpose":"Disassemble","qty":2.0,"source_stock_entry":"STE-1"})),
+            ] {
+                let request = requests.iter().find(|request| request.route.ends_with(endpoint)).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), expected);
+            }
+        });
+    }
 
     #[test]
     fn stock_entry_csv_upload_applies_cells_without_item_selection_requests() {

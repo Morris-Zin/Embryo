@@ -20,7 +20,7 @@ mod item_opening_tests;
 pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
-mod stock_entry;
+pub(super) mod stock_entry;
 pub(crate) mod stock_production;
 pub(super) mod stock_manufacturing;
 mod stock_selector;
@@ -4717,8 +4717,15 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref.write.add_child_row_in_modal(doc, meta.as_ref());
+                if let Some(index) = desk_ref.write.add_child_row_in_modal(doc, meta.as_ref())
+                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
+                {
+                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
+                    desk_ref.write.state.child_row_modal.fields =
+                        crate::frappe_write::child_table::extract_child_row_fields(&doc["items"][index], meta.as_ref());
+                }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
@@ -4734,10 +4741,15 @@ pub fn bind_full_desk_callbacks(
             let mut desk_ref = desk.borrow_mut();
             let meta = desk_writes::grid_fields(&state_ref, &desk_ref.write.state.child_row_modal.table_fieldname)
                 .map(|(_, meta)| meta);
+            let legacy_tracking = stock_entry::legacy_tracking_preferred(state_ref.frappe_boot.as_ref());
             if let Some(doc) = state_ref.frappe_current_document_payload.as_mut() {
-                desk_ref
-                    .write
-                    .duplicate_child_row_in_modal(doc, meta.as_ref());
+                if let Some(index) = desk_ref.write.duplicate_child_row_in_modal(doc, meta.as_ref())
+                    .filter(|_| doc["doctype"] == "Stock Entry" && desk_ref.write.state.child_row_modal.table_fieldname == "items")
+                {
+                    stock_entry::inherit_tracking_preference(&mut doc["items"][index], legacy_tracking);
+                    desk_ref.write.state.child_row_modal.fields =
+                        crate::frappe_write::child_table::extract_child_row_fields(&doc["items"][index], meta.as_ref());
+                }
                 desk_writes::refresh_grid(&app, &mut state_ref);
             }
             sync_write_dialogs_to_ui(&app, &desk_ref);
