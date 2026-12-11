@@ -702,6 +702,9 @@ pub(super) fn form_action(
     }
     let doctype = active_frappe_doctype(state).to_owned();
     let docname = state.frappe_current_document.clone();
+    if doctype == "Stock Entry" && super::stock_production::open(app, state, desk, action) {
+        return;
+    }
     if doctype == "Stock Entry" && super::stock_manufacturing::invoke(app, state, desk, action) {
         return;
     }

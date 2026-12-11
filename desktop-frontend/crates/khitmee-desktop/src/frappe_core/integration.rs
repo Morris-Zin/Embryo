@@ -21,6 +21,7 @@ pub(super) mod item_prices;
 #[cfg(test)]
 mod item_price_tests;
 pub(super) mod stock_entry;
+pub(crate) mod stock_production;
 pub(super) mod stock_manufacturing;
 mod stock_selector;
 mod master_fields;
@@ -4367,6 +4368,12 @@ pub fn bind_full_desk_callbacks(
             let mut state = state.borrow_mut();
             let mut desk = desk.borrow_mut();
             let popup = &desk.write.state.link_popup;
+            if popup.open && frappe_boot_user_can(state.frappe_boot.as_ref(), "can_create", "Quality Inspection") {
+                if let Some(draft) = stock_production::quality_link_seed(&state, &desk) {
+                    desk_writes::open_new_form(&app, &mut state, &mut desk, "Quality Inspection".into(), Some(draft));
+                    return;
+                }
+            }
             if !popup.open || desk.write.state.quick_entry.open
                 || desk.write.state.child_row_modal.open
                 || popup.grid_cell.is_some()
@@ -4441,6 +4448,9 @@ pub fn bind_full_desk_callbacks(
         move || {
             let app = app.unwrap();
             let mut desk = desk.borrow_mut();
+            if stock_production::submit(&app, &mut state.borrow_mut(), &mut desk) {
+                return;
+            }
             if stock_manufacturing::submit(&app, &mut state.borrow_mut(), &mut desk) {
                 return;
             }
@@ -4473,6 +4483,9 @@ pub fn bind_full_desk_callbacks(
             let app = app.unwrap();
             let mut state_ref = state.borrow_mut();
             let mut desk_ref = desk.borrow_mut();
+            if stock_production::auto_assign(&app, &mut desk_ref) {
+                return;
+            }
             if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE {
                 stock_selector::edit_full_form(&app, &mut state_ref, &mut desk_ref);
             } else if let Some(draft) = desk_ref.write.promote_quick_entry_to_full_form() {

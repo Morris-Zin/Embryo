@@ -353,6 +353,96 @@ mod tests {
     }
 
     #[test]
+    fn stock_entry_finished_goods_and_quality_inspections_send_selected_rows() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                let message = match request.route.rsplit('.').next().unwrap_or_default() {
+                    "get_fg_mapping" => json!({
+                        "fg_values":[{"fg_field":"fg_serial_no","value":"SAME"},{"fg_field":"fg_batch_no","value":"SAME"}],
+                        "raw_materials":[{"name":"RM-1","item_code":"PART","serial_no":"PART-1","qty":-1}]
+                    }),
+                    "check_item_quality_inspection" => json!([
+                        {"name":"line","item_code":"FG","item_name":"Finished good","is_finished_item":1,"qty":1,"sample_quantity":1}
+                    ]),
+                    "make_quality_inspections" => json!(["QI-1"]),
+                    _ => json!({}),
+                };
+                DeskReply::json(json!({"message":message}))
+            });
+            let fixture = fixture(&server);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["purpose"] = json!("Manufacture");
+                doc["inspection_required"] = json!(1);
+                state.frappe_doctypes.push("Quality Inspection".into());
+                state.desk_loads.form_extras = Some(Default::default());
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            app.invoke_frappe_action_selected("Map Raw Materials to Finished Goods".into());
+            events.until("finished goods prompt", || app.get_quick_entry_open());
+            app.invoke_quick_entry_field_edited("0".into(), "SAME (Batch No)".into());
+            app.invoke_quick_entry_save_clicked();
+            events.until("mapping saved", || !app.get_quick_entry_open());
+            app.invoke_frappe_action_selected("Quality Inspection(s)".into());
+            events.until("inspection prompt", || app.get_quick_entry_open());
+            app.invoke_quick_entry_field_edited("0".into(), "1".into());
+            app.invoke_quick_entry_save_clicked();
+            events.until("inspection form", || matches!(fixture.desk.borrow().router.current(),
+                Route::Form { doctype, name } if doctype == "Quality Inspection" && name == "QI-1"));
+            let original = json!({"item_code":"FG","item_name":"Finished good","qty":1,
+                "sample_size":1,"child_row_reference":"line","__checked":1});
+            let requests = server.requests.lock().unwrap();
+            for (endpoint, expected) in [
+                (".get_fg_mapping", json!({"stock_entry":"STE-1"})),
+                (".set_fg_mapping", json!({"stock_entry":"STE-1","mapping":{"RM-1":{"fg_field":"fg_batch_no","value":"SAME"}}})),
+                (".make_quality_inspections", json!({"company":"Co","doctype":"Stock Entry","docname":"STE-1",
+                    "inspection_type":"Incoming","items":[original]})),
+            ] {
+                let request = requests.iter().find(|request| request.route.ends_with(endpoint)).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), expected);
+            }
+            let request = requests.iter().find(|request| request.route.ends_with(".check_item_quality_inspection")).unwrap();
+            let args: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(args["doctype"], "Stock Entry");
+            assert_eq!(args["docstatus"], 0);
+            assert_eq!(args["items"][0]["name"], "line");
+        });
+    }
+
+    #[test]
+    fn stock_entry_quality_inspection_link_prefills_saved_row_context() {
+        run_ui(|events| {
+            let server = DeskServer::new(|_| DeskReply::json(json!({"message":[]})));
+            let fixture = fixture(&server);
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_boot = Some(json!({"user":{"can_create":["Quality Inspection"],"can_write":["Stock Entry"]}}));
+                let doc = state.frappe_current_document_payload.as_mut().unwrap();
+                doc["inspection_required"] = json!(1);
+                doc["items"][0]["serial_no"] = json!("FIRST\nSECOND");
+                doc["items"][0]["batch_no"] = json!("B1");
+                state.frappe_doctypes.push("Quality Inspection".into());
+            }
+            let app = &fixture.app;
+            app.invoke_frappe_grid_open("items".into(), 0);
+            app.invoke_child_modal_link_search_requested("quality_inspection".into(), "Quality Inspection".into());
+            events.until("inspection link search", || app.get_link_popup_allow_create());
+            app.invoke_link_popup_create_requested();
+            assert!(matches!(fixture.desk.borrow().router.current(), Route::NewForm { doctype } if doctype == "Quality Inspection"));
+            let state = fixture.state.borrow();
+            let draft = state.frappe_current_document_payload.as_ref().unwrap();
+            assert_eq!(draft["reference_type"], "Stock Entry");
+            assert_eq!(draft["reference_name"], "STE-1");
+            assert_eq!(draft["child_row_reference"], "line");
+            assert_eq!(draft["inspection_type"], "Outgoing");
+            assert_eq!(draft["item_serial_no"], "FIRST");
+            assert_eq!(draft["batch_no"], "B1");
+        });
+    }
+
+    #[test]
     fn stock_entry_item_selection_uses_draft_warehouse_and_updates_valuation() {
         run_ui(|events| {
             let server = DeskServer::new(|request| {
@@ -673,7 +763,8 @@ mod tests {
                     {"fieldname":"qty","fieldtype":"Float","in_list_view":1},
                     {"fieldname":"basic_amount","fieldtype":"Currency","read_only":1},
                     {"fieldname":"serial_no","fieldtype":"Small Text"},
-                    {"fieldname":"batch_no","fieldtype":"Link","options":"Batch"}
+                    {"fieldname":"batch_no","fieldtype":"Link","options":"Batch"},
+                    {"fieldname":"quality_inspection","fieldtype":"Link","options":"Quality Inspection"}
                 ]}
             ]}));
             state.frappe_current_document_payload = Some(json!({
