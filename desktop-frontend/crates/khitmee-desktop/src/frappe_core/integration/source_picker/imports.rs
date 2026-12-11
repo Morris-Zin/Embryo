@@ -4,13 +4,14 @@ use crate::frappe_core::{form::frappe_truthy, transaction_totals::TransactionSet
 use crate::frappe_write::child_table::add_child_row;
 
 #[derive(Clone, Copy)]
-pub(super) enum ItemImport { Bom { stock_entry: bool }, Timesheets }
+pub(super) enum ItemImport { Bom { stock_entry: bool }, Timesheets, ProductBundle }
 
 impl ItemImport {
     pub(super) fn for_source(source: &str, doc: &Value) -> Option<Self> {
         match source {
             "Bill of Materials" => Some(Self::Bom { stock_entry: doc["doctype"] == "Stock Entry" }),
             "Timesheet" => Some(Self::Timesheets),
+            "Product Bundle" if doc["doctype"] == "Material Request" => Some(Self::ProductBundle),
             _ => None,
         }
     }
@@ -47,6 +48,10 @@ impl ItemImport {
                 field("item_code", "Item Code", "Link", "Item", "", false),
                 field("project", "Project", "Link", "Project", doc["project"].as_str().unwrap_or_default(), false),
             ],
+            Self::ProductBundle => vec![
+                field("product_bundle", "Product Bundle", "Link", "Product Bundle", "", true),
+                field("quantity", "Quantity", "Currency", "", "1", true),
+            ],
         }
     }
 
@@ -56,6 +61,7 @@ impl ItemImport {
             (Self::Bom { stock_entry: false }, "warehouse") => json!({"filters": {"company": doc["company"]}}),
             (Self::Timesheets, "item_code") => json!({"query": "erpnext.controllers.queries.item_query",
                 "filters": {"is_sales_item": 1, "customer": doc["customer"], "has_variants": 0}}),
+            (Self::ProductBundle, "product_bundle") => json!({"filters": {"disabled": 0}}),
             _ => json!({}),
         }
     }
@@ -91,10 +97,24 @@ impl ItemImport {
                 }
                 Ok(("erpnext.projects.doctype.timesheet.timesheet.get_projectwise_timesheet_data", args))
             }
+            Self::ProductBundle => unreachable!(),
         }
     }
 
-    pub(super) fn submit(self, app: &AppWindow, state: &PilotState, desk: &mut FullDeskControllers) {
+    pub(super) fn submit(self, app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers) {
+        if matches!(self, Self::ProductBundle) {
+            let Some(picker) = &desk.source_picker else { return };
+            let value = |key: &str| picker.fields.iter().find(|field| field.key == key)
+                .map_or("", |field| field.value.trim()).to_owned();
+            let bundle = value("product_bundle");
+            let quantity = value("quantity");
+            if !quantity.parse::<f64>().is_ok_and(|qty| qty.is_finite() && qty > 0.0) {
+                return show_alert("Enter a quantity greater than zero.", "orange");
+            }
+            close(app, desk);
+            page_head::item_source(app, state, desk, "Product Bundle", &bundle, &quantity);
+            return;
+        }
         let (Some(picker), Some(doc), Some(client)) = (&desk.source_picker,
             &state.frappe_current_document_payload, state.erp_client.clone()) else { return };
         let (method, args) = match self.request(&picker.fields, doc) {
@@ -104,6 +124,7 @@ impl ItemImport {
         let (table, child_type) = match self {
             Self::Bom { stock_entry: true } => ("items", "Stock Entry Detail"),
             Self::Bom { stock_entry: false } => ("items", "Material Request Item"),
+            Self::ProductBundle => unreachable!(),
             Self::Timesheets => ("timesheets", "Sales Invoice Timesheet"),
         };
         let child = desk_writes::grid_fields(state, table).map(|(_, child)| child);
@@ -168,6 +189,7 @@ impl ItemImport {
                         }
                     }
                 }
+                Self::ProductBundle => unreachable!(),
             }
             Ok(draft)
         }, move |app, state, desk, result| {
@@ -181,7 +203,7 @@ impl ItemImport {
                 }
                 Err(error) => show_alert(error, "red"),
             }
-        }) && matches!(self, Self::Timesheets) {
+        }) && !matches!(self, Self::Bom { .. }) {
             close(app, desk);
         }
     }
