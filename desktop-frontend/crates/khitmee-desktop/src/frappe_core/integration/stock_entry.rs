@@ -304,7 +304,9 @@ mod tests {
                 let url = reqwest::Url::parse(&format!("http://localhost/?{}", rpc.body)).unwrap();
                 let form: HashMap<_, _> = url.query_pairs().collect();
                 assert_eq!(form["method"], "get_items");
+                assert!(!form.contains_key("args"));
                 let sent: Value = serde_json::from_str(&form["docs"]).unwrap();
+                assert_eq!(sent["__unsaved"], 1);
                 assert_eq!(sent[field], value);
                 assert_eq!(sent["fg_completed_qty"], 3);
                 if field == "work_order" {

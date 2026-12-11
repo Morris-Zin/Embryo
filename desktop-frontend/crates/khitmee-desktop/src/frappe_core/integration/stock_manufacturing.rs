@@ -35,8 +35,11 @@ fn get_items(client: &ErpClient, doc: &mut Value) -> Result<(), String> {
     if truthy(&doc["work_order"]) || truthy(&doc["bom_no"])
         || (doc["purpose"] == DISASSEMBLE && truthy(&doc["source_stock_entry"]))
     {
-        *doc = client.update_draft_from_document_method(doc, "get_items")
+        let response = client.call_document_method(doc, "get_items", &Value::Null)
             .map_err(|error| friendly_message(error.as_ref()))?;
+        *doc = response["docs"].as_array().into_iter().flatten()
+            .find(|updated| updated["doctype"] == DOCTYPE && updated["name"] == doc["name"])
+            .cloned().ok_or_else(|| "Get Items did not return the Stock Entry draft.".to_owned())?;
     }
     Ok(())
 }
@@ -47,6 +50,7 @@ fn available_quantity(client: &ErpClient, name: &Value) -> Result<Value, String>
 }
 
 pub(super) fn edit_header(client: &ErpClient, doc: &mut Value, field: &str) -> Result<(), String> {
+    doc["__unsaved"] = json!(1);
     match field {
         "work_order" if truthy(&doc["work_order"]) && !truthy(&doc["job_card"]) => {
             let details = client.post_method(WORK_DETAILS, &json!({"work_order":doc["work_order"],"company":doc["company"]}))
