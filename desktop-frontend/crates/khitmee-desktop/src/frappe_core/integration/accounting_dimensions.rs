@@ -6,21 +6,14 @@ pub(super) const GET_DIMENSIONS: &str = "erpnext.accounts.doctype.accounting_dim
 
 #[derive(Clone, PartialEq)]
 pub(in crate::frappe_core) struct Dimensions {
-    fields: Vec<Value>,
+    pub(super) fields: Vec<Value>,
     defaults: Value,
     company: Option<Value>,
 }
 
-pub(in crate::frappe_core) fn load(client: &ErpClient, doctype: &str, metadata: &Value) -> Option<Dimensions> {
+pub(in crate::frappe_core) fn load(client: &ErpClient, doctype: &str) -> Option<Dimensions> {
     if !super::super::transaction_defaults::supported(doctype)
         && !matches!(doctype, "Journal Entry" | "Material Request" | "Stock Reconciliation" | "POS Invoice" | "Asset Capitalization")
-    {
-        return None;
-    }
-    let metas = metadata["docs"].as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(metadata));
-    if !metas.iter().flat_map(frappe_fields).any(|field| field["fieldtype"] == "Link"
-        && value_is_truthy(field.get("is_custom_field"))
-        && matches!(field["insert_after"].as_str(), Some("accounting_dimensions_section" | "dimension_col_break")))
     {
         return None;
     }
@@ -130,7 +123,8 @@ mod tests {
                 refresh_frappe_form(app, &mut state, "");
             }
             let doc = || fixture.state.borrow().frappe_current_document_payload.clone().unwrap();
-            events.until("East dimensions", || doc()["region"] == "East Office");
+            events.until("Journal Entry form load", || fixture.state.borrow().desk_loads.form_loaded.is_some());
+            assert_eq!(doc()["region"], "East Office", "requests: {:?}", server.requests.lock().unwrap());
             assert_eq!(doc()["accounts"][0]["region"], "East Office");
             assert!(doc().get("project").is_none());
             desk_writes::choose_form_link(app, &fixture.state.borrow(), &fixture.desk.borrow(), "company".into(), "Company".into(), "West".into());

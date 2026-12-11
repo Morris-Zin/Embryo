@@ -2454,7 +2454,7 @@ pub(crate) fn refresh_frappe_form_with_document(
                 None
             };
             let dimensions = dimensions.or_else(|| {
-                super::integration::accounting_dimensions::load(&client, &target, &metadata)
+                super::integration::accounting_dimensions::load(&client, &target)
             });
             let extras = FormExtras {
                 dimensions,
