@@ -360,7 +360,6 @@ def measure_export_flow(
         )
         if current["status"] == 200:
             download = current
-            ready_monotonic = float(current["first_byte_monotonic_ns"]) / 1e9
             break
         polls.append({k: v for k, v in current.items() if k != "body"})
         time.sleep(poll_seconds)
