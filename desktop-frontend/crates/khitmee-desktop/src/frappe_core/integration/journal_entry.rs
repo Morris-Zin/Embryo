@@ -216,11 +216,18 @@ fn fill_difference(row: &mut Value, difference: f64) {
     row[company_amount] = json!(difference.abs());
 }
 
-pub(super) fn initialize_account(doc: &mut Value, index: usize) {
+pub(super) fn initialize_account(doc: &mut Value, index: usize, boot: Option<&Value>) {
     let difference = number(&doc["difference"]);
+    let cost_center = boot.and_then(|boot| {
+        let company = doc["company"].as_str()?;
+        crate::frappe_core::transaction_defaults::company_doc(boot, company)?.get("cost_center").cloned()
+    });
     let rows = doc["accounts"].as_array_mut().unwrap();
     let (existing, added) = rows.split_at_mut(index);
     let row = &mut added[0];
+    if row["cost_center"] == ":Company" {
+        row["cost_center"] = cost_center.unwrap_or(Value::Null);
+    }
     if !truthy(&row["exchange_rate"]) {
         row["exchange_rate"] = json!(1);
     }
@@ -254,6 +261,142 @@ mod tests {
     use super::super::desktop_test_support::{run_ui, DeskFixture, DeskReply, DeskServer};
     use crate::frappe_core::Route;
     use serde_json::{json, Value};
+    use slint::Model;
+
+    #[test]
+    fn journal_submitted_actions_map_reversal_and_intercompany_drafts() {
+        run_ui(|events| {
+            for (action, endpoint, expected, reference) in [
+                ("Reverse Journal Entry", "frappe.model.mapper.make_mapped_doc",
+                 json!({"method":"erpnext.accounts.doctype.journal_entry.journal_entry.make_reverse_journal_entry",
+                        "source_name":"JV-1","args":"","selected_children":"{}"}), "reversal_of"),
+                ("Create Inter Company Journal Entry",
+                 "erpnext.accounts.doctype.journal_entry.journal_entry.make_inter_company_journal_entry",
+                 json!({"name":"JV-1","voucher_type":"Inter Company Journal Entry","company":"Other"}),
+                 "inter_company_journal_entry_reference"),
+            ] {
+                let route = format!("POST /api/method/{endpoint}");
+                let handler_route = route.clone();
+                let server = DeskServer::new(move |request| {
+                    if request.route == handler_route {
+                        let mut doc = json!({"doctype":"Journal Entry","name":"new-journal-entry-2",
+                            "docstatus":0,"__islocal":1});
+                        doc[reference] = json!("JV-1");
+                        DeskReply::json(json!({"message":doc}))
+                    } else {
+                        DeskReply::json(json!({"message":[]}))
+                    }
+                });
+                let fixture = journal_action_fixture(&server, true);
+                let app = &fixture.app;
+                assert!(app.get_frappe_form_grouped_actions().iter()
+                    .chain(app.get_frappe_form_create_actions().iter()).any(|label| label == action));
+                app.invoke_frappe_action_selected(action.into());
+                if reference == "inter_company_journal_entry_reference" {
+                    assert_eq!(app.get_quick_entry_prompt_title(), "Select Company");
+                    app.invoke_quick_entry_link_search_requested("company".into(), "Company".into());
+                    events.until("company lookup", || server.requests.lock().unwrap().iter()
+                        .any(|request| request.route.ends_with("search_link")));
+                    app.invoke_quick_entry_field_edited("company".into(), "Other".into());
+                    app.invoke_quick_entry_save_clicked();
+                }
+                events.until(action, || matches!(fixture.desk.borrow().router.current(),
+                    Route::NewForm { doctype } if doctype == "Journal Entry"));
+                assert_eq!(fixture.state.borrow().frappe_current_document_payload.as_ref().unwrap()[reference], "JV-1");
+                let requests = server.requests.lock().unwrap();
+                let request = requests.iter().find(|request| request.route == route).unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&request.body).unwrap(), expected);
+                if reference == "inter_company_journal_entry_reference" {
+                    let lookup = requests.iter().find(|request| request.route.ends_with("search_link")).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&lookup.body).unwrap()["filters"],
+                        json!([["Company","name","!=","Co"]]));
+                }
+            }
+        });
+    }
+
+    fn journal_action_fixture(server: &DeskServer, submitted: bool) -> DeskFixture {
+        let doctype = "Journal Entry".to_owned();
+        let fixture = DeskFixture::signed_in(&server.url, if submitted {
+            Route::Form { doctype: doctype.clone(), name: "JV-1".into() }
+        } else { Route::NewForm { doctype: doctype.clone() } });
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.frappe_doctypes = vec![doctype.clone()];
+            state.frappe_current_document = if submitted { "JV-1".into() } else { String::new() };
+            state.frappe_boot = Some(json!({
+                "user":{"can_create":[doctype],"can_write":[doctype]},
+                "docs":[{"doctype":":Company","name":"Co","cost_center":"Main - Co"}],
+            }));
+            state.desk_loads.form_extras = Some(Default::default());
+            state.frappe_metadata.insert(doctype.clone(), json!({"docs":[
+                {"doctype":"DocType","name":doctype,"fields":[
+                    {"fieldname":"naming_series","fieldtype":"Select","default":"JV-A-","options":"JV-A-\nJV-B-"},
+                    {"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"}]},
+                {"doctype":"DocType","name":"Journal Entry Account","fields":[
+                    {"fieldname":"cost_center","fieldtype":"Link","options":"Cost Center","default":":Company"}
+                ]}
+            ]}));
+            state.frappe_current_document_payload = Some(json!({
+                "doctype":doctype,"name":if submitted {"JV-1"} else {"new-journal-entry-1"},
+                "__islocal":u8::from(!submitted),"docstatus":u8::from(submitted),"company":"Co",
+                "posting_date":"2026-12-09","voucher_type":"Inter Company Journal Entry",
+                "accounts":[{"account":"Old"}]
+            }));
+            crate::frappe_core::form::repaint_frappe_form(&fixture.app, &mut state);
+        }
+        fixture
+    }
+
+    #[test]
+    fn journal_quick_entry_replaces_accounts_and_saves_balanced_draft() {
+        run_ui(|events| {
+            let server = DeskServer::new(|request| {
+                if request.route.ends_with(".get_account_details_and_party_type") {
+                    DeskReply::json(json!({"message":{"account_currency":"MMK","exchange_rate":1}}))
+                } else if request.route.ends_with(".savedocs") {
+                    DeskReply::json(json!({"docs":[{"doctype":"Journal Entry","name":"JV-2","docstatus":0}]}))
+                } else {
+                    DeskReply::json(json!({"message":{}}))
+                }
+            });
+            let fixture = journal_action_fixture(&server, false);
+            let app = &fixture.app;
+            assert!(app.get_frappe_form_custom_buttons().iter().any(|label| label == "Quick Entry"));
+            app.invoke_frappe_action_selected("Quick Entry".into());
+            assert_eq!(app.get_quick_entry_prompt_title(), "Quick Journal Entry");
+            for (key, value) in [("debit", "42.50"), ("debit_account", "Cash"),
+                ("credit_account", "Income"), ("remark", "e2e-parity-quick"), ("naming_series", "JV-B-")]
+            {
+                app.invoke_quick_entry_field_edited(key.into(), value.into());
+            }
+            app.invoke_quick_entry_save_clicked();
+            events.until("quick journal saved", || matches!(fixture.desk.borrow().router.current(),
+                Route::Form { name, .. } if name == "JV-2"));
+            let requests = server.requests.lock().unwrap();
+            let details: Vec<_> = requests.iter().filter(|request| request.route
+                .ends_with(".get_account_details_and_party_type")).collect();
+            assert_eq!(details.len(), 2);
+            assert_eq!(serde_json::from_str::<Value>(&details[0].body).unwrap(),
+                json!({"account":"Cash","company":"Co","date":"2026-12-09","debit":0.0,"credit":0.0,"exchange_rate":1}));
+            let save = requests.iter().find(|request| request.route.ends_with(".savedocs")).unwrap();
+            let url = reqwest::Url::parse(&format!("http://localhost/?{}", save.body)).unwrap();
+            let form: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(form["action"], "Save");
+            let doc: Value = serde_json::from_str(&form["doc"]).unwrap();
+            assert_eq!(doc["naming_series"], "JV-B-");
+            assert_eq!(doc["custom_remark"], 1);
+            assert_eq!(doc["remark"], "e2e-parity-quick");
+            assert_eq!(doc["accounts"].as_array().unwrap().len(), 2);
+            assert_eq!(doc["accounts"][0]["account"], "Cash");
+            assert_eq!(doc["accounts"][0]["cost_center"], "Main - Co");
+            assert_eq!(doc["accounts"][0]["debit"].as_f64(), Some(42.5));
+            assert_eq!(doc["accounts"][1]["account"], "Income");
+            assert_eq!(doc["accounts"][1]["cost_center"], "Main - Co");
+            assert_eq!(doc["accounts"][1]["credit"].as_f64(), Some(42.5));
+            assert_eq!(doc["difference"].as_f64(), Some(0.0));
+        });
+    }
 
     #[test]
     fn journal_draft_actions_use_party_template_posting_date_and_balance_requests() {
