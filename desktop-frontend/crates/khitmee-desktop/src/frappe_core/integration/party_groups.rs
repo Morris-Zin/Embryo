@@ -154,8 +154,11 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
     };
     let Some(client) = state.erp_client.clone() else { return; };
     app.set_customer_credit_open(false);
-    let index = credit_row(&doc, &company)
-        .unwrap_or_else(|| add_child_row(&mut doc, "credit_limits", "Customer Credit Limit", None));
+    let index = credit_row(&doc, &company).unwrap_or_else(|| {
+        let index = add_child_row(&mut doc, "credit_limits", "Customer Credit Limit", None);
+        doc["credit_limits"][index]["bypass_credit_limit_check"] = 0.into();
+        index
+    });
     doc["credit_limits"][index]["company"] = company.as_str().into();
     doc["credit_limits"][index]["credit_limit"] = limit.into();
     doc["__unsaved"] = 1.into();
@@ -174,6 +177,12 @@ fn save_credit_limit(app: &AppWindow, state: &PilotState, desk: &FullDeskControl
             set_form_feedback(app, state, "Credit limit updated");
             show_alert("Credit limit updated", "green");
         }
-        Err(message) => show_frappe_form_error(app, CREDIT_ACTION, &message),
+        Err(message) => {
+            let name = state.frappe_current_document.clone();
+            if let Some(doc) = state.frappe_current_document_payload.clone() {
+                refresh_frappe_form_with_document(app, state, &name, Some(doc));
+            }
+            show_frappe_form_error(app, CREDIT_ACTION, &message);
+        }
     });
 }

@@ -86,7 +86,7 @@ fn party_master_group_actions_sync_the_current_document() {
 }
 
 #[test]
-fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_error() {
+fn party_overview_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_error() {
     run_ui(|events| {
         let server = DeskServer::new(|request| {
             if request.route != SAVE {
@@ -105,6 +105,7 @@ fn customer_credit_limit_prompt_saves_company_row_and_keeps_previous_state_on_er
                 assert_eq!(added["company"], "Company B");
                 assert_eq!(added["parentfield"], "credit_limits");
                 assert_eq!(added["doctype"], "Customer Credit Limit");
+                assert_eq!(added["bypass_credit_limit_check"], 0);
                 added["credit_limit"].as_f64().unwrap()
             } else {
                 doc["credit_limits"][0]["credit_limit"].as_f64().unwrap()

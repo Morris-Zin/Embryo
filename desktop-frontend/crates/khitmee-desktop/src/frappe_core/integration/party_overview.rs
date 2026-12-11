@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 const PERIODS: &[&str] = &["Current Fiscal Year", "Last 12 Months", "This Quarter", "Last Fiscal Year"];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Dataset {
     Position,
     Balances,
@@ -283,6 +283,9 @@ fn fetch_datasets(app: &AppWindow, state: &mut PilotState, party: &PartyOverview
     let form = state.desk_loads.form.current();
     if let Some(overview) = state.desk_loads.form_extras.as_mut().and_then(|extras| extras.party_overview.as_mut()) {
         for &dataset in datasets {
+            if dataset != Dataset::Position {
+                *overview.data_mut(dataset) = Value::Null;
+            }
             overview.loading[dataset as usize] = true;
             let (client, overview, name) = (client.clone(), overview.clone(), state.frappe_current_document.clone());
             let doctype = party.doctype;
@@ -406,7 +409,8 @@ impl Overview {
                 .into_iter().flatten().filter(|doc| doc["doctype"] == ":Company").count() != 1,
             periods: if self.accounts { model(PERIODS) } else { Default::default() },
             period_label: if doctype == "Customer" { "Sales Period" } else { "Purchase Period" }.into(),
-            period_range: period_range(&self.sales["period_range"]).into(),
+            period_range: if self.loading[Dataset::Position as usize] { "".into() }
+                else { period_range(&self.sales["period_range"]).into() },
             doc_types: model(party.transaction_types()),
             doc_type: if self.doc_type == "All" { "All Document Types" } else { &self.doc_type }.into(),
             outstanding_label: party.balance_label.into(), recent: slint_model(rows),
@@ -436,8 +440,13 @@ impl Overview {
                 panel.status = "Loading…".into();
                 panel.note = "".into();
                 panel.error = false;
-                if section == "credit" || section == "delivery" {
+                if section == "credit" {
                     panel.action = "".into();
+                    panel.subtitle = "".into();
+                }
+                if section == "delivery" {
+                    panel.action = "".into();
+                    panel.subtitle = "Order lines received by their due date".into();
                 }
             } else if !panel.loading && (self.errors[index] || frappe_truthy(data["errors"].get(section))) {
                 panel.status = error.into();
@@ -506,7 +515,7 @@ impl Overview {
             }).flatten(), &[1], true);
             if customer {
                 let (panel, chart, colors) = self.credit_chart(boot, can_write);
-                add(panel, Dataset::Balances, "", chart, &colors, true);
+                add(panel, Dataset::Balances, "credit", chart, &colors, true);
             }
         }
         let delivery = &self.sales["delivery"];
@@ -882,6 +891,7 @@ mod tests {
             let fixture = DeskFixture::signed_in(&server.url, Route::Form { doctype: "Supplier".into(), name: "Vendor".into() });
             {
                 let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes[0] = "Supplier".into();
                 state.frappe_current_document = "Vendor".into();
                 state.frappe_boot = Some(json!({"user":{"can_read":["Purchase Invoice","GL Entry"]}}));
                 let (_, overview) = load(state.erp_client.as_ref().unwrap(), "Supplier", "Vendor", state.frappe_boot.as_ref(), None);
@@ -937,7 +947,8 @@ mod tests {
                 {
                     let mut state = fixture.state.borrow_mut();
                     state.frappe_current_document = "PARTY".into();
-                    state.frappe_current_document_payload = Some(json!({"doctype":doctype,"name":"PARTY"}));
+                    state.frappe_doctypes[0] = doctype.into();
+                    state.frappe_current_document_payload = Some(json!({"doctype":doctype,"name":"PARTY","party_name":"Counterparty"}));
                     state.frappe_metadata.insert(doctype.into(), json!({"docs":[{"doctype":"DocType","name":doctype,"fields":[
                         {"fieldname":"overview_tab","fieldtype":"Tab Break","label":"Overview"},
                         {"fieldname":"overview_html","fieldtype":"HTML"},
@@ -967,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn party_recent_status_themes_match_desk() {
+    fn party_overview_recent_status_themes_match_desk() {
         for (theme, statuses) in [
             ("green", &["Paid", "Completed"][..]),
             ("blue", &["Submitted", "To Bill"]),
