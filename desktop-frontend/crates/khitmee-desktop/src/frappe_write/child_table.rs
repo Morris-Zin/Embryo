@@ -253,16 +253,19 @@ pub fn extract_child_row_fields(
                         .to_owned();
                     let val = row.get(&key);
                     let tax_editable = tax_value_editable(row, &key);
+                    let mut options = field["options"].as_str().unwrap_or_default().to_owned();
+                    if resolved["name"] == "Variant Field" && key == "field_name" && fieldtype == "Select" {
+                        if let Some(current) = val.and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                            options.push('\n');
+                            options.push_str(current);
+                        }
+                    }
                     Some(DialogFieldSpec {
                         key,
                         label,
                         value: json_value_to_display_string(val),
                         fieldtype: fieldtype.to_owned(),
-                        options: field
-                            .get("options")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
+                        options,
                         required: tax_editable.unwrap_or_else(|| value_is_truthy(field.get("reqd"))),
                         checked: value_is_truthy(val),
                         read_only: value_is_truthy(field.get("read_only")) || tax_editable == Some(false),

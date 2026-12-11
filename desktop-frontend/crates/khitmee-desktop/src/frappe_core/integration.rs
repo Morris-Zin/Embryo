@@ -3500,6 +3500,8 @@ pub fn bind_full_desk_callbacks(
                 "Reload" => desk_writes::reload_form(&app, &state_ref, &desk_ref),
                 "Single Variant" | "Multiple Variants" | "Variant" if doctype == "Item" =>
                     item_variants::open(&app, &state_ref, &mut desk_ref, action.as_str()),
+                "Show Variants" | "Item Variant Settings" | "Variant Details Report" if doctype == "Item" =>
+                    item_variants::view(&app, &mut state_ref, &mut desk_ref, action.as_str()),
                 "Link with Customer" | "Link with Supplier" =>
                     party_configuration::open(&app, &state_ref, &mut desk_ref, action.as_str()),
                 "Copy to Clipboard" => {
@@ -4316,6 +4318,8 @@ pub fn bind_full_desk_callbacks(
                     desk_writes::choose_child_link(&app, &mut state, &mut desk_ref, &key, &chosen);
                 } else if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "warehouse" {
                     stock_selector::action(&app, &state.borrow(), &mut desk_ref, &key);
+                } else if item_variants::is_attribute_search(&desk_ref, &key, &target) {
+                    item_variants::edited(&mut desk_ref);
                 } else if !desk_ref.write.state.quick_entry.open {
                     desk_writes::choose_form_link(&app, &state.borrow(), &desk_ref, key, target, chosen);
                 }
@@ -4400,8 +4404,7 @@ pub fn bind_full_desk_callbacks(
             if desk_ref.write.state.quick_entry.busy {
                 return;
             }
-            desk_ref.write.edit_quick_entry_field(key.as_str(), val.as_str());
-            item_variants::edited(&mut desk_ref);
+            item_variants::edit(&mut desk_ref, key.as_str(), val.as_str());
             if desk_ref.write.state.quick_entry.doctype == stock_selector::TITLE && key == "based_on" {
                 stock_selector::action(&app, &state.borrow(), &mut desk_ref, key.as_str());
             }
@@ -4507,6 +4510,9 @@ pub fn bind_full_desk_callbacks(
                 return;
             }
             desk_ref.write.state.quick_entry.close();
+            if desk_ref.item_variant_dialog.is_some() {
+                desk_ref.write.dismiss_link_popup();
+            }
             desk_ref.item_variant_dialog = None;
             desk_ref.party_link_role = None;
             app.set_payment_outstanding_action("".into());

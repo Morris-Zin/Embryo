@@ -58,7 +58,8 @@ pub(super) fn child_edited(
     }
     let (target, name, fields): (&str, &str, &[&str]) = match (table, field) {
         ("customer_items", "customer_name" | "customer_group") => ("Customer", "customer_name", &["customer_group"]),
-        ("attributes", "attribute") => ("Item Attribute", "attribute", &["numeric_values", "from_range", "to_range", "increment"]),
+        ("attributes", "attribute") => ("Item Attribute", "attribute",
+            &["numeric_values", "from_range", "to_range", "increment", "disabled"]),
         ("taxes", "tax_type") => ("Account", "tax_type", &["tax_rate"]),
         _ => return false,
     };
@@ -78,11 +79,17 @@ pub(super) fn child_edited(
     }
     let warn = field == "customer_group";
     let reference = row["doctype"].as_str().unwrap_or_default().to_owned();
+    let page_length = state.frappe_boot.as_ref()
+        .and_then(|boot| boot["sysdefaults"]["link_field_results_limit"].as_i64())
+        .filter(|limit| *limit > 0).unwrap_or(10);
     let selected = value.clone();
     spawn_form_operation(app, desk, move || {
         let result = if target == "Customer" {
             client.get_method("frappe.desk.form.load.getdoc", &[("doctype", target), ("name", &value)])
                 .map(|payload| payload["docs"][0].clone())
+        } else if target == "Item Attribute" {
+            client.validate_form_link(&json!({"doctype":target, "txt":value,
+                "reference_doctype":reference, "link_fieldname":"attribute", "page_length":page_length}), fields)
         } else {
             client.validate_link_and_fetch(target, &value, &reference, fields)
         }.map_err(|error| friendly_message(error.as_ref()))?;

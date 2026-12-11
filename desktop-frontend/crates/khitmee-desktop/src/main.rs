@@ -2038,7 +2038,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if !edit_frappe_form_field(&app, &mut state, key.as_str(), &fieldtype, value.as_str()) {
                 return;
             }
-            if fieldtype == "Check" || (doctype == "Item" && matches!(key.as_str(), "item_code" | "stock_uom")) {
+            if fieldtype == "Check" || (doctype == "Item" && matches!(key.as_str(), "item_code" | "stock_uom" | "variant_based_on")) {
                 render_frappe_form(&app, &mut state, true);
             }
         }

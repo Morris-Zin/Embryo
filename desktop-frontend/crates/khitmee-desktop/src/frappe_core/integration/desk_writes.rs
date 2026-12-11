@@ -117,7 +117,28 @@ pub(super) fn grid_fields(state: &PilotState, key: &str) -> Option<(Value, Value
         field["fieldname"].as_str() == Some(key)
             && matches!(field["fieldtype"].as_str(), Some("Table" | "Table MultiSelect"))
     )?.clone();
-    let child = extract_doctype_meta(payload, table["options"].as_str()?)?;
+    let mut child = extract_doctype_meta(payload, table["options"].as_str()?)?;
+    if doctype == "Item" && key == "attributes" {
+        let locked = state.frappe_current_document_payload.as_ref()
+            .is_some_and(|doc| super::super::form::item_variant_attributes_locked(doc, key));
+        if let Some(value) = child["fields"].as_array_mut().into_iter().flatten()
+            .find(|field| field["fieldname"] == "attribute_value")
+        {
+            value["hidden"] = serde_json::json!(!locked);
+        }
+    }
+    if doctype == "Item Variant Settings" && key == "fields" {
+        if let Some(meta) = state.desk_loads.form_extras.as_ref().and_then(|extras| extras.variant_settings_item_meta.as_ref()) {
+            let doc = state.frappe_current_document_payload.as_ref()?;
+            let options = super::item_variants::copy_field_options(meta, doc);
+            if let Some(field) = child["fields"].as_array_mut().into_iter().flatten()
+                .find(|field| field["fieldname"] == "field_name")
+            {
+                field["fieldtype"] = "Select".into();
+                field["options"] = options.join("\n").into();
+            }
+        }
+    }
     Some((table, child))
 }
 
@@ -132,6 +153,7 @@ fn grid_read_only(app: &AppWindow, doc: &Value, table: &Value) -> bool {
         || !app.get_frappe_show_primary_action()
         || doc["docstatus"].as_i64().unwrap_or(0) != 0
         || super::journal_actions::reversal_field_locked(doc, table["fieldname"].as_str().unwrap_or_default())
+        || super::super::form::item_variant_attributes_locked(doc, table["fieldname"].as_str().unwrap_or_default())
         || value_is_truthy(table.get("read_only"))
 }
 
