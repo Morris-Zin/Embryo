@@ -575,6 +575,10 @@ impl ReportController {
 
     pub(crate) fn apply_builder_group_url(&mut self, raw: &str) {
         let ReportMode::ReportBuilder(request) = &mut self.state.mode else { return };
+        if raw.is_empty() {
+            request.group_by = None;
+            return;
+        }
         let Ok((field, source, function)) = serde_json::from_str::<(String, Option<String>, String)>(raw) else { return };
         let settings = json!({"group_by": field, "aggregate_on": source, "aggregate_function": function});
         if let Some(group) = self.builder_group_options.saved(&request.doctype, &settings) {
@@ -591,12 +595,22 @@ impl ReportController {
             let [doctype, field, operator, value, ..] = row.as_array()?.as_slice() else { return None };
             let (doctype, field) = (doctype.as_str()?, field.as_str()?);
             let key = if doctype == request.doctype { field.to_owned() } else { format!("{doctype}.{field}") };
-            let value = if operator == "=" { value_to_text(value) } else { json!([operator, value]).to_string() };
+            let value = if operator == "=" {
+                let text = value_to_text(value);
+                if serde_json::from_str::<Vec<Value>>(&text).is_ok() {
+                    json!(["=", text]).to_string()
+                } else {
+                    text
+                }
+            } else {
+                json!([operator, value]).to_string()
+            };
             Some((key, value))
         }).collect::<Vec<_>>();
-        if let Some(group) = &request.group_by {
-            options.push(("_group_by".into(), json!(grouping::setting_values(group)).to_string()));
-        }
+        let grouping = request.group_by.as_ref().map_or_else(String::new, |group| {
+            json!(grouping::setting_values(group)).to_string()
+        });
+        options.push(("_group_by".into(), grouping));
         Some(options)
     }
 
