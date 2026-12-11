@@ -185,7 +185,7 @@ fn prepare_quick_doc(client: &ErpClient, doc: &mut Value, values: &Value, settin
     let child = settings.metadata.and_then(|meta| khitmee_erp::write_path::extract_doctype_meta(meta, CHILD));
     for (account, amount) in [("debit_account", "debit_in_account_currency"), ("credit_account", "credit_in_account_currency")] {
         let index = add_child_row(doc, "accounts", CHILD, child.as_ref());
-        journal_entry::initialize_account(doc, index);
+        journal_entry::initialize_account(doc, index, settings.boot);
         doc["accounts"][index]["account"] = values[account].clone();
         journal_entry::edit_account(client, doc, index, "account", settings)?;
         doc["accounts"][index][amount] = values["debit"].clone();

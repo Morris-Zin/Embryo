@@ -216,11 +216,18 @@ fn fill_difference(row: &mut Value, difference: f64) {
     row[company_amount] = json!(difference.abs());
 }
 
-pub(super) fn initialize_account(doc: &mut Value, index: usize) {
+pub(super) fn initialize_account(doc: &mut Value, index: usize, boot: Option<&Value>) {
     let difference = number(&doc["difference"]);
+    let cost_center = boot.and_then(|boot| {
+        let company = doc["company"].as_str()?;
+        crate::frappe_core::transaction_defaults::company_doc(boot, company)?.get("cost_center").cloned()
+    });
     let rows = doc["accounts"].as_array_mut().unwrap();
     let (existing, added) = rows.split_at_mut(index);
     let row = &mut added[0];
+    if row["cost_center"] == ":Company" {
+        row["cost_center"] = cost_center.unwrap_or(Value::Null);
+    }
     if !truthy(&row["exchange_rate"]) {
         row["exchange_rate"] = json!(1);
     }
@@ -317,13 +324,18 @@ mod tests {
             let mut state = fixture.state.borrow_mut();
             state.frappe_doctypes = vec![doctype.clone()];
             state.frappe_current_document = if submitted { "JV-1".into() } else { String::new() };
-            state.frappe_boot = Some(json!({"user":{"can_create":[doctype],"can_write":[doctype]}}));
+            state.frappe_boot = Some(json!({
+                "user":{"can_create":[doctype],"can_write":[doctype]},
+                "docs":[{"doctype":":Company","name":"Co","cost_center":"Main - Co"}],
+            }));
             state.desk_loads.form_extras = Some(Default::default());
             state.frappe_metadata.insert(doctype.clone(), json!({"docs":[
                 {"doctype":"DocType","name":doctype,"fields":[
                     {"fieldname":"naming_series","fieldtype":"Select","default":"JV-A-","options":"JV-A-\nJV-B-"},
                     {"fieldname":"accounts","fieldtype":"Table","options":"Journal Entry Account"}]},
-                {"doctype":"DocType","name":"Journal Entry Account","fields":[]}
+                {"doctype":"DocType","name":"Journal Entry Account","fields":[
+                    {"fieldname":"cost_center","fieldtype":"Link","options":"Cost Center","default":":Company"}
+                ]}
             ]}));
             state.frappe_current_document_payload = Some(json!({
                 "doctype":doctype,"name":if submitted {"JV-1"} else {"new-journal-entry-1"},
@@ -377,8 +389,10 @@ mod tests {
             assert_eq!(doc["remark"], "e2e-parity-quick");
             assert_eq!(doc["accounts"].as_array().unwrap().len(), 2);
             assert_eq!(doc["accounts"][0]["account"], "Cash");
+            assert_eq!(doc["accounts"][0]["cost_center"], "Main - Co");
             assert_eq!(doc["accounts"][0]["debit"].as_f64(), Some(42.5));
             assert_eq!(doc["accounts"][1]["account"], "Income");
+            assert_eq!(doc["accounts"][1]["cost_center"], "Main - Co");
             assert_eq!(doc["accounts"][1]["credit"].as_f64(), Some(42.5));
             assert_eq!(doc["difference"].as_f64(), Some(0.0));
         });

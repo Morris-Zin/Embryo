@@ -211,14 +211,15 @@ pub(super) fn bind_grid(
             let app = app.unwrap();
             let mut state = state.borrow_mut();
             let Some((table, child)) = grid_fields(&state, key.as_str()) else { return };
-            let Some(doc) = state.frappe_current_document_payload.as_mut() else { return };
+            let PilotState { frappe_boot, frappe_current_document_payload, .. } = &mut *state;
+            let Some(doc) = frappe_current_document_payload.as_mut() else { return };
             if grid_read_only(&app, doc, &table) || value_is_truthy(table.get("cannot_add_rows")) {
                 return;
             }
             let index = add_child_row(doc, key.as_str(), table["options"].as_str().unwrap_or_default(), Some(&child));
             super::master_fields::initialize_child(doc, key.as_str(), index);
             if key == "accounts" && doc["doctype"] == "Journal Entry" {
-                journal_entry::initialize_account(doc, index);
+                journal_entry::initialize_account(doc, index, frappe_boot.as_ref());
                 refresh_journal_totals(&mut state, key.as_str());
             } else if key == "items" && doc["doctype"] == "Stock Entry" {
                 stock_warehouses::inherit_row_defaults(doc, index);
