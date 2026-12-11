@@ -429,7 +429,12 @@ def main():
         "objective": "Validate bounded admission for memory-heavy Python fallback reports and assess the MariaDB and Edge memory envelopes under the radical 2 GiB profile.",
         "receipt_commit": commit,
         "implementation": {
-            "admission_commits": ["9af2732c", "841c3c9e", "c2da3d0c"],
+            "commits": {
+                "admission": ["9af2732c", "841c3c9e"],
+                "measurement_harness": ["c2da3d0c", "4d131b3f", "7f680a79"],
+                "mariadb_decay": ["a0b4cad7"],
+                "decision_records": ["e8291ca7", "261ea816"],
+            },
             "adr": "docs/adr/0015-oracle-fallback-report-admission.md",
             "module": "backend-rust/crates/khitmee-edge/src/oracle_admission.rs",
             "baseline_edge_binary_sha256": sha256_file(args.baseline_binary),
