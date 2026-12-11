@@ -239,6 +239,11 @@ pub fn extract_child_row_fields(
                         return None;
                     }
                     let key = field.get("fieldname").and_then(Value::as_str)?.to_owned();
+                    if key == "exchange_rate" && resolved.get("__stock_company_currency")
+                        .is_some_and(|currency| row["account_currency"] == *currency)
+                    {
+                        return None;
+                    }
                     if key.is_empty()
                         || fieldtype == "Button" && !(crate::frappe_core::integration::stock_selector::row_button(&key, &row["doctype"])
                             && (doc["doctype"] != "Sales Invoice" && doc["doctype"] != "Purchase Invoice" || value_is_truthy(doc.get("update_stock")))

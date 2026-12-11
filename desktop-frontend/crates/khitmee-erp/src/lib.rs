@@ -146,6 +146,11 @@ impl ErpClient {
     }
 
     fn decode_method_response(response: reqwest::blocking::Response) -> ErpResult<Value> {
+        let body = Self::decode_method_body(response)?;
+        Ok(body.get("message").cloned().unwrap_or(body))
+    }
+
+    fn decode_method_body(response: reqwest::blocking::Response) -> ErpResult<Value> {
         let status = response.status();
         let body = response
             .json::<Value>()
@@ -153,7 +158,7 @@ impl ErpClient {
         if !status.is_success() {
             return Err(Box::new(ErpError(format!("HTTP {status}: {}", compact_error(&body)))));
         }
-        Ok(body.get("message").cloned().unwrap_or(body))
+        Ok(body)
     }
 
     pub fn get_method(&self, endpoint: &str, query: &[(&str, &str)]) -> ErpResult<Value> {
