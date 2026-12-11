@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 enum VariantKind { Single, Multiple, Manufacturer }
 
 enum AttributeValues {
-    Choice(String, String),
+    Choices(String, Vec<String>),
     Range(String, f64, f64, f64),
 }
 
@@ -24,6 +24,48 @@ pub(in crate::frappe_core) fn create_labels(doc: &Value) -> &'static [&'static s
         &["Single Variant", "Multiple Variants"]
     } else {
         &["Variant"]
+    }
+}
+
+pub(in crate::frappe_core) const VIEW_LABELS: &[&str] =
+    &["Show Variants", "Item Variant Settings", "Variant Details Report"];
+
+pub(super) fn copy_field_options(meta: &Value, doc: &Value) -> Vec<String> {
+    let existing = doc["fields"].as_array().into_iter().flatten()
+        .filter_map(|row| row["field_name"].as_str()).filter(|name| !name.is_empty());
+    let available = frappe_fields(meta).iter().filter_map(|field| {
+        let name = field["fieldname"].as_str()?;
+        if matches!(name, "naming_series" | "item_code" | "item_name" | "published_in_website"
+            | "standard_rate" | "opening_stock" | "image" | "variant_of" | "valuation_rate"
+            | "barcodes" | "has_variants" | "attributes")
+            || matches!(field["fieldtype"].as_str(), Some("HTML" | "Section Break" | "Column Break" | "Button" | "Read Only"))
+            || frappe_boolish(field.get("no_copy"))
+            || existing.clone().any(|selected| selected == name)
+        {
+            return None;
+        }
+        Some(name)
+    });
+    std::iter::once("").chain(available).map(str::to_owned).collect()
+}
+
+pub(super) fn view(app: &AppWindow, state: &mut PilotState, desk: &mut FullDeskControllers, action: &str) {
+    if !state.frappe_current_document_payload.as_ref().is_some_and(|doc| !create_labels(doc).is_empty()) {
+        return;
+    }
+    let template = state.frappe_current_document.clone();
+    match action {
+        "Show Variants" => open_filtered_list(app, state, desk, "Item", vec![json!(["Item", "variant_of", "=", template])]),
+        "Item Variant Settings" => navigate_and_load(app, state, desk, Route::Form {
+            doctype: action.into(), name: action.into(),
+        }),
+        "Variant Details Report" => {
+            let name = "Item Variant Details";
+            navigate_route(app, state, desk, Route::Report { name: name.into() });
+            open_report_async(app, state, desk, name, ReportEntry::Query,
+                Map::from_iter([("item".into(), json!(template))]));
+        }
+        _ => (),
     }
 }
 
@@ -85,7 +127,7 @@ pub(super) fn open(app: &AppWindow, state: &PilotState, desk: &mut FullDeskContr
             let (min, max, step) = range(spec);
             let integral = [min, max, step].iter().all(|value| value.fract() == 0.0);
             let mut input = field(attribute, attribute, if integral { "Int" } else { "Float" });
-            input.description = format!("Min {min}, max {max}, increment {step}");
+            input.description = format!("Min Value: {min}, Max Value: {max}, in Increments of: {step}");
             input
         }).collect()
     };
@@ -96,13 +138,14 @@ fn multiple_fields(client: &ErpClient, doc: &Value) -> Result<(Vec<DialogFieldSp
     let mut fields = Vec::new();
     let mut values = Vec::new();
     for (attribute, _) in attributes(doc) {
+        let index = values.len();
         let spec = client.get_method("frappe.client.get_value", &[
             ("doctype", "Item Attribute"), ("filters", attribute),
             ("fieldname", r#"["numeric_values","from_range","to_range","increment"]"#),
         ]).map_err(|error| friendly_message(error.as_ref()))?;
         if frappe_boolish(spec.get("numeric_values")) {
             let (min, max, step) = range(&spec);
-            let mut input = field(&values.len().to_string(), attribute, "Data");
+            let mut input = field(&index.to_string(), attribute, "Data");
             input.description = format!("Comma-separated values from {min} to {max} in steps of {step}");
             fields.push(input);
             values.push(AttributeValues::Range(attribute.into(), min, max, step));
@@ -111,10 +154,16 @@ fn multiple_fields(client: &ErpClient, doc: &Value) -> Result<(Vec<DialogFieldSp
                 "doctype":"Item Attribute Value", "filters":[["parent","=",attribute]],
                 "fields":["attribute_value"], "limit_page_length":0, "parent":"Item Attribute", "order_by":"idx",
             })).map_err(|error| friendly_message(error.as_ref()))?;
-            for value in rows.as_array().into_iter().flatten().filter_map(|row| row["attribute_value"].as_str()) {
-                fields.push(field(&values.len().to_string(), &format!("{attribute}: {value}"), "Check"));
-                values.push(AttributeValues::Choice(attribute.into(), value.into()));
+            let choices: Vec<_> = rows.as_array().into_iter().flatten()
+                .filter_map(|row| row["attribute_value"].as_str().map(str::to_owned)).collect();
+            fields.push(field(&format!("heading:{index}"), attribute, "Section Break"));
+            if !choices.is_empty() {
+                fields.push(field(&format!("all:{index}"), &format!("Select all {attribute} values"), "Check"));
             }
+            for (choice, value) in choices.iter().enumerate() {
+                fields.push(field(&format!("{index}:{choice}"), value, "Check"));
+            }
+            values.push(AttributeValues::Choices(attribute.into(), choices));
         }
     }
     Ok((fields, values))
@@ -124,7 +173,7 @@ fn show(app: &AppWindow, desk: &mut FullDeskControllers, kind: VariantKind, doc:
         mut fields: Vec<DialogFieldSpec>, values: Vec<AttributeValues>) {
     let mut draft = json!({});
     if kind != VariantKind::Manufacturer && frappe_truthy(doc.get("image")) {
-        fields.push(field("use_template_image", "Create a variant with the template image", "Check"));
+        fields.push(field("use_template_image", "Create a variant with the template image.", "Check"));
         draft["use_template_image"] = json!(0);
     }
     desk.item_variant_dialog = Some(VariantDialog { kind, values, existing: None });
@@ -141,9 +190,9 @@ fn selections(values: &[AttributeValues], draft: &Value) -> Result<Value, String
     for (index, spec) in values.iter().enumerate() {
         let input = &draft[index.to_string()];
         let (attribute, choices) = match spec {
-            AttributeValues::Choice(attribute, value) if frappe_boolish(Some(input)) =>
-                (attribute, vec![json!(value)]),
-            AttributeValues::Choice(_, _) => continue,
+            AttributeValues::Choices(attribute, choices) => (attribute, choices.iter().enumerate()
+                .filter(|(choice, _)| frappe_boolish(draft.get(format!("{index}:{choice}"))))
+                .map(|(_, value)| json!(value)).collect()),
             AttributeValues::Range(attribute, min, max, step) => {
                 let mut choices = Vec::new();
                 for text in input.as_str().unwrap_or_default().split(',').map(str::trim).filter(|text| !text.is_empty()) {
@@ -165,6 +214,28 @@ fn selections(values: &[AttributeValues], draft: &Value) -> Result<Value, String
         }
     }
     Ok(Value::Object(selected))
+}
+
+pub(super) fn edit(desk: &mut FullDeskControllers, key: &str, value: &str) {
+    let prompt = &mut desk.write.state.quick_entry;
+    prompt.update_field(key, value);
+    if let Some(dialog) = &desk.item_variant_dialog {
+        for (index, spec) in dialog.values.iter().enumerate() {
+            let AttributeValues::Choices(_, choices) = spec else { continue };
+            let group = format!("all:{index}");
+            if key == group {
+                for choice in 0..choices.len() {
+                    prompt.update_field(&format!("{index}:{choice}"), value);
+                }
+            } else if key.starts_with(&format!("{index}:")) {
+                let all = (0..choices.len()).all(|choice|
+                    frappe_boolish(prompt.draft_doc.get(format!("{index}:{choice}"))));
+                prompt.update_field(&group, if all { "1" } else { "0" });
+            }
+        }
+        prompt.error_message.clear();
+    }
+    edited(desk);
 }
 
 pub(super) fn edited(desk: &mut FullDeskControllers) {
@@ -205,13 +276,16 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
     }
     let template = state.frappe_current_document.clone();
     let kind = dialog.kind;
-    let draft = prompt.draft_doc.clone();
+    let mut draft = prompt.draft_doc.clone();
+    if let Some(fields) = draft.as_object_mut() {
+        fields.retain(|_, value| !value.is_null() && value.as_str() != Some(""));
+    }
     let args = match kind {
         VariantKind::Multiple => selections(&dialog.values, &draft),
         _ => Ok(draft.clone()),
     };
     let args = match args {
-        Ok(args) if kind == VariantKind::Manufacturer || args.as_object().is_some_and(|map| {
+        Ok(args) if kind != VariantKind::Multiple || args.as_object().is_some_and(|map| {
             map.iter().any(|(key, value)| key != "use_template_image" && !value.is_null() && value.as_str() != Some(""))
         }) => args,
         Ok(_) => return prompt_error(app, desk, "Select at least one attribute value."),
@@ -262,7 +336,7 @@ pub(super) fn submit(app: &AppWindow, state: &mut PilotState, desk: &mut FullDes
                 let name = result.as_str().unwrap();
                 if let Some(dialog) = &mut desk.item_variant_dialog { dialog.existing = Some(name.into()); }
                 desk.write.state.quick_entry.primary_action = "Open Variant".into();
-                prompt_error(app, desk, &format!("Item Variant {name} already exists with the same attributes."));
+                prompt_error(app, desk, &format!("Item Variant {name} already exists with same attributes"));
             }
             Ok(result) if kind == VariantKind::Single && result["doctype"] == "Item" => {
                 let mut draft = result;
@@ -295,6 +369,7 @@ fn prompt_error(app: &AppWindow, desk: &mut FullDeskControllers, message: &str) 
 
 fn close(app: &AppWindow, desk: &mut FullDeskControllers) {
     desk.item_variant_dialog = None;
+    desk.write.dismiss_link_popup();
     desk.write.state.quick_entry.close();
     sync_write_dialogs_to_ui(app, desk);
 }
