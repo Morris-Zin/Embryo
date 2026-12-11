@@ -224,6 +224,12 @@ fn items(doc: &Value) -> impl Iterator<Item = &Value> {
     doc["items"].as_array().into_iter().flatten()
 }
 
+pub(in crate::frappe_core) const RECEIVED_STOCK_ENTRIES: &str = "Received Stock Entries";
+
+pub(in crate::frappe_core) fn can_view_received_stock_entries(doc: &Value) -> bool {
+    doc["doctype"] == "Stock Entry" && doc["docstatus"] == 1 && number(&doc["per_transferred"]) > 0.0
+}
+
 pub(super) fn request_can_create(doc: &Value, boot: Option<&Value>) -> bool {
     let precision = boot.and_then(|boot| boot["sysdefaults"].get("float_precision"))
         .map_or(3.0, number).clamp(0.0, 15.0) as i32;
@@ -824,6 +830,12 @@ pub(super) fn form_action(
         json!({"company": company, "voucher_no": docname})
     };
     match action {
+        RECEIVED_STOCK_ENTRIES if can_view_received_stock_entries(document) => {
+            open_filtered_list(app, state, desk, "Stock Entry", vec![
+                json!(["Stock Entry", "outgoing_stock_entry", "=", docname]),
+                json!(["Stock Entry", "docstatus", "!=", 2]),
+            ]);
+        }
         "Accounting Ledger" => {
             let mut filters = ledger_filters;
             if let Some(field) = party_name_field {
