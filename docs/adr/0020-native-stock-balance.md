@@ -1,6 +1,6 @@
 # ADR 0020 — Native Stock Balance report
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -31,4 +31,4 @@ The native path fails closed to ERPNext for unsupported filters, multiple wareho
 - Oracle behavior remains the correctness reference; unsupported or uncertain inputs proxy to ERPNext.
 - The Python row scan and object materialization are removed for certified manager shapes, while output rows required by the report are still produced exactly.
 - `execution_time` remains implementation-local timing evidence rather than a parity field, consistent with the existing report contract.
-- The ADR becomes Accepted only after the live oracle differential, Stock Balance parity gate, offline Rust tests, and paired latency/memory receipt are committed.
+- Accepted after the live oracle differential, Stock Balance parity gate, offline Rust tests, byte-level HTTP comparison, and paired latency/memory receipt were committed in docs/verification/edge-wave3-stock-balance.json.

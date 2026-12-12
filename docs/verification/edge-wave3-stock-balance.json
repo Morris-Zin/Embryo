@@ -1,0 +1,308 @@
+{
+ "schema": "edge-wave3-stock-balance-final-v1",
+ "generated_at_utc": "2026-12-12T17:36:42Z",
+ "slug": "stock-balance-native",
+ "baseline_commit": "7966264e",
+ "candidate_commit": "a1c5ad01",
+ "decision": {
+  "status": "implemented_and_verified",
+  "implemented": true,
+  "summary": "Native Rust Stock Balance serves the certified manager shapes byte-identically to the pinned ERPNext v16.60.0 oracle while removing the report cost from the memory-capped Python worker. Closing-entry shapes speed up 1.30-1.47x; ignore-closing shapes remain MariaDB-scan-bound (all 1,207,912 fixture SLE rows belong to the filtered company) yet still improve slightly. Backend Python memory delta per request falls from 8-11 MiB to zero; edge memory is bounded and stable across repeated scans.",
+  "guard_changed": false,
+  "comparator_changed": false,
+  "tolerance_changed": false,
+  "adr": "docs/adr/0020-native-stock-balance.md"
+ },
+ "objective_metric_result": {
+  "metric": "Stock Balance report latency and serving-memory, paired ABBA, rollback-only private fixture copy",
+  "pairs_per_shape": 4,
+  "sample_interval_seconds": 0.05,
+  "shapes": {
+   "1d-Shop_1-closing": {
+    "n_per_arm": 8,
+    "baseline": {
+     "handler": [
+      "fallback"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 1.1846460555002523,
+     "latency_seconds_min": 1.0980482780005332,
+     "latency_seconds_max": 1.3444296970001233,
+     "backend_peak_delta_bytes_median": 9916416.0,
+     "edge_peak_delta_bytes_median": 245760.0,
+     "combined_peak_delta_bytes_median": 10086400.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "candidate": {
+     "handler": [
+      "rust"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 0.833449984500021,
+     "latency_seconds_min": 0.7454299760001959,
+     "latency_seconds_max": 0.9880241210003078,
+     "backend_peak_delta_bytes_median": 0.0,
+     "edge_peak_delta_bytes_median": 370688.0,
+     "combined_peak_delta_bytes_median": 370688.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "latency_speedup_median": 1.421
+   },
+   "30d-Shop_1-closing": {
+    "n_per_arm": 8,
+    "baseline": {
+     "handler": [
+      "fallback"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 1.9194818304999899,
+     "latency_seconds_min": 1.831105659000059,
+     "latency_seconds_max": 2.0470899590000045,
+     "backend_peak_delta_bytes_median": 10256384.0,
+     "edge_peak_delta_bytes_median": 260096.0,
+     "combined_peak_delta_bytes_median": 10555392.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "candidate": {
+     "handler": [
+      "rust"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 1.3576544505003767,
+     "latency_seconds_min": 1.2882239670007039,
+     "latency_seconds_max": 1.5961936940002488,
+     "backend_peak_delta_bytes_median": 0.0,
+     "edge_peak_delta_bytes_median": 518144.0,
+     "combined_peak_delta_bytes_median": 518144.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "latency_speedup_median": 1.414
+   },
+   "30d-Shop_1-ignore-closing": {
+    "n_per_arm": 8,
+    "baseline": {
+     "handler": [
+      "fallback"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 11.558873378499811,
+     "latency_seconds_min": 9.449548849000166,
+     "latency_seconds_max": 15.444786671000656,
+     "backend_peak_delta_bytes_median": 5830656.0,
+     "edge_peak_delta_bytes_median": 524288.0,
+     "combined_peak_delta_bytes_median": 6723584.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "candidate": {
+     "handler": [
+      "rust"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 9.773434743000053,
+     "latency_seconds_min": 8.7199202719994,
+     "latency_seconds_max": 12.5197462670003,
+     "backend_peak_delta_bytes_median": 0.0,
+     "edge_peak_delta_bytes_median": 647168.0,
+     "combined_peak_delta_bytes_median": 647168.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "latency_speedup_median": 1.183
+   },
+   "1d-Shop_1-ignore-closing": {
+    "n_per_arm": 8,
+    "baseline": {
+     "handler": [
+      "fallback"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 13.783088247999785,
+     "latency_seconds_min": 10.632589625999572,
+     "latency_seconds_max": 16.32789520499955,
+     "backend_peak_delta_bytes_median": 6238208.0,
+     "edge_peak_delta_bytes_median": 524288.0,
+     "combined_peak_delta_bytes_median": 6901760.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "candidate": {
+     "handler": [
+      "rust"
+     ],
+     "http_statuses": [
+      200
+     ],
+     "latency_seconds_median": 11.226854772000024,
+     "latency_seconds_min": 9.970837090000714,
+     "latency_seconds_max": 13.12798375500006,
+     "backend_peak_delta_bytes_median": 0.0,
+     "edge_peak_delta_bytes_median": 505856.0,
+     "combined_peak_delta_bytes_median": 505856.0,
+     "row_counts": [
+      11074
+     ]
+    },
+    "latency_speedup_median": 1.228
+   }
+  }
+ },
+ "parity_results": {
+  "rollback_oracle_diff": {
+   "tool": "tools/rust_oracle_diff.py --mode rollback --sections sb (private sidecar)",
+   "case": "1d-Shop_1-Stock_Balance",
+   "handled_by": "rust",
+   "diff_count": 0,
+   "passed": true,
+   "persisted_write_check_ok": true,
+   "verdict_passed": true
+  },
+  "perf_parity_sb": {
+   "tool": "tools/perf_parity.py --require-db --only sb (private sidecar)",
+   "closing_entry_selection_ok_all_8_cases": true,
+   "mismatches": 0,
+   "require_db_ok": true,
+   "rows": {
+    "Shop 1": 11073,
+    "Dist Hub 1": 10802
+   }
+  },
+  "byte_parity": {
+   "tool": "private byte-level HTTP comparison, oracle backend vs candidate edge, execution_time masked only",
+   "schema": "w3sb-byte-parity-v1",
+   "masking": "execution_time number zeroed in both arms; no other normalization",
+   "passed": true,
+   "cases": [
+    {
+     "case": "1d-Shop_1-closing",
+     "byte_identical_masked": true,
+     "handler": "rust",
+     "oracle_bytes": 3826397,
+     "rust_bytes": 3826400
+    },
+    {
+     "case": "30d-Shop_1-closing",
+     "byte_identical_masked": true,
+     "handler": "rust",
+     "oracle_bytes": 3837076,
+     "rust_bytes": 3837079
+    },
+    {
+     "case": "1d-Shop_1-ignore-closing",
+     "byte_identical_masked": true,
+     "handler": "rust",
+     "oracle_bytes": 3826398,
+     "rust_bytes": 3826402
+    },
+    {
+     "case": "30d-Shop_1-ignore-closing",
+     "byte_identical_masked": true,
+     "handler": "rust",
+     "oracle_bytes": 3837076,
+     "rust_bytes": 3837080
+    }
+   ],
+   "note": "strictly stronger than the maintained tolerance comparator; comparators unchanged"
+  }
+ },
+ "validation": {
+  "offline_fast_check": {
+   "command": "python tools/khitmee_dev.py fast-check",
+   "passed": true
+  },
+  "cargo_test_workspace": {
+   "command": "cargo test --locked --release --workspace",
+   "passed": true,
+   "note": "13 suites, 0 failures; stock-balance crate 20 passed / 2 ignored pre-fix, 22 passed / 2 ignored after totals fix"
+  },
+  "edge_memory_steady_state": {
+   "observation": "candidate edge stable at ~238 MiB across 4 repeated 30d-ignore-closing scans (delta -0.1 MiB); no per-request growth",
+   "baseline_edge_idle_mib": 5.7
+  }
+ },
+ "persisted_writes": 0,
+ "raw_evidence": {
+  "rollback_diff_case": {
+   "section": "sb",
+   "case": "1d-Shop_1-Stock_Balance",
+   "handled_by": "rust",
+   "fallback_reason": null,
+   "elapsed_ms": 2385.3,
+   "passed": true,
+   "diff_count": 0,
+   "diffs": [],
+   "execution_claim": "native_match"
+  },
+  "byte_parity_cases": [
+   {
+    "case": "1d-Shop_1-closing",
+    "byte_identical_masked": true,
+    "handler": "rust",
+    "oracle_status": 200,
+    "rust_status": 200,
+    "oracle_bytes": 3826397,
+    "rust_bytes": 3826400,
+    "first_diff": null,
+    "passed": true
+   },
+   {
+    "case": "30d-Shop_1-closing",
+    "byte_identical_masked": true,
+    "handler": "rust",
+    "oracle_status": 200,
+    "rust_status": 200,
+    "oracle_bytes": 3837076,
+    "rust_bytes": 3837079,
+    "first_diff": null,
+    "passed": true
+   },
+   {
+    "case": "1d-Shop_1-ignore-closing",
+    "byte_identical_masked": true,
+    "handler": "rust",
+    "oracle_status": 200,
+    "rust_status": 200,
+    "oracle_bytes": 3826398,
+    "rust_bytes": 3826402,
+    "first_diff": null,
+    "passed": true
+   },
+   {
+    "case": "30d-Shop_1-ignore-closing",
+    "byte_identical_masked": true,
+    "handler": "rust",
+    "oracle_status": 200,
+    "rust_status": 200,
+    "oracle_bytes": 3837076,
+    "rust_bytes": 3837080,
+    "first_diff": null,
+    "passed": true
+   }
+  ]
+ }
+}
