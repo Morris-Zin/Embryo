@@ -200,10 +200,13 @@ impl DashboardViewState {
         let failed = |what: &str, err: String| {
             tidy_error(&format!("Failed to load {what} for {doctype}: {err}"))
         };
-        let card_docs = retry_when_busy(|| client.number_cards_for_doctype(doctype))
-            .map_err(|err| failed("number cards", err.to_string()))?;
-        let chart_docs = retry_when_busy(|| client.dashboard_chart_docs(doctype))
-            .map_err(|err| failed("dashboard charts", err.to_string()))?;
+        let (card_docs, chart_docs) = std::thread::scope(|scope| {
+            let charts = scope.spawn(|| retry_when_busy(|| client.dashboard_chart_docs(doctype)));
+            let cards = retry_when_busy(|| client.number_cards_for_doctype(doctype));
+            (cards, charts.join().expect("dashboard chart request"))
+        });
+        let card_docs = card_docs.map_err(|err| failed("number cards", err.to_string()))?;
+        let chart_docs = chart_docs.map_err(|err| failed("dashboard charts", err.to_string()))?;
         let mut state = Self {
             doctype: doctype.to_owned(),
             chart_choices,
@@ -212,21 +215,20 @@ impl DashboardViewState {
         if card_docs.is_empty() && chart_docs.is_empty() {
             return Ok(state);
         }
-        let defaults = client.system_defaults();
         // The boot page is only needed when something filters dynamically.
         let dynamic = card_docs
             .iter()
             .map(|card| &card.raw)
             .chain(&chart_docs)
             .any(|doc| !text(doc, "dynamic_filters_json").is_empty());
-        let context = if dynamic {
-            DynamicContext::load(client)
-        } else {
-            DynamicContext::default()
-        };
-        let meta = retry_when_busy(|| client.doctype_metadata(doctype)).unwrap_or(Value::Null);
+        let (defaults, context, meta) = std::thread::scope(|scope| {
+            let defaults = scope.spawn(|| client.system_defaults());
+            let context = scope.spawn(|| if dynamic { DynamicContext::load(client) } else { DynamicContext::default() });
+            let meta = retry_when_busy(|| client.doctype_metadata(doctype)).unwrap_or(Value::Null);
+            (defaults.join().expect("system defaults request"), context.join().expect("Desk boot request"), meta)
+        });
 
-        for (index, card) in card_docs.iter().enumerate() {
+        let card_results = concurrent_in_order(&card_docs, |card| {
             let filters = merged_filters(&card.raw, &context);
             let result = retry_when_busy(|| client.number_card_get_result(&card.raw, Some(&filters)))
                 .ok()
@@ -242,6 +244,27 @@ impl DashboardViewState {
                     .ok()
                     .flatten()
             });
+            (filters, result, percentage)
+        });
+        let chart_choices = &state.chart_choices;
+        let chart_results = concurrent_in_order(&chart_docs, |chart| {
+            let name = text(chart, "name");
+            let filters = merged_filters(chart, &context);
+            let choice = chart_choices.get(name);
+            let interval = choice.map(|choice| choice.interval.as_str())
+                .filter(|interval| !interval.is_empty());
+            let timespan = choice.map(|choice| choice.timespan.as_str())
+                .filter(|timespan| !timespan.is_empty());
+            let range = choice.and_then(|choice| choice.date_range.as_ref());
+            let request_timespan = timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
+            retry_when_busy(|| {
+                client.dashboard_chart_get_raw(name, Some(&filters), true, interval, request_timespan,
+                    range.map(|(start, _)| start.as_str()), range.map(|(_, end)| end.as_str()))
+            })
+            .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload))
+        });
+
+        for (index, (card, (filters, result, percentage))) in card_docs.iter().zip(card_results).enumerate() {
             let currency = is_currency_field(
                 &meta,
                 doctype,
@@ -253,21 +276,14 @@ impl DashboardViewState {
             state.number_cards.push(vm);
         }
 
-        for chart in &chart_docs {
+        for (chart, data) in chart_docs.iter().zip(chart_results) {
             let name = text(chart, "name");
-            let filters = merged_filters(chart, &context);
             let choice = state.chart_choices.get(name);
             let interval = choice.map(|choice| choice.interval.as_str())
                 .filter(|interval| !interval.is_empty());
             let timespan = choice.map(|choice| choice.timespan.as_str())
                 .filter(|timespan| !timespan.is_empty());
             let range = choice.and_then(|choice| choice.date_range.as_ref());
-            let request_timespan = timespan.filter(|span| *span != CUSTOM_DATE_RANGE || range.is_some());
-            let data = retry_when_busy(|| {
-                client.dashboard_chart_get_raw(name, Some(&filters), true, interval, request_timespan,
-                    range.map(|(start, _)| start.as_str()), range.map(|(_, end)| end.as_str()))
-            })
-            .map(|payload| parse_dashboard_chart_response(name, text(chart, "type"), &payload));
             let currency = is_currency_field(&meta, doctype, text(chart, "value_based_on"));
             let mut vm = build_chart_card_vm(chart, data.as_ref().ok(), currency, &defaults);
             if let Some(value) = timespan { vm.timespan = value.to_owned(); }
@@ -740,4 +756,18 @@ mod tests {
             ])
         );
     }
+}
+
+#[cfg(test)]
+#[path = "dashboard_load_tests.rs"]
+mod load_tests;
+
+const DASHBOARD_CONCURRENCY: usize = 6;
+
+fn concurrent_in_order<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let work = &work;
+    items.chunks(DASHBOARD_CONCURRENCY).flat_map(|chunk| std::thread::scope(|scope| {
+        let handles = chunk.iter().map(|item| scope.spawn(move || work(item))).collect::<Vec<_>>();
+        handles.into_iter().map(|handle| handle.join().expect("dashboard request")).collect::<Vec<_>>()
+    })).collect()
 }
