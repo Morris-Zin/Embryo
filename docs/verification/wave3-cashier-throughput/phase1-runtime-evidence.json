@@ -1,0 +1,7 @@
+{
+  "container_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+  "active_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+  "baseline_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+  "expected_baseline_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+  "matches": true
+}

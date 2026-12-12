@@ -1,0 +1,1863 @@
+{
+  "bottleneck_attribution": {
+    "causal_interpretation": "the failing searches are not slow independent reads and are not a strict-p95 sampling artifact. They queue behind concurrent write vouchers on a two-connection Edge database pool and complete in convoys when those write transactions finish. The same write convoys inflate sale submit-to-confirmation tails. Native transfers have removed the former Python fallback convoy, so the remaining limiting resource is application-level admission/write serialization rather than Python worker capacity or InnoDB row-lock time.",
+    "cpu_memory_and_admission_evidence": {
+      "cpu": "total service CPU averaged 0.2698 of 2 cgroup cores; Edge itself averaged 0.0024 cores and MariaDB 0.1952 cores",
+      "memory": "no container OOM or restart occurred",
+      "native_transfer_control": "native transfer p50/p95 in the same run were 151.0/554.0 ms with zero fallback, confirming the old Python transfer convoy is no longer the attribution target",
+      "pool": "KHITMEE_DB_POOL_MAX is 2; when two write vouchers overlap, read searches cannot acquire a pooled connection and complete only as write transactions finish",
+      "python_backend": "backend CPU averaged 0.0665 cores and Edge fallback_proxy_total was 0",
+      "row_locks": "InnoDB row-lock time was only 0.011091 of wall in the updated native-transfer baseline, so row locks are not the primary limiter"
+    },
+    "first_saturating_resource": "Edge database-pool admission starvation caused by overlapping multi-second stock-write transactions",
+    "materiality": {
+      "budget_breaking_slow_searches": 15,
+      "multi_native_write_full_pool_saturation_fraction_upper_bound": 0.099925,
+      "multi_write_full_pool_saturation_fraction_upper_bound": 0.111954,
+      "rationale": "15 of 97 observed searches were already slow when the proof stopped, and every one completed within 500 ms of a write-voucher completion; the mechanism therefore accounts for all of the strict-p95-breaking search tail, not merely a marginal component. Because no positive tested baseline step passes, removing that tail and proving even 35/min would be a material ceiling increase.",
+      "slow_search_fraction_when_stopped": 0.154639,
+      "slow_searches_correlated_with_native_write_completion_fraction": 1.0,
+      "slow_searches_correlated_with_write_completion_fraction": 1.0,
+      "slow_searches_with_two_native_write_overlap_majority_fraction": 0.933333,
+      "slow_searches_with_two_write_overlap_majority_fraction": 0.933333,
+      "threshold": "the target must account for at least 15% of the limit or project at least a 10% ceiling gain",
+      "threshold_met": true,
+      "write_busy_fraction_upper_bound": 0.254089
+    },
+    "pool_starvation": {
+      "event_window_seconds": 206.424,
+      "examples": [
+        {
+          "fraction_interval_with_2plus_writes": 0.0,
+          "nearest_write_completion_ms": 174.0,
+          "overlapping_write_count": 0,
+          "overlapping_writes": [],
+          "search": {
+            "arrival_index": 0,
+            "duration_ms": 619,
+            "exact": false,
+            "result_count": 15,
+            "term_length": 5,
+            "warehouse": "Dist Hub 1 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 0.9859,
+          "nearest_write_completion_ms": 24.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 7049,
+              "line_count": 10,
+              "minute": 0,
+              "mix_key": "sale_small",
+              "sequence": 16,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 8989,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 0,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 3218,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 3,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 5225,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 1446,
+              "line_count": 200,
+              "minute": 0,
+              "mix_key": "sale_large",
+              "sequence": 0,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 20,
+            "duration_ms": 7031,
+            "exact": false,
+            "result_count": 1,
+            "term_length": 8,
+            "warehouse": "Shop 1 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 0.7717,
+          "nearest_write_completion_ms": 1.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 7049,
+              "line_count": 10,
+              "minute": 0,
+              "mix_key": "sale_small",
+              "sequence": 16,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 8989,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 0,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 3218,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 3,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 5225,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 1446,
+              "line_count": 200,
+              "minute": 0,
+              "mix_key": "sale_large",
+              "sequence": 0,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 19,
+            "duration_ms": 9162,
+            "exact": false,
+            "result_count": 1,
+            "term_length": 8,
+            "warehouse": "Dist Hub 2 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 1.0,
+          "nearest_write_completion_ms": 4.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 7049,
+              "line_count": 10,
+              "minute": 0,
+              "mix_key": "sale_small",
+              "sequence": 16,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 8989,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 0,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 3218,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 3,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 5225,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 1446,
+              "line_count": 200,
+              "minute": 0,
+              "mix_key": "sale_large",
+              "sequence": 0,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 21,
+            "duration_ms": 4905,
+            "exact": false,
+            "result_count": 10,
+            "term_length": 7,
+            "warehouse": "Shop 2 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 1.0,
+          "nearest_write_completion_ms": 0.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 7049,
+              "line_count": 10,
+              "minute": 0,
+              "mix_key": "sale_small",
+              "sequence": 16,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 8989,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 0,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 3218,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 3,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 5225,
+              "line_count": 50,
+              "minute": 0,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 1446,
+              "line_count": 200,
+              "minute": 0,
+              "mix_key": "sale_large",
+              "sequence": 0,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 22,
+            "duration_ms": 2892,
+            "exact": true,
+            "result_count": 1,
+            "term_length": 8,
+            "warehouse": "Shop 3 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 0.7174,
+          "nearest_write_completion_ms": 17.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 8556,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 7,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 6692,
+              "line_count": 50,
+              "minute": 1,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 2812,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 9,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 4726,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 12,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 842,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 13,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 46,
+            "duration_ms": 9176,
+            "exact": false,
+            "result_count": 1,
+            "term_length": 8,
+            "warehouse": "Shop 3 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 0.9296,
+          "nearest_write_completion_ms": 16.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 8556,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 7,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 6692,
+              "line_count": 50,
+              "minute": 1,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 2812,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 9,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 4726,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 12,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 842,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 13,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 47,
+            "duration_ms": 7034,
+            "exact": false,
+            "result_count": 10,
+            "term_length": 7,
+            "warehouse": "Shop 4 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 1.0,
+          "nearest_write_completion_ms": 0.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 8556,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 7,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 6692,
+              "line_count": 50,
+              "minute": 1,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 2812,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 9,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 4726,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 12,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 842,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 13,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 48,
+            "duration_ms": 4874,
+            "exact": true,
+            "result_count": 1,
+            "term_length": 8,
+            "warehouse": "Dist Hub 1 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 1.0,
+          "nearest_write_completion_ms": 3.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 8556,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 7,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 6692,
+              "line_count": 50,
+              "minute": 1,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 2812,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 9,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 4726,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 12,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 842,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 13,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 49,
+            "duration_ms": 2774,
+            "exact": false,
+            "result_count": 10,
+            "term_length": 7,
+            "warehouse": "Dist Hub 2 - KMD"
+          }
+        },
+        {
+          "fraction_interval_with_2plus_writes": 1.0,
+          "nearest_write_completion_ms": 3.0,
+          "overlapping_write_count": 5,
+          "overlapping_writes": [
+            {
+              "duration_ms": 8556,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 7,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 6692,
+              "line_count": 50,
+              "minute": 1,
+              "mix_key": "sale_medium",
+              "sequence": 4,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 2812,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 9,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 4726,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 12,
+              "type": "sale"
+            },
+            {
+              "duration_ms": 842,
+              "line_count": 10,
+              "minute": 1,
+              "mix_key": "sale_small",
+              "sequence": 13,
+              "type": "sale"
+            }
+          ],
+          "search": {
+            "arrival_index": 50,
+            "duration_ms": 676,
+            "exact": false,
+            "result_count": 15,
+            "term_length": 5,
+            "warehouse": "Shop 1 - KMD"
+          }
+        }
+      ],
+      "method": "offline seasonal-event correlation; write intervals are voucher_start to voucher_complete, so they are an upper-bound approximation of database connection occupancy",
+      "multi_native_write_busy_fraction_of_event_window_upper_bound": 0.099925,
+      "multi_native_write_busy_seconds_upper_bound": 20.627,
+      "multi_write_busy_fraction_of_event_window_upper_bound": 0.111954,
+      "multi_write_busy_seconds_upper_bound": 23.11,
+      "native_write_busy_fraction_of_event_window_upper_bound": 0.177915,
+      "native_write_busy_seconds_upper_bound": 36.726,
+      "nearest_write_completion_ms_distribution": {
+        "max": 174.00002479553223,
+        "p50": 2.9997825622558594,
+        "p95": 174.00002479553223
+      },
+      "search_count": 97,
+      "slow_completion_within_500ms_fraction": 1.0,
+      "slow_completion_within_500ms_of_native_write_completion": 15,
+      "slow_completion_within_500ms_of_native_write_fraction": 1.0,
+      "slow_completion_within_500ms_of_write_completion": 15,
+      "slow_search_count_ge_300ms": 15,
+      "slow_search_duration_ms": {
+        "max": 9219,
+        "p50": 4905,
+        "p95": 9219
+      },
+      "slow_search_fraction": 0.154639,
+      "slow_with_1plus_write_majority_interval": 14,
+      "slow_with_2plus_native_write_majority_fraction": 0.933333,
+      "slow_with_2plus_native_write_majority_interval": 14,
+      "slow_with_2plus_write_majority_fraction": 0.933333,
+      "slow_with_2plus_write_majority_interval": 14,
+      "vouchers_completed": 126,
+      "write_busy_fraction_of_event_window_upper_bound": 0.254089,
+      "write_busy_seconds_upper_bound": 52.45,
+      "write_duration_ms_by_class": {
+        "purchase_invoicex50": {
+          "max": 1437,
+          "n": 6,
+          "p50": 1032,
+          "p95": 1437
+        },
+        "purchase_receiptx50": {
+          "max": 3926,
+          "n": 6,
+          "p50": 2200,
+          "p95": 3926
+        },
+        "salex10": {
+          "max": 8556,
+          "n": 75,
+          "p50": 72,
+          "p95": 4726
+        },
+        "salex200": {
+          "max": 1446,
+          "n": 4,
+          "p50": 187,
+          "p95": 1446
+        },
+        "salex50": {
+          "max": 8989,
+          "n": 21,
+          "p50": 116,
+          "p95": 6692
+        },
+        "transferx50": {
+          "max": 554,
+          "n": 14,
+          "p50": 149,
+          "p95": 554
+        }
+      },
+      "write_intervals": 126
+    },
+    "pool_starvation_artifact": {
+      "bytes": 14506,
+      "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3-r35-20261212T223240Z-pool-starvation.json",
+      "sha256": "76d07402cb9fc6cb4feafb3747993e42aa0d819a68b366ac527b81404915cae1"
+    }
+  },
+  "ceiling": {
+    "early_abort_proof": {
+      "conservative_maximum_possible_full_search_count": 281,
+      "exact_nominal_full_search_count": 280,
+      "maximum_slow_searches_allowed_for_strict_p95_below_300_at_that_count": 14,
+      "note": "stopped after the search p95 failure was mathematically certain; the run is diagnostic rather than a full-duration pass/fail measurement",
+      "run_id": "w3t-p1v3-r35-20261212T223240Z",
+      "sale10_completed_when_stopped": 75,
+      "schedule_derivation": "35/min scales the 80-per-100 search stream to 28 searches per minute for 10 minutes; one endpoint-aligned extra iteration is included conservatively",
+      "search_count_when_stopped": 97,
+      "slow_sale10_over_1500ms_when_stopped": 5,
+      "slow_searches_ge_300ms_when_stopped": 15
+    },
+    "early_abort_proof_artifact": {
+      "bytes": 717,
+      "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3-r35-20261212T223240Z-early-abort-proof.json",
+      "sha256": "1a0234684380d7128fdb7f34d89b85fa29f1585d532e7a6e8d16723892f51e3c"
+    },
+    "failing_run": {
+      "artifacts": {
+        "analysis": {
+          "bytes": 15420,
+          "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3-r35-20261212T223240Z-analysis.json",
+          "sha256": "2459a356ffa666b083fba2c24d067de933fffd7bc027e5a7f8661d933c893381"
+        },
+        "engine_attribution": {
+          "bytes": 458380,
+          "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3-r35-20261212T223240Z-engine-attribution.jsonl",
+          "sha256": "639bb066311ea089f70fd2306c2dba4ea3e62eec988b23779471a9c0228417dd"
+        }
+      },
+      "completed": 126,
+      "container_restarts": 0,
+      "cpu_total": {
+        "avg_cpu_cores": 0.2698
+      },
+      "edge_counters_delta": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 0,
+        "handled_fastpath_total": 219,
+        "requests_total": 219,
+        "scheduler_ticks_total": 3
+      },
+      "fallback_reasons_delta": {},
+      "innodb_row_lock_time_delta_ms": 2472.0,
+      "innodb_row_lock_time_fraction_of_wall": 0.011091,
+      "innodb_row_lock_waits_delta": 18.0,
+      "lock_groups_weighted": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+          2
+        ]
+      ],
+      "max_observed_backlog": 7,
+      "oom_kills": 0,
+      "purchase_invoice50_duration_ms": {
+        "max": 1437.0,
+        "mean": 1097.833,
+        "n": 6,
+        "p50": 1050.0,
+        "p95": 1437.0
+      },
+      "purchase_receipt50_duration_ms": {
+        "max": 3926.0,
+        "mean": 2509.0,
+        "n": 6,
+        "p50": 2278.5,
+        "p95": 3926.0
+      },
+      "rejected": 0,
+      "run_id": "w3t-p1v3-r35-20261212T223240Z",
+      "sale10_duration_ms": {
+        "max": 8556.0,
+        "mean": 561.453,
+        "n": 75,
+        "p50": 72.0,
+        "p95": 4726.0
+      },
+      "sale200_duration_ms": {
+        "max": 1446.0,
+        "mean": 504.0,
+        "n": 4,
+        "p50": 196.0,
+        "p95": 1446.0
+      },
+      "sale50_duration_ms": {
+        "max": 8989.0,
+        "mean": 1544.429,
+        "n": 21,
+        "p50": 116.0,
+        "p95": 6692.0
+      },
+      "search_duration_ms": {
+        "max": 9219.0,
+        "mean": 808.268,
+        "n": 97,
+        "p50": 55.0,
+        "p95": 7034.0
+      },
+      "service_cpu": {
+        "backend": 0.0665,
+        "db": 0.1952,
+        "frontend": 0.0003,
+        "khitmee-edge": 0.0024,
+        "redis-cache": 0.0038,
+        "redis-queue": 0.0016
+      },
+      "service_memory_peak_mib": {
+        "backend": 154.59,
+        "db": 268.355,
+        "frontend": 7.27,
+        "khitmee-edge": 28.113,
+        "redis-cache": 22.539,
+        "redis-queue": 18.602
+      },
+      "started": 127,
+      "transfer50_duration_ms": {
+        "max": 554.0,
+        "mean": 182.214,
+        "n": 14,
+        "p50": 151.0,
+        "p95": 554.0
+      },
+      "unknown": 0
+    },
+    "first_failing_step_vouchers_per_minute": 35,
+    "highest_cleanly_passing_step_vouchers_per_minute": null,
+    "interpretation": "no tested positive rate passed on the current inventory-valid wave-3 baseline; the 35/min result is decisive on the strict search-p95 gate before the full ten-minute window completes",
+    "lowest_tested_failing_step_vouchers_per_minute": 35,
+    "scaling_run": {
+      "artifacts": {
+        "analysis": {
+          "bytes": 19672,
+          "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3scale-r70-20261212T223845Z-analysis.json",
+          "sha256": "1d81db7e3da0760290b31bde372810391b0bd42f959918117d0e584cfee61f3e"
+        },
+        "early_abort_proof": {
+          "bytes": 725,
+          "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3scale-r70-20261212T223845Z-early-abort-proof.json",
+          "sha256": "bfeffd60785b79afc41e53f480d61e70a8a95dc47ad3613703a868122beff8bd"
+        },
+        "engine_attribution": {
+          "bytes": 636220,
+          "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3scale-r70-20261212T223845Z-engine-attribution.jsonl",
+          "sha256": "c36e7555231005c5caf8c058b198d64c14f0e5023211f5d8774c84b8b2326c04"
+        },
+        "pool_starvation": {
+          "bytes": 19162,
+          "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3scale-r70-20261212T223845Z-pool-starvation.json",
+          "sha256": "93ba638bc0d1f376ad04c83fed7d7f23890cae98e3ff660dc958dc58c389ce6a"
+        }
+      },
+      "completed": 334,
+      "container_restarts": 0,
+      "cpu_total": {
+        "avg_cpu_cores": 0.368
+      },
+      "early_abort_proof": {
+        "conservative_maximum_possible_full_search_count": 561,
+        "exact_nominal_full_search_count": 560,
+        "maximum_slow_searches_allowed_for_strict_p95_below_300_at_that_count": 28,
+        "note": "stopped after the search p95 failure was mathematically certain; the run is diagnostic rather than a full-duration pass/fail measurement",
+        "run_id": "w3t-p1v3scale-r70-20261212T223845Z",
+        "sale10_completed_when_stopped": 195,
+        "schedule_derivation": "70/min scales the 80-per-100 search stream to 56 searches per minute for 10 minutes; one endpoint-aligned extra iteration is included conservatively",
+        "search_count_when_stopped": 244,
+        "slow_sale10_over_1500ms_when_stopped": 18,
+        "slow_searches_ge_300ms_when_stopped": 33
+      },
+      "edge_counters_delta": {
+        "direct_proxy_total": 0,
+        "errors_total": 0,
+        "fallback_proxy_total": 0,
+        "handled_fastpath_total": 567,
+        "requests_total": 567,
+        "scheduler_ticks_total": 5
+      },
+      "fallback_reasons_delta": {},
+      "innodb_row_lock_time_delta_ms": 17564.0,
+      "innodb_row_lock_time_fraction_of_wall": 0.05894,
+      "innodb_row_lock_waits_delta": 61.0,
+      "lock_groups_weighted": [
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+          14
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'MAT-PRE-2026-'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9A425204BFA4, 'c751413f1a'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-01035'",
+          2
+        ],
+        [
+          "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-01334'",
+          2
+        ]
+      ],
+      "max_observed_backlog": 10,
+      "oom_kills": 0,
+      "pool_starvation": {
+        "event_window_seconds": 281.438,
+        "examples": [
+          {
+            "fraction_interval_with_2plus_writes": 0.0,
+            "nearest_write_completion_ms": 174.0,
+            "overlapping_write_count": 0,
+            "overlapping_writes": [],
+            "search": {
+              "arrival_index": 0,
+              "duration_ms": 634,
+              "exact": false,
+              "result_count": 15,
+              "term_length": 5,
+              "warehouse": "Dist Hub 1 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 0.978,
+            "nearest_write_completion_ms": 91.0,
+            "overlapping_write_count": 12,
+            "overlapping_writes": [
+              {
+                "duration_ms": 2183,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_receipt",
+                "sequence": 2,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1031,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_invoice",
+                "sequence": 2,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 9000,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 6,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 10013,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "transfer",
+                "sequence": 5,
+                "type": "transfer"
+              },
+              {
+                "duration_ms": 6127,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 36,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 5196,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7170,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3270,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 39,
+              "duration_ms": 9059,
+              "exact": true,
+              "result_count": 1,
+              "term_length": 8,
+              "warehouse": "Shop 2 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 3.0,
+            "overlapping_write_count": 12,
+            "overlapping_writes": [
+              {
+                "duration_ms": 2183,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_receipt",
+                "sequence": 2,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1031,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_invoice",
+                "sequence": 2,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 9000,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 6,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 10013,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "transfer",
+                "sequence": 5,
+                "type": "transfer"
+              },
+              {
+                "duration_ms": 6127,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 36,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 5196,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7170,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3270,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 40,
+              "duration_ms": 8068,
+              "exact": true,
+              "result_count": 1,
+              "term_length": 8,
+              "warehouse": "Shop 3 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 3.0,
+            "overlapping_write_count": 12,
+            "overlapping_writes": [
+              {
+                "duration_ms": 2183,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_receipt",
+                "sequence": 2,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1031,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_invoice",
+                "sequence": 2,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 9000,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 6,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 10013,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "transfer",
+                "sequence": 5,
+                "type": "transfer"
+              },
+              {
+                "duration_ms": 6127,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 36,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 5196,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7170,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3270,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 41,
+              "duration_ms": 7006,
+              "exact": false,
+              "result_count": 10,
+              "term_length": 7,
+              "warehouse": "Shop 4 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 1.0,
+            "overlapping_write_count": 12,
+            "overlapping_writes": [
+              {
+                "duration_ms": 2183,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_receipt",
+                "sequence": 2,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1031,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "purchase_invoice",
+                "sequence": 2,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 9000,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 6,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 10013,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "transfer",
+                "sequence": 5,
+                "type": "transfer"
+              },
+              {
+                "duration_ms": 6127,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 36,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 5196,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7170,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3270,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 42,
+              "duration_ms": 5944,
+              "exact": false,
+              "result_count": 15,
+              "term_length": 4,
+              "warehouse": "Dist Hub 1 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 1.0,
+            "overlapping_write_count": 10,
+            "overlapping_writes": [
+              {
+                "duration_ms": 9000,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 6,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 10013,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "transfer",
+                "sequence": 5,
+                "type": "transfer"
+              },
+              {
+                "duration_ms": 6127,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 36,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 5196,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7170,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3270,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 2312,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 31,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 4295,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 28,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 43,
+              "duration_ms": 3799,
+              "exact": false,
+              "result_count": 15,
+              "term_length": 5,
+              "warehouse": "Dist Hub 2 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 2.0,
+            "overlapping_write_count": 10,
+            "overlapping_writes": [
+              {
+                "duration_ms": 9000,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 6,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 10013,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "transfer",
+                "sequence": 5,
+                "type": "transfer"
+              },
+              {
+                "duration_ms": 6127,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 36,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 5196,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7170,
+                "line_count": 50,
+                "minute": 0,
+                "mix_key": "sale_medium",
+                "sequence": 2,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3270,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 2312,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 31,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 4295,
+                "line_count": 10,
+                "minute": 0,
+                "mix_key": "sale_small",
+                "sequence": 28,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 44,
+              "duration_ms": 1774,
+              "exact": true,
+              "result_count": 1,
+              "term_length": 8,
+              "warehouse": "Shop 1 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 2.0,
+            "overlapping_write_count": 4,
+            "overlapping_writes": [
+              {
+                "duration_ms": 2415,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_receipt",
+                "sequence": 0,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1590,
+                "line_count": 200,
+                "minute": 1,
+                "mix_key": "sale_large",
+                "sequence": 1,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 755,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "sale_medium",
+                "sequence": 3,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 1097,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_invoice",
+                "sequence": 0,
+                "type": "purchase_invoice"
+              }
+            ],
+            "search": {
+              "arrival_index": 69,
+              "duration_ms": 500,
+              "exact": false,
+              "result_count": 15,
+              "term_length": 3,
+              "warehouse": "Shop 2 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 15.0,
+            "overlapping_write_count": 13,
+            "overlapping_writes": [
+              {
+                "duration_ms": 1942,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_receipt",
+                "sequence": 2,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 964,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_invoice",
+                "sequence": 2,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 2200,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_receipt",
+                "sequence": 3,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1037,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_invoice",
+                "sequence": 3,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 9547,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 11,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 8598,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 6661,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 20,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7606,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 24,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 92,
+              "duration_ms": 9057,
+              "exact": false,
+              "result_count": 15,
+              "term_length": 5,
+              "warehouse": "Shop 1 - KMD"
+            }
+          },
+          {
+            "fraction_interval_with_2plus_writes": 1.0,
+            "nearest_write_completion_ms": 14.0,
+            "overlapping_write_count": 12,
+            "overlapping_writes": [
+              {
+                "duration_ms": 964,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_invoice",
+                "sequence": 2,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 2200,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_receipt",
+                "sequence": 3,
+                "type": "purchase_receipt"
+              },
+              {
+                "duration_ms": 1037,
+                "line_count": 50,
+                "minute": 1,
+                "mix_key": "purchase_invoice",
+                "sequence": 3,
+                "type": "purchase_invoice"
+              },
+              {
+                "duration_ms": 9547,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 11,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 8598,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 14,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 6661,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 20,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 7606,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 24,
+                "type": "sale"
+              },
+              {
+                "duration_ms": 3765,
+                "line_count": 10,
+                "minute": 1,
+                "mix_key": "sale_small",
+                "sequence": 26,
+                "type": "sale"
+              }
+            ],
+            "search": {
+              "arrival_index": 93,
+              "duration_ms": 7988,
+              "exact": true,
+              "result_count": 1,
+              "term_length": 8,
+              "warehouse": "Shop 2 - KMD"
+            }
+          }
+        ],
+        "method": "offline seasonal-event correlation; write intervals are voucher_start to voucher_complete, so they are an upper-bound approximation of database connection occupancy",
+        "multi_native_write_busy_fraction_of_event_window_upper_bound": 0.130093,
+        "multi_native_write_busy_seconds_upper_bound": 36.613,
+        "multi_write_busy_fraction_of_event_window_upper_bound": 0.185501,
+        "multi_write_busy_seconds_upper_bound": 52.207,
+        "native_write_busy_fraction_of_event_window_upper_bound": 0.26156,
+        "native_write_busy_seconds_upper_bound": 73.613,
+        "nearest_write_completion_ms_distribution": {
+          "max": 246.99997901916504,
+          "p50": 2.000093460083008,
+          "p95": 243.00003051757812
+        },
+        "search_count": 259,
+        "slow_completion_within_500ms_fraction": 1.0,
+        "slow_completion_within_500ms_of_native_write_completion": 33,
+        "slow_completion_within_500ms_of_native_write_fraction": 1.0,
+        "slow_completion_within_500ms_of_write_completion": 33,
+        "slow_search_count_ge_300ms": 33,
+        "slow_search_duration_ms": {
+          "max": 9069,
+          "p50": 5030,
+          "p95": 9059
+        },
+        "slow_search_fraction": 0.127413,
+        "slow_with_1plus_write_majority_interval": 32,
+        "slow_with_2plus_native_write_majority_fraction": 0.969697,
+        "slow_with_2plus_native_write_majority_interval": 32,
+        "slow_with_2plus_write_majority_fraction": 0.969697,
+        "slow_with_2plus_write_majority_interval": 32,
+        "vouchers_completed": 334,
+        "write_busy_fraction_of_event_window_upper_bound": 0.356185,
+        "write_busy_seconds_upper_bound": 100.244,
+        "write_duration_ms_by_class": {
+          "purchase_invoicex50": {
+            "max": 2986,
+            "n": 17,
+            "p50": 1057,
+            "p95": 2986
+          },
+          "purchase_receiptx50": {
+            "max": 4151,
+            "n": 17,
+            "p50": 2281,
+            "p95": 4151
+          },
+          "salex10": {
+            "max": 9547,
+            "n": 201,
+            "p50": 77,
+            "p95": 4398
+          },
+          "salex200": {
+            "max": 8945,
+            "n": 12,
+            "p50": 283,
+            "p95": 8945
+          },
+          "salex50": {
+            "max": 9271,
+            "n": 53,
+            "p50": 125,
+            "p95": 7170
+          },
+          "transferx50": {
+            "max": 10013,
+            "n": 34,
+            "p50": 153,
+            "p95": 4884
+          }
+        },
+        "write_intervals": 334
+      },
+      "purchase_invoice50_duration_ms": {
+        "max": 2986.0,
+        "mean": 1363.118,
+        "n": 17,
+        "p50": 1057.0,
+        "p95": 2986.0
+      },
+      "purchase_receipt50_duration_ms": {
+        "max": 4151.0,
+        "mean": 2503.824,
+        "n": 17,
+        "p50": 2281.0,
+        "p95": 4151.0
+      },
+      "rate_vouchers_per_minute": 70,
+      "rejected": 0,
+      "run_id": "w3t-p1v3scale-r70-20261212T223845Z",
+      "sale10_duration_ms": {
+        "max": 9547.0,
+        "mean": 619.189,
+        "n": 201,
+        "p50": 77.0,
+        "p95": 4398.0
+      },
+      "sale200_duration_ms": {
+        "max": 8945.0,
+        "mean": 1185.25,
+        "n": 12,
+        "p50": 287.0,
+        "p95": 8945.0
+      },
+      "sale50_duration_ms": {
+        "max": 9271.0,
+        "mean": 1129.019,
+        "n": 53,
+        "p50": 125.0,
+        "p95": 7170.0
+      },
+      "search_duration_ms": {
+        "max": 9069.0,
+        "mean": 692.266,
+        "n": 259,
+        "p50": 55.0,
+        "p95": 6032.0
+      },
+      "service_cpu": {
+        "backend": 0.1238,
+        "db": 0.2323,
+        "frontend": 0.0006,
+        "khitmee-edge": 0.0039,
+        "redis-cache": 0.0058,
+        "redis-queue": 0.0017
+      },
+      "service_memory_peak_mib": {
+        "backend": 157.668,
+        "db": 276.785,
+        "frontend": 7.914,
+        "khitmee-edge": 30.355,
+        "redis-cache": 21.125,
+        "redis-queue": 18.926
+      },
+      "started": 335,
+      "transfer50_duration_ms": {
+        "max": 10013.0,
+        "mean": 595.588,
+        "n": 34,
+        "p50": 154.5,
+        "p95": 4884.0
+      },
+      "unknown": 0
+    }
+  },
+  "effective_cgroup_limits": {
+    "containers": {
+      "khitmee-w3-cashier-backend-1": {
+        "cgroup": "/khitmeew3cashier.slice/docker-f7d3274520dff33b19615bbbcc3a828e7abc93cda3cde1d8599a1716c886349c.scope",
+        "cpu.max": "max 100000",
+        "id": "f7d3274520dff33b19615bbbcc3a828e7abc93cda3cde1d8599a1716c886349c",
+        "memory.current": "160202752",
+        "memory.max": "268435456",
+        "memory_limit_bytes": "268435456"
+      },
+      "khitmee-w3-cashier-db-1": {
+        "cgroup": "/khitmeew3cashier.slice/docker-6c2f7f435aa9be09c925c07adc95094e8fa91adb22afb7ae7e70da3b116602a0.scope",
+        "cpu.max": "max 100000",
+        "id": "6c2f7f435aa9be09c925c07adc95094e8fa91adb22afb7ae7e70da3b116602a0",
+        "memory.current": "258797568",
+        "memory.max": "402653184",
+        "memory_limit_bytes": "402653184"
+      },
+      "khitmee-w3-cashier-frontend-1": {
+        "cgroup": "/khitmeew3cashier.slice/docker-e5eaa4241628c6e3a2eff29ff69b04865da736b840856212c95ac55201a465d7.scope",
+        "cpu.max": "max 100000",
+        "id": "e5eaa4241628c6e3a2eff29ff69b04865da736b840856212c95ac55201a465d7",
+        "memory.current": "6057984",
+        "memory.max": "16777216",
+        "memory_limit_bytes": "16777216"
+      },
+      "khitmee-w3-cashier-khitmee-edge-1": {
+        "cgroup": "/khitmeew3cashier.slice/docker-7c936da257f1d6cd189e4a9199414d1b2377587b16dd6b16d64ef05ea75d4c63.scope",
+        "cpu.max": "max 100000",
+        "id": "7c936da257f1d6cd189e4a9199414d1b2377587b16dd6b16d64ef05ea75d4c63",
+        "memory.current": "30777344",
+        "memory.max": "134217728",
+        "memory_limit_bytes": "134217728"
+      },
+      "khitmee-w3-cashier-redis-cache-1": {
+        "cgroup": "/khitmeew3cashier.slice/docker-a5224b11b23b9d3dad77426cb40851112f789a5a2ab0875cb154fd0cc1f79f09.scope",
+        "cpu.max": "max 100000",
+        "id": "a5224b11b23b9d3dad77426cb40851112f789a5a2ab0875cb154fd0cc1f79f09",
+        "memory.current": "23109632",
+        "memory.max": "41943040",
+        "memory_limit_bytes": "41943040"
+      },
+      "khitmee-w3-cashier-redis-queue-1": {
+        "cgroup": "/khitmeew3cashier.slice/docker-8ced3b83bf57bb525353bc3d8d19998c9123825bf6e83d831a6acfc1832af576.scope",
+        "cpu.max": "max 100000",
+        "id": "8ced3b83bf57bb525353bc3d8d19998c9123825bf6e83d831a6acfc1832af576",
+        "memory.current": "13058048",
+        "memory.max": "25165824",
+        "memory_limit_bytes": "25165824"
+      }
+    },
+    "slice": {
+      "cpu.max": "200000 100000",
+      "cpuset.cpus.effective": "9,11",
+      "memory.current": "522252288",
+      "memory.max": "2147483648",
+      "memory.swap.max": "0",
+      "systemd_AllowedCPUs": "9 11",
+      "systemd_MemoryMax": "2147483648",
+      "systemd_MemorySwapMax": "0"
+    }
+  },
+  "effective_cgroup_limits_artifact": {
+    "bytes": 2634,
+    "path": "docs/verification/wave3-cashier-throughput/effective-cgroup-limits-phase1.json",
+    "sha256": "98d49927d2ff2033d95fbc6f9425fa9518e40aab43a2e9ed1f82ef4e104004c2"
+  },
+  "environment": {
+    "base_branch": "perf/edge-wave3",
+    "base_head": "3b255554",
+    "compose_project": "khitmee-w3-cashier",
+    "cpuset_note": "private slice verified at 9,11 before the current wave-3 qualification series; shared perf slice remained 13,15.",
+    "docker_services": [
+      "backend",
+      "db",
+      "frontend",
+      "khitmee-edge",
+      "redis-cache",
+      "redis-queue"
+    ],
+    "edge_binary": "khitmee-edge-baseline",
+    "edge_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+    "khitmee_db_pool_max": 2,
+    "measurement_isolation": {
+      "disjoint": true,
+      "private_slice": "9,11",
+      "shared_perf_slice": "13,15"
+    },
+    "native_wave3_inputs": [
+      "native transfers",
+      "native invoice GP",
+      "native Stock Balance with spool robustness"
+    ],
+    "private_database_volumes": [
+      "w3t-db-data",
+      "w3t-sites",
+      "w3t-redis-queue-data"
+    ],
+    "shared_databases_touched": false,
+    "shared_perf_slice_cpuset": "13,15",
+    "slice": {
+      "cpu_max": "200000 100000",
+      "cpuset_cpus": "9,11",
+      "cpuset_effective": "9,11",
+      "memory_max": "2147483648",
+      "name": "khitmeew3cashier.slice"
+    },
+    "stock_lock_protocol": "legacy",
+    "workload_branch_head": "272cd460"
+  },
+  "environment_artifact": {
+    "bytes": 1248,
+    "path": "docs/verification/wave3-cashier-throughput/phase1-environment.json",
+    "sha256": "65f320a64c664a5ff31d427adfbed8af1a0bfc316ef23c868cdee6908d2a61d2"
+  },
+  "git": {
+    "branch": "t3/w3-cashier-throughput",
+    "head_at_receipt_build": "272cd46076b9124ca9330d4df1c0135b5072e5b4"
+  },
+  "inventory_validity": {
+    "measured_rejections_for_lack_of_stock": {
+      "failing_run_rejected": 0,
+      "verification_note": "the diagnostic run was stopped only after the latency failure was mathematically certain; no stock rejection occurred before that point"
+    },
+    "metadata": {
+      "bytes": 203,
+      "path": "docs/verification/wave3-cashier-throughput/inventory-snapshot-metadata.json",
+      "sha256": "0625a9c1d1c56d1207cc619d0d6c2d185509cbec90a74c79508abffebc6ddaf9"
+    },
+    "opening_replenishment": {
+      "applied": true,
+      "event": "stock_replenishment_apply",
+      "item_count": 6834,
+      "method": "opening Material Receipts sized every manifest item to at least 1500 units in distribution hubs and 400 units in retail shops",
+      "persisted_evidence": {
+        "distinct_stock_entries": 36,
+        "source": "private snapshot query of tabStock Entry/tabStock Entry Detail rows marked Khitmee disposable benchmark stock replenishment",
+        "stock_entry_detail_rows": 6834,
+        "sum_qty": 6525584.0
+      },
+      "site": "bench-loadtest.localhost",
+      "total_deficits": 6834,
+      "verification": {
+        "note": "the post-replenishment live verification completed before snapshot creation; subsequent reset-time checks report applied=false deficits=0",
+        "shortfall_count": 0
+      },
+      "voucher_count": 36
+    },
+    "replenishment_apply": {
+      "bytes": 802,
+      "path": "docs/verification/wave3-cashier-throughput/inventory-opening-replenishment.json",
+      "sha256": "da946ca4cb7bd64fec2f63a2722b4120bcac27febea44cca80366b82e196ffba"
+    }
+  },
+  "limitations": [
+    "the 35/min run was stopped early only after the strict search-p95 failure was mathematically certain; resource counters are therefore partial-run counters",
+    "write intervals in the offline correlation use voucher_start to voucher_complete and are an upper-bound approximation of database connection occupancy",
+    "the scaling 70/min diagnostic, when present, is a second failing point rather than a complete integer-step ceiling scan",
+    "the proposed admission change intentionally trades write parallelism for read isolation and reduced lock/IO convoying; phase 2 must prove rather than assume the net throughput gain"
+  ],
+  "objective": {
+    "primary_gates": [
+      "all scheduled vouchers complete exactly once; zero missing, duplicate, rejected or unresolved vouchers",
+      "zero dropped iterations, OOM kills or container restarts",
+      "10-line sale submit-to-committed-confirmation p95 <= 1500 ms",
+      "search p95 < 300 ms"
+    ],
+    "seed": "w2-cashier-throughput-v1",
+    "workload": "baseline-only constant-arrival seasonal vouchers; managers/export disabled for cashier-throughput isolation"
+  },
+  "phase1_decision": {
+    "materiality_threshold_met": true,
+    "nonselected_alternatives": {
+      "adr0003_lock_mode": "not the primary target in this baseline because InnoDB row-lock time is only a small fraction of wall",
+      "increase_db_pool": "rejected because the experiment constrains KHITMEE_DB_POOL_MAX to at most 2 and because it hides rather than removes write convoying",
+      "python_write_admission": "obsolete on the current wave-3 base: fallback_proxy_total is zero and native transfers are already fast"
+    },
+    "selected_architectural_change": "single-writer stock-write admission for native hot write routes, with bounded queueing, so one of the two database connections remains available to reads and write/write convoys do not form"
+  },
+  "runtime_evidence": {
+    "active_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+    "baseline_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+    "container_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+    "expected_baseline_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+    "matches": true
+  },
+  "runtime_evidence_artifact": {
+    "bytes": 414,
+    "path": "docs/verification/wave3-cashier-throughput/phase1-runtime-evidence.json",
+    "sha256": "7f699399d7e1e344632c5caf514a8ca144611fd696c277a68935026d22c0f9c1"
+  },
+  "schema_version": 1,
+  "status": "phase1_complete",
+  "updated_at_utc": "2026-12-12T22:46:12.338888Z"
+}

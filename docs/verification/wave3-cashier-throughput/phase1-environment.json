@@ -1,0 +1,43 @@
+{
+  "base_branch": "perf/edge-wave3",
+  "base_head": "3b255554",
+  "compose_project": "khitmee-w3-cashier",
+  "cpuset_note": "private slice verified at 9,11 before the current wave-3 qualification series; shared perf slice remained 13,15.",
+  "docker_services": [
+    "backend",
+    "db",
+    "frontend",
+    "khitmee-edge",
+    "redis-cache",
+    "redis-queue"
+  ],
+  "edge_binary": "khitmee-edge-baseline",
+  "edge_binary_sha256": "7e4e652ada5f9f0edf88a19b2583634d99fc2bb203c307dad9f43e9dc1738bc4",
+  "khitmee_db_pool_max": 2,
+  "measurement_isolation": {
+    "disjoint": true,
+    "private_slice": "9,11",
+    "shared_perf_slice": "13,15"
+  },
+  "native_wave3_inputs": [
+    "native transfers",
+    "native invoice GP",
+    "native Stock Balance with spool robustness"
+  ],
+  "private_database_volumes": [
+    "w3t-db-data",
+    "w3t-sites",
+    "w3t-redis-queue-data"
+  ],
+  "shared_databases_touched": false,
+  "shared_perf_slice_cpuset": "13,15",
+  "slice": {
+    "cpu_max": "200000 100000",
+    "cpuset_cpus": "9,11",
+    "cpuset_effective": "9,11",
+    "memory_max": "2147483648",
+    "name": "khitmeew3cashier.slice"
+  },
+  "stock_lock_protocol": "legacy",
+  "workload_branch_head": "272cd460"
+}
