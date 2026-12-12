@@ -281,11 +281,34 @@ def summarize(cases):
     first_seconds = [row["first"]["seconds"] for row in cases]
     max_case = max(cases, key=lambda row: row["first"]["seconds"])
     memory_deltas = []
+    target_shares = []
+    ignore_sle_shares = []
     for row in cases:
         base = row["baseline_memory"].get("VmHWM") or row["baseline_memory"].get("ru_maxrss") or 0
         peak = row["after_first_memory"].get("VmHWM") or row["after_first_memory"].get("ru_maxrss") or 0
         row["first_peak_memory_delta_bytes"] = max(0, peak - base)
         memory_deltas.append(row["first_peak_memory_delta_bytes"])
+
+        first = row["first"]
+        groups = first.get("query_groups") or {}
+        group_ms = {name: float((groups.get(name) or {}).get("execute_ms") or 0.0) for name in groups}
+        sql_ms = sum(group_ms.values())
+        target_ms = group_ms.get("stock_closing_balance_rows", 0.0) + group_ms.get("stock_ledger_scan", 0.0)
+        share = target_ms / (first["seconds"] * 1000.0) if first["seconds"] else 0.0
+        target_shares.append(share)
+        if row["closing_mode"] == "ignore-closing" and first["seconds"]:
+            ignore_sle_shares.append(group_ms.get("stock_ledger_scan", 0.0) / (first["seconds"] * 1000.0))
+        row["latency_attribution"] = {
+            "sql_execute_ms_total": round(sql_ms, 3),
+            "stock_closing_balance_execute_ms": round(group_ms.get("stock_closing_balance_rows", 0.0), 3),
+            "stock_ledger_execute_ms": round(group_ms.get("stock_ledger_scan", 0.0), 3),
+            "closing_plus_stock_ledger_execute_ms": round(target_ms, 3),
+            "closing_plus_stock_ledger_share_of_core_latency": round(share, 6),
+            "python_row_processing_and_report_overhead_seconds": round(max(0.0, first["seconds"] - sql_ms / 1000.0), 6),
+        }
+
+    min_target_share = min(target_shares) if target_shares else 0.0
+    max_target_share = max(target_shares) if target_shares else 0.0
     return {
         "case_count": len(cases),
         "first_latency_min_seconds": min(first_seconds),
@@ -295,6 +318,14 @@ def summarize(cases):
         "slowest_seconds": max_case["first"]["seconds"],
         "max_first_peak_memory_delta_bytes": max(memory_deltas),
         "max_first_peak_memory_delta_mib": round(max(memory_deltas) / (1024 * 1024), 3),
+        "closing_plus_stock_ledger_latency_share_min": round(min_target_share, 6),
+        "closing_plus_stock_ledger_latency_share_max": round(max_target_share, 6),
+        "ignore_closing_stock_ledger_latency_share_max": round(max(ignore_sle_shares) if ignore_sle_shares else 0.0, 6),
+        "materiality_gate": {
+            "decision": "pass" if max_target_share >= 0.15 else "fail",
+            "criterion": "closing-balance and stock-ledger row retrieval alone must account for at least 15% of core report latency or project at least a 10% gain",
+            "measured_target_latency_share_max": round(max_target_share, 6),
+        },
         "warehouses": scalar_values(cases, "warehouse"),
         "windows": scalar_values(cases, "window"),
         "closing_modes": scalar_values(cases, "closing_mode"),
