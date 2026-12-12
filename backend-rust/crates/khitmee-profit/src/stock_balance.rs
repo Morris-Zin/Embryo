@@ -404,7 +404,9 @@ async fn language_is_english(pool: &Pool<MySql>, auth: &AuthContext) -> Result<b
     Ok(matches!(language.as_str(), "en" | "en-US" | "en-GB"))
 }
 
-async fn role_rows_for_report(pool: &Pool<MySql>) -> Result<Vec<String>, EngineError> {
+async fn role_rows_for_report(
+    pool: &Pool<MySql>,
+) -> Result<Result<Vec<String>, FallbackReason>, EngineError> {
     let custom_names: Vec<String> = sqlx::query_scalar(
         "SELECT `name` FROM `tabCustom Role` WHERE `report` = ? LIMIT 2",
     )
@@ -412,9 +414,7 @@ async fn role_rows_for_report(pool: &Pool<MySql>) -> Result<Vec<String>, EngineE
     .fetch_all(pool)
     .await?;
     if custom_names.len() > 1 {
-        return Err(EngineError::Internal(
-            "ambiguous Stock Balance custom role rows".to_string(),
-        ));
+        return Ok(Err(FallbackReason::UnsupportedEndpoint));
     }
     if let Some(custom_name) = custom_names.first() {
         let custom_roles: Vec<String> = sqlx::query_scalar(
@@ -424,15 +424,15 @@ async fn role_rows_for_report(pool: &Pool<MySql>) -> Result<Vec<String>, EngineE
         .fetch_all(pool)
         .await?;
         if !custom_roles.is_empty() {
-            return Ok(custom_roles);
+            return Ok(Ok(custom_roles));
         }
     }
-    Ok(sqlx::query_scalar(
+    Ok(Ok(sqlx::query_scalar(
         "SELECT `role` FROM `tabHas Role` WHERE `parent` = ? ORDER BY `creation` DESC",
     )
     .bind(STOCK_BALANCE_REPORT_NAME)
     .fetch_all(pool)
-    .await?)
+    .await?))
 }
 
 async fn doctype_grants(
@@ -529,7 +529,10 @@ async fn authorize_stock_balance(
         return Ok(Err(FallbackReason::RestrictedUserPermissions));
     }
 
-    let allowed_roles = role_rows_for_report(pool).await?;
+    let allowed_roles = match role_rows_for_report(pool).await? {
+        Ok(roles) => roles,
+        Err(reason) => return Ok(Err(reason)),
+    };
     if !allowed_roles.is_empty()
         && !allowed_roles.iter().any(|role| auth.roles.contains(role))
     {
