@@ -1,0 +1,190 @@
+{
+  "schema": "edge-wave3-invoice-gp-v1",
+  "created_utc": "2026-12-12T17:39:36.232944Z",
+  "branch": "t3/w3-invoice-gp",
+  "baseline_commit": "7966264e35ed21145839993a892dfa70a1c69943",
+  "implementation_commit": "a6f501538e691e15e693d516abd6364c40b382ef",
+  "objective_metric": "reliable completion and memory fit of unpaginated invoice-grouped Gross Profit report traffic on the 2 vCPU / 2 GiB ERPNext stack",
+  "attribution": {
+    "worker": "wave-3 worker W3-1",
+    "scope": "Fast Gross Profit group_by=Invoice without invoice_page",
+    "not_in_scope": "Stock Balance is owned by W3-2 and was not changed"
+  },
+  "materiality": {
+    "decision": "material",
+    "measured_share_percent": 50.0,
+    "threshold_percent": 15,
+    "wave2_baseline_gp_invoice_attempts_median_per_run": 14.5,
+    "merged_python_report_failures": 58,
+    "evidence": "docs/verification/edge-wave3-invoice-gp-bottleneck.json"
+  },
+  "change": {
+    "summary": "Unpaginated invoice-grouped Fast Gross Profit now dispatches to a native Rust full-report path using the existing batched invoice renderer, repeatable-read snapshot, linked-return folding, packed-item handling, and a bounded detail input-row preflight.",
+    "row_budget": 35000,
+    "full_batch_size": 400,
+    "fail_closed": "unsupported filters, blocking repost state, Set B and otherwise unsupported return/bundle edge cases, over-budget shapes, and renderer uncertainty still fall back to ERPNext",
+    "ordering": "report traversal uses the observed unpaginated Python child order: base Sales Invoice Item rows and Packed Item rows ordered by child primary key name within each invoice family",
+    "files": [
+      "backend-rust/crates/khitmee-profit/src/invoice_detail.rs",
+      "backend-rust/crates/khitmee-profit/src/lib.rs",
+      "tools/rust_oracle_diff.py"
+    ]
+  },
+  "verification": {
+    "fast_check": {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "passed": true,
+      "elapsed_seconds": 28.9
+    },
+    "rust_workspace_tests": {
+      "command": "cargo test --locked --release --workspace",
+      "passed": true,
+      "tests_passed": 162,
+      "tests_failed": 0,
+      "tests_ignored": 7,
+      "builder_image": "khitmee-rust-builder:local",
+      "cargo_build_jobs": 1
+    },
+    "oracle_diff": {
+      "command": "python3 tools/rust_oracle_diff.py --mode rollback --sections gp --edge-url http://w3-invoice-edge-candidate:8088 --json-out docs/verification/edge-wave3-invoice-gp-oracle-diff.json",
+      "passed": true,
+      "cases": [
+        {
+          "case": "1d-Warehouse-ret0",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "1d-Warehouse-ret1",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "1d-Monthly-ret0",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "1d-Monthly-ret1",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "1d-Shop_1-Invoice-ret0",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "1d-Shop_1-Invoice-ret0-page1",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "1d-Shop_1-Invoice-ret1",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        },
+        {
+          "case": "scoped-Shop_1-Invoice-multiline-ret0",
+          "handled_by": "rust",
+          "fallback_reason": null,
+          "diff_count": 0,
+          "passed": true
+        }
+      ],
+      "native_case_count": 8,
+      "total_case_count": 8,
+      "total_diffs": 0,
+      "persisted_writes": 0,
+      "raw_evidence": "docs/verification/edge-wave3-invoice-gp-oracle-diff.json"
+    },
+    "abba_latency": {
+      "sequence": "ABBA",
+      "blocks": 6,
+      "warmups": "one excluded warmup per arm per case",
+      "samples_per_arm_per_case": 12,
+      "lock": "flock /tmp/khitmee-wave2-heavy.lock held only around the timed probe and verified released afterward",
+      "edge_containers": {
+        "memory_limit_mib": 128,
+        "memory_swap_mib": 256,
+        "db_pool_max": 2,
+        "scheduler_enabled": 0
+      },
+      "binaries": {
+        "wave2_sha256": "b22fe9570328dbe32aba7c638d61a52be435cae558670cc4044e49d49ff2d0a1",
+        "candidate_sha256": "1f6b3a060b4508d9553fd04a5a0dd113b47be873662ba44e290a49288ea5fc26"
+      },
+      "cases": {
+        "fastgp_invoice_1d_shop1_ret0": {
+          "wave2": {
+            "failures": 0,
+            "max_ms": 101.623,
+            "mean_ms": 49.971,
+            "min_ms": 40.338,
+            "n": 12,
+            "p50_ms": 44.082,
+            "p95_ms": 81.41,
+            "successes": 12
+          },
+          "candidate": {
+            "failures": 0,
+            "max_ms": 13.494,
+            "mean_ms": 9.371,
+            "min_ms": 7.619,
+            "n": 12,
+            "p50_ms": 8.799,
+            "p95_ms": 13.017,
+            "successes": 12
+          },
+          "median_speedup_x": 5.01,
+          "median_latency_reduction_percent": 80.0
+        },
+        "fastgp_invoice_1d_shop1_ret1": {
+          "wave2": {
+            "failures": 0,
+            "max_ms": 77.904,
+            "mean_ms": 48.035,
+            "min_ms": 39.595,
+            "n": 12,
+            "p50_ms": 44.064,
+            "p95_ms": 67.959,
+            "successes": 12
+          },
+          "candidate": {
+            "failures": 0,
+            "max_ms": 9.972,
+            "mean_ms": 7.582,
+            "min_ms": 6.552,
+            "n": 12,
+            "p50_ms": 7.287,
+            "p95_ms": 9.244,
+            "successes": 12
+          },
+          "median_speedup_x": 6.05,
+          "median_latency_reduction_percent": 83.5
+        }
+      },
+      "raw_evidence": "docs/verification/edge-wave3-invoice-gp-abba-raw.json"
+    }
+  },
+  "cleanup": {
+    "private_edge_containers_removed": true,
+    "private_db_data_volumes_created": 0,
+    "private_db_data_volumes_removed": 0,
+    "heavy_lock_verified_free_after_timed_window": true
+  }
+}
