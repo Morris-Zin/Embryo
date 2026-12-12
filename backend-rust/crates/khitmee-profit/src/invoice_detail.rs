@@ -3068,7 +3068,6 @@ mod tests {
                 .unwrap();
             assert_eq!(writer.rows_written, idx + 1);
         }
-        let finished = writer.finish(&columns, 1.0).unwrap();
         let rss_after_rows = test_rss_bytes();
         if let (Some(before), Some(after)) = (rss_before, rss_after_rows) {
             assert!(
@@ -3076,6 +3075,7 @@ mod tests {
                 "25k-row spool serialization RSS delta exceeded 32 MiB: before={before} after={after}"
             );
         }
+        let finished = writer.finish(&columns, 1.0).unwrap();
         let spooled = std::fs::read(&finished).unwrap();
         let _ = std::fs::remove_file(&finished);
         assert!(spooled.len() > 8 * 1024 * 1024);
