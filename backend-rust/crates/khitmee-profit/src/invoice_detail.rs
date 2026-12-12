@@ -1180,17 +1180,36 @@ async fn execute_invoice_full_batched(
     }))
 }
 
+fn spool_writer_or_fallback(
+    created: Result<QueryReportJsonSpoolWriter, EngineError>,
+) -> Result<QueryReportJsonSpoolWriter, FallbackReason> {
+    created.map_err(|error| {
+        tracing::warn!(error = %error, "query-report spool unavailable");
+        FallbackReason::UnknownEdgeCase("query_report_spool_unavailable".to_owned())
+    })
+}
+
 async fn execute_invoice_full_spooled(
     conn: &mut MySqlConnection,
     filters: &InvoiceFilters,
     started: Instant,
 ) -> EngineResult<QueryReportSpool> {
-    let prepared = match prepare_invoice_full(conn, filters).await? {
-        Ok(prepared) => prepared,
+    let mut writer = match spool_writer_or_fallback(QueryReportJsonSpoolWriter::create()) {
+        Ok(writer) => writer,
         Err(reason) => return Ok(EngineOutcome::fallback(reason)),
     };
+    let prepared = match prepare_invoice_full(conn, filters).await {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(reason)) => {
+            writer.discard();
+            return Ok(EngineOutcome::fallback(reason));
+        }
+        Err(error) => {
+            writer.discard();
+            return Err(error);
+        }
+    };
     let columns = invoice_columns(prepared.hide_customer_name);
-    let mut writer = QueryReportJsonSpoolWriter::create()?;
     let mut totals = InvoiceFullTotals::default();
 
     let render_result =
@@ -3181,6 +3200,23 @@ mod tests {
             project: None,
             currency: Some("USD".to_string()),
             empty_total: false,
+        }
+    }
+
+    #[test]
+    fn unwritable_spool_directory_falls_back_before_querying() {
+        let missing_dir = std::env::temp_dir().join(format!(
+            "khitmee-invoice-gp-missing-{:016x}",
+            rand::random::<u64>()
+        ));
+        let created = QueryReportJsonSpoolWriter::create_at_path(missing_dir.join("spool.json"));
+        assert!(created.is_err());
+        match spool_writer_or_fallback(created) {
+            Err(FallbackReason::UnknownEdgeCase(code)) => {
+                assert_eq!(code, "query_report_spool_unavailable")
+            }
+            Err(other) => panic!("unexpected fallback {other:?}"),
+            Ok(_) => panic!("spool must not open in a missing directory"),
         }
     }
 
