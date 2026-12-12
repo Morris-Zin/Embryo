@@ -31,7 +31,7 @@ import time
 from typing import Any, Literal
 
 CACHE_SCHEMA_VERSION = "fast-verify-oracle-cache-v1"
-PARITY_CACHE_SCHEMA_VERSION = "perf-parity-oracle-cache-v1"
+PARITY_CACHE_SCHEMA_VERSION = "perf-parity-oracle-cache-v2"
 ACCEPTED_CACHE_SCHEMAS = frozenset({CACHE_SCHEMA_VERSION, PARITY_CACHE_SCHEMA_VERSION})
 MANIFEST_FILENAME = "manifest.json"
 REQUIRED_KEY_FIELDS = (
