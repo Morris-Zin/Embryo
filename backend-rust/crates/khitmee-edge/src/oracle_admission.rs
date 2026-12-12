@@ -11,12 +11,14 @@ use crate::config::EdgeConfig;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OracleAdmissionClass {
     PythonReport,
+    NativeStockWrite,
 }
 
 impl OracleAdmissionClass {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::PythonReport => "python-report",
+            Self::NativeStockWrite => "native-stock-write",
         }
     }
 }
@@ -136,6 +138,7 @@ impl AdmissionLane {
 #[derive(Debug)]
 pub struct OracleAdmission {
     python_report: AdmissionLane,
+    native_stock_write: AdmissionLane,
     retry_after_seconds: u64,
 }
 
@@ -146,6 +149,11 @@ impl OracleAdmission {
                 config.oracle_report_permits,
                 config.oracle_report_queue,
                 Duration::from_secs(config.oracle_report_queue_timeout_secs),
+            ),
+            native_stock_write: AdmissionLane::new(
+                config.native_stock_write_permits,
+                config.native_stock_write_queue,
+                Duration::from_secs(config.native_stock_write_queue_timeout_secs),
             ),
             retry_after_seconds: config.oracle_admission_retry_after_secs,
         }
@@ -161,14 +169,21 @@ impl OracleAdmission {
     ) -> Result<OwnedSemaphorePermit, AdmissionRejection> {
         match class {
             OracleAdmissionClass::PythonReport => self.python_report.acquire().await,
+            OracleAdmissionClass::NativeStockWrite => self.native_stock_write.acquire().await,
         }
     }
 
     pub fn snapshot(&self) -> BTreeMap<String, AdmissionLaneSnapshot> {
-        BTreeMap::from([(
-            OracleAdmissionClass::PythonReport.as_str().to_string(),
-            self.python_report.snapshot(),
-        )])
+        BTreeMap::from([
+            (
+                OracleAdmissionClass::PythonReport.as_str().to_string(),
+                self.python_report.snapshot(),
+            ),
+            (
+                OracleAdmissionClass::NativeStockWrite.as_str().to_string(),
+                self.native_stock_write.snapshot(),
+            ),
+        ])
     }
 }
 
@@ -191,6 +206,29 @@ mod tests {
             Some(OracleAdmissionClass::PythonReport)
         );
         assert_eq!(fallback_admission_class("/api/method/khitmee_ops.api.vouchers.submit_sale"), None);
+    }
+
+    #[tokio::test]
+    async fn native_stock_write_lane_is_independent_and_exposed() {
+        let admission = OracleAdmission {
+            python_report: AdmissionLane::new(1, 1, Duration::from_millis(20)),
+            native_stock_write: AdmissionLane::new(1, 1, Duration::from_millis(20)),
+            retry_after_seconds: 5,
+        };
+        let write_permit = admission
+            .acquire(OracleAdmissionClass::NativeStockWrite)
+            .await
+            .expect("native write permit");
+        let report_permit = admission
+            .acquire(OracleAdmissionClass::PythonReport)
+            .await
+            .expect("report lane remains independent");
+        let snapshot = admission.snapshot();
+        assert_eq!(snapshot["native-stock-write"].permits, 1);
+        assert_eq!(snapshot["native-stock-write"].admitted_total, 1);
+        assert_eq!(snapshot["python-report"].admitted_total, 1);
+        drop(write_permit);
+        drop(report_permit);
     }
 
     #[tokio::test]

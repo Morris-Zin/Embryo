@@ -30,6 +30,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::MySqlPool;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::io::ReaderStream;
 
 use crate::auth::{AuthResolution, load_auth_context_for_user, resolve_auth_context};
@@ -997,19 +998,31 @@ async fn execute_hot_route(
 
     let outcome: Result<EngineOutcome<Response>, EngineError> = match route {
         HotRoute::SubmitSale => match parse_submit_sale(&params) {
-            Ok(req) => state
-                .ledger
-                .submit_sale(&auth, &req)
-                .await
-                .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false))),
+            Ok(req) => {
+                let _write_permit = match acquire_native_stock_write(state, started).await {
+                    Ok(permit) => permit,
+                    Err(response) => return response,
+                };
+                state
+                    .ledger
+                    .submit_sale(&auth, &req)
+                    .await
+                    .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false)))
+            }
             Err(e) => Err(e),
         },
         HotRoute::SubmitTransfer => match parse_submit_transfer(&params) {
-            Ok(req) => state
-                .ledger
-                .submit_transfer(&auth, &req)
-                .await
-                .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false))),
+            Ok(req) => {
+                let _write_permit = match acquire_native_stock_write(state, started).await {
+                    Ok(permit) => permit,
+                    Err(response) => return response,
+                };
+                state
+                    .ledger
+                    .submit_transfer(&auth, &req)
+                    .await
+                    .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, false)))
+            }
             Err(e) => Err(e),
         },
         HotRoute::GetSaleStatus => {
@@ -1287,6 +1300,27 @@ async fn proxy_fallback(
     (resp, "oracle-proxy", Some(code))
 }
 
+async fn acquire_native_stock_write(
+    state: &AppState,
+    started: Instant,
+) -> Result<OwnedSemaphorePermit, (Response, &'static str, Option<&'static str>)> {
+    state
+        .oracle_admission
+        .acquire(OracleAdmissionClass::NativeStockWrite)
+        .await
+        .map_err(|rejection| {
+            let resp = oracle_admission_rejection_response(
+                OracleAdmissionClass::NativeStockWrite,
+                &rejection,
+                state.oracle_admission.retry_after_seconds(),
+            );
+            state
+                .metrics
+                .record_error(started.elapsed().as_micros() as u64);
+            (resp, "edge-admission", Some(rejection_as_static(&rejection)))
+        })
+}
+
 fn rejection_as_static(rejection: &AdmissionRejection) -> &'static str {
     match rejection {
         AdmissionRejection::QueueFull => "oracle_admission_queue_full",
@@ -1303,7 +1337,11 @@ fn oracle_admission_rejection_response(
     let retry_after = retry_after_seconds.to_string();
     let body = serde_json::json!({
         "exc_type": "ServiceUnavailable",
-        "exception": "Python fallback report capacity is busy; retry later",
+        "exception": if class == OracleAdmissionClass::NativeStockWrite {
+            "Native stock-write capacity is busy; retry later"
+        } else {
+            "Python fallback report capacity is busy; retry later"
+        },
         "retry_after_seconds": retry_after_seconds,
         "admission_class": class.as_str(),
     });
@@ -1762,6 +1800,9 @@ mod tests {
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
+            native_stock_write_permits: 1,
+            native_stock_write_queue: 128,
+            native_stock_write_queue_timeout_secs: 300,
         });
         let state = AppState {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
@@ -1888,6 +1929,9 @@ mod tests {
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
+            native_stock_write_permits: 1,
+            native_stock_write_queue: 128,
+            native_stock_write_queue_timeout_secs: 300,
         });
         let state = AppState {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
@@ -2042,6 +2086,9 @@ mod tests {
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
+            native_stock_write_permits: 1,
+            native_stock_write_queue: 128,
+            native_stock_write_queue_timeout_secs: 300,
         });
         let state = AppState {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
@@ -2114,6 +2161,9 @@ mod tests {
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
+            native_stock_write_permits: 1,
+            native_stock_write_queue: 128,
+            native_stock_write_queue_timeout_secs: 300,
         });
         let state = AppState {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
@@ -2236,6 +2286,9 @@ mod tests {
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 2,
             oracle_admission_retry_after_secs: 5,
+            native_stock_write_permits: 1,
+            native_stock_write_queue: 128,
+            native_stock_write_queue_timeout_secs: 300,
         });
         let state = AppState {
             oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),

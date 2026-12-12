@@ -35,6 +35,9 @@ pub struct EdgeConfig {
     pub oracle_report_permits: usize,
     pub oracle_report_queue: usize,
     pub oracle_report_queue_timeout_secs: u64,
+    pub native_stock_write_permits: usize,
+    pub native_stock_write_queue: usize,
+    pub native_stock_write_queue_timeout_secs: u64,
     pub oracle_admission_retry_after_secs: u64,
 }
 
@@ -146,6 +149,22 @@ impl EdgeConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5u64)
                 .clamp(1, 60);
+        let native_stock_write_permits = std::env::var("KHITMEE_NATIVE_STOCK_WRITE_PERMITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1usize)
+            .clamp(1, 8);
+        let native_stock_write_queue = std::env::var("KHITMEE_NATIVE_STOCK_WRITE_QUEUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(128usize)
+            .min(512);
+        let native_stock_write_queue_timeout_secs =
+            std::env::var("KHITMEE_NATIVE_STOCK_WRITE_QUEUE_TIMEOUT_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(300u64)
+                .clamp(1, 600);
 
         Ok(Self {
             bind_addr,
@@ -169,6 +188,9 @@ impl EdgeConfig {
             oracle_report_permits,
             oracle_report_queue,
             oracle_report_queue_timeout_secs,
+            native_stock_write_permits,
+            native_stock_write_queue,
+            native_stock_write_queue_timeout_secs,
             oracle_admission_retry_after_secs,
         })
     }

@@ -273,6 +273,9 @@ mod tests {
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
+            native_stock_write_permits: 1,
+            native_stock_write_queue: 128,
+            native_stock_write_queue_timeout_secs: 300,
         };
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();
         assert_eq!(transport, "tcp");
