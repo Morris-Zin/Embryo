@@ -1,0 +1,261 @@
+{
+  "client_voucher_id": "K6S-622e3be1ea-baseline-sale_medium-m9-s0-parity-probe",
+  "company": "Khit Me Distribution",
+  "currency": "USD",
+  "customer": "KM-CUST-0001",
+  "items": [
+    {
+      "item_code": "KM-00001",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00002",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00003",
+      "qty": 7,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00330",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00331",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00332",
+      "qty": 8,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00333",
+      "qty": 6,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00336",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00337",
+      "qty": 7,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00347",
+      "qty": 5,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00354",
+      "qty": 7,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00355",
+      "qty": 5,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00356",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00357",
+      "qty": 8,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00362",
+      "qty": 5,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00363",
+      "qty": 7,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00364",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00365",
+      "qty": 5,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00367",
+      "qty": 8,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00380",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00381",
+      "qty": 5,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00382",
+      "qty": 7,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00383",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00387",
+      "qty": 8,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00422",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00423",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00424",
+      "qty": 6,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00425",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00426",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-00427",
+      "qty": 8,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01212",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01213",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01215",
+      "qty": 6,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01264",
+      "qty": 6,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01265",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01279",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01288",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01289",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01824",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01826",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01827",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01887",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01896",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01924",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-01931",
+      "qty": 4,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-02027",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-02037",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-02120",
+      "qty": 2,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-02142",
+      "qty": 3,
+      "uom": "Nos"
+    },
+    {
+      "item_code": "KM-02143",
+      "qty": 3,
+      "uom": "Nos"
+    }
+  ],
+  "payment_mode": "Cash",
+  "price_list": "Standard Selling",
+  "warehouse": "Dist Hub 1 - KMD"
+}

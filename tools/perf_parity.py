@@ -26,7 +26,7 @@ from tempfile import TemporaryDirectory
 
 from perf_gp_result import GrossProfitResult, UnavailableGrossProfit, build_report_runner_source, classify_gross_profit_result
 
-PROJECT = "khitmee-perf"
+PROJECT = os.environ.get("KHITMEE_PERF_PROJECT", "khitmee-perf")
 FORBIDDEN_PROJECT = "khitmee-erpnext"
 COMPANY = "Khit Me Distribution"
 ALL_SECTIONS = ("gp", "sb", "search", "voucher")

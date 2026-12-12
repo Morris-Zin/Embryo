@@ -1,0 +1,57 @@
+{
+  "containers": {
+    "khitmee-w2-throughput-backend-1": {
+      "cgroup": "/khitmeew2throughput.slice/docker-d84c4b87ec45481e976052fcf870c10cb80704e42a3329d106d2e3dac40d0db3.scope",
+      "cpu.max": "max 100000",
+      "id": "d84c4b87ec45481e976052fcf870c10cb80704e42a3329d106d2e3dac40d0db3",
+      "memory.current": "175120384",
+      "memory.max": "268435456",
+      "memory_limit_bytes": "268435456"
+    },
+    "khitmee-w2-throughput-db-1": {
+      "cgroup": "/khitmeew2throughput.slice/docker-a133ceee1a911e8170fcabc7c7c9398fcfbc412c3fa8c68942f2ebc57c388008.scope",
+      "cpu.max": "max 100000",
+      "id": "a133ceee1a911e8170fcabc7c7c9398fcfbc412c3fa8c68942f2ebc57c388008",
+      "memory.current": "286720000",
+      "memory.max": "402653184",
+      "memory_limit_bytes": "402653184"
+    },
+    "khitmee-w2-throughput-frontend-1": {
+      "cgroup": "/khitmeew2throughput.slice/docker-ffddf2a33d6e9a4c9269228bc4d2f4e8936ba3a7eb7bfd9c0c6be771c93c6b4c.scope",
+      "cpu.max": "max 100000",
+      "id": "ffddf2a33d6e9a4c9269228bc4d2f4e8936ba3a7eb7bfd9c0c6be771c93c6b4c",
+      "memory.current": "8294400",
+      "memory.max": "16777216",
+      "memory_limit_bytes": "16777216"
+    },
+    "khitmee-w2-throughput-khitmee-edge-1": {
+      "cgroup": "/khitmeew2throughput.slice/docker-c439c0f494874fadc5611688e643a36d74869fab8315028cf4cdd4da3bd624cc.scope",
+      "cpu.max": "max 100000",
+      "id": "c439c0f494874fadc5611688e643a36d74869fab8315028cf4cdd4da3bd624cc",
+      "memory.current": "35221504",
+      "memory.max": "134217728",
+      "memory_limit_bytes": "134217728"
+    },
+    "khitmee-w2-throughput-redis-cache-1": {
+      "cgroup": "/khitmeew2throughput.slice/docker-cdd3b9d4440f55f91672ff13a1b58ed621d2b690f760b5a1843266eb33898ffe.scope",
+      "cpu.max": "max 100000",
+      "id": "cdd3b9d4440f55f91672ff13a1b58ed621d2b690f760b5a1843266eb33898ffe",
+      "memory.current": "32120832",
+      "memory.max": "41943040",
+      "memory_limit_bytes": "41943040"
+    },
+    "khitmee-w2-throughput-redis-queue-1": {
+      "cgroup": "/khitmeew2throughput.slice/docker-abc4422e6caf90ccf5558bad8f5b80d6bee756251ab0734845dbaf5b6204d60e.scope",
+      "cpu.max": "max 100000",
+      "id": "abc4422e6caf90ccf5558bad8f5b80d6bee756251ab0734845dbaf5b6204d60e",
+      "memory.current": "11198464",
+      "memory.max": "25165824",
+      "memory_limit_bytes": "25165824"
+    }
+  },
+  "slice": {
+    "cpu.max": "200000 100000",
+    "memory.current": "579547136",
+    "memory.max": "2147483648"
+  }
+}

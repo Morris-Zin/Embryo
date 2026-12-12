@@ -1,0 +1,28 @@
+=== rust_oracle_diff (rollback) edge=http://khitmee-edge:8088 elapsed=7.529s ===
+  [PASS] voucher     pos_cash_10L                 handler=rust       815.7ms diffs=0
+  [PASS] voucher     pos_cash_50L                 handler=rust       810.6ms diffs=0
+  [PASS] voucher     pos_cash_200L                handler=rust      2653.1ms diffs=0
+  [PASS] voucher     price_override_rounding_4L   handler=rust       140.2ms diffs=0
+  [PASS] voucher     credit_sale_3L               handler=rust       110.8ms diffs=0
+  [PASS] voucher     direct_transfer_3L           handler=rust       146.2ms diffs=0
+  [PASS] search      search:KM-00001              handler=rust       368.7ms diffs=0
+  [PASS] search      search:%                     handler=rust         2.2ms diffs=0
+  [PASS] search      search:_                     handler=rust         1.9ms diffs=0
+  [PASS] search      search:definitely-no-such-item-xyz handler=rust         1.6ms diffs=0
+  [PASS] search      search:Angkor Best Beverage 00001 handler=rust         2.3ms diffs=0
+  [PASS] search      search:Beverages             handler=rust         2.6ms diffs=0
+  [PASS] search      search:Angkor Best           handler=rust         2.4ms diffs=0
+  [PASS] search      search:8850000000010         handler=rust         2.3ms diffs=0
+  [PASS] search      search:aNGKOR bEST bEVERAGE 00001 handler=rust         1.7ms diffs=0
+  [PASS] search      search:မရှိသောကုန်ပစ္စည်း    handler=rust         1.3ms diffs=0
+  [PASS] search      search:မြန်မာ                handler=rust         1.3ms diffs=0
+  [PASS] search      search:၀၁၂                   handler=rust         5.5ms diffs=0
+  [PASS] search      search:___no_such_item___    handler=rust         1.7ms diffs=0
+  [PASS] search      limit:0                      handler=rust         2.4ms diffs=0
+  [PASS] search      limit:-3                     handler=rust         1.6ms diffs=0
+  [PASS] search      limit:'2.9'                  handler=rust         1.9ms diffs=0
+  [PASS] search      limit:'invalid'              handler=rust         2.2ms diffs=0
+  [PASS] search      limit:99                     handler=rust         2.7ms diffs=0
+  PERSISTED_WRITES: ok=True persisted_writes=0
+Execution claims: {"native_match": 24}
+VERDICT: PASS

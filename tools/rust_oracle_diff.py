@@ -46,7 +46,7 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
-PROJECT = "khitmee-perf"
+PROJECT = os.environ.get("KHITMEE_PERF_PROJECT", "khitmee-perf")
 FORBIDDEN_PROJECT = "khitmee-erpnext"
 FORBIDDEN_HOSTS = ("khitmee.localhost",)
 FORBIDDEN_PORTS = (18085,)
