@@ -12,14 +12,14 @@ The unresolved parity question is the GL `against` text on that stock-adjustment
 
 The pinned `frappe/erpnext:v16.60.0` oracle has this chain of behavior:
 
-1. `StockLedgerEntry.autoname` assigns every SLE a random lowercase ten-character hash name.
+1. `StockLedgerEntry.autoname` assigns every SLE a lowercase ten-character hash name produced by `frappe.generate_hash`, which the pinned Frappe implementation derives from `secrets.token_hex`; it is deliberately random rather than derived from voucher inputs.
 2. `StockController.get_stock_ledger_details` reads the voucher's SLE rows through `(voucher_type, voucher_no, is_cancelled)` with no `ORDER BY`.
 3. MariaDB chooses `voucher_no_voucher_type_index` for that read. InnoDB secondary-index entries carry the primary key, so the observed row order follows the random SLE hash name for otherwise equal index keys. This order is an implementation artifact, not an SQL ordering contract.
 4. GL generation iterates each item's SLE rows in that unordered result order. For a transfer leg it emits one warehouse-account row and one stock-adjustment counterpart row.
 5. `merge_similar_entries` merges GL rows by account and other accounting dimensions, but its merge key excludes `against`. The first stock-adjustment row encountered therefore supplies the surviving merged row's `against`.
 6. Consequently, the surviving value is the source warehouse stock account when the outward leg's random hash sorts first and the target warehouse stock account when the inward leg's random hash sorts first.
 
-A rollback-only probe repeated identical semantic payloads without committing writes. Across 120 ERPNext postings at 3, 20, and 50 lines, the first leg returned for the first item was the lexicographically smaller random hash 120/120 times. Where an adjustment row existed, its `against` equaled the account corresponding to that first leg in 88/88 cases. Repeating seed 43 at 20 lines four times flipped between `Stock - Dist Hub 1 - KMD` and `Stock - Shop 2 - KMD` in exact correlation with the random leg names. The same payload therefore does not determine the oracle output.
+A rollback-only probe repeated identical semantic payloads without committing writes. Across 120 ERPNext postings at 3, 20, and 50 lines, the first leg returned for the first item was the lexicographically smaller random hash 120/120 times. Where an adjustment row existed, its `against` equaled the account corresponding to that first leg in 88/88 cases. Repeating seed 43 at 20 lines four times flipped between `Stock - Dist Hub 1 - KMD` and `Stock - Shop 2 - KMD` in exact correlation with the random leg names. A second probe replaced only the SLE autonames with controlled values inside the rollback transaction: with the source leg assigned the lower hash, `against` was the source account; with the target leg assigned the lower hash, `against` was the target account, in 8/8 controlled postings. The same payload therefore does not determine the oracle output.
 
 The detailed measurements are in `docs/verification/edge-wave2-large-transfer-native-bottleneck.json`; raw probe output is under `docs/verification/raw/edge-wave2-large-transfer-native-probe-frequency.json`.
 
