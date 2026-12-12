@@ -121,7 +121,10 @@ def find_voucher_group(events: list[QueryEvent], client_id: str) -> dict[str, An
 
     commit_idx = None
     for idx in range(rtt1_idx + 1, len(events)):
-        if classify(events[idx]) == "tx_commit":
+        cls = classify(events[idx])
+        if cls == "tx_begin":
+            return {"client_id": client_id, "error": "missing COMMIT before next BEGIN"}
+        if cls == "tx_commit":
             commit_idx = idx
             break
     if commit_idx is None:
