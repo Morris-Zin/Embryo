@@ -261,6 +261,7 @@ def run_worker(args: argparse.Namespace) -> int:
     case = CASES[args.worker_case]
     frappe = None
     try:
+        os.environ.pop("KHITMEE_EDGE_URL", None)
         frappe, site = connect_frappe(args.site)
         gc.collect()
         warmup_iterations = []
@@ -348,6 +349,8 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
         "PYTHONDONTWRITEBYTECODE=1",
         "-e",
         "PYTHONPATH=/home/frappe/frappe-bench/apps/khitmee_ops:/opt/khitmee-tools",
+        "-e",
+        "KHITMEE_EDGE_URL=",
         "--entrypoint",
         "/home/frappe/frappe-bench/env/bin/python",
         "frappe/erpnext:v16.60.0",
