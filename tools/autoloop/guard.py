@@ -1221,7 +1221,7 @@ class GraphQLNotFoundError(GuardError):
 
 
 class GitHubAPIClient:
-    """Read-only GitHub REST + GraphQL client using stdlib urllib."""
+    """GitHub REST + GraphQL client using stdlib urllib."""
 
     def __init__(self, repo_slug: str, token: str | None = None, api_url: str = "https://api.github.com") -> None:
         self.repo_slug = repo_slug
@@ -1304,6 +1304,114 @@ class GitHubAPIClient:
         if not activity or activity[0].get("after") != head_sha:
             return None
         return activity[0].get("timestamp") or activity[0].get("pushed_at")
+
+    def get_pull_request(self, pr_number: int) -> dict[str, Any]:
+        """Read the live PR head and label list."""
+        pr = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/pulls/{pr_number}")
+        if not isinstance(pr, dict):
+            raise GuardError(f"GitHub API returned malformed pull request {pr_number}")
+        return pr
+
+    def get_latest_commit_status(self, sha: str, context: str) -> dict[str, Any] | None:
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/commits/{sha}/statuses?per_page=100&page={page}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed commit statuses for {sha}")
+                if item.get("context") == context:
+                    return item
+            if len(data) < 100:
+                return None
+            page += 1
+
+    def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+        if state not in {"error", "failure", "pending", "success"}:
+            raise GuardError(f"invalid commit status state {state!r}")
+        self._request_json(
+            f"{self.api_url}/repos/{self.repo_slug}/statuses/{sha}",
+            method="POST",
+            payload={
+                "state": state,
+                "context": context,
+                "description": description[:140],
+            },
+        )
+
+    def get_workflow_run(self, run_id: int) -> dict[str, Any]:
+        data = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/actions/runs/{int(run_id)}")
+        if not isinstance(data, dict):
+            raise GuardError(f"GitHub API returned malformed workflow run {run_id}")
+        return data
+
+    def get_workflow(self, workflow_id: int) -> dict[str, Any]:
+        data = self._request_json(f"{self.api_url}/repos/{self.repo_slug}/actions/workflows/{int(workflow_id)}")
+        if not isinstance(data, dict):
+            raise GuardError(f"GitHub API returned malformed workflow {workflow_id}")
+        return data
+
+    def get_workflow_run_jobs(self, run_id: int) -> list[dict[str, Any]]:
+        jobs: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/actions/runs/{int(run_id)}/jobs"
+                f"?filter=latest&per_page=100&page={page}"
+            )
+            if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+                raise GuardError(f"GitHub API returned malformed jobs for workflow run {run_id}")
+            batch = data["jobs"]
+            for item in batch:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed jobs for workflow run {run_id}")
+                jobs.append(item)
+            if len(batch) < 100:
+                return jobs
+            page += 1
+
+    def get_commit_pulls(self, sha: str) -> list[dict[str, Any]]:
+        pulls: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/commits/{sha}/pulls?per_page=100&page={page}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed pull requests for commit {sha}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed pull requests for commit {sha}")
+                pulls.append(item)
+            if len(data) < 100:
+                return pulls
+            page += 1
+
+    def get_open_pulls_for_head(self, owner: str, branch: str) -> list[dict[str, Any]]:
+        return self.get_pulls_for_head(owner, branch, state="open")
+
+    def get_pulls_for_head(self, owner: str, branch: str, *, state: str = "open") -> list[dict[str, Any]]:
+        if state not in {"open", "closed", "all"}:
+            raise GuardError(f"invalid pull request state filter {state!r}")
+        pulls: list[dict[str, Any]] = []
+        page = 1
+        query = urllib.parse.urlencode({"head": f"{owner}:{branch}", "state": state})
+        while True:
+            data = self._request_json(
+                f"{self.api_url}/repos/{self.repo_slug}/pulls?per_page=100&page={page}&{query}"
+            )
+            if not isinstance(data, list):
+                raise GuardError(f"GitHub API returned malformed pull requests for head {owner}:{branch}")
+            for item in data:
+                if not isinstance(item, dict):
+                    raise GuardError(f"GitHub API returned malformed pull requests for head {owner}:{branch}")
+                pulls.append(item)
+            if len(data) < 100:
+                return pulls
+            page += 1
 
     def get_issue_comments_graphql(self, issue_or_pr_number: int) -> list[dict[str, Any]]:
         query = """
@@ -1614,6 +1722,57 @@ def _has_owner_label_event(
         except (TypeError, ValueError):
             return False
     return False
+
+
+def _publish_label_error(label_name: str, reason: str) -> GuardError:
+    return GuardError(
+        f"publish-time label recheck failed: required label '{label_name}' {reason}; "
+        "ask a trusted owner to re-apply it on the current head"
+    )
+
+
+def _assert_publish_time_pr_state(
+    github_client: Any,
+    *,
+    pr_number: int,
+    head_sha: str,
+    required_labels: set[str],
+    trusted_owners: set[str],
+) -> None:
+    """Re-read the live PR immediately before a successful finalize is published."""
+    try:
+        pushed_at = github_client.get_head_push_time(pr_number, head_sha)
+        pr = github_client.get_pull_request(pr_number)
+        live_events = github_client.get_pr_events(pr_number)
+    except GuardError:
+        raise
+    except Exception as exc:
+        raise GuardError(f"publish-time recheck failed: unable to read live PR state ({exc})") from exc
+
+    if not isinstance(pr, dict):
+        raise GuardError("publish-time recheck failed: live PR response was malformed")
+    live_head = (pr.get("head") or {}).get("sha") if isinstance(pr.get("head"), dict) else None
+    if not live_head:
+        raise GuardError("publish-time recheck failed: live PR response did not include head.sha")
+    if live_head != head_sha:
+        raise GuardError(
+            f"publish-time recheck failed: live PR head {live_head} differs from evaluated head {head_sha}"
+        )
+
+    raw_labels = pr.get("labels")
+    if not isinstance(raw_labels, list):
+        raise GuardError("publish-time recheck failed: live PR response did not include a label list")
+    live_labels: set[str] = set()
+    for item in raw_labels:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise GuardError("publish-time recheck failed: live PR label data was malformed")
+        live_labels.add(item["name"])
+
+    for label_name in sorted(required_labels):
+        if label_name not in live_labels:
+            raise _publish_label_error(label_name, "is no longer present on the live PR")
+        if not _has_owner_label_event(live_events, label_name, trusted_owners, pushed_at):
+            raise _publish_label_error(label_name, "is no longer fresh on the live PR")
 
 
 def _ever_owner_labeled(events: list[dict[str, Any]], label_name: str, trusted_owners: set[str]) -> bool:
@@ -2143,6 +2302,7 @@ def verify_pr_integrity(
     shadow_evidence_path: Path | None = None,
     shadow_legacy_outcomes: dict[str, bool] | None = None,
     report_legacy_integration: Callable[[bool], None] | None = None,
+    publish_status_reporter: Any = None,
     parent_landing: Any = None,
     parent_landing_collector: Callable[[Any, str], Any] | None = None,
 ) -> dict[str, Any]:
@@ -2215,6 +2375,7 @@ def verify_pr_integrity(
         pr_commits_api = github_client.get_pr_commits(pr_number)
 
     label_set = set(pr_labels)
+    publish_required_labels: set[str] = set()
     approval_labels = label_set & {"allow-rule-edit", "allow-auto-merge", "owner-approved"}
     pushed_at = (
         github_client.get_head_push_time(pr_number, resolved_head)
@@ -2227,6 +2388,34 @@ def verify_pr_integrity(
 
     has_autoloop_label = "autoloop" in label_set
     ever_owner_autoloop_labeled = _ever_owner_labeled(pr_events, "autoloop", trusted_owners)
+
+    def report_publish_success() -> None:
+        if mode != "finalize" or github_client is None:
+            return
+
+        def recheck_live_pr() -> None:
+            _assert_publish_time_pr_state(
+                github_client,
+                pr_number=pr_number,
+                head_sha=resolved_head,
+                required_labels=publish_required_labels,
+                trusted_owners=trusted_owners,
+            )
+
+        recheck_live_pr()
+        if publish_status_reporter is not None:
+            publish_status_reporter.report_success()
+            try:
+                recheck_live_pr()
+            except Exception:
+                try:
+                    publish_status_reporter.report_failure()
+                except Exception as retract_error:
+                    raise GuardError(
+                        "publish-time recheck failed after the success status was written, "
+                        f"and the failure status could not be written: {retract_error}"
+                    ) from retract_error
+                raise
 
     # Detect any .autoloop/runs/*.json touched in diff OR in commit history since mb_target
     head_entries_cached = merge_entries if is_fast_forward else None
@@ -2350,6 +2539,8 @@ def verify_pr_integrity(
 
         if not policy_allowed:
             policy_allowed = has_owner_approval("allow-rule-edit")
+            if policy_allowed:
+                publish_required_labels.add("allow-rule-edit")
 
         if not policy_allowed:
             raise GuardError(
@@ -2358,6 +2549,7 @@ def verify_pr_integrity(
 
     # Non-enrolled fast exit (<2s, zero candidate fast-check)
     if not enrolled:
+        report_publish_success()
         return {
             "verdict": "non-enrolled-pass",
             "enrolled": False,
@@ -2940,15 +3132,20 @@ def verify_pr_integrity(
             and info["commit_id"] == resolved_head
             for user, info in effective_reviews.items()
         )
-        if not (has_gh_approval or has_owner_approval("owner-approved")):
+        has_owner_label_approval = has_owner_approval("owner-approved")
+        if not (has_gh_approval or has_owner_label_approval):
             raise GuardError(
                 "review approval requires a trusted owner review or a fresh owner-applied 'owner-approved' label"
             )
+        if has_owner_label_approval and not has_gh_approval:
+            publish_required_labels.add("owner-approved")
 
     if contract.get("merge_mode") == "auto" or "allow-auto-merge" in label_set:
+        publish_required_labels.add("allow-auto-merge")
         if not has_owner_approval("allow-auto-merge"):
             raise GuardError("auto-merge requires a fresh owner-applied 'allow-auto-merge' label")
 
+    report_publish_success()
     return {
         "verdict": "enrolled-pass",
         "enrolled": True,

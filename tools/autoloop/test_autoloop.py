@@ -33,7 +33,13 @@ from autoloop import (
     EXIT_UNSAFE_ROLLBACK,
 )
 from autoloop._test_repo import RepoTemplate
-from autoloop.cli import cmd_bootstrap_repo, cmd_sync_skill, main as cli_main
+from autoloop.cli import (
+    CommitStatusReporter,
+    cmd_bootstrap_repo,
+    cmd_sync_skill,
+    main as cli_main,
+    recover_integrity_status,
+)
 from autoloop.check_tools import doctor
 from autoloop.failures import normalize_failure
 from autoloop.guard import (
@@ -175,6 +181,8 @@ class FakeGitHubClient:
         check_runs: dict[str, list[dict]] | None = None,
         contract_issue_numbers: list[int] | None = None,
         forbid_check_runs: bool = False,
+        live_head_sha: str | None = None,
+        live_labels: list[str] | None = None,
     ) -> None:
         self._events = list(pr_events or [])
         self._pushed_at = pushed_at
@@ -186,9 +194,32 @@ class FakeGitHubClient:
         self._check_runs = dict(check_runs or {})
         self._contract_issue_numbers = list(contract_issue_numbers or [])
         self._forbid_check_runs = bool(forbid_check_runs)
+        self._live_head_sha = live_head_sha
+        self._live_labels = list(live_labels) if live_labels is not None else None
+        self._last_push_checked_head: str | None = None
 
     def get_head_push_time(self, pr_number: int, head_sha: str) -> str | None:
+        self._last_push_checked_head = head_sha
         return self._pushed_at
+
+    def get_pull_request(self, pr_number: int) -> dict:
+        labels = self._live_labels
+        if labels is None:
+            present: set[str] = set()
+            for event in self._events:
+                label = event.get("label")
+                if not label:
+                    continue
+                if event.get("event") == "labeled":
+                    present.add(label)
+                elif event.get("event") == "unlabeled":
+                    present.discard(label)
+            labels = sorted(present)
+        return {
+            "number": int(pr_number),
+            "head": {"sha": self._live_head_sha or self._last_push_checked_head},
+            "labels": [{"name": label} for label in labels],
+        }
 
     def get_pr_events(self, pr_number: int) -> list[dict]:
         return list(self._events)
@@ -220,6 +251,117 @@ class FakeGitHubClient:
         if self._forbid_check_runs:
             raise GuardError("403 Resource not accessible by integration (checks:read absent)")
         return list(self._check_runs.get(ref, []))
+
+
+class RecoveryGitHubClient:
+    def __init__(
+        self,
+        head_sha: str,
+        *,
+        conclusion: str = "success",
+        latch_time: str = "2026-01-01T00:00:00Z",
+        prs: dict[int, dict] | None = None,
+        run_pull_numbers: tuple[int, ...] = (55,),
+        branch_pull_numbers: tuple[int, ...] = (),
+        commit_pull_numbers: tuple[int, ...] = (55,),
+        workflow_run_overrides: dict | None = None,
+        workflow_overrides: dict | None = None,
+        head_repo_full_name: str = "Morris-Zin/Embryo",
+        head_branch: str = "feature",
+    ) -> None:
+        self.head_sha = head_sha
+        self.conclusion = conclusion
+        self.latch_time = latch_time
+        self.prs = prs or {55: {"state": "open", "sha": head_sha}}
+        self.run_pull_numbers = run_pull_numbers
+        self.branch_pull_numbers = branch_pull_numbers
+        self.commit_pull_numbers = commit_pull_numbers
+        self.workflow_run_overrides = dict(workflow_run_overrides or {})
+        self.workflow_overrides = dict(workflow_overrides or {})
+        self.head_repo_full_name = head_repo_full_name
+        self.head_branch = head_branch
+        self.events: list[dict] = []
+        self.writes: list[tuple[str, str, str]] = []
+        self.after_success = None
+
+    def get_workflow_run(self, run_id: int) -> dict:
+        run = {
+            "id": run_id,
+            "head_sha": self.head_sha,
+            "path": ".github/workflows/autoloop-gate.yml",
+            "workflow_id": 501,
+            "head_branch": self.head_branch,
+            "head_repository": {"full_name": self.head_repo_full_name},
+            "display_title": "Autoloop Gate PR #55",
+            "created_at": "2026-01-01T00:05:00Z",
+            "run_started_at": "2026-01-01T00:05:00Z",
+            "pull_requests": [{"number": number} for number in self.run_pull_numbers],
+        }
+        run.update(self.workflow_run_overrides)
+        return run
+
+    def get_workflow(self, workflow_id: int) -> dict:
+        workflow = {
+            "id": workflow_id,
+            "path": ".github/workflows/autoloop-gate.yml",
+            "name": "Autoloop Gate",
+        }
+        workflow.update(self.workflow_overrides)
+        return workflow
+
+    def get_workflow_run_jobs(self, run_id: int) -> list[dict]:
+        return [{
+            "name": "autoloop-integrity",
+            "conclusion": self.conclusion,
+            "started_at": "2026-01-01T00:09:00Z",
+            "completed_at": "2026-01-01T00:10:00Z",
+        }]
+
+    def get_pulls_for_head(self, owner: str, branch: str, *, state: str = "open") -> list[dict]:
+        del owner, branch
+        pulls = [
+            {"number": number, "state": self.prs.get(number, {}).get("state", "open")}
+            for number in self.branch_pull_numbers
+        ]
+        if state == "all":
+            return pulls
+        return [item for item in pulls if item["state"] == state]
+
+    def get_commit_pulls(self, sha: str) -> list[dict]:
+        del sha
+        return [
+            {"number": number, "state": self.prs.get(number, {}).get("state", "open")}
+            for number in self.commit_pull_numbers
+        ]
+
+    def get_pull_request(self, pr_number: int) -> dict:
+        spec = self.prs.get(pr_number, {})
+        labels = spec.get("labels", ["owner-approved"])
+        return {
+            "number": pr_number,
+            "state": spec.get("state", "open"),
+            "head": {
+                "sha": spec.get("sha", self.head_sha),
+                "ref": spec.get("ref", self.head_branch),
+                "repo": {"full_name": spec.get("repo_full_name", self.head_repo_full_name)},
+            },
+            "labels": [{"name": label} for label in labels],
+            "created_at": spec.get("created_at", "2026-01-01T00:00:00Z"),
+        }
+
+    def get_pr_events(self, pr_number: int) -> list[dict]:
+        del pr_number
+        return list(self.events)
+
+    def get_latest_commit_status(self, sha: str, context: str) -> dict:
+        del sha
+        return {"context": context, "state": "failure", "created_at": self.latch_time}
+
+    def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+        del description
+        self.writes.append((sha, state, context))
+        if state == "success" and self.after_success is not None:
+            self.after_success(self)
 
 
 @cache
@@ -609,6 +751,601 @@ class TestScenario2MultiShardCodeTreeAndStickiness(unittest.TestCase):
                 pr_labels=["autoloop"],
                 github_client=gh_client,
             )
+
+
+class TestPublishTimeLabelRecheck(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.lock_dir = Path(self._tmp.name) / "locks"
+        self.repo = _create_temp_repo(Path(self._tmp.name))
+        self.main_sha = _template_main_sha()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _label_event(self, label: str, created_at: str, event: str = "labeled") -> dict:
+        return {"event": event, "label": label, "actor": "Morris-Zin", "created_at": created_at}
+
+    def _fresh_events(self) -> list[dict]:
+        return [
+            {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+            self._label_event("owner-approved", "2026-11-29T13:00:00Z"),
+            self._label_event("allow-auto-merge", "2026-11-29T13:01:00Z"),
+        ]
+
+    def _prepare_auto_contract_pr(self, client: FakeGitHubClient) -> dict:
+        run_id = "label-race"
+        _git(self.repo, "checkout", "-b", "feat/label-race")
+        init_run(
+            self.repo,
+            run_id,
+            "Publish label race fixture",
+            merge_mode="auto",
+            issue_number=10,
+            pr_number=55,
+            base_branch="main",
+            base_sha=self.main_sha,
+            lock_dir=self.lock_dir,
+        )
+        complete_grill(
+            self.repo,
+            run_id,
+            summary="One code shard",
+            shards={"code": ["src/a.py"]},
+            lock_dir=self.lock_dir,
+        )
+        lock_run(self.repo, run_id, base_sha=self.main_sha, pr_number=55, lock_dir=self.lock_dir)
+        published = publish_contract(self.repo, run_id, lock_dir=self.lock_dir)
+        start_shard(self.repo, run_id, "code", lock_dir=self.lock_dir)
+        _write_lf(self.repo / "src/a.py", "def a():\n    return 42\n")
+        _git(self.repo, "add", "src/a.py")
+        _git(self.repo, "commit", "-m", "implement label race fixture")
+        implementation_head = _git(self.repo, "rev-parse", "HEAD")
+        code_hash = compute_code_tree_sha256(self.repo, implementation_head, run_id=run_id)
+        record_shard_pass(
+            self.repo,
+            run_id,
+            "code",
+            code_tree_sha256=code_hash,
+            head_sha=implementation_head,
+            lock_dir=self.lock_dir,
+        )
+        submit_for_review(self.repo, run_id, lock_dir=self.lock_dir)
+        record_review(
+            self.repo, run_id, stage="cloud", verdict="pass", reviewer="cloud-reviewer",
+            code_tree_sha256=code_hash, lock_dir=self.lock_dir,
+        )
+        record_review(
+            self.repo, run_id, stage="deep", verdict="pass", reviewer="deep-reviewer",
+            code_tree_sha256=code_hash, lock_dir=self.lock_dir,
+        )
+        _git(self.repo, "add", f".autoloop/runs/{run_id}.json")
+        _git(self.repo, "commit", "-m", "checkpoint label race fixture")
+        final_head = _git(self.repo, "rev-parse", "HEAD")
+        client._comments[10] = [{
+            "author": "Morris-Zin",
+            "editor": None,
+            "lastEditedAt": None,
+            "body": published["comment_markdown"],
+        }]
+        return dict(
+            base_sha=self.main_sha,
+            head_sha=final_head,
+            pr_number=55,
+            pr_author="worker",
+            pr_labels=["autoloop", "owner-approved", "allow-auto-merge"],
+            base_branch="main",
+            github_client=client,
+            mode="finalize",
+            candidate_checks_result="success",
+            trusted_shard_results={"code": code_hash},
+        )
+
+    def _client(self, events: list[dict], **kwargs) -> FakeGitHubClient:
+        return FakeGitHubClient(
+            pr_events=events,
+            pushed_at="2026-11-29T12:00:00Z",
+            **kwargs,
+        )
+
+    def test_publish_recheck_fails_when_owner_label_is_retracted_after_scan(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("owner-approved", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(retracted)
+                return list(self._events)
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "owner-approved.*re-apply"):
+            verify_pr_integrity(self.repo, **kwargs)
+        self.assertGreaterEqual(client.event_reads, 2)
+
+    def test_publish_recheck_fails_when_auto_merge_label_is_retracted_after_scan(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("allow-auto-merge", "2026-11-29T13:30:00Z", "unlabeled")]
+
+        class RetractingClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(pr_events=fresh, pushed_at="2026-11-29T12:00:00Z")
+                self.event_reads = 0
+
+            def get_pr_events(self, pr_number: int) -> list[dict]:
+                self.event_reads += 1
+                if self.event_reads > 1:
+                    self._events = list(retracted)
+                return list(self._events)
+
+        client = RetractingClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "allow-auto-merge.*re-apply"):
+            verify_pr_integrity(self.repo, **kwargs)
+
+    def test_publish_recheck_fails_when_live_head_changed(self) -> None:
+        client = self._client(self._fresh_events(), live_head_sha="0" * 40)
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "live PR head.*differs"):
+            verify_pr_integrity(self.repo, **kwargs)
+
+    def test_publish_recheck_passes_when_labels_remain_present_and_fresh(self) -> None:
+        client = self._client(self._fresh_events())
+        kwargs = self._prepare_auto_contract_pr(client)
+        self.assertEqual(verify_pr_integrity(self.repo, **kwargs)["verdict"], "enrolled-pass")
+
+    def test_post_publish_recheck_retracts_the_success_latch(self) -> None:
+        fresh = self._fresh_events()
+        retracted = fresh + [self._label_event("owner-approved", "2026-11-29T13:30:00Z", "unlabeled")]
+        client = self._client(fresh)
+        writes: list[str] = []
+
+        class Reporter:
+            def report_success(self) -> None:
+                writes.append("success")
+                client._events = list(retracted)
+
+            def report_failure(self) -> None:
+                writes.append("failure")
+
+        kwargs = self._prepare_auto_contract_pr(client)
+        with self.assertRaisesRegex(GuardError, "owner-approved.*re-apply"):
+            verify_pr_integrity(self.repo, publish_status_reporter=Reporter(), **kwargs)
+        self.assertEqual(writes, ["success", "failure"])
+
+    def test_paginated_failure_latch_is_found_and_finalize_clears_it(self) -> None:
+        class PaginatedStatusClient(FakeGitHubClient):
+            api_url = "https://api.github.test"
+            repo_slug = "Morris-Zin/Embryo"
+            get_latest_commit_status = GitHubAPIClient.get_latest_commit_status
+
+            def __init__(self) -> None:
+                super().__init__(
+                    pr_events=[
+                        {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+                        {"event": "labeled", "label": "owner-approved", "actor": "Morris-Zin", "created_at": "2026-11-29T13:00:00Z"},
+                        {"event": "labeled", "label": "allow-auto-merge", "actor": "Morris-Zin", "created_at": "2026-11-29T13:01:00Z"},
+                    ],
+                    pushed_at="2026-11-29T12:00:00Z",
+                )
+                self.target_sha = ""
+                self.pages_read: list[int] = []
+                self.status_writes: list[tuple[str, str, str]] = []
+
+            def _request_json(self, url: str, *, method: str = "GET", payload: dict | None = None):
+                del payload
+                self.assertion = method
+                page = int(url.rsplit("page=", 1)[1])
+                self.pages_read.append(page)
+                if page == 1:
+                    return [
+                        {"context": f"other-{index}", "state": "failure"}
+                        for index in range(100)
+                    ]
+                if page == 2:
+                    return [{
+                        "context": "autoloop-integrity",
+                        "state": "failure",
+                        "created_at": "2026-11-29T13:20:00Z",
+                    }]
+                return []
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                del description
+                self.status_writes.append((sha, state, context))
+
+        client = PaginatedStatusClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        client.target_sha = kwargs["head_sha"]
+        reporter = CommitStatusReporter(
+            client,
+            head_sha=kwargs["head_sha"],
+            context="autoloop-integrity",
+        )
+
+        result = verify_pr_integrity(self.repo, publish_status_reporter=reporter, **kwargs)
+
+        self.assertEqual(result["verdict"], "enrolled-pass")
+        self.assertEqual(client.pages_read, [1, 2])
+        self.assertEqual(
+            client.status_writes,
+            [(kwargs["head_sha"], "success", "autoloop-integrity")],
+        )
+
+    def test_commit_status_lookup_fails_closed_on_malformed_page(self) -> None:
+        client = GitHubAPIClient("Morris-Zin/Embryo", token="")
+        client._request_json = lambda url, **kwargs: {"unexpected": "object"}
+        with self.assertRaisesRegex(GuardError, "malformed commit statuses"):
+            client.get_latest_commit_status("a" * 40, "autoloop-integrity")
+
+    def test_fork_finalize_leaves_status_recovery_to_the_trusted_workflow(self) -> None:
+        class StatusCapableClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__(
+                    pr_events=[
+                        {"event": "labeled", "label": "autoloop", "actor": "Morris-Zin"},
+                        {"event": "labeled", "label": "owner-approved", "actor": "Morris-Zin", "created_at": "2026-11-29T13:00:00Z"},
+                        {"event": "labeled", "label": "allow-auto-merge", "actor": "Morris-Zin", "created_at": "2026-11-29T13:01:00Z"},
+                    ],
+                    pushed_at="2026-11-29T12:00:00Z",
+                )
+                self.status_writes: list[tuple[str, str, str]] = []
+
+            def get_latest_commit_status(self, sha: str, context: str) -> dict:
+                return {"context": context, "state": "failure"}
+
+            def create_commit_status(self, sha: str, *, state: str, context: str, description: str) -> None:
+                del description
+                self.status_writes.append((sha, state, context))
+
+        client = StatusCapableClient()
+        kwargs = self._prepare_auto_contract_pr(client)
+        event_path = Path(self._tmp.name) / "fork-event.json"
+        event_path.write_text(json.dumps({
+            "pull_request": {
+                "number": kwargs["pr_number"],
+                "body": "",
+                "user": {"login": kwargs["pr_author"]},
+                "base": {"sha": kwargs["base_sha"], "ref": "main"},
+                "head": {
+                    "sha": kwargs["head_sha"],
+                    "repo": {"full_name": "contributor/Embryo", "fork": True},
+                },
+                "labels": [{"name": label} for label in kwargs["pr_labels"]],
+            },
+            "repository": {"full_name": "Morris-Zin/Embryo"},
+        }), encoding="utf-8")
+        shard_results = base64.b64encode(
+            json.dumps(kwargs["trusted_shard_results"], separators=(",", ":")).encode("utf-8")
+        ).decode("ascii")
+        argv = [
+            "--repo", str(self.repo),
+            "verify-pr-integrity",
+            "--mode", "finalize",
+            "--event-path", str(event_path),
+            "--repo-slug", "Morris-Zin/Embryo",
+            "--candidate-checks-result", "success",
+            "--trusted-shard-results-b64", shard_results,
+            "--publish-status-context", "autoloop-integrity",
+        ]
+
+        with (
+            mock.patch("autoloop.cli._github_client_factory", return_value=client),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            status = cli_main(argv)
+
+        self.assertEqual(status, 0)
+        self.assertEqual(client.status_writes, [])
+
+    def test_recovery_writes_success_only_for_successful_integrity_on_live_head(self) -> None:
+        head_sha = "b" * 40
+
+        client = RecoveryGitHubClient(head_sha)
+        event_path = Path(self._tmp.name) / "workflow-run-event.json"
+        event_path.write_text(json.dumps({
+            "workflow": client.get_workflow(501),
+            "workflow_run": client.get_workflow_run(77),
+        }), encoding="utf-8")
+        recovered = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+            event_path=event_path,
+        )
+        self.assertTrue(recovered["published"])
+        self.assertEqual(recovered["pr_number"], 55)
+        self.assertEqual(client.writes, [(head_sha, "success", "autoloop-integrity")])
+
+        moved_head_prs = {55: {"state": "open", "sha": "c" * 40}}
+        for client in (
+            RecoveryGitHubClient(head_sha, conclusion="failure"),
+            RecoveryGitHubClient(head_sha, prs=moved_head_prs),
+            RecoveryGitHubClient(head_sha, latch_time="2026-01-01T00:10:00Z"),
+        ):
+            with self.subTest(reason=client.conclusion, latch_time=client.latch_time):
+                skipped = recover_integrity_status(
+                    client,
+                    run_id=77,
+                    head_sha=head_sha,
+                    context="autoloop-integrity",
+                )
+                self.assertFalse(skipped["published"])
+                self.assertEqual(client.writes, [])
+
+    def test_recovery_rejects_successful_job_from_unexpected_workflow(self) -> None:
+        head_sha = "b" * 40
+        cases = (
+            ("run path", {"workflow_run_overrides": {"path": ".github/workflows/pr-controlled.yml"}}),
+            ("workflow path", {"workflow_overrides": {"path": ".github/workflows/pr-controlled.yml"}}),
+            ("workflow name", {"workflow_overrides": {"name": "PR Controlled Gate"}}),
+        )
+        for label, kwargs in cases:
+            with self.subTest(identity=label):
+                client = RecoveryGitHubClient(head_sha, **kwargs)
+                with self.assertRaisesRegex(GuardError, "expected Autoloop Gate workflow"):
+                    recover_integrity_status(
+                        client,
+                        run_id=77,
+                        head_sha=head_sha,
+                        context="autoloop-integrity",
+                    )
+                self.assertEqual(client.writes, [])
+
+    def test_recovery_fails_closed_on_missing_or_malformed_workflow_identity(self) -> None:
+        head_sha = "b" * 40
+        cases = (
+            ("run path", {"workflow_run_overrides": {"path": None}}),
+            ("run workflow id", {"workflow_run_overrides": {"workflow_id": None}}),
+            ("workflow name", {"workflow_overrides": {"name": None}}),
+            ("workflow path", {"workflow_overrides": {"path": None}}),
+        )
+        for label, kwargs in cases:
+            with self.subTest(identity=label):
+                client = RecoveryGitHubClient(head_sha, **kwargs)
+                with self.assertRaises(GuardError):
+                    recover_integrity_status(
+                        client,
+                        run_id=77,
+                        head_sha=head_sha,
+                        context="autoloop-integrity",
+                    )
+                self.assertEqual(client.writes, [])
+
+        client = RecoveryGitHubClient(head_sha)
+        event_path = Path(self._tmp.name) / "workflow-run-event-missing-identity.json"
+        event_path.write_text(json.dumps({"workflow_run": client.get_workflow_run(77)}), encoding="utf-8")
+        with self.assertRaisesRegex(GuardError, "did not include workflow metadata"):
+            recover_integrity_status(
+                client,
+                run_id=77,
+                head_sha=head_sha,
+                context="autoloop-integrity",
+                event_path=event_path,
+            )
+        self.assertEqual(client.writes, [])
+
+    def test_recovery_does_not_transfer_verified_success_to_another_pr(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(
+            head_sha,
+            prs={
+                55: {"state": "closed", "sha": head_sha},
+                56: {"state": "open", "sha": head_sha},
+            },
+            run_pull_numbers=(55,),
+            branch_pull_numbers=(55, 56),
+            commit_pull_numbers=(55, 56),
+        )
+
+        skipped = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+        )
+
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "live-pr-not-verified")
+        self.assertEqual(skipped["pr_number"], 56)
+        self.assertEqual(client.writes, [])
+
+        ambiguous_run = RecoveryGitHubClient(
+            head_sha,
+            prs={
+                55: {"state": "open", "sha": head_sha},
+                56: {"state": "closed", "sha": head_sha},
+            },
+            run_pull_numbers=(55, 56),
+            branch_pull_numbers=(55,),
+            commit_pull_numbers=(55, 56),
+        )
+        with redirect_stderr(io.StringIO()):
+            skipped = recover_integrity_status(
+                ambiguous_run,
+                run_id=77,
+                head_sha=head_sha,
+                context="autoloop-integrity",
+            )
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "verified-pr-not-established")
+        self.assertEqual(ambiguous_run.writes, [])
+
+    def test_recovery_does_not_publish_when_live_pr_match_is_ambiguous(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(
+            head_sha,
+            prs={
+                55: {"state": "open", "sha": head_sha},
+                56: {"state": "open", "sha": head_sha},
+            },
+            run_pull_numbers=(55,),
+            branch_pull_numbers=(55, 56),
+            commit_pull_numbers=(55, 56),
+        )
+
+        skipped = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+        )
+
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "live-head-not-unique")
+        self.assertEqual(client.writes, [])
+
+    def test_recovery_without_pr_association_fails_closed_on_reused_fork_branch(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(
+            head_sha,
+            prs={
+                54: {"state": "closed", "sha": "a" * 40},
+                55: {"state": "open", "sha": head_sha},
+            },
+            run_pull_numbers=(),
+            branch_pull_numbers=(54, 55),
+            commit_pull_numbers=(55,),
+            head_repo_full_name="contributor/Embryo",
+        )
+
+        with redirect_stderr(io.StringIO()) as stderr:
+            skipped = recover_integrity_status(
+                client,
+                run_id=77,
+                head_sha=head_sha,
+                context="autoloop-integrity",
+            )
+
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "verified-pr-not-established")
+        self.assertIn("no success status was written", skipped["operator_message"])
+        self.assertIn("re-run the Autoloop Gate or re-apply the required labels", stderr.getvalue())
+        self.assertEqual(client.writes, [])
+
+    def test_recovery_ignores_display_title_without_pr_association(self) -> None:
+        head_sha = "b" * 40
+        prs = {
+            54: {"state": "closed", "sha": "a" * 40},
+            55: {"state": "open", "sha": head_sha},
+        }
+        for label, title in (
+            ("exact", "Autoloop Gate PR #55"),
+            ("missing", None),
+            ("malformed", "Autoloop Gate PR #55 "),
+            ("mismatched", "Autoloop Gate PR #54"),
+        ):
+            with self.subTest(title=label):
+                client = RecoveryGitHubClient(
+                    head_sha,
+                    prs=prs,
+                    run_pull_numbers=(),
+                    branch_pull_numbers=(54, 55),
+                    commit_pull_numbers=(55,),
+                    workflow_run_overrides={"display_title": title},
+                )
+                with redirect_stderr(io.StringIO()):
+                    skipped = recover_integrity_status(
+                        client,
+                        run_id=77,
+                        head_sha=head_sha,
+                        context="autoloop-integrity",
+                    )
+                self.assertFalse(skipped["published"])
+                self.assertEqual(skipped["reason"], "verified-pr-not-established")
+                self.assertEqual(client.writes, [])
+
+    def test_recovery_can_use_event_pr_association_when_live_run_omits_it(self) -> None:
+        head_sha = "b" * 40
+        client = RecoveryGitHubClient(
+            head_sha,
+            prs={
+                54: {"state": "closed", "sha": "a" * 40},
+                55: {"state": "open", "sha": head_sha},
+            },
+            run_pull_numbers=(),
+            branch_pull_numbers=(54, 55),
+            commit_pull_numbers=(55,),
+            head_repo_full_name="contributor/Embryo",
+        )
+        event_run = client.get_workflow_run(77)
+        event_run["pull_requests"] = [{"number": 55}]
+        event_path = Path(self._tmp.name) / "workflow-run-event-associated.json"
+        event_path.write_text(json.dumps({
+            "workflow": client.get_workflow(501),
+            "workflow_run": event_run,
+        }), encoding="utf-8")
+
+        recovered = recover_integrity_status(
+            client,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+            event_path=event_path,
+        )
+
+        self.assertTrue(recovered["published"])
+        self.assertEqual(recovered["pr_number"], 55)
+        self.assertEqual(client.writes, [(head_sha, "success", "autoloop-integrity")])
+
+    def test_recovery_still_checks_pr_creation_time(self) -> None:
+        head_sha = "b" * 40
+        replacement = RecoveryGitHubClient(
+            head_sha,
+            prs={55: {"state": "open", "sha": head_sha, "created_at": "2026-01-01T00:06:00Z"}},
+        )
+        skipped = recover_integrity_status(
+            replacement,
+            run_id=77,
+            head_sha=head_sha,
+            context="autoloop-integrity",
+        )
+        self.assertFalse(skipped["published"])
+        self.assertEqual(skipped["reason"], "live-pr-created-after-workflow-run")
+        self.assertEqual(replacement.writes, [])
+
+    def test_recovery_recheck_retracts_success_when_label_is_removed_during_publish(self) -> None:
+        head_sha = "b" * 40
+
+        for mutation in ("reapplied", "missing"):
+            with self.subTest(mutation=mutation):
+                client = RecoveryGitHubClient(head_sha)
+
+                def mutate_success(write_client: RecoveryGitHubClient) -> None:
+                    write_client.events.append({
+                        "event": "unlabeled",
+                        "label": "owner-approved",
+                        "created_at": "2026-01-01T00:09:30Z",
+                    })
+                    if mutation == "reapplied":
+                        write_client.events.append({
+                            "event": "labeled",
+                            "label": "owner-approved",
+                            "created_at": "2026-01-01T00:09:31Z",
+                        })
+                    else:
+                        write_client.prs[55]["labels"] = []
+
+                client.after_success = mutate_success
+                with self.assertRaisesRegex(GuardError, "post-recovery recheck failed"):
+                    recover_integrity_status(
+                        client,
+                        run_id=77,
+                        head_sha=head_sha,
+                        context="autoloop-integrity",
+                    )
+                self.assertEqual(
+                    client.writes,
+                    [(head_sha, "success", "autoloop-integrity"), (head_sha, "failure", "autoloop-integrity")],
+                )
 
 
 class TestScenario3FindingsSafeguardsAndZeroReviewer(unittest.TestCase):

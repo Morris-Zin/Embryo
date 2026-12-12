@@ -1,0 +1,129 @@
+name: Autoloop Status Retract
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] No checkout or PR-head code execution; only writes a fail-closed status.
+    types: [unlabeled]
+  workflow_run: # zizmor: ignore[dangerous-triggers] Trusted default-branch helper only; no checkout or execution of PR-head code.
+    workflows: ["Autoloop Gate"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: autoloop-status-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  retract-stale-green:
+    name: retract-stale-green
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Mark autoloop-integrity failing on the live head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PR_JSON="$(curl --fail-with-body --silent --show-error \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${REPOSITORY}/pulls/${PR_NUMBER}")"
+          LIVE_HEAD="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["head"]["sha"])' <<<"${PR_JSON}")"
+          if ! [[ "${LIVE_HEAD}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: unable to resolve the live PR head" >&2
+            exit 3
+          fi
+          curl --fail-with-body --silent --show-error -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/json" \
+            "${GITHUB_API_URL}/repos/${REPOSITORY}/statuses/${LIVE_HEAD}" \
+            -d '{"state":"failure","context":"autoloop-integrity","description":"Autoloop approval label input changed; rerun the gate before merging"}'
+
+  recover-verified-green:
+    name: recover-verified-green
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Checkout trusted default branch recovery helper
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python for recovery helper
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12.12"
+
+      - name: Install portable recovery tooling when needed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f tools/autoloop/cli.py ]; then
+            echo "Using trusted default-branch Autoloop sources."
+            exit 0
+          fi
+          python -I - <<'PY'
+          import os, subprocess, venv
+          from pathlib import Path
+
+          requirements = Path(".autoloop/ci-requirements.txt")
+          if not requirements.is_file():
+              raise SystemExit("ERROR: portable recovery requires .autoloop/ci-requirements.txt")
+          directory = Path(os.environ["RUNNER_TEMP"]) / "autoloop-recovery-venv"
+          venv.create(directory, with_pip=True)
+          python = directory / "bin" / "python"
+          subprocess.run(
+              [str(python), "-I", "-m", "pip", "--isolated", "install", "--require-hashes",
+               "--only-binary=:all:", "-r", str(requirements)],
+              check=True,
+          )
+          subprocess.run(
+              [str(python), "-I", "-B", "-m", "autoloop.cli", "--help"],
+              check=True,
+              stdout=subprocess.DEVNULL,
+          )
+          PY
+
+      - name: Restore autoloop-integrity only after a successful integrity job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: unable to resolve the evaluated workflow head" >&2
+            exit 3
+          fi
+          if [ -f tools/autoloop/cli.py ]; then
+            python -B tools/autoloop/cli.py recover-status-latch \
+              --repo-slug "${REPOSITORY}" \
+              --run-id "${RUN_ID}" \
+              --head-sha "${HEAD_SHA}" \
+              --context autoloop-integrity \
+              --event-path "${GITHUB_EVENT_PATH}"
+          else
+            "${RUNNER_TEMP}/autoloop-recovery-venv/bin/python" -I -B -m autoloop.cli recover-status-latch \
+              --repo-slug "${REPOSITORY}" \
+              --run-id "${RUN_ID}" \
+              --head-sha "${HEAD_SHA}" \
+              --context autoloop-integrity \
+              --event-path "${GITHUB_EVENT_PATH}"
+          fi
