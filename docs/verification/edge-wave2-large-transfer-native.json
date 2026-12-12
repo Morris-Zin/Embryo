@@ -1,0 +1,129 @@
+{
+  "schema": "edge-wave2-large-transfer-native-final-v1",
+  "generated_at_utc": "2026-12-12T10:48:00Z",
+  "slug": "large-transfer-native",
+  "baseline_commit": "eaca07fc",
+  "decision": {
+    "status": "stopped_after_phase_1_root_cause",
+    "implemented": false,
+    "summary": "The bottleneck is material, but exact native implementation is impossible under the unchanged exact-row parity contract because pinned ERPNext chooses the stock-adjustment GL against value through random SLE hash names and an unordered SQL read. The existing guard remains unchanged.",
+    "guard_changed": false,
+    "comparator_changed": false,
+    "tolerance_changed": false,
+    "proposed_adr": "docs/adr/0018-material-transfer-adjustment-against-nondeterminism.md",
+    "proposed_adr_sha256": "a8a076dd18316a50547fa513503a7a34663aa6bded09c511d7f84841c5021f22",
+    "phase1_receipt": "docs/verification/edge-wave2-large-transfer-native-bottleneck.json",
+    "phase1_receipt_sha256": "a414ebd97114dab208b204135b6ede9370ba40bfed7cd8d31793c42c2021e8c2"
+  },
+  "objective_metric_result": {
+    "metric": "direct Material Transfer submit latency, concurrency 1, rollback-only isolated perf fixture",
+    "medians": {
+      "20_lines": {
+        "estimated_fallback_total_ms": 441.846,
+        "forced_native_internal_ms": 11.175,
+        "oracle_submit_ms": 436.686,
+        "guard_prework_ms": 4.863,
+        "oracle_sql_statements_median": 866.0
+      },
+      "50_lines_seasonal_shape": {
+        "estimated_fallback_total_ms": 1031.639,
+        "forced_native_internal_ms": 19.742,
+        "oracle_submit_ms": 1023.408,
+        "guard_prework_ms": 7.953,
+        "oracle_sql_statements_median": 2036.0
+      },
+      "200_lines": {
+        "estimated_fallback_total_ms": 4310.375,
+        "forced_native_internal_ms": 78.685,
+        "oracle_submit_ms": 4280.205,
+        "guard_prework_ms": 30.009,
+        "oracle_sql_statements_median": 7886.0
+      }
+    },
+    "sample_count_per_arm": 8,
+    "fallback_attribution": "ERPNext posting is 98.8%-99.3% of estimated fallback cost; Edge pre-fallback work is 0.7%-1.1%; measured proxy transport is below 0.1%.",
+    "frequency": "Adjustment rows appeared in 7/10 independent 50-line seasonal-shape baskets and 8/10 independent 20-line baskets; prior evidence saw 100/100 independent 200-line seeds fall back.",
+    "ab_results": null,
+    "ab_reason": "There is no candidate binary: exact native behavior cannot be implemented without owner approval to change the parity contract or upstream ERPNext ordering. The forced-native binary was measurement-only and was not a candidate."
+  },
+  "root_cause_result": {
+    "deterministic_input_observable_by_edge": false,
+    "causal_input": "relative lexical order of random Stock Ledger Entry primary-key hash names",
+    "randomness_source": "frappe.generate_hash uses secrets.token_hex in the pinned Frappe image",
+    "unordered_read": "StockController.get_stock_ledger_details has no ORDER BY",
+    "merge_behavior": "merge_similar_entries excludes against from the merge key, so the first encountered stock-adjustment counterpart survives",
+    "controlled_reproduction": "8/8 controlled rollback postings followed the deliberately assigned low/high SLE hash ordering",
+    "correlational_reproduction": "88/88 adjusted rollback postings had against equal to the account of the first unordered leg; 120/120 first legs were the lexicographically smaller random hash"
+  },
+  "validation": {
+    "offline_fast_check": {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "passed": true,
+      "elapsed_seconds": 31.12,
+      "checks": [
+        "ruff_and_dev_deps",
+        "javascript",
+        "bash",
+        "zizmor_workflows",
+        "compose",
+        "knip",
+        "autoloop_lint",
+        "guardrails",
+        "python"
+      ]
+    },
+    "rust_workspace_tests": {
+      "command": "docker run --rm -v <repo>/backend-rust:/work -v khitmee-cargo-registry:/usr/local/cargo/registry -v khitmee-w2-large-transfer-test-target:/target -w /work khitmee-rust-builder:local bash -lc 'CARGO_TARGET_DIR=/target /usr/local/cargo/bin/cargo test --locked --release --workspace'",
+      "passed": true,
+      "tests_passed": 152,
+      "tests_failed": 0,
+      "elapsed_seconds": 72
+    },
+    "rust_oracle_diff_voucher": {
+      "command": "python3 tools/rust_oracle_diff.py --mode rollback --sections voucher --sizes 10,50,200 --transfer-lines 3 --seed 42 --edge-url http://w2-large-transfer-guard:8088 --parity-token khitmee-local-parity --json-out tmp-wave2/rust-oracle-diff-voucher.json",
+      "passed": true,
+      "elapsed_seconds": 8.633,
+      "execution_claim_counts": {
+        "native_match": 6
+      },
+      "cases": [
+        "pos_cash_10L",
+        "pos_cash_50L",
+        "pos_cash_200L",
+        "price_override_rounding_4L",
+        "credit_sale_3L",
+        "direct_transfer_3L"
+      ],
+      "diff_count_total": 0,
+      "persisted_writes": 0,
+      "raw_json": "docs/verification/raw/edge-wave2-large-transfer-native-rust-oracle-diff-voucher.json",
+      "raw_json_sha256": "11f234d1d82d83899d5f0b2f2f464e4b3c6f9dc01f90b1a68f4e691eed7c1e8a"
+    },
+    "perf_parity_voucher": {
+      "command": "python3 tools/perf_parity.py --require-db --only voucher --gp-1y none",
+      "passed": true,
+      "partial": true,
+      "differences": 0,
+      "commits": 0,
+      "executed_cases": 1,
+      "failed_cases": 0,
+      "skipped_cases": 0,
+      "persisted_writes": 0,
+      "elapsed_seconds": 4.881
+    },
+    "scope_note": "No passing 200-line native transfer parity gate exists because there is no implementation candidate. In rollback mode the existing guard correctly returns the fallback before writing rows, so the exact comparator has no Rust table snapshot to compare for those intentionally delegated vouchers. The native 3-line direct transfer was compared exactly, including GL rows, and all probe/posting operations had zero persisted writes."
+  },
+  "persisted_writes": 0,
+  "raw_evidence": {
+    "cost_measurement": "docs/verification/raw/edge-wave2-large-transfer-native-cost-measurement.json",
+    "cost_measurement_wrapper": "docs/verification/raw/edge-wave2-large-transfer-native-run-cost-measurement.sh",
+    "frequency_probe": "docs/verification/raw/edge-wave2-large-transfer-native-probe-frequency.json",
+    "controlled_name_probe": "docs/verification/raw/edge-wave2-large-transfer-native-probe-controlled.json",
+    "rust_oracle_diff_voucher": "docs/verification/raw/edge-wave2-large-transfer-native-rust-oracle-diff-voucher.json",
+    "rust_oracle_diff_voucher_stdout": "docs/verification/raw/edge-wave2-large-transfer-native-rust-oracle-diff-voucher.stdout.txt",
+    "perf_parity_voucher_stdout": "docs/verification/raw/edge-wave2-large-transfer-native-perf-parity-voucher.stdout.txt",
+    "cargo_test_stdout": "docs/verification/raw/edge-wave2-large-transfer-native-cargo-test.stdout.txt",
+    "cargo_test_stderr": "docs/verification/raw/edge-wave2-large-transfer-native-cargo-test.stderr.txt",
+    "fast_check_stdout": "docs/verification/raw/edge-wave2-large-transfer-native-fast-check.stdout.txt"
+  }
+}

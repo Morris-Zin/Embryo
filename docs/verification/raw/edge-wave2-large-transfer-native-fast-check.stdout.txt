@@ -7,4 +7,4 @@ PASS knip
 PASS autoloop_lint
 PASS guardrails
 PASS python
-elapsed=33.23s
+elapsed=31.12s

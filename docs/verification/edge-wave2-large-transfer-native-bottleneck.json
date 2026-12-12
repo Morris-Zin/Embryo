@@ -75,7 +75,7 @@
   },
   "commands": {
     "controlled_probe": "<docker_probe_prefix> /opt/khitmee-tools/probe_transfer_adjustment_controlled.py --seed 43 --line-count 3 --iterations 4 --json-out /opt/khitmee-out/probe-controlled.json",
-    "cost_measurement": "flock /tmp/khitmee-wave2-heavy.lock tmp-wave2/run-cost-measurement.sh; inner command: /opt/khitmee-tools/measure_transfer_fallback.py --seeds 43 44 42 --line-counts 20 50 200 --iterations 8 --warmups 2 --proxy-iterations 8 --json-out /opt/khitmee-out/cost-measurement.json",
+    "cost_measurement": "flock /tmp/khitmee-wave2-heavy.lock docs/verification/raw/edge-wave2-large-transfer-native-run-cost-measurement.sh; inner command: /opt/khitmee-tools/measure_transfer_fallback.py --seeds 43 44 42 --line-counts 20 50 200 --iterations 8 --warmups 2 --proxy-iterations 8 --json-out /opt/khitmee-out/cost-measurement.json",
     "docker_probe_prefix": "flock /tmp/khitmee-wave2-heavy.lock docker run --rm -i --network khitmee-perf_default --volumes-from khitmee-perf-backend-1 -v <repo>/tools:/opt/khitmee-tools:ro -v <repo>/tmp-wave2:/opt/khitmee-out:rw -w /home/frappe/frappe-bench/sites -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/home/frappe/frappe-bench/apps/khitmee_ops:/opt/khitmee-tools --entrypoint /home/frappe/frappe-bench/env/bin/python frappe/erpnext:v16.60.0",
     "frequency_probe": "<docker_probe_prefix> /opt/khitmee-tools/probe_transfer_adjustment.py --seeds 42-51 --line-counts 3,20,50 --repeats 4 --json-out /opt/khitmee-out/probe-frequency.json"
   },
