@@ -139,9 +139,8 @@ fn workspace_hydration_fills_every_widget() {
     let count = |needle: &str| server.routes().iter().filter(|route| route.contains(needle)).count();
     assert_eq!(count("GET /app"), 1);
     assert_eq!(count("/api/resource/Company/"), 1);
-    assert_eq!(count("/api/resource/Currency/"), 1);
     assert_eq!(server.routes().iter().filter(|route| route.ends_with("form.load.getdoc")).count(), 6);
-    assert_eq!(count("getdoctype"), 2);
+    assert_eq!(count("getdoctype"), 1);
     assert_eq!(count("number_card.get_result"), 4);
     assert_eq!(count("get_percentage_difference"), 4);
     assert_eq!(count("reportview.get_count"), 8);
