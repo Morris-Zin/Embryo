@@ -11,6 +11,7 @@ pub mod authz;
 pub mod export;
 pub mod invoice_detail;
 mod python_json;
+pub mod report_spool;
 pub mod rounding;
 pub mod scheduler;
 pub mod segment_store;
@@ -169,6 +170,14 @@ impl ProfitEngine for DirectProfitEngine {
         auth: &AuthContext,
         req: &QueryReportRequest,
     ) -> EngineResult<Option<QueryReportSpool>> {
+        if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
+            return stock_balance::run_stock_balance_report_spooled(&self.pool, auth, req)
+                .await
+                .map(|outcome| match outcome {
+                    EngineOutcome::Handled(spool) => EngineOutcome::handled(Some(spool)),
+                    EngineOutcome::Fallback(reason) => EngineOutcome::fallback(reason),
+                });
+        }
         if req.report_name != authz::PROFIT_REPORT_NAME {
             return Ok(EngineOutcome::handled(None));
         }

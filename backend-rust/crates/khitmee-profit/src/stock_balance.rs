@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use chrono::{Days, NaiveDate};
 use futures_util::TryStreamExt;
-use khitmee_proto::wire::{QueryReportRequest, QueryReportResponse};
+use khitmee_proto::wire::{QueryReportRequest, QueryReportResponse, QueryReportSpool};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, RoundingMethod,
 };
@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use sqlx::mysql::MySqlRow;
 use sqlx::{MySql, Pool, Row};
 
+use crate::report_spool::QueryReportJsonSpoolWriter;
 use crate::rounding::flt;
 use crate::sql_batch::row_i64;
 
@@ -737,36 +738,32 @@ async fn load_stock_reco_counts(
     Ok(out)
 }
 
-async fn load_reserved_stock(
-    pool: &Pool<MySql>,
-    rows: &[BalanceRow],
-) -> Result<HashMap<(String, String), f64>, EngineError> {
-    if rows.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let mut item_sql = String::new();
-    let mut warehouse_sql = String::new();
-    for idx in 0..rows.len() {
-        if idx > 0 {
-            item_sql.push(',');
-            warehouse_sql.push(',');
-        }
-        item_sql.push('?');
-        warehouse_sql.push('?');
-    }
-    let sql = format!(
+fn reserved_stock_sql(has_warehouse: bool) -> String {
+    let mut sql = String::from(
         "SELECT `item_code`, `warehouse`, SUM(`reserved_qty` - `delivered_qty` - `transferred_qty` - `consumed_qty`) AS `reserved_qty` \
          FROM `tabStock Reservation Entry` \
-         WHERE `docstatus` = 1 AND `item_code` IN ({item_sql}) AND `delivered_qty` < `reserved_qty` \
-           AND `status` NOT IN ('Closed', 'Delivered') AND `warehouse` IN ({warehouse_sql}) \
-         GROUP BY `item_code`, `warehouse`"
+         WHERE `docstatus` = 1 AND `delivered_qty` < `reserved_qty` \
+           AND `status` NOT IN ('Closed', 'Delivered')",
     );
-    let mut query = sqlx::query(&sql);
-    for row in rows {
-        query = query.bind(&row.item_code);
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Reservation Entry`.`warehouse`)",
+        );
     }
-    for row in rows {
-        query = query.bind(&row.warehouse);
+    sql.push_str(" GROUP BY `item_code`, `warehouse`");
+    sql
+}
+
+async fn load_reserved_stock(
+    pool: &Pool<MySql>,
+    range: Option<(i64, i64)>,
+) -> Result<HashMap<(String, String), f64>, EngineError> {
+    let sql = reserved_stock_sql(range.is_some());
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
     }
     let rows_out = query.fetch_all(pool).await?;
     let mut out = HashMap::new();
@@ -777,6 +774,150 @@ async fn load_reserved_stock(
         );
     }
     Ok(out)
+}
+
+const SB_NATIVE_MAX_BALANCE_KEYS: i64 = 12_000;
+const SB_NATIVE_MAX_SCAN_ROWS: i64 = 400_000;
+
+fn resource_budget_exceeded(
+    scan_rows: i64,
+    scan_keys: i64,
+    closing_keys: i64,
+    union_keys: Option<i64>,
+) -> bool {
+    if scan_rows > SB_NATIVE_MAX_SCAN_ROWS || closing_keys > SB_NATIVE_MAX_BALANCE_KEYS {
+        return true;
+    }
+    if scan_keys + closing_keys <= SB_NATIVE_MAX_BALANCE_KEYS {
+        return false;
+    }
+    match union_keys {
+        Some(keys) => keys > SB_NATIVE_MAX_BALANCE_KEYS,
+        None => true,
+    }
+}
+
+fn union_key_count_sql(has_warehouse: bool, has_start: bool) -> String {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `union_keys` FROM (\
+         SELECT `tabStock Ledger Entry`.`item_code`, `tabStock Ledger Entry`.`warehouse` \
+         FROM `tabStock Ledger Entry` \
+         WHERE `tabStock Ledger Entry`.`docstatus` < 2 AND `tabStock Ledger Entry`.`is_cancelled` = 0",
+    );
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Ledger Entry`.`warehouse`)",
+        );
+    }
+    if has_start {
+        sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` >= ?");
+    }
+    sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` <= ?");
+    sql.push_str(" AND `tabStock Ledger Entry`.`company` = ?");
+    sql.push_str(
+        " UNION SELECT `tabStock Closing Balance`.`item_code`, `tabStock Closing Balance`.`warehouse` \
+         FROM `tabStock Closing Balance` \
+         WHERE `tabStock Closing Balance`.`stock_closing_entry` = ?",
+    );
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Closing Balance`.`warehouse`)",
+        );
+    }
+    sql.push_str(") `union_key_source`");
+    sql
+}
+
+async fn preflight_union_key_count(
+    pool: &Pool<MySql>,
+    range: Option<(i64, i64)>,
+    start_from: Option<NaiveDate>,
+    to_date: NaiveDate,
+    company: &str,
+    closing_name: &str,
+) -> Result<i64, EngineError> {
+    let sql = union_key_count_sql(range.is_some(), start_from.is_some());
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    if let Some(start) = start_from {
+        query = query.bind(start);
+    }
+    query = query.bind(to_date).bind(company).bind(closing_name);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    Ok(row_i64(&query.fetch_one(pool).await?, "union_keys"))
+}
+
+fn scan_count_sql(has_warehouse: bool, has_start: bool) -> String {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `scan_rows`, \
+         COUNT(DISTINCT `tabStock Ledger Entry`.`item_code`, `tabStock Ledger Entry`.`warehouse`) AS `scan_keys` \
+         FROM `tabStock Ledger Entry` \
+         WHERE `tabStock Ledger Entry`.`docstatus` < 2 AND `tabStock Ledger Entry`.`is_cancelled` = 0",
+    );
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Ledger Entry`.`warehouse`)",
+        );
+    }
+    if has_start {
+        sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` >= ?");
+    }
+    sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` <= ?");
+    sql.push_str(" AND `tabStock Ledger Entry`.`company` = ?");
+    sql
+}
+
+async fn preflight_scan_counts(
+    pool: &Pool<MySql>,
+    range: Option<(i64, i64)>,
+    start_from: Option<NaiveDate>,
+    to_date: NaiveDate,
+    company: &str,
+) -> Result<(i64, i64), EngineError> {
+    let sql = scan_count_sql(range.is_some(), start_from.is_some());
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    if let Some(start) = start_from {
+        query = query.bind(start);
+    }
+    query = query.bind(to_date).bind(company);
+    let row = query.fetch_one(pool).await?;
+    Ok((row_i64(&row, "scan_rows"), row_i64(&row, "scan_keys")))
+}
+
+async fn preflight_closing_key_count(
+    pool: &Pool<MySql>,
+    closing_name: &str,
+    range: Option<(i64, i64)>,
+) -> Result<i64, EngineError> {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `closing_keys` FROM `tabStock Closing Balance` \
+         WHERE `tabStock Closing Balance`.`stock_closing_entry` = ?",
+    );
+    if range.is_some() {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Closing Balance`.`warehouse`)",
+        );
+    }
+    let mut query = sqlx::query(&sql).bind(closing_name);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    Ok(row_i64(&query.fetch_one(pool).await?, "closing_keys"))
 }
 
 fn decode_sle(row: &MySqlRow) -> Result<SleEntry, EngineError> {
@@ -1107,34 +1248,94 @@ fn stock_columns(filters: &StockFilters) -> Vec<Value> {
     ]
 }
 
-fn add_total_row(rows: &[Value], columns: &[Value]) -> Vec<Value> {
-    let mut total = vec![Value::String(String::new()); columns.len()];
-    for (col_idx, col) in columns.iter().enumerate() {
-        let fieldtype = col.get("fieldtype").and_then(Value::as_str).unwrap_or("");
-        let fieldname = col.get("fieldname").and_then(Value::as_str).unwrap_or("");
-        if matches!(fieldtype, "Currency" | "Int" | "Float" | "Percent" | "Duration") {
-            let mut sum = 0.0;
-            let mut accumulated = false;
-            for row in rows {
-                let cell = row.get(fieldname).and_then(Value::as_f64).unwrap_or(0.0);
-                if cell != 0.0 {
-                    sum += cell;
-                    accumulated = true;
-                }
-            }
-            if accumulated {
-                total[col_idx] = json_float(sum);
-            }
+#[derive(Clone, Copy, PartialEq)]
+enum TotalKind {
+    Numeric,
+    CurrencyLink,
+    Other,
+}
+
+struct TotalAccumulator {
+    kinds: Vec<TotalKind>,
+    fieldnames: Vec<String>,
+    sums: Vec<f64>,
+    accumulated: Vec<bool>,
+    link_first: Vec<Option<Value>>,
+}
+
+impl TotalAccumulator {
+    fn new(columns: &[Value]) -> Self {
+        let mut kinds = Vec::with_capacity(columns.len());
+        let mut fieldnames = Vec::with_capacity(columns.len());
+        for col in columns {
+            let fieldtype = col.get("fieldtype").and_then(Value::as_str).unwrap_or("");
+            let fieldname = col.get("fieldname").and_then(Value::as_str).unwrap_or("");
+            let kind = if matches!(fieldtype, "Currency" | "Int" | "Float" | "Percent" | "Duration")
+            {
+                TotalKind::Numeric
+            } else if fieldtype == "Link"
+                && col.get("options").and_then(Value::as_str) == Some("Currency")
+            {
+                TotalKind::CurrencyLink
+            } else {
+                TotalKind::Other
+            };
+            kinds.push(kind);
+            fieldnames.push(fieldname.to_string());
         }
-        if fieldtype == "Link" && col.get("options").and_then(Value::as_str) == Some("Currency") {
-            total[col_idx] = rows
-                .first()
-                .and_then(|row| row.get(fieldname).cloned())
-                .unwrap_or(Value::Null);
+        let len = columns.len();
+        Self {
+            kinds,
+            fieldnames,
+            sums: vec![0.0; len],
+            accumulated: vec![false; len],
+            link_first: vec![None; len],
         }
     }
-    total[0] = Value::String("Total".into());
-    total
+
+    fn fold(&mut self, row: &Value) {
+        for idx in 0..self.kinds.len() {
+            match self.kinds[idx] {
+                TotalKind::Numeric => {
+                    let cell = row
+                        .get(self.fieldnames[idx].as_str())
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    if cell != 0.0 {
+                        self.sums[idx] += cell;
+                        self.accumulated[idx] = true;
+                    }
+                }
+                TotalKind::CurrencyLink => {
+                    if self.link_first[idx].is_none() {
+                        self.link_first[idx] = row.get(self.fieldnames[idx].as_str()).cloned();
+                    }
+                }
+                TotalKind::Other => {}
+            }
+        }
+    }
+
+    fn total_row(&self) -> Vec<Value> {
+        let mut total = vec![Value::String(String::new()); self.kinds.len()];
+        for idx in 0..self.kinds.len() {
+            match self.kinds[idx] {
+                TotalKind::Numeric => {
+                    if self.accumulated[idx] {
+                        total[idx] = json_float(self.sums[idx]);
+                    }
+                }
+                TotalKind::CurrencyLink => {
+                    total[idx] = self.link_first[idx].clone().unwrap_or(Value::Null);
+                }
+                TotalKind::Other => {}
+            }
+        }
+        if !total.is_empty() {
+            total[0] = Value::String("Total".into());
+        }
+        total
+    }
 }
 
 fn sle_query_sql(has_warehouse: bool, has_start: bool, has_company: bool) -> String {
@@ -1169,11 +1370,66 @@ fn sle_query_sql(has_warehouse: bool, has_start: bool, has_company: bool) -> Str
     sql
 }
 
+pub struct StockBalanceMeta {
+    pub columns: Vec<Value>,
+    pub add_total_row: i64,
+    pub execution_time: f64,
+}
+
+type RowSink<'a> = dyn FnMut(Value) -> Result<(), EngineError> + Send + 'a;
+
 pub async fn run_stock_balance_report(
     pool: &Pool<MySql>,
     auth: &AuthContext,
     req: &QueryReportRequest,
 ) -> EngineResult<QueryReportResponse> {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut sink = |row: Value| -> Result<(), EngineError> {
+        rows.push(row);
+        Ok(())
+    };
+    let outcome = execute_stock_balance(pool, auth, req, &mut sink).await?;
+    Ok(match outcome {
+        EngineOutcome::Fallback(reason) => EngineOutcome::Fallback(reason),
+        EngineOutcome::Handled(meta) => EngineOutcome::handled(QueryReportResponse {
+            result: rows,
+            columns: meta.columns,
+            message: None,
+            chart: None,
+            report_summary: None,
+            skip_total_row: 0,
+            status: None,
+            execution_time: meta.execution_time,
+            add_total_row: if meta.add_total_row != 0 { 1 } else { 0 },
+        }),
+    })
+}
+
+pub async fn run_stock_balance_report_spooled(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    req: &QueryReportRequest,
+) -> EngineResult<QueryReportSpool> {
+    let mut writer = QueryReportJsonSpoolWriter::create("stock-balance")?;
+    let mut sink = |row: Value| -> Result<(), EngineError> { writer.write_result_row(&row) };
+    let outcome = execute_stock_balance(pool, auth, req, &mut sink).await?;
+    match outcome {
+        EngineOutcome::Fallback(reason) => Ok(EngineOutcome::Fallback(reason)),
+        EngineOutcome::Handled(meta) => {
+            let path = writer.finish(&meta.columns, meta.execution_time, if meta.add_total_row != 0 { 1 } else { 0 })?;
+            Ok(EngineOutcome::handled(QueryReportSpool {
+                file_path: path.to_string_lossy().into_owned(),
+            }))
+        }
+    }
+}
+
+async fn execute_stock_balance(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    req: &QueryReportRequest,
+    sink: &mut RowSink<'_>,
+) -> EngineResult<StockBalanceMeta> {
     let started = Instant::now();
     let Some(filter_map) = req.filters.as_object() else {
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
@@ -1217,6 +1473,44 @@ pub async fn run_stock_balance_report(
         if let Some((_, to_date)) = &closing {
             start_from = to_date.checked_add_days(Days::new(1));
         }
+    }
+
+    let closing_name = closing.as_ref().map(|(name, _)| name.as_str());
+    let closing_keys = match closing_name {
+        Some(name) => preflight_closing_key_count(pool, name, range).await?,
+        None => 0,
+    };
+    let mut union_keys = None;
+    let (scan_rows, scan_keys) = if closing_keys > SB_NATIVE_MAX_BALANCE_KEYS {
+        (0, 0)
+    } else {
+        let counts =
+            preflight_scan_counts(pool, range, start_from, filters.to_date, &filters.company)
+                .await?;
+        if counts.0 <= SB_NATIVE_MAX_SCAN_ROWS
+            && counts.1 + closing_keys > SB_NATIVE_MAX_BALANCE_KEYS
+            && closing_keys > 0
+        {
+            if let Some(name) = closing_name {
+                union_keys = Some(
+                    preflight_union_key_count(
+                        pool,
+                        range,
+                        start_from,
+                        filters.to_date,
+                        &filters.company,
+                        name,
+                    )
+                    .await?,
+                );
+            }
+        }
+        counts
+    };
+    if resource_budget_exceeded(scan_rows, scan_keys, closing_keys, union_keys) {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "stock balance shape exceeds native resource budget".into(),
+        )));
     }
 
     let mut balances = BalanceMap::default();
@@ -1336,8 +1630,10 @@ pub async fn run_stock_balance_report(
     }
 
     round_and_filter_rows(&mut balances, &settings);
-    let reserved = load_reserved_stock(pool, &balances.rows).await?;
-    let mut result_rows = Vec::new();
+    let reserved = load_reserved_stock(pool, range).await?;
+    let columns = stock_columns(&filters);
+    let mut totals = TotalAccumulator::new(&columns);
+    let mut emitted = 0usize;
     for mut row in balances.rows {
         row.reserved_stock = reserved
             .get(&(row.item_code.clone(), row.warehouse.clone()))
@@ -1346,25 +1642,20 @@ pub async fn run_stock_balance_report(
         if !filters.include_zero_stock_items && row.bal_qty == 0.0 && row.bal_val == 0.0 {
             continue;
         }
-        result_rows.push(balance_json(&row));
+        let json = balance_json(&row);
+        totals.fold(&json);
+        sink(json)?;
+        emitted += 1;
     }
 
-    let columns = stock_columns(&filters);
-    if !result_rows.is_empty() && meta.add_total_row != 0 {
-        let total = add_total_row(&result_rows, &columns);
-        result_rows.push(Value::Array(total));
+    if emitted > 0 && meta.add_total_row != 0 {
+        sink(Value::Array(totals.total_row()))?;
     }
 
-    Ok(EngineOutcome::handled(QueryReportResponse {
-        result: result_rows,
+    Ok(EngineOutcome::handled(StockBalanceMeta {
         columns,
-        message: None,
-        chart: None,
-        report_summary: None,
-        skip_total_row: 0,
-        status: None,
+        add_total_row: meta.add_total_row,
         execution_time: started.elapsed().as_secs_f64(),
-        add_total_row: if meta.add_total_row != 0 { 1 } else { 0 },
     }))
 }
 
@@ -1402,6 +1693,14 @@ mod tests {
         assert_eq!(string_flt("MMK"), 0.0);
     }
 
+    fn total_row_for(rows: &[Value], columns: &[Value]) -> Vec<Value> {
+        let mut acc = TotalAccumulator::new(columns);
+        for row in rows {
+            acc.fold(row);
+        }
+        acc.total_row()
+    }
+
     #[test]
     fn total_row_sums_in_column_order() {
         let columns = stock_columns(&StockFilters {
@@ -1414,7 +1713,7 @@ mod tests {
             valuation_field_type: None,
         });
         let rows = vec![json!({"bal_qty": 1.5, "bal_val": 2.5, "opening_qty": 1.0, "reserved_stock": 0.0})];
-        let total = add_total_row(&rows, &columns);
+        let total = total_row_for(&rows, &columns);
         assert_eq!(total[0], json!("Total"));
         assert_eq!(total[5], json!(1.5));
         assert_eq!(total[6], json!(2.5));
@@ -1433,7 +1732,53 @@ mod tests {
             valuation_field_type: None,
         });
         let rows = vec![json!({"reserved_stock": 4.0}), json!({"reserved_stock": -4.0})];
-        let total = add_total_row(&rows, &columns);
+        let total = total_row_for(&rows, &columns);
         assert_eq!(total[14], json!(0.0));
+    }
+
+    #[test]
+    fn reserved_stock_sql_binds_constant_placeholders() {
+        let unfiltered = reserved_stock_sql(false);
+        assert_eq!(unfiltered.matches('?').count(), 0);
+        assert!(!unfiltered.contains("`item_code` IN"));
+        assert!(!unfiltered.contains("`warehouse` IN"));
+        let filtered = reserved_stock_sql(true);
+        assert_eq!(filtered.matches('?').count(), 2);
+        assert!(filtered.contains("tabStock Reservation Entry`.`warehouse"));
+    }
+
+    #[test]
+    fn scan_count_sql_mirrors_scan_predicate_order() {
+        let sql = scan_count_sql(true, true);
+        assert_eq!(sql.matches('?').count(), 5);
+        let no_start = scan_count_sql(true, false);
+        assert_eq!(no_start.matches('?').count(), 4);
+        let no_warehouse = scan_count_sql(false, false);
+        assert_eq!(no_warehouse.matches('?').count(), 2);
+        assert!(sql.contains("COUNT(DISTINCT"));
+        assert!(sql.contains("posting_date` <="));
+    }
+
+    #[test]
+    fn resource_budget_exceeded_boundaries() {
+        assert!(!resource_budget_exceeded(400_000, 6_000, 6_000, None));
+        assert!(resource_budget_exceeded(400_001, 0, 0, None));
+        assert!(resource_budget_exceeded(0, 0, 12_001, None));
+        assert!(!resource_budget_exceeded(0, 12_000, 0, None));
+        assert!(!resource_budget_exceeded(241_000, 11_074, 0, None));
+        assert!(resource_budget_exceeded(1_207_912, 64_826, 0, None));
+        assert!(!resource_budget_exceeded(17_921, 2_960, 11_073, Some(11_074)));
+        assert!(resource_budget_exceeded(17_921, 2_960, 11_073, Some(12_001)));
+        assert!(resource_budget_exceeded(17_921, 2_960, 11_073, None));
+    }
+
+    #[test]
+    fn union_key_count_sql_shape() {
+        let sql = union_key_count_sql(true, true);
+        assert!(sql.contains("UNION"));
+        assert!(sql.contains("tabStock Closing Balance"));
+        assert_eq!(sql.matches('?').count(), 8);
+        let plain = union_key_count_sql(false, false);
+        assert_eq!(plain.matches('?').count(), 3);
     }
 }
