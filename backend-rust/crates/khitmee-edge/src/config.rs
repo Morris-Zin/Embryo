@@ -32,6 +32,10 @@ pub struct EdgeConfig {
     pub parity_token: Option<String>,
     pub max_body_bytes: usize,
     pub search_only: bool,
+    pub oracle_report_permits: usize,
+    pub oracle_report_queue: usize,
+    pub oracle_report_queue_timeout_secs: u64,
+    pub oracle_admission_retry_after_secs: u64,
 }
 
 impl EdgeConfig {
@@ -120,6 +124,29 @@ impl EdgeConfig {
             .and_then(|v| v.parse().ok())
             .unwrap_or(16 * 1024 * 1024);
 
+        let oracle_report_permits = std::env::var("KHITMEE_ORACLE_REPORT_PERMITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1usize)
+            .clamp(1, 8);
+        let oracle_report_queue = std::env::var("KHITMEE_ORACLE_REPORT_QUEUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1usize)
+            .min(32);
+        let oracle_report_queue_timeout_secs =
+            std::env::var("KHITMEE_ORACLE_REPORT_QUEUE_TIMEOUT_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30u64)
+                .clamp(1, 300);
+        let oracle_admission_retry_after_secs =
+            std::env::var("KHITMEE_ORACLE_ADMISSION_RETRY_AFTER_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5u64)
+                .clamp(1, 60);
+
         Ok(Self {
             bind_addr,
             edge_socket,
@@ -139,6 +166,10 @@ impl EdgeConfig {
             parity_token,
             max_body_bytes,
             search_only,
+            oracle_report_permits,
+            oracle_report_queue,
+            oracle_report_queue_timeout_secs,
+            oracle_admission_retry_after_secs,
         })
     }
 }

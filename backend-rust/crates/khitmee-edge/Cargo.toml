@@ -15,6 +15,7 @@ bytes.workspace = true
 chrono.workspace = true
 hex.workspace = true
 http.workspace = true
+futures-core = "0.3"
 khitmee-core.workspace = true
 khitmee-profit.workspace = true
 khitmee-proto.workspace = true

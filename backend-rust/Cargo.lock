@@ -982,6 +982,7 @@ dependencies = [
  "axum",
  "bytes",
  "chrono",
+ "futures-core",
  "hex",
  "http",
  "khitmee-core",

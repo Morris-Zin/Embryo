@@ -222,8 +222,13 @@ fn bench_state(oracle_url: String) -> AppState {
         parity_token: None,
         max_body_bytes: 1024 * 1024,
         search_only: false,
+        oracle_report_permits: 1,
+        oracle_report_queue: 1,
+        oracle_report_queue_timeout_secs: 30,
+        oracle_admission_retry_after_secs: 5,
     });
     AppState {
+        oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
         config: cfg,
         pool: pool.clone(),
         ledger: Arc::new(DirectLedgerEngine::new(
