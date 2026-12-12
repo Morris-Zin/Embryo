@@ -2336,6 +2336,168 @@ pub(crate) fn refresh_frappe_form(app: &AppWindow, state: &mut PilotState, docum
     refresh_frappe_form_with_document(app, state, document_name, None);
 }
 
+struct FormLoadRequest {
+    target: String,
+    name: String,
+    pending: Option<serde_json::Value>,
+    loaded: Option<serde_json::Value>,
+    metadata: Option<serde_json::Value>,
+    boot: Option<serde_json::Value>,
+    dimensions: Option<super::integration::accounting_dimensions::Dimensions>,
+    dirty: bool,
+    refresh_journal: bool,
+    hide_empty: Option<bool>,
+    defaults: khitmee_erp::sysdefaults::SysDefaults,
+}
+
+fn load_form(client: &ErpClient, request: FormLoadRequest) -> Result<Option<LoadedForm>, String> {
+    use super::integration::{exchange_rate_revaluation, journal_entry, payment_reconciliation};
+    let FormLoadRequest { target, name, pending, loaded, metadata, boot, dimensions, dirty, refresh_journal, hide_empty, defaults } = request;
+    let name = if name.is_empty() && pending.is_none() {
+        let Some(name) = super::integration::form_document_fallback(client, &target) else {
+            return Ok(None);
+        };
+        name
+    } else {
+        name
+    };
+    let fetch_document = loaded.is_none() && !name.is_empty() && !(dirty && pending.is_some());
+    let (target_ref, name_ref) = (target.as_str(), name.as_str());
+    std::thread::scope(|scope| {
+        let boot_request = scope.spawn(move || super::boot::route_boot(client, boot));
+        let dimensions_request = scope.spawn(move || dimensions.or_else(|| {
+            super::integration::accounting_dimensions::load(client, target_ref)
+        }));
+        let document_request = fetch_document.then(|| scope.spawn(move || khitmee_erp::views::retry_when_busy(|| {
+            if target_ref == payment_reconciliation::DOCTYPE {
+                client.load_single_doc(target_ref).map(|bundle| bundle.doc)
+            } else if matches!(target_ref, "Sales Order" | "Item Variant Settings") {
+                client.load_doc_with_info(target_ref, name_ref).map(|bundle| bundle.doc)
+            } else {
+                client.get_document(target_ref, name_ref)
+            }
+        })));
+        let metadata_result = if name.is_empty() && metadata.is_none() {
+            khitmee_erp::views::retry_when_busy(|| client.post_method(
+                "frappe.desk.form.load.getdoctype",
+                &serde_json::json!({"doctype": target, "with_parent": 1}),
+            )).map(|metadata| (metadata, false))
+                .or_else(|_| super::route_cache::load_metadata(client, &target, None))
+        } else {
+            super::route_cache::load_metadata(client, &target, metadata)
+        };
+        let (metadata, stale_metadata) = metadata_result
+            .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
+        let meta = frappe_root_meta(&metadata, &target)
+            .ok_or_else(|| format!("Could not load {target} metadata."))?;
+        let boot = boot_request.join().expect("Desk boot request");
+        let round_row_wise_tax_request = {
+            let needed = uses_transaction_controller(&meta)
+                && boot.as_ref().and_then(|boot| boot["sysdefaults"].get("round_row_wise_tax")).is_none();
+            scope.spawn(move || if needed { fetch_round_row_wise_tax(client) } else { None })
+        };
+        let mut document = if let Some(document) = loaded {
+            document
+        } else if name.is_empty() {
+            match pending {
+                Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
+                seed => {
+                    let transaction = super::transaction_defaults::supported(&target);
+                    let overrides = if transaction { None } else { seed.as_ref() };
+                    let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
+                    if target == "Journal Entry" && doc["naming_series"].is_null() {
+                        if let Some(series) = frappe_fields(&meta).iter().find(|field| {
+                            field["fieldname"] == "naming_series" && field["fieldtype"] == "Select"
+                                && !frappe_boolish(field.get("no_default"))
+                        }).and_then(|field| field["options"].as_str())
+                            .filter(|options| !matches!(*options, "" | "[Select]" | "Loading..."))
+                        {
+                            doc["naming_series"] = series.split('\n').next().unwrap_or_default().into();
+                        }
+                    }
+                    if matches!(target.as_str(), "Customer" | "Supplier") {
+                        doc["represents_company"] = "".into();
+                    }
+                    if transaction {
+                        super::transaction_defaults::initialize(
+                            client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
+                            seed.as_ref(), &mut doc,
+                        )?;
+                    }
+                    for table in frappe_fields(&meta).iter().filter(|field| {
+                        field["fieldtype"] == "Table" && frappe_boolish(field.get("reqd"))
+                    }) {
+                        let key = table["fieldname"].as_str().unwrap_or_default();
+                        if !key.is_empty() && crate::frappe_write::child_row_count(&doc, key) == 0 {
+                            if let Some(child) = child_table_meta(&metadata, table) {
+                                crate::frappe_write::add_child_row(
+                                    &mut doc, key, table["options"].as_str().unwrap_or_default(), Some(child),
+                                );
+                            }
+                        }
+                    }
+                    if target == "Stock Entry" && super::integration::stock_entry::legacy_tracking_preferred(boot.as_ref()) {
+                        for row in doc["items"].as_array_mut().into_iter().flatten() {
+                            super::integration::stock_entry::inherit_tracking_preference(row, true);
+                        }
+                    }
+                    doc
+                }
+            }
+        } else if dirty && pending.is_some() {
+            pending.unwrap_or_default()
+        } else {
+            let mut document = document_request.expect("saved document request").join().expect("Desk document request")
+                .or_else(|error| pending.ok_or(error))
+                .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
+            if !form_document_matches(&document, &target, &name) {
+                return Err("Desk returned a different document.".into());
+            }
+            if target == payment_reconciliation::DOCTYPE {
+                payment_reconciliation::onload(&mut document, boot.as_ref());
+            }
+            if uses_transaction_controller(&meta) && document.get("__last_sync_on").is_none() {
+                document["__last_sync_on"] = serde_json::json!(
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                );
+            }
+            document
+        };
+        let journal_refresh = if refresh_journal {
+            journal_entry::refresh_draft(client, &mut document, &super::transaction_totals::TransactionSettings {
+                defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
+            })
+        } else { (false, None) };
+        let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
+            field["collapsible_depends_on"].as_str().map(str::trim)
+                == Some(CURRENCY_SECTION_DEPENDENCY)
+        });
+        let (company_currency, revaluation_action) = std::thread::scope(|inner| {
+            let revaluation = inner.spawn(|| exchange_rate_revaluation::action_on_refresh(client, &document));
+            let company_currency = if needs_company_currency {
+                document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
+                    super::boot::frappe_company_currency(boot.as_ref(), &document).map(str::to_owned)
+                        .or_else(|| client.company_currency(company))
+                        .map(|currency| (company.to_owned(), currency))
+                })
+            } else {
+                None
+            };
+            (company_currency, revaluation.join().expect("Desk revaluation status request"))
+        });
+        let extras = FormExtras {
+            dimensions: dimensions_request.join().expect("Desk accounting dimensions request"),
+            hide_empty_read_only_fields: hide_empty.unwrap_or(true),
+            company_currency,
+            revaluation_action,
+            timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
+            ..FormExtras::default()
+        };
+        let round_row_wise_tax = round_row_wise_tax_request.join().expect("Desk rounding settings request");
+        Ok(Some(LoadedForm { name: name.clone(), metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, extras }))
+    })
+}
+
 pub(crate) fn refresh_frappe_form_with_document(
     app: &AppWindow,
     state: &mut PilotState,
@@ -2371,147 +2533,13 @@ pub(crate) fn refresh_frappe_form_with_document(
     let known_currencies = state.frappe_currency_symbols.keys().cloned().collect::<Vec<_>>();
     let target = doctype.clone();
     let write_revision = state.desk_loads.write_revision;
-    use super::integration::{exchange_rate_revaluation, journal_entry, payment_reconciliation};
+    use super::integration::payment_reconciliation;
     super::integration::spawn_desk_load(
         app,
         generation,
-        move || -> Result<Option<LoadedForm>, String> {
-            let name = if name.is_empty() && pending.is_none() {
-                let Some(name) = super::integration::form_document_fallback(&client, &target) else {
-                    return Ok(None);
-                };
-                name
-            } else {
-                name
-            };
-            let metadata_result = if name.is_empty() && metadata.is_none() {
-                khitmee_erp::views::retry_when_busy(|| client.post_method(
-                    "frappe.desk.form.load.getdoctype",
-                    &serde_json::json!({"doctype": target, "with_parent": 1}),
-                )).map(|metadata| (metadata, false))
-                    .or_else(|_| super::route_cache::load_metadata(&client, &target, None))
-            } else {
-                super::route_cache::load_metadata(&client, &target, metadata)
-            };
-            let (metadata, stale_metadata) = metadata_result
-                .map_err(|error| format!("Could not load {target} metadata: {error}"))?;
-            let meta = frappe_root_meta(&metadata, &target)
-                .ok_or_else(|| format!("Could not load {target} metadata."))?;
-            let boot = super::boot::route_boot(&client, boot);
-            let mut document = if let Some(document) = loaded {
-                document
-            } else if name.is_empty() {
-                match pending {
-                    Some(doc) if doc.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| !name.is_empty()) => doc,
-                    seed => {
-                        let transaction = super::transaction_defaults::supported(&target);
-                        let overrides = if transaction { None } else { seed.as_ref() };
-                        let mut doc = khitmee_erp::write_path::build_new_doc(&target, &meta, overrides);
-                        if target == "Journal Entry" && doc["naming_series"].is_null() {
-                            if let Some(series) = frappe_fields(&meta).iter().find(|field| {
-                                field["fieldname"] == "naming_series" && field["fieldtype"] == "Select"
-                                    && !frappe_boolish(field.get("no_default"))
-                            }).and_then(|field| field["options"].as_str())
-                                .filter(|options| !matches!(*options, "" | "[Select]" | "Loading..."))
-                            {
-                                doc["naming_series"] = series.split('\n').next().unwrap_or_default().into();
-                            }
-                        }
-                        if matches!(target.as_str(), "Customer" | "Supplier") {
-                            doc["represents_company"] = "".into();
-                        }
-                        if transaction {
-                            super::transaction_defaults::initialize(
-                                &client, &meta, boot.as_ref().unwrap_or(&serde_json::Value::Null),
-                                seed.as_ref(), &mut doc,
-                            )?;
-                        }
-                        for table in frappe_fields(&meta).iter().filter(|field| {
-                            field["fieldtype"] == "Table" && frappe_boolish(field.get("reqd"))
-                        }) {
-                            let key = table["fieldname"].as_str().unwrap_or_default();
-                            if !key.is_empty() && crate::frappe_write::child_row_count(&doc, key) == 0 {
-                                if let Some(child) = child_table_meta(&metadata, table) {
-                                    crate::frappe_write::add_child_row(
-                                        &mut doc, key, table["options"].as_str().unwrap_or_default(), Some(child),
-                                    );
-                                }
-                            }
-                        }
-                        if target == "Stock Entry" && super::integration::stock_entry::legacy_tracking_preferred(boot.as_ref()) {
-                            for row in doc["items"].as_array_mut().into_iter().flatten() {
-                                super::integration::stock_entry::inherit_tracking_preference(row, true);
-                            }
-                        }
-                        doc
-                    }
-                }
-            } else if dirty && pending.is_some() {
-                pending.unwrap_or_default()
-            } else {
-                let load = || {
-                    if target == payment_reconciliation::DOCTYPE {
-                        client.load_single_doc(&target).map(|bundle| bundle.doc)
-                    } else if matches!(target.as_str(), "Sales Order" | "Item Variant Settings") {
-                        client.load_doc_with_info(&target, &name).map(|bundle| bundle.doc)
-                    } else {
-                        client.get_document(&target, &name)
-                    }
-                };
-                let mut document = khitmee_erp::views::retry_when_busy(load)
-                    .or_else(|error| pending.ok_or(error))
-                    .map_err(|error| khitmee_erp::friendly_message(error.as_ref()))?;
-                if !form_document_matches(&document, &target, &name) {
-                    return Err("Desk returned a different document.".into());
-                }
-                if target == payment_reconciliation::DOCTYPE {
-                    payment_reconciliation::onload(&mut document, boot.as_ref());
-                }
-                if uses_transaction_controller(&meta) && document.get("__last_sync_on").is_none() {
-                    document["__last_sync_on"] = serde_json::json!(
-                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                    );
-                }
-                document
-            };
-            let journal_refresh = if refresh_journal {
-                journal_entry::refresh_draft(&client, &mut document, &super::transaction_totals::TransactionSettings {
-                    defaults: &defaults, boot: boot.as_ref(), metadata: Some(&metadata),
-                })
-            } else { (false, None) };
-            let needs_company_currency = uses_transaction_controller(&meta) || frappe_fields(&meta).iter().any(|field| {
-                field["collapsible_depends_on"].as_str().map(str::trim)
-                    == Some(CURRENCY_SECTION_DEPENDENCY)
-            });
-            let company_currency = if needs_company_currency {
-                document["company"].as_str().filter(|company| !company.is_empty()).and_then(|company| {
-                    super::boot::frappe_company_currency(boot.as_ref(), &document).map(str::to_owned)
-                        .or_else(|| client.company_currency(company))
-                        .map(|currency| (company.to_owned(), currency))
-                })
-            } else {
-                None
-            };
-            let dimensions = dimensions.or_else(|| {
-                super::integration::accounting_dimensions::load(&client, &target)
-            });
-            let extras = FormExtras {
-                dimensions,
-                hide_empty_read_only_fields: hide_empty.unwrap_or(true),
-                company_currency,
-                revaluation_action: exchange_rate_revaluation::action_on_refresh(&client, &document),
-                timeline: load_timeline(None, &target, &document, frappe_boot_tz_offset(boot.as_ref()), boot.as_ref()),
-                ..FormExtras::default()
-            };
-            let round_row_wise_tax = if uses_transaction_controller(&meta)
-                && boot.as_ref().and_then(|boot| boot["sysdefaults"].get("round_row_wise_tax")).is_none()
-            {
-                fetch_round_row_wise_tax(&client)
-            } else {
-                None
-            };
-            Ok(Some(LoadedForm { name, metadata, document, boot, stale_metadata, round_row_wise_tax, journal_refresh, extras }))
-        },
+        move || load_form(&client, FormLoadRequest {
+            target, name, pending, loaded, metadata, boot, dimensions, dirty, refresh_journal, hide_empty, defaults,
+        }),
         move |app, state, desk, result| match result {
             Ok(Some(loaded)) => {
                 let LoadedForm { name, metadata, mut document, boot, stale_metadata, round_row_wise_tax, journal_refresh, mut extras } = loaded;
@@ -5048,3 +5076,7 @@ mod form_layout_tests {
         assert_eq!(display(&json!(null), "Currency", None), "");
     }
 }
+
+#[cfg(test)]
+#[path = "form_load_tests.rs"]
+mod form_load_tests;
