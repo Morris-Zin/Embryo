@@ -21,7 +21,8 @@ use khitmee_proto::{
     LedgerEngine, PrinterType, ProfitEngine, ReadEngine, TransferMode,
     wire::{
         EnqueueExportRequest, ExportDownloadMeta, PurchaseRecoveryQuery, QueryReportRequest,
-        SearchCustomersRequest, SearchItemsRequest, SubmitSaleRequest, SubmitTransferRequest,
+        QueryReportSpool, SearchCustomersRequest, SearchItemsRequest, SubmitSaleRequest,
+        SubmitTransferRequest,
         SyncCatalogRequest, VoucherItemInput,
     },
 };
@@ -278,6 +279,21 @@ pub fn engine_error_to_response(err: EngineError) -> Response {
                 .unwrap()
         }
     }
+}
+
+async fn stream_query_report_spool(spool: QueryReportSpool) -> Result<Response, EngineError> {
+    let file = tokio::fs::File::open(&spool.file_path)
+        .await
+        .map_err(|e| EngineError::Internal(format!("open query-report spool failed: {e}")))?;
+    let _ = tokio::fs::remove_file(&spool.file_path).await;
+    let stream = ReaderStream::with_capacity(file, 65_536);
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header("X-Khitmee-Handled-By", "khitmee-edge")
+        .header("X-Khitmee-Edge-Handler", "rust")
+        .body(Body::from_stream(stream))
+        .unwrap())
 }
 
 async fn stream_csv_download(meta: ExportDownloadMeta) -> Response {
@@ -1095,9 +1111,24 @@ async fn execute_hot_route(
                             ignore_prepared_report: param_truthy(&params, "ignore_prepared_report"),
                             are_default_filters: param_truthy(&params, "are_default_filters"),
                         };
-                        state.profit.run_query_report(&auth, &req).await.map(|o| {
-                            map_outcome(o, |res| ok_query_report_json(StatusCode::OK, &res))
-                        })
+                        match state.profit.run_query_report_spooled(&auth, &req).await {
+                            Err(e) => Err(e),
+                            Ok(EngineOutcome::Fallback(reason)) => {
+                                Ok(EngineOutcome::Fallback(reason))
+                            }
+                            Ok(EngineOutcome::Handled(Some(spool))) => {
+                                stream_query_report_spool(spool)
+                                    .await
+                                    .map(EngineOutcome::Handled)
+                            }
+                            Ok(EngineOutcome::Handled(None)) => {
+                                state.profit.run_query_report(&auth, &req).await.map(|o| {
+                                    map_outcome(o, |res| {
+                                        ok_query_report_json(StatusCode::OK, &res)
+                                    })
+                                })
+                            }
+                        }
                     }
                     Err(e) => Err(e),
                 }

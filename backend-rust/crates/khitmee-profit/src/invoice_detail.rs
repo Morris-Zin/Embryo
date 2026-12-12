@@ -1,14 +1,17 @@
 //! Paginated `Fast Gross Profit` `Invoice` detail fast path & shared batch renderer
-//! used by both `query_report.run` (`invoice_page >= 1`) and the streaming `<10 MiB` CSV exporter.
+//! used by `query_report.run` paginated detail, spooled unpaginated JSON detail, and the streaming `<10 MiB` CSV exporter.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, RoundingMethod,
     schema_catalog,
-    wire::{QueryReportRequest, QueryReportResponse},
+    wire::{QueryReportRequest, QueryReportResponse, QueryReportSpool},
 };
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -33,6 +36,134 @@ pub const INVOICE_KEY_BATCH_SIZE: usize = 128;
 pub const INVOICE_FULL_BATCH_SIZE: usize = 400;
 pub const INVOICE_DETAIL_SYNC_ROW_BUDGET: usize = 35_000;
 pub const MAX_SINGLE_FAMILY_ROWS: usize = 5_000;
+
+const QUERY_REPORT_SPOOL_PREFIX: &[u8] = br#"{"_link_titles":{},"message":{"result":["#;
+
+#[derive(Default)]
+struct InvoiceFullTotals {
+    total_base: f64,
+    total_buying: f64,
+    has_child: bool,
+}
+
+#[async_trait::async_trait]
+trait InvoiceRowEmitter: Send {
+    async fn emit_row(&mut self, row: Value) -> Result<(), EngineError>;
+}
+
+#[async_trait::async_trait]
+impl InvoiceRowEmitter for Vec<Value> {
+    async fn emit_row(&mut self, row: Value) -> Result<(), EngineError> {
+        self.push(row);
+        Ok(())
+    }
+}
+
+struct QueryReportJsonSpoolWriter {
+    writer: BufWriter<File>,
+    path: PathBuf,
+    first_row: bool,
+    rows_written: usize,
+}
+
+impl QueryReportJsonSpoolWriter {
+    fn create() -> Result<Self, EngineError> {
+        let nonce = rand::random::<u64>();
+        let path = std::env::temp_dir().join(format!(
+            "khitmee-invoice-gp-{}-{nonce:016x}.json",
+            std::process::id()
+        ));
+        Self::create_at_path(path)
+    }
+
+    fn create_at_path(path: PathBuf) -> Result<Self, EngineError> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts
+            .open(&path)
+            .map_err(|e| EngineError::Internal(format!("open query-report spool failed: {e}")))?;
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        writer
+            .write_all(QUERY_REPORT_SPOOL_PREFIX)
+            .map_err(|e| EngineError::Internal(format!("query-report spool write failed: {e}")))?;
+        Ok(Self {
+            writer,
+            path,
+            first_row: true,
+            rows_written: 0,
+        })
+    }
+
+    fn write_result_row(&mut self, row: &Value) -> Result<(), EngineError> {
+        if !self.first_row {
+            self.writer.write_all(b",").map_err(|e| {
+                EngineError::Internal(format!("query-report spool write failed: {e}"))
+            })?;
+        }
+        serde_json::to_writer(&mut self.writer, row).map_err(|e| {
+            EngineError::Internal(format!("query-report row serialization failed: {e}"))
+        })?;
+        self.first_row = false;
+        self.rows_written += 1;
+        Ok(())
+    }
+
+    fn finish(mut self, columns: &[Value], execution_time: f64) -> Result<PathBuf, EngineError> {
+        let path = self.path.clone();
+        let result: Result<(), EngineError> = (|| {
+            self.writer.write_all(b"],\"columns\":").map_err(|e| {
+                EngineError::Internal(format!("query-report spool write failed: {e}"))
+            })?;
+            serde_json::to_writer(&mut self.writer, columns).map_err(|e| {
+                EngineError::Internal(format!("query-report column serialization failed: {e}"))
+            })?;
+            self.writer.write_all(
+                b",\"message\":null,\"chart\":null,\"report_summary\":null,\"skip_total_row\":0,\"status\":null,\"execution_time\":",
+            ).map_err(|e| {
+                EngineError::Internal(format!("query-report spool write failed: {e}"))
+            })?;
+            serde_json::to_writer(&mut self.writer, &execution_time).map_err(|e| {
+                EngineError::Internal(format!("query-report timing serialization failed: {e}"))
+            })?;
+            self.writer
+                .write_all(b",\"add_total_row\":0}}")
+                .map_err(|e| {
+                    EngineError::Internal(format!("query-report spool write failed: {e}"))
+                })?;
+            self.writer.flush().map_err(|e| {
+                EngineError::Internal(format!("query-report spool flush failed: {e}"))
+            })?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => Ok(path),
+            Err(error) => {
+                drop(self.writer);
+                let _ = std::fs::remove_file(&path);
+                Err(error)
+            }
+        }
+    }
+
+    fn discard(self) {
+        let path = self.path.clone();
+        drop(self.writer);
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[async_trait::async_trait]
+impl InvoiceRowEmitter for QueryReportJsonSpoolWriter {
+    async fn emit_row(&mut self, row: Value) -> Result<(), EngineError> {
+        self.write_result_row(&row)
+    }
+}
+
 
 /// Filter keys supported on the Rust Invoice detail / streaming CSV fast path.
 /// Any other non-empty filter (e.g. `item_group`, `sales_person`, `cost_center`, `project`,
@@ -754,28 +885,56 @@ pub async fn run_invoice_detail_full(
     outcome
 }
 
-fn absorb_full_rendered_rows(
-    rendered: Vec<InvoiceRenderedRow>,
-    result_rows: &mut Vec<Value>,
-    total_base: &mut f64,
-    total_buying: &mut f64,
-    has_child: &mut bool,
-) {
-    for row in rendered {
-        if row.indent == Some(1.0) {
-            *has_child = true;
-            *total_base += row.selling_amount;
-            *total_buying += row.buying_amount;
-        }
-        result_rows.push(row.to_json_value());
+pub async fn run_invoice_detail_full_spooled(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    filter_map: &Map<String, Value>,
+) -> EngineResult<QueryReportSpool> {
+    let started = Instant::now();
+
+    let filters = match parse_invoice_filters(filter_map, false)? {
+        Ok(f) => f,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+    if filters.invoice_page.is_some() {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
+
+    let from_str = filters.from_date.format("%Y-%m-%d").to_string();
+    let to_str = filters.to_date.format("%Y-%m-%d").to_string();
+    let link_filters = collect_link_filters(filter_map);
+    match authorize_profit_request(
+        pool,
+        auth,
+        &filters.company,
+        &from_str,
+        &to_str,
+        &link_filters,
+        false,
+    )
+    .await?
+    {
+        ProfitAuthOutcome::Unrestricted | ProfitAuthOutcome::CompanyOnlySafe => {}
+        ProfitAuthOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
+    }
+
+    let mut conn = pool.acquire().await?;
+    let outcome = execute_invoice_full_spooled(&mut conn, &filters, started).await;
+    let _ = raw_execute_conn(&mut conn, "ROLLBACK").await;
+    outcome
 }
 
-async fn execute_invoice_full_batched(
+struct InvoiceFullPrepared {
+    flags: SiteProfitFlags,
+    currency: Option<String>,
+    hide_customer_name: bool,
+    warehouse_scope: Option<Vec<String>>,
+}
+
+async fn prepare_invoice_full(
     conn: &mut MySqlConnection,
     filters: &InvoiceFilters,
-    started: Instant,
-) -> EngineResult<QueryReportResponse> {
+) -> Result<Result<InvoiceFullPrepared, FallbackReason>, EngineError> {
     let co_q = sql_quote(&filters.company);
     let wh_stmt = match filters.warehouse.as_deref() {
         Some(wh) => {
@@ -876,16 +1035,14 @@ async fn execute_invoice_full_batched(
     }
 
     if triggers_found as usize != REQUIRED_RIV_TRIGGERS.len() || has_active_repost {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::BlockingRepostActive,
-        ));
+        return Ok(Err(FallbackReason::BlockingRepostActive));
     }
     if detail_input_rows > INVOICE_DETAIL_SYNC_ROW_BUDGET as i64 {
-        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+        return Ok(Err(FallbackReason::UnsupportedEndpoint));
     }
 
     let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
-    let currency = filters.currency.as_deref().or(company_currency.as_deref());
+    let currency = filters.currency.clone().or(company_currency);
     let hide_customer_name =
         supp_master_name == "Supplier Name" && cust_master_name == "Customer Name";
     let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
@@ -896,81 +1053,125 @@ async fn execute_invoice_full_batched(
         }
     });
 
-    let mut result_rows: Vec<Value> = Vec::new();
-    let mut total_base = 0.0_f64;
-    let mut total_buying = 0.0_f64;
-    let mut has_child = false;
+    Ok(Ok(InvoiceFullPrepared {
+        flags,
+        currency,
+        hide_customer_name,
+        warehouse_scope,
+    }))
+}
+
+async fn emit_invoice_full_rendered_rows(
+    rendered: Vec<InvoiceRenderedRow>,
+    totals: &mut InvoiceFullTotals,
+    emitter: &mut dyn InvoiceRowEmitter,
+) -> Result<(), EngineError> {
+    for row in rendered {
+        if row.indent == Some(1.0) {
+            totals.has_child = true;
+            totals.total_base += row.selling_amount;
+            totals.total_buying += row.buying_amount;
+        }
+        emitter.emit_row(row.to_json_value()).await?;
+    }
+    Ok(())
+}
+
+async fn render_invoice_full_rows(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    prepared: &InvoiceFullPrepared,
+    totals: &mut InvoiceFullTotals,
+    emitter: &mut dyn InvoiceRowEmitter,
+) -> Result<Option<FallbackReason>, EngineError> {
     let mut day = filters.to_date;
     while day >= filters.from_date {
         let names =
-            fetch_all_day_invoice_names(conn, filters, warehouse_scope.as_deref(), day).await?;
+            fetch_all_day_invoice_names(conn, filters, prepared.warehouse_scope.as_deref(), day)
+                .await?;
         for chunk in names.chunks(INVOICE_FULL_BATCH_SIZE) {
             let rendered = match render_invoice_batch_with_options(
                 conn,
                 filters,
-                warehouse_scope.as_deref(),
+                prepared.warehouse_scope.as_deref(),
                 chunk,
-                &flags,
-                currency,
+                &prepared.flags,
+                prepared.currency.as_deref(),
                 LinkedReturnMode::Fold,
                 InvoiceLineOrder::Export,
             )
             .await?
             {
                 Ok(rows) => rows,
-                Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+                Err(reason) => return Ok(Some(reason)),
             };
-            absorb_full_rendered_rows(
-                rendered,
-                &mut result_rows,
-                &mut total_base,
-                &mut total_buying,
-                &mut has_child,
-            );
+            emit_invoice_full_rendered_rows(rendered, totals, emitter).await?;
         }
         day -= Duration::days(1);
     }
 
     let phase0_names =
-        fetch_unabsorbed_phase0_linked_returns(conn, filters, warehouse_scope.as_deref()).await?;
+        fetch_unabsorbed_phase0_linked_returns(conn, filters, prepared.warehouse_scope.as_deref())
+            .await?;
     for chunk in phase0_names.chunks(INVOICE_FULL_BATCH_SIZE) {
         let rendered = match render_invoice_batch_with_options(
             conn,
             filters,
-            warehouse_scope.as_deref(),
+            prepared.warehouse_scope.as_deref(),
             chunk,
-            &flags,
-            currency,
+            &prepared.flags,
+            prepared.currency.as_deref(),
             LinkedReturnMode::SkipCertifiedClean,
             InvoiceLineOrder::Export,
         )
         .await?
         {
             Ok(rows) => rows,
-            Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+            Err(reason) => return Ok(Some(reason)),
         };
-        absorb_full_rendered_rows(
-            rendered,
-            &mut result_rows,
-            &mut total_base,
-            &mut total_buying,
-            &mut has_child,
-        );
+        emit_invoice_full_rendered_rows(rendered, totals, emitter).await?;
+    }
+    Ok(None)
+}
+
+fn build_invoice_full_total(
+    totals: &InvoiceFullTotals,
+    prepared: &InvoiceFullPrepared,
+) -> InvoiceRenderedRow {
+    build_invoice_total_row(
+        totals.total_base,
+        totals.total_buying,
+        totals.has_child,
+        prepared.currency.as_deref(),
+        prepared.flags.currency_precision,
+        prepared.flags.rounding_method,
+    )
+}
+
+async fn execute_invoice_full_batched(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    started: Instant,
+) -> EngineResult<QueryReportResponse> {
+    let prepared = match prepare_invoice_full(conn, filters).await? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+
+    let mut result_rows: Vec<Value> = Vec::new();
+    let mut totals = InvoiceFullTotals::default();
+    if let Some(reason) =
+        render_invoice_full_rows(conn, filters, &prepared, &mut totals, &mut result_rows).await?
+    {
+        return Ok(EngineOutcome::fallback(reason));
     }
 
-    let total = build_invoice_total_row(
-        total_base,
-        total_buying,
-        has_child,
-        currency,
-        flags.currency_precision,
-        flags.rounding_method,
-    );
+    let total = build_invoice_full_total(&totals, &prepared);
     result_rows.push(total.to_json_value());
 
     Ok(EngineOutcome::handled(QueryReportResponse {
         result: result_rows,
-        columns: invoice_columns(hide_customer_name),
+        columns: invoice_columns(prepared.hide_customer_name),
         message: None,
         chart: None,
         report_summary: None,
@@ -978,6 +1179,44 @@ async fn execute_invoice_full_batched(
         status: None,
         execution_time: started.elapsed().as_secs_f64(),
         add_total_row: 0,
+    }))
+}
+
+async fn execute_invoice_full_spooled(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    started: Instant,
+) -> EngineResult<QueryReportSpool> {
+    let prepared = match prepare_invoice_full(conn, filters).await? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+    let columns = invoice_columns(prepared.hide_customer_name);
+    let mut writer = QueryReportJsonSpoolWriter::create()?;
+    let mut totals = InvoiceFullTotals::default();
+
+    let render_result =
+        render_invoice_full_rows(conn, filters, &prepared, &mut totals, &mut writer).await;
+    let fallback = match render_result {
+        Ok(fallback) => fallback,
+        Err(error) => {
+            writer.discard();
+            return Err(error);
+        }
+    };
+    if let Some(reason) = fallback {
+        writer.discard();
+        return Ok(EngineOutcome::fallback(reason));
+    }
+
+    let total = build_invoice_full_total(&totals, &prepared);
+    if let Err(error) = writer.emit_row(total.to_json_value()).await {
+        writer.discard();
+        return Err(error);
+    }
+    let path = writer.finish(&columns, started.elapsed().as_secs_f64())?;
+    Ok(EngineOutcome::handled(QueryReportSpool {
+        file_path: path.to_string_lossy().into_owned(),
     }))
 }
 
@@ -2715,6 +2954,106 @@ mod tests {
 
     #[global_allocator]
     static COUNTING_ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn streaming_test_row(idx: usize) -> InvoiceRenderedRow {
+        InvoiceRenderedRow {
+            is_total: false,
+            indent: Some(1.0),
+            parent_invoice: Some(format!("ACC-SINV-2026-{:05}", idx / 4)),
+            sales_invoice: format!("ACC-SINV-2026-{idx:05}"),
+            customer: Some("Walk-in Customer".to_string()),
+            customer_group: Some("Retail".to_string()),
+            customer_name: Some("Walk-in Customer".to_string()),
+            posting_date: Some("2026-11-26".to_string()),
+            item_code: Some(format!("KM-ITEM-{:05}", idx % 100)),
+            item_name: Some(format!("Item {idx}")),
+            item_group: Some("Products".to_string()),
+            brand: Some("Khitmee".to_string()),
+            description: Some(format!("Regression row {idx}")),
+            warehouse: Some("Shop 1 - KMD".to_string()),
+            qty: Some(1.0 + (idx % 7) as f64),
+            avg_selling_rate: Some(12.5),
+            valuation_rate: Some(7.25),
+            selling_amount: 12.5,
+            buying_amount: 7.25,
+            gross_profit: 5.25,
+            gross_profit_percent: 42.0,
+            project: None,
+            currency: Some("USD".to_string()),
+            empty_total: false,
+        }
+    }
+
+    fn test_spool_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "khitmee-invoice-gp-test-{}-{:016x}-{tag}.json",
+            std::process::id(),
+            rand::random::<u64>()
+        ))
+    }
+
+    #[test]
+    fn spooled_query_report_json_matches_materialized_envelope() {
+        let path = test_spool_path("exact");
+        let columns = invoice_columns(false);
+        let rows = vec![streaming_test_row(0), streaming_test_row(1)];
+        let row_values: Vec<Value> = rows.iter().map(InvoiceRenderedRow::to_json_value).collect();
+        let execution_time = 0.25_f64;
+
+        let mut writer = QueryReportJsonSpoolWriter::create_at_path(path.clone()).unwrap();
+        for row in &row_values {
+            writer.write_result_row(row).unwrap();
+        }
+        let finished = writer.finish(&columns, execution_time).unwrap();
+        let spooled = std::fs::read(&finished).unwrap();
+        let _ = std::fs::remove_file(&finished);
+
+        let response = QueryReportResponse {
+            result: row_values,
+            columns,
+            message: None,
+            chart: None,
+            report_summary: None,
+            skip_total_row: 0,
+            status: None,
+            execution_time,
+            add_total_row: 0,
+        };
+        let mut envelope = Map::new();
+        envelope.insert("_link_titles".to_string(), Value::Object(Map::new()));
+        envelope.insert(
+            "message".to_string(),
+            serde_json::to_value(&response).unwrap(),
+        );
+        let expected = serde_json::to_vec(&Value::Object(envelope)).unwrap();
+        assert_eq!(spooled, expected);
+    }
+
+    #[test]
+    fn spooled_query_report_serializes_25k_rows_incrementally() {
+        let path = test_spool_path("25k");
+        let columns = invoice_columns(false);
+        let mut writer = QueryReportJsonSpoolWriter::create_at_path(path.clone()).unwrap();
+        for idx in 0..25_000usize {
+            writer
+                .write_result_row(&streaming_test_row(idx).to_json_value())
+                .unwrap();
+            assert_eq!(writer.rows_written, idx + 1);
+        }
+        let finished = writer.finish(&columns, 1.0).unwrap();
+        let spooled = std::fs::read(&finished).unwrap();
+        let _ = std::fs::remove_file(&finished);
+        assert!(spooled.len() > 8 * 1024 * 1024);
+        let indent_marker = br#""indent":1.0"#;
+        assert_eq!(
+            spooled
+                .windows(indent_marker.len())
+                .filter(|w| *w == indent_marker)
+                .count(),
+            25_000
+        );
+    }
+
 
     fn sle_record(
         voucher_detail_no: &str,
