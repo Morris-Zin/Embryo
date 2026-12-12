@@ -319,6 +319,7 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
     ]
     repo_wsl = _to_wsl_path(ROOT)
     tools_mount = f"{repo_wsl}/tools:/opt/khitmee-tools:ro"
+    app_mount = f"{repo_wsl}/apps/khitmee_ops:/opt/khitmee-app:ro"
     extra_mounts: list[str] = []
     if args.json_out:
         out_path = Path(args.json_out).expanduser().resolve()
@@ -338,6 +339,8 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
         backend_container,
         "-v",
         tools_mount,
+        "-v",
+        app_mount,
         *extra_mounts,
         "--memory",
         "768m",
@@ -348,7 +351,7 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
         "-e",
         "PYTHONDONTWRITEBYTECODE=1",
         "-e",
-        "PYTHONPATH=/home/frappe/frappe-bench/apps/khitmee_ops:/opt/khitmee-tools",
+        "PYTHONPATH=/opt/khitmee-app:/home/frappe/frappe-bench/apps/khitmee_ops:/opt/khitmee-tools",
         "-e",
         "KHITMEE_EDGE_URL=",
         "--entrypoint",
