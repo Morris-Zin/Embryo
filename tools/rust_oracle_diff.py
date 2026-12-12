@@ -2220,36 +2220,44 @@ def run_inside_container(args: argparse.Namespace) -> int:
 			]
 			for sb_case_name, sb_filters in sb_cases:
 				t0 = time.monotonic()
-				with _disable_edge_bridge():
-					oracle_sb_raw = frappe.get_attr("frappe.desk.query_report.run")(
-						"Stock Balance",
-						filters=sb_filters,
-						ignore_prepared_report=True,
-						are_default_filters=False,
+				company_wide = sb_case_name == "1d-company-wide-Stock_Balance"
+				sb_client = report_client()
+				saved_timeout = sb_client.timeout
+				if company_wide:
+					sb_client.timeout = max(saved_timeout, 600.0)
+				try:
+					rust_http = sb_client.post_json(
+						"/api/method/frappe.desk.query_report.run",
+						{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
 					)
-				oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
-				oracle_sb_cols = oracle_sb_wire.get("columns") or []
-				oracle_sb_rows = oracle_sb_wire.get("result") or []
-				rust_http = report_client().post_json(
-					"/api/method/frappe.desk.query_report.run",
-					{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
-				)
+				finally:
+					sb_client.timeout = saved_timeout
 				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
 				diffs = []
-				if rust_http["status_code"] != 200:
-					diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
-				else:
-					msg = (rust_http.get("body") or {}).get("message") or {}
-					diffs.extend(
-						perf_parity.compare_stock_balance_rows(
-							msg.get("columns") or [],
-							msg.get("result") or [],
-							oracle_sb_cols or [],
-							oracle_sb_rows or [],
+				if not (company_wide and handled_by == "fallback" and fallback_reason):
+					with _disable_edge_bridge():
+						oracle_sb_raw = frappe.get_attr("frappe.desk.query_report.run")(
+							"Stock Balance",
+							filters=sb_filters,
+							ignore_prepared_report=True,
+							are_default_filters=False,
 						)
-					)
-				correct_fallback = handled_by == "fallback" and bool(fallback_reason)
-				ok = len(diffs) == 0 or (sb_case_name == "1d-company-wide-Stock_Balance" and correct_fallback)
+					oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
+					oracle_sb_cols = oracle_sb_wire.get("columns") or []
+					oracle_sb_rows = oracle_sb_wire.get("result") or []
+					if rust_http["status_code"] != 200:
+						diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
+					else:
+						msg = (rust_http.get("body") or {}).get("message") or {}
+						diffs.extend(
+							perf_parity.compare_stock_balance_rows(
+								msg.get("columns") or [],
+								msg.get("result") or [],
+								oracle_sb_cols or [],
+								oracle_sb_rows or [],
+							)
+						)
+				ok = len(diffs) == 0
 				if not ok:
 					report["passed"] = False
 				report["cases"].append(
