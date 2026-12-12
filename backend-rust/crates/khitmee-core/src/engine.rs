@@ -15,7 +15,8 @@ use crate::{
         BinAndSleSnapshot, CustomerSnapshot, GlobalAndCompanySnapshot, ItemPriceCandidate,
         ItemSnapshot, ModeOfPaymentSnapshot, PriceListSnapshot, SaleGateSnapshot,
         TransferGateSnapshot, WarehouseSnapshot, ordered_bin_pairs, ordered_item_codes,
-        precheck_auth_and_items, validate_sale_set_a, validate_transfer_set_a,
+        precheck_auth_and_items, resolve_warehouse_account, validate_sale_set_a,
+        validate_transfer_set_a,
     },
     gl_ple::{
         SaleGlLine, SaleGlSpec, TransferGlRow, TransferGlSpec, build_sale_gl_and_ple,
@@ -435,6 +436,7 @@ impl DirectLedgerEngine {
         );
         let rtt2_rows = raw_fetch_all_tx(&mut tx, &rtt2_sql).await?;
 
+        let warehouses_map = rtt1.warehouses;
         let mut items_map = rtt1.items_map;
         let mut bins_map = rtt1.bins_map;
         let rtt2 = parse_sale_rtt2_rows(
@@ -481,6 +483,7 @@ impl DirectLedgerEngine {
             uom_whole_number: rtt2.uom_whole_number,
             item_prices: rtt2.item_prices,
             bins: bins_map,
+            warehouses: warehouses_map,
         };
 
         // 5. Strict Fail-Closed Set A Gate
@@ -1063,6 +1066,7 @@ impl DirectLedgerEngine {
         );
         let rtt2_rows = raw_fetch_all_tx(&mut tx, &rtt2_sql).await?;
 
+        let warehouses_map = rtt1.warehouses;
         let mut items_map = rtt1.items_map;
         let mut bins_map = rtt1.bins_map;
         let rtt2 = parse_transfer_rtt2_rows(
@@ -1105,6 +1109,7 @@ impl DirectLedgerEngine {
             uom_conversions: rtt2.uom_conversions,
             uom_whole_number: rtt2.uom_whole_number,
             bins: bins_map,
+            warehouses: warehouses_map,
         };
 
         // 5. Strict Fail-Closed Set A Gate
@@ -1161,18 +1166,18 @@ impl DirectLedgerEngine {
             .expect("validated stock_adjustment_account");
         let cost_center = g.cost_center.clone().expect("validated cost_center");
         let fiscal_year = g.fiscal_year.clone().expect("validated fiscal_year");
-        let src_account = src
-            .account
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| g.default_inventory_account.clone())
-            .expect("validated src account");
-        let dst_account = dst
-            .account
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| g.default_inventory_account.clone())
-            .expect("validated dst account");
+        let src_account = resolve_warehouse_account(
+            src,
+            &gate_snap.warehouses,
+            g.default_inventory_account.as_deref(),
+        )
+        .expect("validated src account");
+        let dst_account = resolve_warehouse_account(
+            dst,
+            &gate_snap.warehouses,
+            g.default_inventory_account.as_deref(),
+        )
+        .expect("validated dst account");
 
         // Phase 4: Clustered 7+3 PK hashes for SED & SLE!
         let sed_names = generate_clustered_hashes(validated_lines.len());
@@ -1241,8 +1246,8 @@ impl DirectLedgerEngine {
             fiscal_year: fiscal_year.clone(),
             posting_date,
             stock_entry_name: String::new(),
-            source_warehouse_account: src_account,
-            target_warehouse_account: dst_account,
+            source_warehouse_account: src_account.clone(),
+            target_warehouse_account: dst_account.clone(),
             stock_adjustment_account: stock_adj_account.clone(),
             cost_center: cost_center.clone(),
             enable_perpetual_inventory: g.enable_perpetual_inventory,
@@ -2121,11 +2126,17 @@ fn build_rtt1_sql(
     if !uniq_wh.is_empty() {
         let _ = write!(
             sql,
-            "SELECT 6 AS `__rs`, `name`, `company`, `is_group`, `disabled`, `account`, `warehouse_type` \
-             FROM `{TAB_WAREHOUSE}` WHERE `name` IN ("
+            "SELECT DISTINCT 6 AS `__rs`, w.`name`, w.`company`, w.`is_group`, w.`disabled`, \
+                    w.`account`, w.`parent_warehouse`, w.`warehouse_type` \
+             FROM `{TAB_WAREHOUSE}` AS w \
+             WHERE EXISTS(SELECT 1 FROM `{TAB_WAREHOUSE}` AS sel \
+                          WHERE sel.`name` IN ("
         );
         push_sql_str_list(&mut sql, uniq_wh.iter().copied());
-        sql.push_str(");\n");
+        sql.push_str(
+            ") AND sel.`company` = w.`company` \
+               AND w.`lft` <= sel.`lft` AND w.`rgt` >= sel.`rgt`);\n",
+        );
     }
 
     sql
@@ -2257,6 +2268,7 @@ fn parse_rtt1_rows(
                     is_group: r.try_get::<i8, _>("is_group")? != 0,
                     disabled: r.try_get::<i8, _>("disabled")? != 0,
                     account: r.try_get("account")?,
+                    parent_warehouse: r.try_get("parent_warehouse")?,
                     warehouse_type: r.try_get("warehouse_type")?,
                 };
                 warehouses.insert(wh.name.clone(), wh);
@@ -2349,7 +2361,8 @@ fn append_company_and_guards_rs10(
                 c.`default_income_account`, c.`default_expense_account`, \
                 c.`default_inventory_account`, c.`stock_adjustment_account`, \
                 c.`round_off_account`, c.`round_off_cost_center`, c.`cost_center`, \
-                c.`enable_perpetual_inventory`, c.`valuation_method`, c.`default_letter_head`, \
+                c.`enable_perpetual_inventory`, c.`enable_item_wise_inventory_account`, \
+                c.`valuation_method`, c.`default_letter_head`, \
                 cur.`smallest_currency_fraction_value`, cur.`number_format`, \
                 (SELECT fy.`name` FROM `{TAB_FISCAL_YEAR}` AS fy \
                  LEFT JOIN `{TAB_FISCAL_YEAR_COMPANY}` AS fyc ON fyc.`parent` = fy.`name` \
@@ -2706,6 +2719,9 @@ fn parse_company_rs10_row(
             company_currency,
             company_valuation_method: r.try_get("valuation_method")?,
             enable_perpetual_inventory: r.try_get::<i8, _>("enable_perpetual_inventory")? != 0,
+            enable_item_wise_inventory_account: r
+                .try_get::<i8, _>("enable_item_wise_inventory_account")?
+                != 0,
             default_receivable_account: r.try_get("default_receivable_account")?,
             default_income_account: r.try_get("default_income_account")?,
             default_expense_account: r.try_get("default_expense_account")?,
@@ -3931,7 +3947,7 @@ mod tests {
         let pos_clock = sql.find("SELECT 3 AS `__rs`").unwrap();
         let pos_singles = sql.find("SELECT 4 AS `__rs`").unwrap();
         let pos_def = sql.find("SELECT 5 AS `__rs`").unwrap();
-        let pos_wh = sql.find("SELECT 6 AS `__rs`").unwrap();
+        let pos_wh = sql.find("SELECT DISTINCT 6 AS `__rs`").unwrap();
 
         assert!(pos_idem < pos_item);
         assert!(pos_item < pos_bin);
@@ -3945,6 +3961,8 @@ mod tests {
         assert!(sql.contains("UTC_TIMESTAMP(6)"));
         assert!(sql.contains("@@transaction_isolation"));
         assert!(sql.contains(r"'Shop \'1\' - KMD'"));
+        assert!(sql.contains("w.`parent_warehouse`"));
+        assert!(sql.contains("w.`lft` <= sel.`lft` AND w.`rgt` >= sel.`rgt`"));
     }
 
     #[test]
