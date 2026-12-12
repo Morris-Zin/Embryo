@@ -1114,13 +1114,17 @@ fn add_total_row(rows: &[Value], columns: &[Value]) -> Vec<Value> {
         let fieldname = col.get("fieldname").and_then(Value::as_str).unwrap_or("");
         if matches!(fieldtype, "Currency" | "Int" | "Float" | "Percent" | "Duration") {
             let mut sum = 0.0;
+            let mut accumulated = false;
             for row in rows {
                 let cell = row.get(fieldname).and_then(Value::as_f64).unwrap_or(0.0);
                 if cell != 0.0 {
                     sum += cell;
+                    accumulated = true;
                 }
             }
-            total[col_idx] = json_float(sum);
+            if accumulated {
+                total[col_idx] = json_float(sum);
+            }
         }
         if fieldtype == "Link" && col.get("options").and_then(Value::as_str) == Some("Currency") {
             total[col_idx] = rows
@@ -1409,10 +1413,27 @@ mod tests {
             include_zero_stock_items: false,
             valuation_field_type: None,
         });
-        let rows = vec![json!({"bal_qty": 1.5, "bal_val": 2.5, "opening_qty": 1.0})];
+        let rows = vec![json!({"bal_qty": 1.5, "bal_val": 2.5, "opening_qty": 1.0, "reserved_stock": 0.0})];
         let total = add_total_row(&rows, &columns);
         assert_eq!(total[0], json!("Total"));
         assert_eq!(total[5], json!(1.5));
         assert_eq!(total[6], json!(2.5));
+        assert_eq!(total[14], json!(""));
+    }
+
+    #[test]
+    fn total_row_materializes_zero_sum_when_nonzero_cells_cancel() {
+        let columns = stock_columns(&StockFilters {
+            company: "C".into(),
+            warehouse: None,
+            from_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            to_date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            ignore_closing_balance: false,
+            include_zero_stock_items: false,
+            valuation_field_type: None,
+        });
+        let rows = vec![json!({"reserved_stock": 4.0}), json!({"reserved_stock": -4.0})];
+        let total = add_total_row(&rows, &columns);
+        assert_eq!(total[14], json!(0.0));
     }
 }
