@@ -775,11 +775,83 @@ async fn load_reserved_stock(
     Ok(out)
 }
 
-const SB_NATIVE_MAX_BALANCE_KEYS: i64 = 20_000;
+const SB_NATIVE_MAX_BALANCE_KEYS: i64 = 12_000;
 const SB_NATIVE_MAX_SCAN_ROWS: i64 = 400_000;
 
-fn resource_budget_exceeded(scan_rows: i64, scan_keys: i64, closing_keys: i64) -> bool {
-    scan_rows > SB_NATIVE_MAX_SCAN_ROWS || scan_keys + closing_keys > SB_NATIVE_MAX_BALANCE_KEYS
+fn resource_budget_exceeded(
+    scan_rows: i64,
+    scan_keys: i64,
+    closing_keys: i64,
+    union_keys: Option<i64>,
+) -> bool {
+    if scan_rows > SB_NATIVE_MAX_SCAN_ROWS || closing_keys > SB_NATIVE_MAX_BALANCE_KEYS {
+        return true;
+    }
+    if scan_keys + closing_keys <= SB_NATIVE_MAX_BALANCE_KEYS {
+        return false;
+    }
+    match union_keys {
+        Some(keys) => keys > SB_NATIVE_MAX_BALANCE_KEYS,
+        None => true,
+    }
+}
+
+fn union_key_count_sql(has_warehouse: bool, has_start: bool) -> String {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `union_keys` FROM (\
+         SELECT `tabStock Ledger Entry`.`item_code`, `tabStock Ledger Entry`.`warehouse` \
+         FROM `tabStock Ledger Entry` \
+         WHERE `tabStock Ledger Entry`.`docstatus` < 2 AND `tabStock Ledger Entry`.`is_cancelled` = 0",
+    );
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Ledger Entry`.`warehouse`)",
+        );
+    }
+    if has_start {
+        sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` >= ?");
+    }
+    sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` <= ?");
+    sql.push_str(" AND `tabStock Ledger Entry`.`company` = ?");
+    sql.push_str(
+        " UNION SELECT `tabStock Closing Balance`.`item_code`, `tabStock Closing Balance`.`warehouse` \
+         FROM `tabStock Closing Balance` \
+         WHERE `tabStock Closing Balance`.`stock_closing_entry` = ?",
+    );
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Closing Balance`.`warehouse`)",
+        );
+    }
+    sql.push_str(") `union_key_source`");
+    sql
+}
+
+async fn preflight_union_key_count(
+    pool: &Pool<MySql>,
+    range: Option<(i64, i64)>,
+    start_from: Option<NaiveDate>,
+    to_date: NaiveDate,
+    company: &str,
+    closing_name: &str,
+) -> Result<i64, EngineError> {
+    let sql = union_key_count_sql(range.is_some(), start_from.is_some());
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    if let Some(start) = start_from {
+        query = query.bind(start);
+    }
+    query = query.bind(to_date).bind(company).bind(closing_name);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    Ok(row_i64(&query.fetch_one(pool).await?, "union_keys"))
 }
 
 fn scan_count_sql(has_warehouse: bool, has_start: bool) -> String {
@@ -1287,13 +1359,39 @@ pub async fn run_stock_balance_report(
         }
     }
 
-    let closing_keys = match closing.as_ref().map(|(name, _)| name.as_str()) {
+    let closing_name = closing.as_ref().map(|(name, _)| name.as_str());
+    let closing_keys = match closing_name {
         Some(name) => preflight_closing_key_count(pool, name, range).await?,
         None => 0,
     };
-    let (scan_rows, scan_keys) =
-        preflight_scan_counts(pool, range, start_from, filters.to_date, &filters.company).await?;
-    if resource_budget_exceeded(scan_rows, scan_keys, closing_keys) {
+    let mut union_keys = None;
+    let (scan_rows, scan_keys) = if closing_keys > SB_NATIVE_MAX_BALANCE_KEYS {
+        (0, 0)
+    } else {
+        let counts =
+            preflight_scan_counts(pool, range, start_from, filters.to_date, &filters.company)
+                .await?;
+        if counts.0 <= SB_NATIVE_MAX_SCAN_ROWS
+            && counts.1 + closing_keys > SB_NATIVE_MAX_BALANCE_KEYS
+            && closing_keys > 0
+        {
+            if let Some(name) = closing_name {
+                union_keys = Some(
+                    preflight_union_key_count(
+                        pool,
+                        range,
+                        start_from,
+                        filters.to_date,
+                        &filters.company,
+                        name,
+                    )
+                    .await?,
+                );
+            }
+        }
+        counts
+    };
+    if resource_budget_exceeded(scan_rows, scan_keys, closing_keys, union_keys) {
         return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
             "stock balance shape exceeds native resource budget".into(),
         )));
@@ -1542,12 +1640,24 @@ mod tests {
 
     #[test]
     fn resource_budget_exceeded_boundaries() {
-        assert!(!resource_budget_exceeded(400_000, 10_000, 10_000));
-        assert!(resource_budget_exceeded(400_001, 0, 0));
-        assert!(resource_budget_exceeded(0, 10_001, 10_000));
-        assert!(!resource_budget_exceeded(0, 20_000, 0));
-        assert!(resource_budget_exceeded(0, 20_001, 0));
-        assert!(!resource_budget_exceeded(241_000, 11_000, 0));
-        assert!(resource_budget_exceeded(1_207_912, 64_826, 0));
+        assert!(!resource_budget_exceeded(400_000, 6_000, 6_000, None));
+        assert!(resource_budget_exceeded(400_001, 0, 0, None));
+        assert!(resource_budget_exceeded(0, 0, 12_001, None));
+        assert!(!resource_budget_exceeded(0, 12_000, 0, None));
+        assert!(!resource_budget_exceeded(241_000, 11_074, 0, None));
+        assert!(resource_budget_exceeded(1_207_912, 64_826, 0, None));
+        assert!(!resource_budget_exceeded(17_921, 2_960, 11_073, Some(11_074)));
+        assert!(resource_budget_exceeded(17_921, 2_960, 11_073, Some(12_001)));
+        assert!(resource_budget_exceeded(17_921, 2_960, 11_073, None));
+    }
+
+    #[test]
+    fn union_key_count_sql_shape() {
+        let sql = union_key_count_sql(true, true);
+        assert!(sql.contains("UNION"));
+        assert!(sql.contains("tabStock Closing Balance"));
+        assert_eq!(sql.matches('?').count(), 8);
+        let plain = union_key_count_sql(false, false);
+        assert_eq!(plain.matches('?').count(), 3);
     }
 }
