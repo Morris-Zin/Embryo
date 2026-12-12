@@ -1,0 +1,431 @@
+{
+  "adjustment_frequency": {
+    "200_line_prior_evidence": {
+      "independent_rollback_gl_counterparts": [
+        "Stock - Dist Hub 1 - KMD",
+        "Stock - Dist Hub 1 - KMD",
+        "Stock - Shop 2 - KMD",
+        "Stock - Shop 2 - KMD"
+      ],
+      "lines_per_transfer": 200,
+      "observed_fallbacks": 100,
+      "oracle_seed": 42,
+      "persisted_writes": 0,
+      "seed_range_inclusive": [
+        42,
+        141
+      ]
+    },
+    "by_line_count": {
+      "20": {
+        "adjustment_frequency": 0.8,
+        "adjustment_present_independent_baskets": 8,
+        "against_counts_over_adjusted_postings": {
+          "Stock - Dist Hub 1 - KMD": 17,
+          "Stock - Shop 2 - KMD": 15
+        },
+        "first_leg_max_hash_name_first_count": 0,
+        "first_leg_min_hash_name_first_count": 40,
+        "independent_baskets": 10,
+        "oracle_submit_ms_median_during_frequency_probe": 678.218,
+        "presence_invariant_baskets": 10,
+        "repeats_per_basket": 4,
+        "rollback_postings": 40
+      },
+      "3": {
+        "adjustment_frequency": 0.7,
+        "adjustment_present_independent_baskets": 7,
+        "against_counts_over_adjusted_postings": {
+          "Stock - Dist Hub 1 - KMD": 11,
+          "Stock - Shop 2 - KMD": 17
+        },
+        "first_leg_max_hash_name_first_count": 0,
+        "first_leg_min_hash_name_first_count": 40,
+        "independent_baskets": 10,
+        "oracle_submit_ms_median_during_frequency_probe": 83.371,
+        "presence_invariant_baskets": 10,
+        "repeats_per_basket": 4,
+        "rollback_postings": 40
+      },
+      "50": {
+        "adjustment_frequency": 0.7,
+        "adjustment_present_independent_baskets": 7,
+        "against_counts_over_adjusted_postings": {
+          "Stock - Dist Hub 1 - KMD": 12,
+          "Stock - Shop 2 - KMD": 16
+        },
+        "first_leg_max_hash_name_first_count": 0,
+        "first_leg_min_hash_name_first_count": 40,
+        "independent_baskets": 10,
+        "oracle_submit_ms_median_during_frequency_probe": 1054.856,
+        "presence_invariant_baskets": 10,
+        "repeats_per_basket": 4,
+        "rollback_postings": 40
+      }
+    },
+    "probe_design": "Ten independent semantic baskets (seeds 42-51) per line count, each independently posted four times in rollback mode. Presence/absence was invariant across all four repeats for every basket; repetitions are useful for against randomness but are not independent basket-frequency samples.",
+    "seasonal_projection": {
+      "expected_adjustment_fallbacks_per_minute": 6.3,
+      "measured_50_line_adjustment_frequency": 0.7,
+      "regular_transfer_arrivals_per_minute": 9,
+      "regular_transfer_line_count": 50,
+      "weighted_50_line_average_ms_estimate": 728.07,
+      "weighted_average_formula": "0.3 * forced_native_internal_ms + 0.7 * estimated_fallback_total_ms using the measured 70% frequency; native timing is parity-internal and the exact implementation is not authorized"
+    }
+  },
+  "commands": {
+    "controlled_probe": "<docker_probe_prefix> /opt/khitmee-tools/probe_transfer_adjustment_controlled.py --seed 43 --line-count 3 --iterations 4 --json-out /opt/khitmee-out/probe-controlled.json",
+    "cost_measurement": "flock /tmp/khitmee-wave2-heavy.lock docs/verification/raw/edge-wave2-large-transfer-native-run-cost-measurement.sh; inner command: /opt/khitmee-tools/measure_transfer_fallback.py --seeds 43 44 42 --line-counts 20 50 200 --iterations 8 --warmups 2 --proxy-iterations 8 --json-out /opt/khitmee-out/cost-measurement.json",
+    "docker_probe_prefix": "flock /tmp/khitmee-wave2-heavy.lock docker run --rm -i --network khitmee-perf_default --volumes-from khitmee-perf-backend-1 -v <repo>/tools:/opt/khitmee-tools:ro -v <repo>/tmp-wave2:/opt/khitmee-out:rw -w /home/frappe/frappe-bench/sites -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/home/frappe/frappe-bench/apps/khitmee_ops:/opt/khitmee-tools --entrypoint /home/frappe/frappe-bench/env/bin/python frappe/erpnext:v16.60.0",
+    "frequency_probe": "<docker_probe_prefix> /opt/khitmee-tools/probe_transfer_adjustment.py --seeds 42-51 --line-counts 3,20,50 --repeats 4 --json-out /opt/khitmee-out/probe-frequency.json"
+  },
+  "cost_attribution": {
+    "20": {
+      "arm_order_cycle": "guard/native/oracle rotated through four permutations",
+      "estimated_fallback_total_ms": 441.846,
+      "fallback_share": {
+        "edge_guard_prework": 0.011,
+        "oracle_submit": 0.9883,
+        "proxy_transport": 0.0007
+      },
+      "forced_native_internal_ms": {
+        "max": 13.102,
+        "median": 11.175,
+        "min": 10.247,
+        "p75": 11.649
+      },
+      "guard_fallback_reason": [
+        "transfer_adjustment_account_order"
+      ],
+      "guard_prework_ms": {
+        "max": 5.63,
+        "median": 4.863,
+        "min": 4.28,
+        "p75": 5.307
+      },
+      "native_to_estimated_fallback": {
+        "latency_reduction_fraction_using_internal_native": 0.9747,
+        "speedup_factor_using_internal_native": 39.54
+      },
+      "oracle_python_and_non_sql_ms": {
+        "median": 253.041,
+        "share_of_oracle": 0.5795
+      },
+      "oracle_sql_count_median": 866.0,
+      "oracle_sql_time_ms": {
+        "median": 183.645,
+        "share_of_oracle": 0.4205
+      },
+      "oracle_submit_ms": {
+        "max": 571.365,
+        "median": 436.686,
+        "min": 414.211,
+        "p75": 442.948
+      },
+      "proxy_transport_ms": {
+        "max": 0.759,
+        "median": 0.298,
+        "min": -136.674,
+        "samples": 8,
+        "statuses": [
+          [
+            200,
+            200
+          ]
+        ]
+      },
+      "samples_per_arm": 8
+    },
+    "200": {
+      "arm_order_cycle": "guard/native/oracle rotated through four permutations",
+      "estimated_fallback_total_ms": 4310.375,
+      "fallback_share": {
+        "edge_guard_prework": 0.007,
+        "oracle_submit": 0.993,
+        "proxy_transport": 0.0
+      },
+      "forced_native_internal_ms": {
+        "max": 88.258,
+        "median": 78.685,
+        "min": 70.818,
+        "p75": 78.975
+      },
+      "guard_fallback_reason": [
+        "transfer_adjustment_account_order"
+      ],
+      "guard_prework_ms": {
+        "max": 34.163,
+        "median": 30.009,
+        "min": 27.409,
+        "p75": 31.006
+      },
+      "native_to_estimated_fallback": {
+        "latency_reduction_fraction_using_internal_native": 0.9817,
+        "speedup_factor_using_internal_native": 54.78
+      },
+      "oracle_python_and_non_sql_ms": {
+        "median": 2500.867,
+        "share_of_oracle": 0.5843
+      },
+      "oracle_sql_count_median": 7886.0,
+      "oracle_sql_time_ms": {
+        "median": 1779.339,
+        "share_of_oracle": 0.4157
+      },
+      "oracle_submit_ms": {
+        "max": 4637.969,
+        "median": 4280.205,
+        "min": 4207.417,
+        "p75": 4344.642
+      },
+      "proxy_transport_ms": {
+        "max": 0.444,
+        "median": 0.16,
+        "min": -0.986,
+        "samples": 8,
+        "statuses": [
+          [
+            200,
+            200
+          ]
+        ]
+      },
+      "samples_per_arm": 8
+    },
+    "50": {
+      "arm_order_cycle": "guard/native/oracle rotated through four permutations",
+      "estimated_fallback_total_ms": 1031.639,
+      "fallback_share": {
+        "edge_guard_prework": 0.0077,
+        "oracle_submit": 0.992,
+        "proxy_transport": 0.0003
+      },
+      "forced_native_internal_ms": {
+        "max": 24.606,
+        "median": 19.742,
+        "min": 18.458,
+        "p75": 20.142
+      },
+      "guard_fallback_reason": [
+        "transfer_adjustment_account_order"
+      ],
+      "guard_prework_ms": {
+        "max": 9.435,
+        "median": 7.953,
+        "min": 7.368,
+        "p75": 8.539
+      },
+      "native_to_estimated_fallback": {
+        "latency_reduction_fraction_using_internal_native": 0.9809,
+        "speedup_factor_using_internal_native": 52.26
+      },
+      "oracle_python_and_non_sql_ms": {
+        "median": 596.093,
+        "share_of_oracle": 0.5825
+      },
+      "oracle_sql_count_median": 2036.0,
+      "oracle_sql_time_ms": {
+        "median": 427.315,
+        "share_of_oracle": 0.4175
+      },
+      "oracle_submit_ms": {
+        "max": 1204.977,
+        "median": 1023.408,
+        "min": 1004.65,
+        "p75": 1090.791
+      },
+      "proxy_transport_ms": {
+        "max": 0.442,
+        "median": 0.278,
+        "min": -0.392,
+        "samples": 8,
+        "statuses": [
+          [
+            200,
+            200
+          ]
+        ]
+      },
+      "samples_per_arm": 8
+    }
+  },
+  "environment": {
+    "analysis_head_when_written": "a2f7514968026886d25ebf233e682e3a72b7bf76",
+    "erpnext_image": "frappe/erpnext:v16.60.0",
+    "erpnext_image_digest": "sha256:3847babae025dae001e638b7fc5503c944fd968216b3074e60edfcc240fb2db6",
+    "forced_native_measurement_binary": {
+      "db_pool_max": 2,
+      "patch": "measurement-only copy of eaca07fc with the TransferAdjustmentAccountOrder fallback block removed from build_native_transfer_gl; never deployed as a candidate",
+      "sha256": "8903e9836d8a91ae837bee567d59628e49b0822c1e4a3d1a9c144bffcb9371e3"
+    },
+    "guard_binary": {
+      "db_pool_max": 2,
+      "sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+      "source_commit": "eaca07fc"
+    },
+    "oracle_source_sha256": {
+      "erpnext/accounts/general_ledger.py": "30c5f86e6cb230c7a486cac8939445a15e0fc1803989150dc0e219f7398a6482",
+      "erpnext/controllers/stock_controller.py": "d8e64c1c874882e5afaba355fabb5e7797431aa296b825d3c7d041abba074cad",
+      "erpnext/stock/doctype/stock_entry/stock_entry.py": "b4a17d5de39f132aa80a010e92803559b2c4780e1a98731f37faa59320353790",
+      "erpnext/stock/doctype/stock_ledger_entry/stock_ledger_entry.py": "bf965a24cdf9ac4b138881d063b71ca640d7888cff77963e9c505914cb9b6c12",
+      "frappe/__init__.py": "f09cef5a00126f52f074664d0672aa6ab8c36620f0de169bc04b1fd4a88223f2"
+    },
+    "repo_baseline_commit": "eaca07fc",
+    "warehouse_accounts": {
+      "Dist Hub 1 - KMD": "Stock - Dist Hub 1 - KMD",
+      "Shop 2 - KMD": "Stock - Shop 2 - KMD",
+      "company_stock_adjustment_account": "Stock Adjustment - KMD"
+    }
+  },
+  "external_context": {
+    "wave2_red_team": "W2-6 ranked this bottleneck material (#4), with 100/100 200-line seeds falling back.",
+    "wave2_throughput_context": "W2-5 reported transfer p95 around 2.8-2.9 s at 85 vouchers/min on the 2 vCPU / 2 GiB stack, mostly InnoDB Item row-lock waits behind Python writers. That context supports the cost of keeping Python fallback traffic but is not part of this receipt's concurrency-1 medians."
+  },
+  "generated_at_utc": "2026-12-12T10:37:26Z",
+  "materiality_decision": {
+    "bottleneck_is_material": true,
+    "decision": "Stop implementation; keep the existing guard unchanged; deliver Proposed ADR 0018 and this evidence. No comparator or tolerance was changed.",
+    "early_fallback_optimization_projection": {
+      "possible_latency_saving_fraction_of_fallback_total": {
+        "200_lines": 0.007,
+        "20_lines": 0.011,
+        "50_lines": 0.0077
+      },
+      "threshold_result": "0.70%-1.11%, below the 10% objective-improvement threshold; not implemented"
+    },
+    "evidence": "Fallback is frequent (70% at the seasonal 50-line shape; 100/100 prior independent 200-line seeds) and estimated fallback latency is 39.5x-54.8x the forced-native internal measurement.",
+    "implementable_under_exact_parity": false,
+    "narrowing_review": "No narrower input-only guard is available. Existing behavior already allows native posting when no stock-adjustment row survives and when both warehouse stock accounts are identical; every surviving adjustment row between distinct accounts has two possible oracle counterparts.",
+    "reason": "The exact GL parity contract includes against, but ERPNext does not determine that field from voucher-semantic inputs. Edge cannot reproduce an independent ERPNext posting's secrets.token_hex hash ordering. Selecting either value silently would be a parity-contract change, not an implementation of ERPNext behavior."
+  },
+  "methodology_and_confounds": {
+    "estimated_fallback_total_ms": "guard prework + direct oracle submit + Edge proxy transport. It deliberately excludes unmeasured Frappe HTTP overhead and is therefore conservative for total fallback cost.",
+    "forced_native_internal_ms": "The internal parity endpoint includes the write batch, transaction-local table snapshot readback, JSON serialization, and rollback rather than a production commit. It is not a clean production-native latency number. Wave-1 independent 200-line internal measurements were 125-141 ms, same order as this run's 78.7 ms, while the oracle fallback is 4.28 s; the material conclusion is insensitive to this confound.",
+    "guard_ms": "The guarded fallback is detected before series allocation or write batch execution, so the internal rollback endpoint has no snapshot readback for this arm. This is close to Edge pre-fallback work, plus HTTP handling.",
+    "interleaving": "Guard, forced-native, and direct-oracle arms rotated through four order permutations; each line count used two warmups per arm and eight measured iterations.",
+    "oracle_ms": "Direct in-process Frappe document submit timing excludes Frappe HTTP authentication, request parsing, and response serialization, so the production fallback posting component is at least this large.",
+    "proxy_transport_ms": "Measured with same-size POSTs to frappe.ping direct-backend versus through the guard Edge. This isolates Edge forwarding overhead only; it does not include oracle posting work. One direct-backend probe spike produced a negative minimum difference at 20 lines; medians are the reported estimator.",
+    "rollback_only": "Every oracle and Edge posting arm rolled back. Persisted table count deltas were zero in each probe and in the cost measurement."
+  },
+  "objective": {
+    "measurement_workload": {
+      "fixture": "khitmee-perf bench-loadtest.localhost year fixture; Dist Hub 1 - KMD to Shop 2 - KMD; direct transfer mode; concurrency 1; rollback-only posting arms",
+      "line_counts_and_seeds": {
+        "20": {
+          "seed": 43
+        },
+        "200": {
+          "seed": 42
+        },
+        "50": {
+          "seed": 44
+        }
+      },
+      "samples_per_arm": 8,
+      "seasonal_context": "perf-suite/k6 seasonal regular transfer mix is 50 lines at 9 arrivals/minute, distribution warehouse source to retail warehouse target; all six seasonal source/target warehouse stock accounts are distinct",
+      "warmups_per_arm": 2
+    },
+    "metric": "direct Material Transfer submit_transfer latency in milliseconds; secondary attribution is adjustment fallback frequency under the seasonal transfer mix",
+    "slug": "large-transfer-native",
+    "why_this_metric": "The objective is the large-transfer native fallback. The measurable user-visible cost is the latency of transfers that would otherwise be native but are delegated to ERPNext."
+  },
+  "persisted_writes": {
+    "controlled_probe": 0,
+    "cost_measurement": 0,
+    "frequency_probe": 0,
+    "table_count_deltas": {
+      "controlled_probe": {
+        "tabGL Entry": 0,
+        "tabKhitmee Idempotency Log": 0,
+        "tabSales Invoice": 0,
+        "tabStock Entry": 0,
+        "tabStock Ledger Entry": 0,
+        "tabUser": 0,
+        "tabUser Permission": 0
+      },
+      "cost_measurement": {
+        "tabGL Entry": 0,
+        "tabKhitmee Idempotency Log": 0,
+        "tabSales Invoice": 0,
+        "tabStock Entry": 0,
+        "tabStock Ledger Entry": 0,
+        "tabUser": 0,
+        "tabUser Permission": 0
+      },
+      "frequency_probe": {
+        "tabGL Entry": 0,
+        "tabKhitmee Idempotency Log": 0,
+        "tabSales Invoice": 0,
+        "tabStock Entry": 0,
+        "tabStock Ledger Entry": 0,
+        "tabUser": 0,
+        "tabUser Permission": 0
+      }
+    }
+  },
+  "raw_artifacts": {
+    "controlled_probe": {
+      "path": "docs/verification/raw/edge-wave2-large-transfer-native-probe-controlled.json",
+      "sha256": "df31838c6c75e8b7f9d7b3230e4f5e3d8d5cf05b303252410ea386b049e259dd"
+    },
+    "cost_measurement": {
+      "path": "docs/verification/raw/edge-wave2-large-transfer-native-cost-measurement.json",
+      "sha256": "59912f083e6c4fea5e8fd1964650cd59697723a952fbf8b1ab59158a414b09e5"
+    },
+    "frequency_probe": {
+      "path": "docs/verification/raw/edge-wave2-large-transfer-native-probe-frequency.json",
+      "sha256": "838943f699ed9f9e6fb142016a0698dad9cd1c83d3fde2c50cebc87a78431d9d"
+    },
+    "tools": {
+      "tools/measure_transfer_fallback.py": "663043faec6bc7ffb49cf1ead5bb22ac0dc481091be0c4fe2e6d8c610726ec45",
+      "tools/probe_transfer_adjustment.py": "d9d46d237b1c386b095a5f47bbd3a77c9e657a8bfe1433903d599e16d99c96d0",
+      "tools/probe_transfer_adjustment_controlled.py": "a5e4b1fb9d1bb8a4a0d19fba808c2393616e25a9fddee36bde784b1055c5d885"
+    }
+  },
+  "root_cause": {
+    "conclusion": "No deterministic voucher-semantic input observable by Edge decides the stock-adjustment GL against value in pinned ERPNext. The value is causally controlled by the relative lexical order of random SLE primary-key hash names selected through an unordered SQL read.",
+    "evidence": {
+      "controlled_name_probe": {
+        "against_matches_controlled_order_count": 8,
+        "controlled_adjusted_postings": 8,
+        "method": "monkeypatch only StockLedgerEntry.autoname inside the rollback-only Python measurement process; assign the first source/target pair controlled low/high hash names, post, inspect, roll back",
+        "min_hash_first_count": 8,
+        "raw_json": "docs/verification/raw/edge-wave2-large-transfer-native-probe-controlled.json",
+        "raw_sha256": "df31838c6c75e8b7f9d7b3230e4f5e3d8d5cf05b303252410ea386b049e259dd",
+        "result": "8/8: lower source hash produced source-account against; lower target hash produced target-account against"
+      },
+      "mariadb_explain": [
+        {
+          "Extra": "Using index condition; Using where",
+          "id": 1,
+          "key": "voucher_no_voucher_type_index",
+          "key_len": "1126",
+          "possible_keys": "voucher_type,voucher_no_voucher_type_index",
+          "ref": "const,const",
+          "rows": "6",
+          "select_type": "SIMPLE",
+          "table": "tabStock Ledger Entry",
+          "type": "ref"
+        }
+      ],
+      "randomized_probe": {
+        "against_equals_first_unordered_leg_account": "88/88 adjusted postings",
+        "first_leg_max_hash_name_first": "0/120",
+        "first_leg_min_hash_name_first": "120/120",
+        "postings": 120,
+        "presence_invariant_for_repeated_semantic_payloads": "30/30 basket and line-count combinations",
+        "raw_json": "docs/verification/raw/edge-wave2-large-transfer-native-probe-frequency.json",
+        "raw_sha256": "838943f699ed9f9e6fb142016a0698dad9cd1c83d3fde2c50cebc87a78431d9d"
+      }
+    },
+    "mechanism": [
+      "StockLedgerEntry.autoname calls frappe.generate_hash(txt='', length=10); pinned Frappe generate_hash returns secrets.token_hex(...), so the names are generated randomness rather than a deterministic function of voucher inputs.",
+      "Stock Entry submits all source legs and then all target legs, but each leg receives an independent random hash name.",
+      "StockController.get_stock_ledger_details selects SLE rows by voucher_type, voucher_no, and is_cancelled with no ORDER BY.",
+      "MariaDB EXPLAIN uses voucher_no_voucher_type_index (type ref). InnoDB secondary-index rows carry the primary key, so within one voucher/detail the observed order follows random name order in this installation; SQL does not guarantee it.",
+      "StockController.get_gl_entries iterates that unordered sle_list. Each leg emits a warehouse-account row and a stock-adjustment counterpart row whose against is that leg warehouse account.",
+      "general_ledger.merge_similar_entries uses a merge key containing account/cost_center/voucher_detail_no/voucher_no/etc but not against. The first stock-adjustment row encountered survives and later rows only accumulate amounts."
+    ]
+  },
+  "schema": "edge-wave2-large-transfer-native-bottleneck-v1"
+}

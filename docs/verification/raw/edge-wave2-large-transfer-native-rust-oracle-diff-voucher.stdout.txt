@@ -1,0 +1,10 @@
+=== rust_oracle_diff (rollback) edge=http://w2-large-transfer-guard:8088 elapsed=8.633s ===
+  [PASS] voucher     pos_cash_10L                 handler=rust      1391.6ms diffs=0
+  [PASS] voucher     pos_cash_50L                 handler=rust       896.1ms diffs=0
+  [PASS] voucher     pos_cash_200L                handler=rust      3198.7ms diffs=0
+  [PASS] voucher     price_override_rounding_4L   handler=rust       161.6ms diffs=0
+  [PASS] voucher     credit_sale_3L               handler=rust       167.2ms diffs=0
+  [PASS] voucher     direct_transfer_3L           handler=rust       175.7ms diffs=0
+  PERSISTED_WRITES: ok=True persisted_writes=0
+Execution claims: {"native_match": 6}
+VERDICT: PASS
