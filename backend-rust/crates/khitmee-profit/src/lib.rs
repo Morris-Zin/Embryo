@@ -148,7 +148,13 @@ impl ProfitEngine for DirectProfitEngine {
                 summary::run_summary_report(&self.pool, auth, req, &filter_map).await
             }
             "Invoice" => {
-                invoice_detail::run_invoice_detail_page(&self.pool, auth, req, &filter_map).await
+                if invoice_detail::parse_invoice_page(filter_map.get("invoice_page"))?.is_none() {
+                    invoice_detail::run_invoice_detail_full(&self.pool, auth, req, &filter_map)
+                        .await
+                } else {
+                    invoice_detail::run_invoice_detail_page(&self.pool, auth, req, &filter_map)
+                        .await
+                }
             }
             _ => Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint)),
         }

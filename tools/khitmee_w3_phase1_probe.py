@@ -8,12 +8,12 @@ import gc
 import json
 import math
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 import tracemalloc
+from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,7 +137,7 @@ def measure_latency_iteration(frappe, case: dict[str, Any]) -> dict[str, Any]:
         )
         run_end = time.perf_counter()
         serialized = frappe.as_json(result)
-    except Exception as exc:  # noqa: BLE001 - measurement records the exact exception boundary.
+    except Exception as exc:
         run_end = time.perf_counter()
         error = {"type": type(exc).__name__, "message": str(exc)[:500]}
     ended = time.perf_counter()
@@ -173,7 +173,7 @@ def measure_memory_iteration(frappe, case: dict[str, Any]) -> dict[str, Any]:
     serialized = ""
     try:
         result, serialized = execute_report(frappe, case)
-    except Exception as exc:  # noqa: BLE001 - measurement records the exact exception boundary.
+    except Exception as exc:
         error = {"type": type(exc).__name__, "message": str(exc)[:500]}
     ended = time.perf_counter()
     current, peak = tracemalloc.get_traced_memory()
@@ -281,7 +281,7 @@ def run_worker(args: argparse.Namespace) -> int:
         }
         print(RESULT_PREFIX + json.dumps(payload, separators=(",", ":"), default=str))
         return 0
-    except Exception as exc:  # noqa: BLE001 - the parent needs the exact worker failure.
+    except Exception as exc:
         payload = {
             "case": args.worker_case,
             "target": case["target"],
