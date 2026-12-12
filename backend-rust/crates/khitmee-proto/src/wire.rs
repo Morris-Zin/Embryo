@@ -291,6 +291,11 @@ pub struct QueryReportResponse {
     pub add_total_row: i32,
 }
 
+#[derive(Debug, Clone)]
+pub struct QueryReportSpool {
+    pub file_path: String,
+}
+
 fn serialize_add_total_row<S: serde::Serializer>(
     value: &i32,
     serializer: S,

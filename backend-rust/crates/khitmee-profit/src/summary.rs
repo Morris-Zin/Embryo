@@ -1617,7 +1617,7 @@ struct ReplaySle {
     creation: NaiveDateTime,
 }
 
-type ReplaySleKey = (String, String, String, String);
+pub(crate) type ReplaySleKey = (String, String, String, String);
 
 /// Exact port of `replay.collect_replay_contributions` + `fast_gross_profit.py::collect_profit_contributions`
 /// for Set B candidates whose visible rows are positive-SLE (plain or Product Bundle) and
@@ -2217,25 +2217,25 @@ async fn replay_set_b_contributions_in_snapshot(
 }
 
 #[derive(Clone)]
-struct ReplayAverageSle {
+pub(crate) struct ReplayAverageSle {
     valuation_rate: f64,
     stock_queue: String,
     voucher_type: String,
     voucher_no: String,
 }
 
-struct ZeroPredecessorContext {
-    predecessor_stock_value: Option<f64>,
-    boundary_sle: Option<ReplayAverageSle>,
-    last_valuation_rate: Option<f64>,
+pub(crate) struct ZeroPredecessorContext {
+    pub(crate) predecessor_stock_value: Option<f64>,
+    pub(crate) boundary_sle: Option<ReplayAverageSle>,
+    pub(crate) last_valuation_rate: Option<f64>,
 }
 
-struct ZeroPredecessorContextSpec {
-    posting_datetime: NaiveDateTime,
-    creation: NaiveDateTime,
-    line_posting_datetime: NaiveDateTime,
-    qty: f64,
-    valuation_method: String,
+pub(crate) struct ZeroPredecessorContextSpec {
+    pub(crate) posting_datetime: NaiveDateTime,
+    pub(crate) creation: NaiveDateTime,
+    pub(crate) line_posting_datetime: NaiveDateTime,
+    pub(crate) qty: f64,
+    pub(crate) valuation_method: String,
 }
 
 fn zero_predecessor_spec_if_needed(
@@ -2291,7 +2291,7 @@ struct ReplayPredecessorRow {
     posting_datetime: NaiveDateTime,
 }
 
-async fn fetch_zero_predecessor_contexts(
+pub(crate) async fn fetch_zero_predecessor_contexts(
     conn: &mut MySqlConnection,
     company: &str,
     specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec>,
@@ -2651,7 +2651,7 @@ fn fifo_lifo_stock_queue_rate(raw_queue: &str, qty: f64, valuation_method: &str)
     })
 }
 
-fn average_rate_from_boundary(
+pub(crate) fn average_rate_from_boundary(
     boundary: &ReplayAverageSle,
     qty: f64,
     valuation_method: &str,

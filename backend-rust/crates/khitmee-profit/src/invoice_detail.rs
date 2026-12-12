@@ -1,14 +1,17 @@
 //! Paginated `Fast Gross Profit` `Invoice` detail fast path & shared batch renderer
-//! used by both `query_report.run` (`invoice_page >= 1`) and the streaming `<10 MiB` CSV exporter.
+//! used by `query_report.run` paginated detail, spooled unpaginated JSON detail, and the streaming `<10 MiB` CSV exporter.
 
 use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, RoundingMethod,
     schema_catalog,
-    wire::{QueryReportRequest, QueryReportResponse},
+    wire::{QueryReportRequest, QueryReportResponse, QueryReportSpool},
 };
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
@@ -24,8 +27,10 @@ use crate::sql_batch::{
     sql_quote, sql_quote_date, sql_quote_datetime, sql_quote_time,
 };
 use crate::summary::{
-    LinkedReturnEntry, REQUIRED_RIV_TRIGGERS, apply_linked_return_fold, get_filter_str,
-    is_empty_filter_value, parse_iso_date, value_is_truthy,
+    LinkedReturnEntry, REQUIRED_RIV_TRIGGERS, ReplaySleKey, ZeroPredecessorContext,
+    ZeroPredecessorContextSpec, apply_linked_return_fold, average_rate_from_boundary,
+    fetch_zero_predecessor_contexts, get_filter_str, is_empty_filter_value, parse_iso_date,
+    value_is_truthy,
 };
 
 pub const INVOICE_PAGE_SIZE: usize = 50;
@@ -33,6 +38,134 @@ pub const INVOICE_KEY_BATCH_SIZE: usize = 128;
 pub const INVOICE_FULL_BATCH_SIZE: usize = 400;
 pub const INVOICE_DETAIL_SYNC_ROW_BUDGET: usize = 35_000;
 pub const MAX_SINGLE_FAMILY_ROWS: usize = 5_000;
+
+const QUERY_REPORT_SPOOL_PREFIX: &[u8] = br#"{"_link_titles":{},"message":{"result":["#;
+
+#[derive(Default)]
+struct InvoiceFullTotals {
+    total_base: f64,
+    total_buying: f64,
+    has_child: bool,
+}
+
+#[async_trait::async_trait]
+trait InvoiceRowEmitter: Send {
+    async fn emit_row(&mut self, row: Value) -> Result<(), EngineError>;
+}
+
+#[async_trait::async_trait]
+impl InvoiceRowEmitter for Vec<Value> {
+    async fn emit_row(&mut self, row: Value) -> Result<(), EngineError> {
+        self.push(row);
+        Ok(())
+    }
+}
+
+struct QueryReportJsonSpoolWriter {
+    writer: BufWriter<File>,
+    path: PathBuf,
+    first_row: bool,
+    rows_written: usize,
+}
+
+impl QueryReportJsonSpoolWriter {
+    fn create() -> Result<Self, EngineError> {
+        let nonce = rand::random::<u64>();
+        let path = std::env::temp_dir().join(format!(
+            "khitmee-invoice-gp-{}-{nonce:016x}.json",
+            std::process::id()
+        ));
+        Self::create_at_path(path)
+    }
+
+    fn create_at_path(path: PathBuf) -> Result<Self, EngineError> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts
+            .open(&path)
+            .map_err(|e| EngineError::Internal(format!("open query-report spool failed: {e}")))?;
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        writer
+            .write_all(QUERY_REPORT_SPOOL_PREFIX)
+            .map_err(|e| EngineError::Internal(format!("query-report spool write failed: {e}")))?;
+        Ok(Self {
+            writer,
+            path,
+            first_row: true,
+            rows_written: 0,
+        })
+    }
+
+    fn write_result_row(&mut self, row: &Value) -> Result<(), EngineError> {
+        if !self.first_row {
+            self.writer.write_all(b",").map_err(|e| {
+                EngineError::Internal(format!("query-report spool write failed: {e}"))
+            })?;
+        }
+        serde_json::to_writer(&mut self.writer, row).map_err(|e| {
+            EngineError::Internal(format!("query-report row serialization failed: {e}"))
+        })?;
+        self.first_row = false;
+        self.rows_written += 1;
+        Ok(())
+    }
+
+    fn finish(mut self, columns: &[Value], execution_time: f64) -> Result<PathBuf, EngineError> {
+        let path = self.path.clone();
+        let result: Result<(), EngineError> = (|| {
+            self.writer.write_all(b"],\"columns\":").map_err(|e| {
+                EngineError::Internal(format!("query-report spool write failed: {e}"))
+            })?;
+            serde_json::to_writer(&mut self.writer, columns).map_err(|e| {
+                EngineError::Internal(format!("query-report column serialization failed: {e}"))
+            })?;
+            self.writer.write_all(
+                b",\"message\":null,\"chart\":null,\"report_summary\":null,\"skip_total_row\":0,\"status\":null,\"execution_time\":",
+            ).map_err(|e| {
+                EngineError::Internal(format!("query-report spool write failed: {e}"))
+            })?;
+            serde_json::to_writer(&mut self.writer, &execution_time).map_err(|e| {
+                EngineError::Internal(format!("query-report timing serialization failed: {e}"))
+            })?;
+            self.writer
+                .write_all(b",\"add_total_row\":0}}")
+                .map_err(|e| {
+                    EngineError::Internal(format!("query-report spool write failed: {e}"))
+                })?;
+            self.writer.flush().map_err(|e| {
+                EngineError::Internal(format!("query-report spool flush failed: {e}"))
+            })?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => Ok(path),
+            Err(error) => {
+                drop(self.writer);
+                let _ = std::fs::remove_file(&path);
+                Err(error)
+            }
+        }
+    }
+
+    fn discard(self) {
+        let path = self.path.clone();
+        drop(self.writer);
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[async_trait::async_trait]
+impl InvoiceRowEmitter for QueryReportJsonSpoolWriter {
+    async fn emit_row(&mut self, row: Value) -> Result<(), EngineError> {
+        self.write_result_row(&row)
+    }
+}
+
 
 /// Filter keys supported on the Rust Invoice detail / streaming CSV fast path.
 /// Any other non-empty filter (e.g. `item_group`, `sales_person`, `cost_center`, `project`,
@@ -137,6 +270,7 @@ impl InvoiceRenderedRow {
                 .as_ref()
                 .map_or(Value::Null, |s| Value::String(s.clone())),
         );
+        m.insert("currency".into(), opt_str_val(&self.currency));
         m.insert("sales_invoice".into(), Value::String(self.sales_invoice.clone()));
         m.insert("customer".into(), opt_str_val(&self.customer));
         m.insert("customer_group".into(), opt_str_val(&self.customer_group));
@@ -162,7 +296,6 @@ impl InvoiceRenderedRow {
         m.insert("gross_profit".into(), json!(self.gross_profit));
         m.insert("gross_profit_%".into(), json!(self.gross_profit_percent));
         m.insert("project".into(), opt_str_val(&self.project));
-        m.insert("currency".into(), opt_str_val(&self.currency));
         Value::Object(m)
     }
 }
@@ -301,29 +434,29 @@ pub async fn load_hide_customer_name_setting(
 pub fn invoice_columns(hide_customer_name: bool) -> Vec<Value> {
     let mut cols = vec![
         json!({
-            "fieldname": "sales_invoice",
-            "fieldtype": "Link",
             "label": "Sales Invoice",
+            "fieldtype": "Link",
             "options": "Item",
-            "width": 300
+            "width": 300,
+            "fieldname": "sales_invoice"
         }),
         json!({
+            "label": "Item Name",
             "fieldname": "item_name",
             "fieldtype": "Data",
-            "label": "Item Name",
             "width": 100
         }),
         json!({
+            "label": "Customer",
             "fieldname": "customer",
             "fieldtype": "Link",
-            "label": "Customer",
             "options": "Customer",
             "width": 100
         }),
         json!({
+            "label": "Customer Group",
             "fieldname": "customer_group",
             "fieldtype": "Link",
-            "label": "Customer Group",
             "options": "Customer Group",
             "width": 100
         }),
@@ -331,107 +464,107 @@ pub fn invoice_columns(hide_customer_name: bool) -> Vec<Value> {
 
     if !hide_customer_name {
         cols.push(json!({
+            "label": "Customer Name",
             "fieldname": "customer_name",
             "fieldtype": "Data",
-            "label": "Customer Name",
-            "width": 100
+            "width": 150
         }));
     }
 
     cols.extend([
         json!({
+            "label": "Posting Date",
             "fieldname": "posting_date",
             "fieldtype": "Date",
-            "label": "Posting Date",
             "width": 120
         }),
         json!({
+            "label": "Item Group",
             "fieldname": "item_group",
             "fieldtype": "Link",
-            "label": "Item Group",
             "options": "Item Group",
             "width": 100
         }),
         json!({
-            "fieldname": "brand",
-            "fieldtype": "Link",
             "label": "Brand",
+            "fieldtype": "Link",
             "options": "Brand",
-            "width": 100
+            "width": 100,
+            "fieldname": "brand"
         }),
         json!({
+            "label": "Description",
             "fieldname": "description",
             "fieldtype": "Data",
-            "label": "Description",
             "width": 100
         }),
         json!({
+            "label": "Warehouse",
             "fieldname": "warehouse",
             "fieldtype": "Link",
-            "label": "Warehouse",
             "options": "Warehouse",
             "width": 100
         }),
         json!({
+            "label": "Qty",
             "fieldname": "qty",
             "fieldtype": "Float",
-            "label": "Qty",
             "width": 80
         }),
         json!({
+            "label": "Avg. Selling Rate",
             "fieldname": "avg._selling_rate",
             "fieldtype": "Currency",
-            "label": "Avg. Selling Rate",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Valuation Rate",
             "fieldname": "valuation_rate",
             "fieldtype": "Currency",
-            "label": "Valuation Rate",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Selling Amount",
             "fieldname": "selling_amount",
             "fieldtype": "Currency",
-            "label": "Selling Amount",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Buying Amount",
             "fieldname": "buying_amount",
             "fieldtype": "Currency",
-            "label": "Buying Amount",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Gross Profit",
             "fieldname": "gross_profit",
             "fieldtype": "Currency",
-            "label": "Gross Profit",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Gross Profit Percent",
             "fieldname": "gross_profit_%",
             "fieldtype": "Percent",
-            "label": "Gross Profit Percent",
             "width": 100
         }),
         json!({
+            "label": "Project",
             "fieldname": "project",
             "fieldtype": "Link",
-            "label": "Project",
             "options": "Project",
             "width": 140
         }),
         json!({
             "fieldname": "currency",
-            "fieldtype": "Link",
-            "hidden": 1,
             "label": "Currency",
-            "options": "Currency"
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1
         }),
     ]);
 
@@ -564,9 +697,6 @@ fn build_day_invoice_key_counts_sql(
         None => String::new(),
     };
 
-    // Exact rendered row count matching `invoice_batches.py:125-133`:
-    // `1 + COUNT(sii.name) + SUM(packed_count)` where packed_count counts `tabPacked Item`
-    // rows for `(si.name, sii.item_code)`.
     format!(
         "SELECT {rs_prefix}\
             `si`.`name`, \
@@ -689,7 +819,6 @@ pub async fn run_invoice_detail_page(
     };
     let page = filters.invoice_page.unwrap_or(1);
 
-    // 1. Authorization & fail-closed permission check (0 RTT for Admin, 1 batched RTT otherwise).
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
@@ -754,28 +883,56 @@ pub async fn run_invoice_detail_full(
     outcome
 }
 
-fn absorb_full_rendered_rows(
-    rendered: Vec<InvoiceRenderedRow>,
-    result_rows: &mut Vec<Value>,
-    total_base: &mut f64,
-    total_buying: &mut f64,
-    has_child: &mut bool,
-) {
-    for row in rendered {
-        if row.indent == Some(1.0) {
-            *has_child = true;
-            *total_base += row.selling_amount;
-            *total_buying += row.buying_amount;
-        }
-        result_rows.push(row.to_json_value());
+pub async fn run_invoice_detail_full_spooled(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    filter_map: &Map<String, Value>,
+) -> EngineResult<QueryReportSpool> {
+    let started = Instant::now();
+
+    let filters = match parse_invoice_filters(filter_map, false)? {
+        Ok(f) => f,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+    if filters.invoice_page.is_some() {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
+
+    let from_str = filters.from_date.format("%Y-%m-%d").to_string();
+    let to_str = filters.to_date.format("%Y-%m-%d").to_string();
+    let link_filters = collect_link_filters(filter_map);
+    match authorize_profit_request(
+        pool,
+        auth,
+        &filters.company,
+        &from_str,
+        &to_str,
+        &link_filters,
+        false,
+    )
+    .await?
+    {
+        ProfitAuthOutcome::Unrestricted | ProfitAuthOutcome::CompanyOnlySafe => {}
+        ProfitAuthOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
+    }
+
+    let mut conn = pool.acquire().await?;
+    let outcome = execute_invoice_full_spooled(&mut conn, &filters, started).await;
+    let _ = raw_execute_conn(&mut conn, "ROLLBACK").await;
+    outcome
 }
 
-async fn execute_invoice_full_batched(
+struct InvoiceFullPrepared {
+    flags: SiteProfitFlags,
+    currency: Option<String>,
+    hide_customer_name: bool,
+    warehouse_scope: Option<Vec<String>>,
+}
+
+async fn prepare_invoice_full(
     conn: &mut MySqlConnection,
     filters: &InvoiceFilters,
-    started: Instant,
-) -> EngineResult<QueryReportResponse> {
+) -> Result<Result<InvoiceFullPrepared, FallbackReason>, EngineError> {
     let co_q = sql_quote(&filters.company);
     let wh_stmt = match filters.warehouse.as_deref() {
         Some(wh) => {
@@ -876,16 +1033,14 @@ async fn execute_invoice_full_batched(
     }
 
     if triggers_found as usize != REQUIRED_RIV_TRIGGERS.len() || has_active_repost {
-        return Ok(EngineOutcome::fallback(
-            FallbackReason::BlockingRepostActive,
-        ));
+        return Ok(Err(FallbackReason::BlockingRepostActive));
     }
     if detail_input_rows > INVOICE_DETAIL_SYNC_ROW_BUDGET as i64 {
-        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+        return Ok(Err(FallbackReason::UnsupportedEndpoint));
     }
 
     let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
-    let currency = filters.currency.as_deref().or(company_currency.as_deref());
+    let currency = filters.currency.clone().or(company_currency);
     let hide_customer_name =
         supp_master_name == "Supplier Name" && cust_master_name == "Customer Name";
     let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
@@ -896,81 +1051,125 @@ async fn execute_invoice_full_batched(
         }
     });
 
-    let mut result_rows: Vec<Value> = Vec::new();
-    let mut total_base = 0.0_f64;
-    let mut total_buying = 0.0_f64;
-    let mut has_child = false;
+    Ok(Ok(InvoiceFullPrepared {
+        flags,
+        currency,
+        hide_customer_name,
+        warehouse_scope,
+    }))
+}
+
+async fn emit_invoice_full_rendered_rows(
+    rendered: Vec<InvoiceRenderedRow>,
+    totals: &mut InvoiceFullTotals,
+    emitter: &mut dyn InvoiceRowEmitter,
+) -> Result<(), EngineError> {
+    for row in rendered {
+        if row.indent == Some(1.0) {
+            totals.has_child = true;
+            totals.total_base += row.selling_amount;
+            totals.total_buying += row.buying_amount;
+        }
+        emitter.emit_row(row.to_json_value()).await?;
+    }
+    Ok(())
+}
+
+async fn render_invoice_full_rows(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    prepared: &InvoiceFullPrepared,
+    totals: &mut InvoiceFullTotals,
+    emitter: &mut dyn InvoiceRowEmitter,
+) -> Result<Option<FallbackReason>, EngineError> {
     let mut day = filters.to_date;
     while day >= filters.from_date {
         let names =
-            fetch_all_day_invoice_names(conn, filters, warehouse_scope.as_deref(), day).await?;
+            fetch_all_day_invoice_names(conn, filters, prepared.warehouse_scope.as_deref(), day)
+                .await?;
         for chunk in names.chunks(INVOICE_FULL_BATCH_SIZE) {
             let rendered = match render_invoice_batch_with_options(
                 conn,
                 filters,
-                warehouse_scope.as_deref(),
+                prepared.warehouse_scope.as_deref(),
                 chunk,
-                &flags,
-                currency,
+                &prepared.flags,
+                prepared.currency.as_deref(),
                 LinkedReturnMode::Fold,
                 InvoiceLineOrder::Export,
             )
             .await?
             {
                 Ok(rows) => rows,
-                Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+                Err(reason) => return Ok(Some(reason)),
             };
-            absorb_full_rendered_rows(
-                rendered,
-                &mut result_rows,
-                &mut total_base,
-                &mut total_buying,
-                &mut has_child,
-            );
+            emit_invoice_full_rendered_rows(rendered, totals, emitter).await?;
         }
         day -= Duration::days(1);
     }
 
     let phase0_names =
-        fetch_unabsorbed_phase0_linked_returns(conn, filters, warehouse_scope.as_deref()).await?;
+        fetch_unabsorbed_phase0_linked_returns(conn, filters, prepared.warehouse_scope.as_deref())
+            .await?;
     for chunk in phase0_names.chunks(INVOICE_FULL_BATCH_SIZE) {
         let rendered = match render_invoice_batch_with_options(
             conn,
             filters,
-            warehouse_scope.as_deref(),
+            prepared.warehouse_scope.as_deref(),
             chunk,
-            &flags,
-            currency,
+            &prepared.flags,
+            prepared.currency.as_deref(),
             LinkedReturnMode::SkipCertifiedClean,
             InvoiceLineOrder::Export,
         )
         .await?
         {
             Ok(rows) => rows,
-            Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+            Err(reason) => return Ok(Some(reason)),
         };
-        absorb_full_rendered_rows(
-            rendered,
-            &mut result_rows,
-            &mut total_base,
-            &mut total_buying,
-            &mut has_child,
-        );
+        emit_invoice_full_rendered_rows(rendered, totals, emitter).await?;
+    }
+    Ok(None)
+}
+
+fn build_invoice_full_total(
+    totals: &InvoiceFullTotals,
+    prepared: &InvoiceFullPrepared,
+) -> InvoiceRenderedRow {
+    build_invoice_total_row(
+        totals.total_base,
+        totals.total_buying,
+        totals.has_child,
+        prepared.currency.as_deref(),
+        prepared.flags.currency_precision,
+        prepared.flags.rounding_method,
+    )
+}
+
+async fn execute_invoice_full_batched(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    started: Instant,
+) -> EngineResult<QueryReportResponse> {
+    let prepared = match prepare_invoice_full(conn, filters).await? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+
+    let mut result_rows: Vec<Value> = Vec::new();
+    let mut totals = InvoiceFullTotals::default();
+    if let Some(reason) =
+        render_invoice_full_rows(conn, filters, &prepared, &mut totals, &mut result_rows).await?
+    {
+        return Ok(EngineOutcome::fallback(reason));
     }
 
-    let total = build_invoice_total_row(
-        total_base,
-        total_buying,
-        has_child,
-        currency,
-        flags.currency_precision,
-        flags.rounding_method,
-    );
+    let total = build_invoice_full_total(&totals, &prepared);
     result_rows.push(total.to_json_value());
 
     Ok(EngineOutcome::handled(QueryReportResponse {
         result: result_rows,
-        columns: invoice_columns(hide_customer_name),
+        columns: invoice_columns(prepared.hide_customer_name),
         message: None,
         chart: None,
         report_summary: None,
@@ -978,6 +1177,44 @@ async fn execute_invoice_full_batched(
         status: None,
         execution_time: started.elapsed().as_secs_f64(),
         add_total_row: 0,
+    }))
+}
+
+async fn execute_invoice_full_spooled(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    started: Instant,
+) -> EngineResult<QueryReportSpool> {
+    let prepared = match prepare_invoice_full(conn, filters).await? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+    let columns = invoice_columns(prepared.hide_customer_name);
+    let mut writer = QueryReportJsonSpoolWriter::create()?;
+    let mut totals = InvoiceFullTotals::default();
+
+    let render_result =
+        render_invoice_full_rows(conn, filters, &prepared, &mut totals, &mut writer).await;
+    let fallback = match render_result {
+        Ok(fallback) => fallback,
+        Err(error) => {
+            writer.discard();
+            return Err(error);
+        }
+    };
+    if let Some(reason) = fallback {
+        writer.discard();
+        return Ok(EngineOutcome::fallback(reason));
+    }
+
+    let total = build_invoice_full_total(&totals, &prepared);
+    if let Err(error) = writer.emit_row(total.to_json_value()).await {
+        writer.discard();
+        return Err(error);
+    }
+    let path = writer.finish(&columns, started.elapsed().as_secs_f64())?;
+    Ok(EngineOutcome::handled(QueryReportSpool {
+        file_path: path.to_string_lossy().into_owned(),
     }))
 }
 
@@ -1644,6 +1881,7 @@ struct RawInvoiceLine {
     customer_group: Option<String>,
     customer_name: Option<String>,
     posting_date: NaiveDate,
+    posting_time: NaiveTime,
     project: Option<String>,
     item_code: String,
     item_name: Option<String>,
@@ -1653,6 +1891,9 @@ struct RawInvoiceLine {
     warehouse: String,
     stock_qty: f64,
     base_net_amount: f64,
+    item_valuation_rate: f64,
+    item_standard_rate: f64,
+    valuation_method: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1716,6 +1957,52 @@ fn build_latest_sle_index<'a>(
     latest_sle
 }
 
+#[allow(clippy::too_many_arguments)]
+fn invoice_zero_predecessor_spec_if_needed(
+    tie_pairs: &HashSet<(String, String)>,
+    latest_sle: &HashMap<(&str, &str, &str, &str), usize>,
+    sle_records: &[SleRecord],
+    item_code: &str,
+    warehouse: &str,
+    voucher_no: &str,
+    voucher_detail_no: &str,
+    currency_precision: i32,
+    line_posting_datetime: NaiveDateTime,
+    qty: f64,
+    valuation_method: &str,
+) -> Option<(ReplaySleKey, ZeroPredecessorContextSpec)> {
+    if tie_pairs.contains(&(item_code.to_string(), warehouse.to_string())) {
+        return None;
+    }
+    let key = (item_code, warehouse, voucher_no, voucher_detail_no);
+    let sle = &sle_records[*latest_sle.get(&key)?].entry;
+    if sle.actual_qty == 0.0 {
+        return None;
+    }
+    let derived_prev = sle.stock_value - sle.stock_value_difference;
+    if derived_prev.abs() < 1e-4
+        || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
+    {
+        Some((
+            (
+                item_code.to_string(),
+                warehouse.to_string(),
+                voucher_no.to_string(),
+                voucher_detail_no.to_string(),
+            ),
+            ZeroPredecessorContextSpec {
+                posting_datetime: sle.posting_datetime,
+                creation: sle.creation,
+                line_posting_datetime,
+                qty,
+                valuation_method: valuation_method.to_string(),
+            },
+        ))
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PackedItemComponent {
     parent: String,
@@ -1725,6 +2012,9 @@ struct PackedItemComponent {
     warehouse: Option<String>,
     qty: f64,
     serial_and_batch_bundle: Option<String>,
+    item_valuation_rate: f64,
+    item_standard_rate: f64,
+    valuation_method: String,
 }
 
 /// Child-line ordering within each invoice family for `render_invoice_batch_with_options`.
@@ -1750,8 +2040,8 @@ impl InvoiceLineOrder {
 
     fn packed_sql(self) -> &'static str {
         match self {
-            Self::ReportPage => "`idx` ASC",
-            Self::Export => "`name` ASC",
+            Self::ReportPage => "`packed`.`idx` ASC",
+            Self::Export => "`packed`.`name` ASC",
         }
     }
 }
@@ -1881,13 +2171,28 @@ pub(crate) async fn render_invoice_batch(
 
     // RTT 1: Collapse ALL 4 invoice-batch queries into ONE single multi-statement `raw_sql` call!
     let batch_sql = format!(
-        "SELECT 1 AS `_rs`, `parent`, `parent_item`, \
-                COALESCE(`parent_detail_docname`, '') AS `parent_detail_docname`, \
-                COALESCE(`item_code`, '') AS `item_code`, `warehouse`, `qty`, `serial_and_batch_bundle` \
-         FROM `tabPacked Item` \
-         WHERE `docstatus` = 1 AND `parenttype` = 'Sales Invoice' \
-           AND `parent` IN ({names_in}) \
-         ORDER BY `parent` ASC, {packed_order}; \
+        "SELECT 1 AS `_rs`, `packed`.`parent`, COALESCE(`packed`.`parent_item`, '') AS `parent_item`, \
+                COALESCE(`packed`.`parent_detail_docname`, '') AS `parent_detail_docname`, \
+                COALESCE(`packed`.`item_code`, '') AS `item_code`, `packed`.`warehouse`, `packed`.`qty`, \
+                `packed`.`serial_and_batch_bundle`, \
+                COALESCE(`packed_item`.`name`, '') AS `item_master_name`, \
+                COALESCE(`packed_item`.`valuation_rate`, 0) AS `item_valuation_rate`, \
+                COALESCE(`packed_item`.`standard_rate`, 0) AS `item_standard_rate`, \
+                COALESCE(\
+                    NULLIF(`packed_item`.`valuation_method`, ''), \
+                    NULLIF(`company_valuation`.`valuation_method`, ''), \
+                    NULLIF(`stock_valuation`.`value`, ''), \
+                    'FIFO'\
+                ) AS `valuation_method` \
+         FROM `tabPacked Item` AS `packed` \
+         LEFT JOIN `{tab_item}` AS `packed_item` ON `packed_item`.`name` = `packed`.`item_code` \
+         LEFT JOIN `tabCompany` AS `company_valuation` ON `company_valuation`.`name` = {co_q} \
+         LEFT JOIN `tabSingles` AS `stock_valuation` \
+           ON `stock_valuation`.`doctype` = 'Stock Settings' \
+          AND `stock_valuation`.`field` = 'valuation_method' \
+         WHERE `packed`.`docstatus` = 1 AND `packed`.`parenttype` = 'Sales Invoice' \
+           AND `packed`.`parent` IN ({names_in}) \
+         ORDER BY `packed`.`parent` ASC, {packed_order}; \
          {ret_stmt}\
          SELECT 3 AS `_rs`, \
             `si`.`name` AS `parent`, \
@@ -1896,6 +2201,7 @@ pub(crate) async fn render_invoice_batch(
             `si`.`customer_group`, \
             `si`.`customer_name`, \
             `si`.`posting_date`, \
+            COALESCE(`si`.`posting_time`, '00:00:00') AS `posting_time`, \
             `si`.`project`, \
             `si`.`update_stock`, \
             COALESCE(`si`.`is_debit_note`, 0) AS `is_debit_note`, \
@@ -1909,10 +2215,28 @@ pub(crate) async fn render_invoice_batch(
             COALESCE(`sii`.`warehouse`, '') AS `warehouse`, \
             `sii`.`stock_qty`, \
             `sii`.`base_net_amount`, \
-            COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item` \
+            COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item`, \
+            COALESCE(`item`.`name`, '') AS `item_master_name`, \
+            COALESCE(`sii`.`serial_and_batch_bundle`, '') AS `serial_and_batch_bundle`, \
+            COALESCE(`sii`.`serial_no`, '') AS `serial_no`, \
+            COALESCE(`sii`.`batch_no`, '') AS `batch_no`, \
+            COALESCE(`item`.`has_serial_no`, 0) AS `has_serial_no`, \
+            COALESCE(`item`.`has_batch_no`, 0) AS `has_batch_no`, \
+            COALESCE(`item`.`valuation_rate`, 0) AS `item_valuation_rate`, \
+            COALESCE(`item`.`standard_rate`, 0) AS `item_standard_rate`, \
+            COALESCE(\
+                NULLIF(`item`.`valuation_method`, ''), \
+                NULLIF(`company_valuation`.`valuation_method`, ''), \
+                NULLIF(`stock_valuation`.`value`, ''), \
+                'FIFO'\
+            ) AS `valuation_method` \
          FROM `{tab_si}` AS `si` \
          INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
          LEFT JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+         LEFT JOIN `tabCompany` AS `company_valuation` ON `company_valuation`.`name` = {co_q} \
+         LEFT JOIN `tabSingles` AS `stock_valuation` \
+           ON `stock_valuation`.`doctype` = 'Stock Settings' \
+          AND `stock_valuation`.`field` = 'valuation_method' \
          WHERE {line_where_sql} \
          ORDER BY `si`.`name` ASC, {line_order}; \
          SELECT 4 AS `_rs`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
@@ -2018,8 +2342,26 @@ pub(crate) async fn render_invoice_batch(
                 .ok()
                 .flatten()
                 .filter(|s| !s.is_empty()),
+            item_valuation_rate: prow
+                .try_get::<Decimal, _>("item_valuation_rate")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
+            item_standard_rate: prow
+                .try_get::<Decimal, _>("item_standard_rate")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
+            valuation_method: prow.try_get("valuation_method").unwrap_or_default(),
         };
-        if comp.serial_and_batch_bundle.is_some() || comp.item_code.is_empty() {
+        let item_master_name: String = prow.try_get("item_master_name").unwrap_or_default();
+        if comp.serial_and_batch_bundle.is_some()
+            || comp.item_code.is_empty()
+            || item_master_name.is_empty()
+            || !comp.item_valuation_rate.is_finite()
+            || !comp.item_standard_rate.is_finite()
+            || comp.valuation_method.is_empty()
+        {
             return Ok(Err(FallbackReason::ProductBundle));
         }
         packed_by_parent_item
@@ -2038,6 +2380,25 @@ pub(crate) async fn render_invoice_batch(
         let delivered_by_supplier = row_i64(&row, "delivered_by_supplier");
         let dn_detail: String = row.try_get("dn_detail").unwrap_or_default();
         let is_stock_item = row_i64(&row, "is_stock_item");
+        let item_master_name: String = row.try_get("item_master_name").unwrap_or_default();
+        let serial_and_batch_bundle: String = row
+            .try_get("serial_and_batch_bundle")
+            .unwrap_or_default();
+        let serial_no: String = row.try_get("serial_no").unwrap_or_default();
+        let batch_no: String = row.try_get("batch_no").unwrap_or_default();
+        let has_serial_no = row_i64(&row, "has_serial_no");
+        let has_batch_no = row_i64(&row, "has_batch_no");
+        let item_valuation_rate = row
+            .try_get::<Decimal, _>("item_valuation_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let item_standard_rate = row
+            .try_get::<Decimal, _>("item_standard_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let valuation_method: String = row.try_get("valuation_method").unwrap_or_default();
         let item_code: String = row.try_get("item_code").unwrap_or_default();
         let warehouse: String = row.try_get("warehouse").unwrap_or_default();
         let is_bundle = packed_by_parent_item
@@ -2051,6 +2412,15 @@ pub(crate) async fn render_invoice_batch(
             || (!is_bundle && is_stock_item != 1)
             || item_code.is_empty()
             || warehouse.is_empty()
+            || item_master_name.is_empty()
+            || !item_valuation_rate.is_finite()
+            || !item_standard_rate.is_finite()
+            || valuation_method.is_empty()
+            || !serial_and_batch_bundle.is_empty()
+            || !serial_no.is_empty()
+            || !batch_no.is_empty()
+            || has_serial_no != 0
+            || has_batch_no != 0
         {
             return Ok(Err(FallbackReason::SetBReplayRequired));
         }
@@ -2071,6 +2441,7 @@ pub(crate) async fn render_invoice_batch(
                 .ok()
                 .flatten(),
             posting_date: row.try_get("posting_date")?,
+            posting_time: row_naive_time(&row, "posting_time"),
             project: row.try_get::<Option<String>, _>("project").ok().flatten(),
             item_code,
             item_name: row.try_get::<Option<String>, _>("item_name").ok().flatten(),
@@ -2083,6 +2454,9 @@ pub(crate) async fn render_invoice_batch(
             warehouse,
             stock_qty: stock_qty.to_f64().unwrap_or(0.0),
             base_net_amount: base_net_amount.to_f64().unwrap_or(0.0),
+            item_valuation_rate,
+            item_standard_rate,
+            valuation_method,
         };
         raw_lines.push(line);
     }
@@ -2156,7 +2530,6 @@ pub(crate) async fn render_invoice_batch(
     let mut tie_pairs = detect_same_batch_ordering_ties(&sle_records);
     let latest_sle = build_latest_sle_index(&sle_records);
 
-    // RTT 2: Cross-voucher tie detection + ALL needed predecessor stock_value lookups in 1 batched RTT!
     let matched_tuples: Vec<PredKeyRef<'_>> = latest_sle
         .iter()
         .map(|((ic, wh, _, _), idx)| {
@@ -2164,24 +2537,57 @@ pub(crate) async fn render_invoice_batch(
             (*ic, *wh, entry.posting_datetime, entry.creation)
         })
         .collect();
-    let mut pred_needed: Vec<PredKeyRef<'_>> = Vec::new();
-    for ((ic, wh, _, _), idx) in &latest_sle {
-        let sle = &sle_records[*idx].entry;
-        let derived_prev = sle.stock_value - sle.stock_value_difference;
-        if derived_prev.abs() < 1e-4
-            || is_rounding_ambiguous(sle.stock_value_difference, Some(flags.currency_precision))
+    let (cross_voucher_ties, _) =
+        detect_ties_and_predecessors_batched(conn, &filters.company, &matched_tuples, &[]).await?;
+    tie_pairs.extend(cross_voucher_ties);
+
+    let mut zero_predecessor_specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec> =
+        HashMap::new();
+    for line in &raw_lines {
+        let line_posting_datetime = line.posting_date.and_time(line.posting_time);
+        if let Some(components) = packed_by_parent_item
+            .get(line.parent.as_str())
+            .and_then(|by_item| by_item.get(line.item_code.as_str()))
         {
-            pred_needed.push((*ic, *wh, sle.posting_datetime, sle.creation));
+            for comp in components {
+                if comp.parent_detail_docname != line.item_row {
+                    continue;
+                }
+                let comp_wh = comp.warehouse.as_deref().unwrap_or(&line.warehouse);
+                if let Some((key, spec)) = invoice_zero_predecessor_spec_if_needed(
+                    &tie_pairs,
+                    &latest_sle,
+                    &sle_records,
+                    &comp.item_code,
+                    comp_wh,
+                    &line.parent,
+                    &line.item_row,
+                    flags.currency_precision,
+                    line_posting_datetime,
+                    comp.qty,
+                    &comp.valuation_method,
+                ) {
+                    zero_predecessor_specs.entry(key).or_insert(spec);
+                }
+            }
+        } else if let Some((key, spec)) = invoice_zero_predecessor_spec_if_needed(
+            &tie_pairs,
+            &latest_sle,
+            &sle_records,
+            &line.item_code,
+            &line.warehouse,
+            &line.parent,
+            &line.item_row,
+            flags.currency_precision,
+            line_posting_datetime,
+            line.stock_qty,
+            &line.valuation_method,
+        ) {
+            zero_predecessor_specs.entry(key).or_insert(spec);
         }
     }
-    let (cross_voucher_ties, pred_values) = detect_ties_and_predecessors_batched(
-        conn,
-        &filters.company,
-        &matched_tuples,
-        &pred_needed,
-    )
-    .await?;
-    tie_pairs.extend(cross_voucher_ties);
+    let zero_predecessor_contexts =
+        fetch_zero_predecessor_contexts(conn, &filters.company, zero_predecessor_specs).await?;
 
     // Render each invoice in exact `invoice_names` order!
     let include_tree_keys = matches!(output, InvoiceOutput::ReportTree(_));
@@ -2234,8 +2640,16 @@ pub(crate) async fn render_invoice_batch(
                         &latest_sle,
                         &sle_records,
                         &tie_pairs,
-                        &pred_values,
+                        &zero_predecessor_contexts,
                         flags.currency_precision,
+                        if comp.item_valuation_rate != 0.0 {
+                            Some(comp.item_valuation_rate)
+                        } else if comp.item_standard_rate != 0.0 {
+                            Some(comp.item_standard_rate)
+                        } else {
+                            None
+                        },
+                        Some(comp.valuation_method.as_str()),
                     ) else {
                         return Ok(Err(FallbackReason::SetBReplayRequired));
                     };
@@ -2309,8 +2723,16 @@ pub(crate) async fn render_invoice_batch(
                     &latest_sle,
                     &sle_records,
                     &tie_pairs,
-                    &pred_values,
+                    &zero_predecessor_contexts,
                     flags.currency_precision,
+                    if line.item_valuation_rate != 0.0 {
+                        Some(line.item_valuation_rate)
+                    } else if line.item_standard_rate != 0.0 {
+                        Some(line.item_standard_rate)
+                    } else {
+                        None
+                    },
+                    Some(line.valuation_method.as_str()),
                 ) else {
                     return Ok(Err(FallbackReason::SetBReplayRequired));
                 };
@@ -2479,8 +2901,10 @@ fn resolve_sle_buying_raw_cached(
     latest_sle: &HashMap<(&str, &str, &str, &str), usize>,
     sle_records: &[SleRecord],
     tie_pairs: &HashSet<(String, String)>,
-    pred_values: &HashMap<PredKeyRef<'_>, Option<f64>>,
+    zero_predecessor_contexts: &HashMap<ReplaySleKey, ZeroPredecessorContext>,
     currency_precision: i32,
+    item_fallback_rate: Option<f64>,
+    valuation_method: Option<&str>,
 ) -> Option<f64> {
     if !tie_pairs.is_empty()
         && tie_pairs.contains(&(item_code.to_string(), warehouse.to_string()))
@@ -2496,10 +2920,25 @@ fn resolve_sle_buying_raw_cached(
     let prev_stock_value = if derived_prev.abs() < 1e-4
         || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
     {
-        let pkey = (item_code, warehouse, sle.posting_datetime, sle.creation);
-        match pred_values.get(&pkey).copied().flatten() {
+        let context_key: ReplaySleKey = (
+            item_code.to_string(),
+            warehouse.to_string(),
+            voucher_no.to_string(),
+            voucher_detail_no.to_string(),
+        );
+        let context = zero_predecessor_contexts.get(&context_key)?;
+        match context.predecessor_stock_value {
             Some(v) if v != 0.0 => v,
-            _ => return None,
+            _ => {
+                let boundary_rate = context.boundary_sle.as_ref().and_then(|boundary| {
+                    valuation_method
+                        .and_then(|method| average_rate_from_boundary(boundary, qty, method))
+                });
+                let average_rate = boundary_rate
+                    .or(context.last_valuation_rate)
+                    .or(item_fallback_rate);
+                return average_rate.map(|rate| qty * rate);
+            }
         }
     } else {
         (derived_prev * 1e9).round_ties_even() / 1e9
@@ -2716,6 +3155,145 @@ mod tests {
     #[global_allocator]
     static COUNTING_ALLOCATOR: CountingAllocator = CountingAllocator;
 
+    fn streaming_test_row(idx: usize) -> InvoiceRenderedRow {
+        InvoiceRenderedRow {
+            is_total: false,
+            indent: Some(1.0),
+            parent_invoice: Some(format!("ACC-SINV-2026-{:05}", idx / 4)),
+            sales_invoice: format!("ACC-SINV-2026-{idx:05}"),
+            customer: Some("Walk-in Customer".to_string()),
+            customer_group: Some("Retail".to_string()),
+            customer_name: Some("Walk-in Customer".to_string()),
+            posting_date: Some("2026-11-26".to_string()),
+            item_code: Some(format!("KM-ITEM-{:05}", idx % 100)),
+            item_name: Some(format!("Item {idx}")),
+            item_group: Some("Products".to_string()),
+            brand: Some("Khitmee".to_string()),
+            description: Some(format!("Regression row {idx}")),
+            warehouse: Some("Shop 1 - KMD".to_string()),
+            qty: Some(1.0 + (idx % 7) as f64),
+            avg_selling_rate: Some(12.5),
+            valuation_rate: Some(7.25),
+            selling_amount: 12.5,
+            buying_amount: 7.25,
+            gross_profit: 5.25,
+            gross_profit_percent: 42.0,
+            project: None,
+            currency: Some("USD".to_string()),
+            empty_total: false,
+        }
+    }
+
+    fn test_spool_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "khitmee-invoice-gp-test-{}-{:016x}-{tag}.json",
+            std::process::id(),
+            rand::random::<u64>()
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn test_rss_bytes() -> Option<usize> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+        let kib = line.split_whitespace().nth(1)?.parse::<usize>().ok()?;
+        Some(kib * 1024)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn test_rss_bytes() -> Option<usize> {
+        None
+    }
+
+    #[test]
+    fn spooled_query_report_json_matches_materialized_envelope() {
+        let path = test_spool_path("exact");
+        let columns = invoice_columns(false);
+        let rows = vec![streaming_test_row(0), streaming_test_row(1)];
+        let row_values: Vec<Value> = rows.iter().map(InvoiceRenderedRow::to_json_value).collect();
+        let execution_time = 0.25_f64;
+
+        let mut writer = QueryReportJsonSpoolWriter::create_at_path(path.clone()).unwrap();
+        for row in &row_values {
+            writer.write_result_row(row).unwrap();
+        }
+        let finished = writer.finish(&columns, execution_time).unwrap();
+        let spooled = std::fs::read(&finished).unwrap();
+        let _ = std::fs::remove_file(&finished);
+
+        let first_row_json = serde_json::to_string(&row_values[0]).unwrap();
+        assert!(first_row_json.starts_with(
+            r#"{"indent":1.0,"parent_invoice":"ACC-SINV-2026-00000","currency":"USD","sales_invoice":"#
+        ));
+        let hidden_name_columns = invoice_columns(true);
+        assert_eq!(
+            serde_json::to_string(&hidden_name_columns[0]).unwrap(),
+            r#"{"label":"Sales Invoice","fieldtype":"Link","options":"Item","width":300,"fieldname":"sales_invoice"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&hidden_name_columns[6]).unwrap(),
+            r#"{"label":"Brand","fieldtype":"Link","options":"Brand","width":100,"fieldname":"brand"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(hidden_name_columns.last().unwrap()).unwrap(),
+            r#"{"fieldname":"currency","label":"Currency","fieldtype":"Link","options":"Currency","hidden":1}"#
+        );
+
+        let response = QueryReportResponse {
+            result: row_values,
+            columns,
+            message: None,
+            chart: None,
+            report_summary: None,
+            skip_total_row: 0,
+            status: None,
+            execution_time,
+            add_total_row: 0,
+        };
+        let mut envelope = Map::new();
+        envelope.insert("_link_titles".to_string(), Value::Object(Map::new()));
+        envelope.insert(
+            "message".to_string(),
+            serde_json::to_value(&response).unwrap(),
+        );
+        let expected = serde_json::to_vec(&Value::Object(envelope)).unwrap();
+        assert_eq!(spooled, expected);
+    }
+
+    #[test]
+    fn spooled_query_report_serializes_25k_rows_with_bounded_rss() {
+        let path = test_spool_path("25k");
+        let columns = invoice_columns(false);
+        let rss_before = test_rss_bytes();
+        let mut writer = QueryReportJsonSpoolWriter::create_at_path(path.clone()).unwrap();
+        for idx in 0..25_000usize {
+            writer
+                .write_result_row(&streaming_test_row(idx).to_json_value())
+                .unwrap();
+            assert_eq!(writer.rows_written, idx + 1);
+        }
+        let rss_after_rows = test_rss_bytes();
+        if let (Some(before), Some(after)) = (rss_before, rss_after_rows) {
+            assert!(
+                after.saturating_sub(before) < 32 * 1024 * 1024,
+                "25k-row spool serialization RSS delta exceeded 32 MiB: before={before} after={after}"
+            );
+        }
+        let finished = writer.finish(&columns, 1.0).unwrap();
+        let spooled = std::fs::read(&finished).unwrap();
+        let _ = std::fs::remove_file(&finished);
+        assert!(spooled.len() > 8 * 1024 * 1024);
+        let indent_marker = br#""indent":1.0"#;
+        assert_eq!(
+            spooled
+                .windows(indent_marker.len())
+                .filter(|w| *w == indent_marker)
+                .count(),
+            25_000
+        );
+    }
+
+
     fn sle_record(
         voucher_detail_no: &str,
         posting_second: u32,
@@ -2762,6 +3340,8 @@ mod tests {
             &HashSet::new(),
             &HashMap::new(),
             3,
+            None,
+            None,
         );
         assert_eq!(resolved, Some(5.0));
     }
@@ -2873,7 +3453,7 @@ mod tests {
         let latest_borrowed = build_latest_sle_index(&records);
         let tie_pairs = HashSet::new();
         let owned_preds = HashMap::new();
-        let borrowed_preds = HashMap::new();
+        let zero_contexts = HashMap::new();
         let run_old = || {
             let mut sum = 0.0;
             for record in &records {
@@ -2905,8 +3485,10 @@ mod tests {
                     &latest_borrowed,
                     &records,
                     &tie_pairs,
-                    &borrowed_preds,
+                    &zero_contexts,
                     3,
+                    None,
+                    None,
                 ) {
                     sum += value;
                 }
@@ -2951,19 +3533,59 @@ mod tests {
     }
 
     #[test]
+    fn zero_predecessor_uses_item_master_fallback_rate() {
+        let record = sle_record("SII-1", 0, 0, 15.43, 15.43, 1.0);
+        let records = vec![record];
+        let latest = build_latest_sle_index(&records);
+        let mut zero_contexts = HashMap::new();
+        zero_contexts.insert(
+            (
+                records[0].item_code.clone(),
+                records[0].warehouse.clone(),
+                records[0].voucher_no.clone(),
+                records[0].voucher_detail_no.clone(),
+            ),
+            ZeroPredecessorContext {
+                predecessor_stock_value: None,
+                boundary_sle: None,
+                last_valuation_rate: None,
+            },
+        );
+        let resolved = resolve_sle_buying_raw_cached(
+            "KM-ITEM-1",
+            "Shop 1 - KMD",
+            "ACC-SINV-2026-00001",
+            "SII-1",
+            -1.0,
+            &latest,
+            &records,
+            &HashSet::new(),
+            &zero_contexts,
+            3,
+            Some(15.43),
+            Some("FIFO"),
+        );
+        assert_eq!(resolved, Some(-15.43));
+    }
+
+    #[test]
     fn predecessor_values_resolve_through_borrowed_keys() {
         let record = sle_record("SII-1", 0, 0, 100.0, 100.0, 4.0);
         let records = vec![record];
         let latest = build_latest_sle_index(&records);
-        let mut pred_values = HashMap::new();
-        pred_values.insert(
+        let mut zero_contexts = HashMap::new();
+        zero_contexts.insert(
             (
-                records[0].item_code.as_str(),
-                records[0].warehouse.as_str(),
-                records[0].entry.posting_datetime,
-                records[0].entry.creation,
+                records[0].item_code.clone(),
+                records[0].warehouse.clone(),
+                records[0].voucher_no.clone(),
+                records[0].voucher_detail_no.clone(),
             ),
-            Some(120.0),
+            ZeroPredecessorContext {
+                predecessor_stock_value: Some(120.0),
+                boundary_sle: None,
+                last_valuation_rate: None,
+            },
         );
         let resolved = resolve_sle_buying_raw_cached(
             "KM-ITEM-1",
@@ -2974,8 +3596,10 @@ mod tests {
             &latest,
             &records,
             &HashSet::new(),
-            &pred_values,
+            &zero_contexts,
             3,
+            None,
+            None,
         );
         assert_eq!(resolved, Some(10.0));
     }

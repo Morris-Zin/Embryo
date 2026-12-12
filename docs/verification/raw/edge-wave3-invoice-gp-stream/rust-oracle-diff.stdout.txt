@@ -1,0 +1,17 @@
+=== rust_oracle_diff (rollback) edge=http://w3-stream-candidate:8088 elapsed=213.038s ===
+  [PASS] gp          1d-Warehouse-ret0            handler=rust      4790.5ms diffs=0
+  [PASS] gp          1d-Warehouse-ret1            handler=rust      4477.2ms diffs=0
+  [PASS] gp          1d-Monthly-ret0              handler=rust      4435.0ms diffs=0
+  [PASS] gp          1d-Monthly-ret1              handler=rust      4288.5ms diffs=0
+  [PASS] gp          1d-Shop_1-Invoice-ret0       handler=rust      4484.5ms diffs=0
+  [PASS] gp          1d-Shop_1-Invoice-ret0-page1 handler=rust      4446.0ms diffs=0
+  [PASS] gp          1d-Shop_1-Invoice-ret1       handler=rust      4448.2ms diffs=0
+  [PASS] gp          30d-Shop_1-Invoice-ret0      handler=rust     81040.2ms diffs=0
+  [PASS] gp          30d-Shop_1-Invoice-ret1      handler=rust     79701.8ms diffs=0
+  [PASS] gp          scoped-Shop_1-Invoice-multiline-ret0 handler=rust      1069.9ms diffs=0
+  [PASS] sb          1d-Shop_1-Stock_Balance      handler=rust      2553.9ms diffs=0
+  [PASS] permissions guest_denied                 handler=-           22.7ms diffs=0
+  [PASS] permissions bad_csrf_rejected            handler=-          658.3ms diffs=0
+  PERSISTED_WRITES: ok=True persisted_writes=0
+Execution claims: {"boundary_check": 2, "native_match": 11}
+VERDICT: PASS

@@ -26,7 +26,7 @@ use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, ProfitEngine,
     wire::{
         EnqueueExportRequest, EnqueueExportResponse, ExportDownloadMeta, QueryReportRequest,
-        QueryReportResponse,
+        QueryReportResponse, QueryReportSpool,
     },
 };
 use sqlx::MySqlPool;
@@ -162,6 +162,29 @@ impl ProfitEngine for DirectProfitEngine {
             }
             _ => Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint)),
         }
+    }
+
+    async fn run_query_report_spooled(
+        &self,
+        auth: &AuthContext,
+        req: &QueryReportRequest,
+    ) -> EngineResult<Option<QueryReportSpool>> {
+        if req.report_name != authz::PROFIT_REPORT_NAME {
+            return Ok(EngineOutcome::handled(None));
+        }
+        let filter_map = normalize_filter_map(&req.filters)?;
+        if get_filter_str(&filter_map, "group_by").as_deref() != Some("Invoice") {
+            return Ok(EngineOutcome::handled(None));
+        }
+        if invoice_detail::parse_invoice_page(filter_map.get("invoice_page"))?.is_some() {
+            return Ok(EngineOutcome::handled(None));
+        }
+        invoice_detail::run_invoice_detail_full_spooled(&self.pool, auth, &filter_map)
+            .await
+            .map(|outcome| match outcome {
+                EngineOutcome::Handled(spool) => EngineOutcome::handled(Some(spool)),
+                EngineOutcome::Fallback(reason) => EngineOutcome::fallback(reason),
+            })
     }
 
     async fn enqueue_export(

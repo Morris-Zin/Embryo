@@ -2070,6 +2070,28 @@ def run_inside_container(args: argparse.Namespace) -> int:
 						"include_returned_invoices": 1,
 					},
 				),
+				(
+					"30d-Shop_1-Invoice-ret0",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_30D_FROM,
+						"to_date": perf_parity.DATE_TO,
+						"warehouse": shop1,
+						"group_by": "Invoice",
+						"include_returned_invoices": 0,
+					},
+				),
+				(
+					"30d-Shop_1-Invoice-ret1",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_30D_FROM,
+						"to_date": perf_parity.DATE_TO,
+						"warehouse": shop1,
+						"group_by": "Invoice",
+						"include_returned_invoices": 1,
+					},
+				),
 			]
 			multiline_rows = frappe.db.sql(
 				"""
