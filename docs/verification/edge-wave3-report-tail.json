@@ -1,0 +1,291 @@
+{
+  "schema": "edge-wave3-report-tail-final-v1",
+  "generated_at_utc": "2026-12-12T19:17:50.168706+00:00",
+  "slug": "report-tail-clean-negative",
+  "baseline_commit": "5eec314f",
+  "candidate_commit": "af27d7c9",
+  "decision": {
+    "status": "clean_negative_no_code_change",
+    "implemented": false,
+    "summary": "No Phase-2 report-tail code change was made. The dominant completing tail is native Stock Balance ignore-closing, where 83-97% of end-to-end time is one MariaDB SLE scan reading about 50k row pages. Every evidence-backed query-shape candidate tested (posting-order index forcing, item-first driving, split concurrent ranges, and MariaDB MRR/BKA) was neutral or worse; the only positive component found, per-row item metadata lookup, projects below the required 10% end-to-end gain.",
+    "guard_changed": false,
+    "comparator_changed": false,
+    "tolerance_changed": false,
+    "bottleneck_receipt": "docs/verification/edge-wave3-report-tail-bottleneck.json"
+  },
+  "ranked_shapes": {
+    "scope": "all Fast Gross Profit and Stock Balance report shapes exposed by the Khitmee Edge manager-report contract in tools/report_tail_probe.py: 28 completing samples plus 4 failure-only observations",
+    "top_completed": [
+      {
+        "workload": "sb_30d_shop1_ignore_closing",
+        "report_name": "Stock Balance",
+        "median_total_ms": 14201.674,
+        "rows": [
+          11074
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "sb_1d_shop1_ignore_closing",
+        "report_name": "Stock Balance",
+        "median_total_ms": 13886.662,
+        "rows": [
+          11074
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "gp_item_30d_shop1_ret1",
+        "report_name": "Fast Gross Profit",
+        "median_total_ms": 12207.642,
+        "rows": [
+          3060
+        ],
+        "edge_handler": "fallback",
+        "fallback_reason": "unsupported_endpoint"
+      },
+      {
+        "workload": "gp_item_30d_shop1_ret0",
+        "report_name": "Fast Gross Profit",
+        "median_total_ms": 11947.9,
+        "rows": [
+          3022
+        ],
+        "edge_handler": "fallback",
+        "fallback_reason": "unsupported_endpoint"
+      },
+      {
+        "workload": "sb_30d_shop1_closing",
+        "report_name": "Stock Balance",
+        "median_total_ms": 2631.425,
+        "rows": [
+          11074
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "sb_1d_shop1_closing",
+        "report_name": "Stock Balance",
+        "median_total_ms": 1339.206,
+        "rows": [
+          11074
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "gp_warehouse_1y_ret1",
+        "report_name": "Fast Gross Profit",
+        "median_total_ms": 1199.507,
+        "rows": [
+          7
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "gp_monthly_1y_ret1",
+        "report_name": "Fast Gross Profit",
+        "median_total_ms": 880.334,
+        "rows": [
+          14
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "gp_invoice_start_2m_page1_ret0",
+        "report_name": "Fast Gross Profit",
+        "median_total_ms": 715.435,
+        "rows": [
+          50
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      },
+      {
+        "workload": "gp_invoice_start_2m_page1_ret1",
+        "report_name": "Fast Gross Profit",
+        "median_total_ms": 585.661,
+        "rows": [
+          50
+        ],
+        "edge_handler": "rust",
+        "fallback_reason": null
+      }
+    ],
+    "failure_only": [
+      {
+        "workload": "sb_ytd_all_ignore_closing",
+        "report_name": "Stock Balance",
+        "status": 500,
+        "edge_handler": "rust",
+        "single_request_total_ms": 230650.75,
+        "rows": null,
+        "scan_evidence": "the SLE scan returned 1,207,912 rows after 230.476s under concurrent load; the request then failed with MariaDB 1390 Prepared statement contains too many placeholders",
+        "placeholder_evidence": "the unfiltered company shape has 64,826 distinct item/warehouse balance keys, so load_reserved_stock would bind 129,652 placeholders",
+        "interpretation": "not a latency candidate: it is a correctness/robustness failure on an uncertified all-warehouse shape"
+      },
+      {
+        "workload": "sb_ytd_all_closing",
+        "report_name": "Stock Balance",
+        "status": "client_timeout_after_120s",
+        "edge_handler": "rust",
+        "evidence": "MariaDB processlist showed the SLE scan still sending data after 78s; no Stock Closing Entry completes before from_date=2026-01-01, so this shape also scans full history and would hit the same reserved-stock placeholder cap",
+        "interpretation": "not a latency candidate: same all-warehouse correctness/robustness failure class"
+      },
+      {
+        "workload": "gp_invoice_30d_shop1_full_ret0/ret1",
+        "report_name": "Fast Gross Profit",
+        "status": "edge_oom_before_response",
+        "edge_handler": "rust",
+        "evidence": "the 128 MiB private Edge was OOM-killed while rendering the unpaginated 30d invoice-grouped shape; its first batched preflight/count statement alone took 23.787s during the failed run",
+        "oracle_comparison": "the prior Python-cost receipt for ret1 completed in 9.21s with 24,554 rows / 16.1 MB JSON but reached 196-264 MiB Python memory; materializing the same response in the 128 MiB Edge is not memory-fit",
+        "interpretation": "a separate streaming-response/memory architecture problem, not selected because paired latency ABBA against a completing baseline is impossible"
+      }
+    ],
+    "handler_note": "gp_item_30d_shop1_ret0/ret1 are the largest completing Python fallbacks (group_by Item Code, unsupported_endpoint); the two unpaginated 30d Invoice shapes have no completing Rust baseline because the 128 MiB Edge is OOM-killed before response."
+  },
+  "bottleneck_attribution": {
+    "workload": "sb_30d_shop1_ignore_closing",
+    "median_total_ms": 14201.674,
+    "median_ttfb_ms": 14181.802,
+    "transfer_after_first_byte_ms": 19.872,
+    "payload_bytes": 3837081,
+    "rows_out": 11074,
+    "sql_rows_examined": 241336,
+    "sqlx_slow_statement_seconds_observed": [
+      11.796,
+      12.124,
+      12.318,
+      12.654,
+      13.566,
+      13.714
+    ],
+    "sql_share_of_edge_median": "about 83-97% using the observed sqlx scan elapsed range and 14.164s median Edge handler time",
+    "rust_compute_serialization_and_proxy_remainder_ms": "about 450-2368ms by subtraction; transfer after first byte is only 19.872ms",
+    "analyze_cold": {
+      "total_ms": 18644.364,
+      "sle_table_ms": 16518.516,
+      "sle_pages_read_count": 51218,
+      "sle_pages_read_time_ms": 15615.641,
+      "item_join_ms": 1135.484,
+      "filesort_ms": 68.685,
+      "rows": 241336
+    },
+    "analyze_warm": {
+      "total_ms": 9345.27,
+      "sle_table_ms": 8135.943,
+      "sle_pages_read_count": 50292,
+      "sle_pages_read_time_ms": 7524.655,
+      "item_join_ms": 538.968,
+      "filesort_ms": 58.103,
+      "rows": 241336
+    },
+    "current_plan": {
+      "warehouse_rows": 12,
+      "sle_key": "khitmee_sle_company_cancelled_date_wh",
+      "sle_used_key_parts": [
+        "company",
+        "is_cancelled",
+        "warehouse"
+      ],
+      "sle_index_rows": 241336,
+      "ordering": "Using temporary; Using filesort for posting_datetime,creation",
+      "item_access": "eq_ref PRIMARY once per streamed SLE row"
+    },
+    "physical_interpretation": "50k physical 16KiB page reads is roughly 800MiB, close to the whole 726.6MiB clustered SLE data table: target-warehouse rows are interleaved with the other five warehouses, so the scan must touch nearly every row page even though it returns only 241,336 of 1,207,912 company rows. Filesort is not the bottleneck."
+  },
+  "negative_fix_experiments": [
+    {
+      "candidate": "force khitmee_sle_company_posting_creation to stream in final order and avoid filesort",
+      "result": "negative",
+      "evidence": "1,207,912 rows examined, 98,499 page reads, 35,541.955ms total versus 18,644.364ms cold and 9,345.270ms warm for the current warehouse-filtered plan; avoiding a 58-89ms filesort does not pay for scanning five times the rows"
+    },
+    {
+      "candidate": "use item_code_warehouse_posting_datetime_creation_index directly",
+      "result": "negative",
+      "evidence": "45,712.309ms serial ANALYZE and 203,233 page reads; item-first access is much worse than the existing company/is_cancelled/warehouse plan"
+    },
+    {
+      "candidate": "split the scan into two concurrent item ranges and merge ordered streams",
+      "result": "negative",
+      "evidence": "two concurrent half-range ANALYZE queries finished in 43,553ms wall time; item-code volume was skewed (230,217 rows in the low half versus 11,119 in the high half), and concurrent random-page reads contended rather than reducing total I/O"
+    },
+    {
+      "candidate": "enable MariaDB MRR/BKA for the scan (mrr=on, mrr_cost_based=off, mrr_sort_keys=on, join_cache_level=6, 4MiB join/MRR buffers)",
+      "result": "negative",
+      "evidence": "the plan did use BKA with Key-ordered Rowid-ordered scan, but still read 50,579 SLE pages and took 10,923.043ms versus 9,345.270ms for the warm control; physical bytes, not seek ordering, dominate"
+    },
+    {
+      "candidate": "preload item metadata and remove the per-row tabItem join",
+      "result": "not material",
+      "evidence": "the warm tabItem join attribution is 538.968ms, only 5.8% of the 9,345.270ms warm ANALYZE even if reduced to zero; the no-join control measured 10,656.089ms under the same unpaired noisy conditions, so there is no evidence for a >=10% end-to-end gain"
+    }
+  ],
+  "objective_metric_result": {
+    "metric": "end-to-end report latency through Edge on the shared 2 vCPU / 2 GiB perf stack",
+    "paired_abba": {
+      "status": "not_applicable_no_candidate",
+      "reason": "a clean negative bottleneck result means there is no candidate binary or semantic-preserving implementation arm to compare; running ABBA of identical binaries would measure noise only",
+      "pairs_per_arm": 0
+    },
+    "materiality_gate": {
+      "target_share_gate": "pass: the Stock Balance SLE scan is far above 15% of end-to-end latency",
+      "fix_projection_gate": "fail: every measured query-shape/index/parallelism/MRR candidate is neutral or worse, and the only smaller positive component is below the 10% projection threshold",
+      "decision": "clean_negative_no_phase2_code_change",
+      "why_no_covering_index": "a covering index would have to include the wide voucher/item/batch/serial processing fields used by exact Stock Balance semantics; that is not a supported narrow index. A shadow summary table or cache would introduce invalidation and exact-parity risk far beyond the evidence-backed fix budget."
+    }
+  },
+  "parity_results": {
+    "rollback_oracle_diff": {
+      "command": "python3 tools/rust_oracle_diff.py --mode rollback --sections gp sb permissions --edge-url http://khitmee-w3-tail-edge-rw:8088 --parity-token khitmee-w3-tail-rw --timeout 120 --json-out perf-suite/results/report-tail-oracle-diff.json",
+      "passed": true,
+      "elapsed_s": 83.208,
+      "case_count": 11,
+      "diff_count_total": 0,
+      "execution_claim_counts": {
+        "native_match": 9,
+        "boundary_check": 2
+      },
+      "persisted_write_check_ok": true,
+      "persisted_writes": 0
+    }
+  },
+  "validation": {
+    "offline_fast_check": {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "passed": true,
+      "elapsed_s": 39.82
+    },
+    "cargo_test_workspace": {
+      "command": "cargo test --offline --locked --release --workspace (offline is required by the network-isolated builder; otherwise the requested locked release workspace command)",
+      "passed": true,
+      "suites": 13,
+      "tests_passed": 171,
+      "tests_failed": 0,
+      "cargo_build_jobs": 1,
+      "cargo_target_dir": "edge-w3-tail-rust-target Docker volume"
+    },
+    "private_edge_cleanup": "khitmee-w3-tail-edge-rw stopped and removed after validation"
+  },
+  "persisted_writes": 0,
+  "raw_evidence": {
+    "committed_probe": "tools/report_tail_probe.py",
+    "committed_bottleneck_receipt": "docs/verification/edge-wave3-report-tail-bottleneck.json",
+    "local_artifacts": [
+      "perf-suite/results/report-tail-rank-gp.json",
+      "perf-suite/results/report-tail-rank-sbwh.json",
+      "perf-suite/results/report-tail-analyze-wh-current.txt",
+      "perf-suite/results/report-tail-analyze-wh-current-warm.txt",
+      "perf-suite/results/report-tail-analyze-wh-noitem.txt",
+      "perf-suite/results/report-tail-analyze-wh-force-posting.txt",
+      "perf-suite/results/report-tail-analyze-wh-direct-itemidx.txt",
+      "perf-suite/results/report-tail-oracle-diff.json",
+      "perf-suite/results/report-tail-cargo-test.log"
+    ]
+  }
+}
