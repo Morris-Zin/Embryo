@@ -6018,3 +6018,7 @@ mod tests {
         assert!(!should_open_report_route("Report", false, ""));
     }
 }
+
+#[cfg(test)]
+#[path = "render_cpu_tests.rs"]
+mod render_cpu_tests;
