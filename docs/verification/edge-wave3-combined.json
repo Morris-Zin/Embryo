@@ -1,0 +1,53 @@
+{
+  "integration_branch": "perf/edge-wave3",
+  "head": "6c3d4dc0",
+  "base": "perf/edge-wave2@7966264e",
+  "merged": {
+    "W3-1 native invoice-grouped GP + streamed unpaginated JSON": "t3/w3-invoice-gp@3f19f115, 1194a70d",
+    "W3-2 native Stock Balance + streamed rows, bounded reserved stock, preflight fallback": "t3/w3-stock-balance@48a95ab3, t3/w3-sb-robust@16422674",
+    "W3-3 native large transfers (ADR-0018 option B) + inherited warehouse accounts": "t3/w3-transfer-native@98c91556",
+    "W3-5 report-tail evidence (negative result)": "t3/w3-report-tail@81e7ed8c"
+  },
+  "integrator_fixes": [
+    "oracle cache schema v2 preserves Python value types (67c76e26)",
+    "spool creation failure falls back instead of HTTP 500 (c5d8cf9a, 3b255554)",
+    "company-wide Stock Balance differential queries Edge first (6c3d4dc0)"
+  ],
+  "verification": {
+    "cargo_test_release_workspace": {
+      "passed": 181,
+      "failed": 0
+    },
+    "fast_check": "PASS",
+    "rust_oracle_diff_report": {
+      "sections": "gp sb permissions",
+      "cases": 14,
+      "verdict": "PASS",
+      "edge": "read-only with 64 MiB tmpfs /tmp"
+    },
+    "rust_oracle_diff_native": {
+      "sections": "voucher search",
+      "require_rust_handled": true,
+      "native_match": 24,
+      "verdict": "PASS"
+    },
+    "perf_parity_require_db": {
+      "verdict": "PASS",
+      "gp_cases": 39,
+      "mismatches": 0,
+      "persisted_writes": 0,
+      "seconds": 407,
+      "oracle_cache": {
+        "schema": "perf-parity-oracle-cache-v2",
+        "manifest_sha256": "a7635ba4f4c59b88455dba4f6bbb68f67c6a546bd9a2bec9b2cc7bd3e17bd964",
+        "hits": 27,
+        "populate_seconds": 8419
+      },
+      "uncached_baseline_seconds": 7805
+    }
+  },
+  "open": [
+    "final merge to main requires one fresh uncached perf_parity --require-db run",
+    "W3-4 cashier throughput in progress"
+  ]
+}
