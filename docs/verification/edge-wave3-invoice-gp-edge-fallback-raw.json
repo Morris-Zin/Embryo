@@ -1,0 +1,36 @@
+{
+  "created_epoch": 1797093132,
+  "base_url": "http://127.0.0.1:18088",
+  "cases": {
+    "fastgp_invoice_1d_shop1_ret0": {
+      "status": 200,
+      "total_ms": 175.035852,
+      "rows": 71,
+      "wire_bytes": 38420,
+      "payload_bytes": 38420,
+      "sha256": "0137e3437b5921ff815d3c44891aca2fd1a6e2bb3b34b9491da7a14b8222c3b0",
+      "edge_handler": "fallback",
+      "fallback_reason": "unsupported_endpoint"
+    },
+    "fastgp_invoice_1d_shop1_ret1": {
+      "status": 200,
+      "total_ms": 35.273674,
+      "rows": 71,
+      "wire_bytes": 38420,
+      "payload_bytes": 38420,
+      "sha256": "8193f0a0087d3faac8fd5c77f1a3ea0463359681c9f868a8933481202d8e65b1",
+      "edge_handler": "fallback",
+      "fallback_reason": "unsupported_endpoint"
+    },
+    "fastgp_invoice_1d_shop1_page1_ret1_control": {
+      "status": 200,
+      "total_ms": 7.10963,
+      "rows": 50,
+      "wire_bytes": 27845,
+      "payload_bytes": 27845,
+      "sha256": "bd9fb8a932f3e341d0a1e3c4883b4994ec44ca3cce340331b56dc94bd5ea940b",
+      "edge_handler": "rust",
+      "fallback_reason": null
+    }
+  }
+}

@@ -1867,6 +1867,42 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					},
 				),
 			]
+			multiline_rows = frappe.db.sql(
+				"""
+				SELECT `si`.`name`, `si`.`posting_date`,
+					GROUP_CONCAT(`sii`.`name` ORDER BY `sii`.`idx` ASC) AS `idx_seq`,
+					GROUP_CONCAT(`sii`.`name` ORDER BY `sii`.`name` ASC) AS `name_seq`
+				FROM `tabSales Invoice` AS `si`
+				INNER JOIN `tabSales Invoice Item` AS `sii` ON `sii`.`parent` = `si`.`name`
+				WHERE `si`.`company` = %s AND `si`.`docstatus` = 1 AND `si`.`is_opening` != 'Yes'
+					AND `si`.`is_return` = 0
+					AND `si`.`posting_date` BETWEEN %s AND %s
+					AND `sii`.`warehouse` = %s
+				GROUP BY `si`.`name`, `si`.`posting_date`
+				HAVING COUNT(*) > 1
+				ORDER BY `si`.`posting_date` DESC, `si`.`name` DESC
+				LIMIT 30
+				""",
+				(company, perf_parity.DATE_30D_FROM, perf_parity.DATE_TO, shop1),
+				as_dict=True,
+			)
+			multiline = next((row for row in multiline_rows if row.get("idx_seq") != row.get("name_seq")), None)
+			if multiline:
+				multiline_day = str(multiline["posting_date"])
+				gp_cases.append(
+					(
+						"scoped-Shop_1-Invoice-multiline-ret0",
+						{
+							"company": company,
+							"from_date": multiline_day,
+							"to_date": multiline_day,
+							"warehouse": shop1,
+							"sales_invoice": multiline["name"],
+							"group_by": "Invoice",
+							"include_returned_invoices": 0,
+						},
+					)
+				)
 			runtime_precision = perf_parity.capture_precision_settings(frappe)
 			for label, filters in gp_cases:
 				t0 = time.monotonic()

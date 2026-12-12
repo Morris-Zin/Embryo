@@ -30,6 +30,8 @@ use crate::summary::{
 
 pub const INVOICE_PAGE_SIZE: usize = 50;
 pub const INVOICE_KEY_BATCH_SIZE: usize = 128;
+pub const INVOICE_FULL_BATCH_SIZE: usize = 400;
+pub const INVOICE_DETAIL_SYNC_ROW_BUDGET: usize = 35_000;
 pub const MAX_SINGLE_FAMILY_ROWS: usize = 5_000;
 
 /// Filter keys supported on the Rust Invoice detail / streaming CSV fast path.
@@ -588,6 +590,84 @@ fn build_day_invoice_key_counts_sql(
     )
 }
 
+fn build_detail_input_count_sql(rs_tag: i64, filters: &InvoiceFilters) -> String {
+    let co_q = sql_quote(&filters.company);
+    let from_q = sql_quote_date(filters.from_date);
+    let to_q = sql_quote_date(filters.to_date);
+    let mut where_clauses = vec![
+        format!("`si`.`company` = {co_q}"),
+        "`si`.`docstatus` = 1".to_string(),
+        "`si`.`is_return` IN (0, 1)".to_string(),
+        "`si`.`is_opening` != 'Yes'".to_string(),
+        format!("`si`.`posting_date` BETWEEN {from_q} AND {to_q}"),
+    ];
+
+    if let Some(ref si) = filters.sales_invoice {
+        let si_q = sql_quote(si);
+        where_clauses.push(format!(
+            "(`si`.`name` = {si_q} OR `si`.`return_against` = {si_q})"
+        ));
+    }
+    if let Some(ref wh) = filters.warehouse {
+        let wh_q = sql_quote(wh);
+        where_clauses.push(format!(
+            "(`sii`.`warehouse` IN ( \
+                SELECT `c`.`name` FROM `{tab_wh}` AS `p` \
+                INNER JOIN `{tab_wh}` AS `c` \
+                  ON `c`.`lft` >= `p`.`lft` AND `c`.`rgt` <= `p`.`rgt` \
+                WHERE `p`.`name` = {wh_q} \
+             ) OR `sii`.`warehouse` = {wh_q})",
+            tab_wh = schema_catalog::TAB_WAREHOUSE
+        ));
+    }
+    if let Some(ref customer) = filters.customer {
+        where_clauses.push(format!("`si`.`customer` = {}", sql_quote(customer)));
+    }
+    if let Some(ref item) = filters.item_code {
+        where_clauses.push(format!("`sii`.`item_code` = {}", sql_quote(item)));
+    }
+    if let Some(ref brand) = filters.brand {
+        where_clauses.push(format!("`sii`.`brand` = {}", sql_quote(brand)));
+    }
+
+    let si_hint = if filters.sales_invoice.is_some() || filters.customer.is_some() {
+        ""
+    } else {
+        " FORCE INDEX (`khitmee_si_co_ds_ret_date`)"
+    };
+    let sii_hint = if filters.warehouse.is_some() && filters.item_code.is_none() {
+        " FORCE INDEX (`khitmee_sii_parent_warehouse`)"
+    } else {
+        ""
+    };
+    let where_sql = where_clauses.join(" AND ");
+    let cap = INVOICE_DETAIL_SYNC_ROW_BUDGET + 1;
+
+    format!(
+        "SELECT {rs_tag} AS `_rs`, COUNT(*) AS `input_rows` \
+         FROM ( \
+           SELECT `input_row` FROM ( \
+             SELECT `sii`.`name` AS `input_row` \
+             FROM `{tab_si}` AS `si`{si_hint} \
+             STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
+             WHERE {where_sql} \
+             UNION ALL \
+             SELECT `pi`.`name` AS `input_row` \
+             FROM `{tab_si}` AS `si`{si_hint} \
+             STRAIGHT_JOIN `{tab_sii}` AS `sii`{sii_hint} ON `sii`.`parent` = `si`.`name` \
+             STRAIGHT_JOIN `tabPacked Item` AS `pi` ON `pi`.`parent` = `si`.`name` \
+               AND `pi`.`parenttype` = 'Sales Invoice' \
+               AND `pi`.`parent_item` = `sii`.`item_code` \
+               AND `pi`.`docstatus` = 1 \
+             WHERE {where_sql} \
+           ) AS `khitmee_detail_input` \
+           LIMIT {cap} \
+         ) AS `khitmee_bounded_detail_input`",
+        tab_si = schema_catalog::TAB_SALES_INVOICE,
+        tab_sii = schema_catalog::TAB_SALES_INVOICE_ITEM,
+    )
+}
+
 /// Paginated `Fast Gross Profit` (`group_by = "Invoice"`, `invoice_page >= 1`) fast path.
 ///
 /// Collapsed from ~15 sequential MariaDB roundtrips down to 3 batched `raw_sql` roundtrips:
@@ -632,6 +712,273 @@ pub async fn run_invoice_detail_page(
     let outcome = execute_invoice_page_batched(&mut conn, &filters, page, started).await;
     let _ = raw_execute_conn(&mut conn, "ROLLBACK").await;
     outcome
+}
+
+pub async fn run_invoice_detail_full(
+    pool: &Pool<MySql>,
+    auth: &AuthContext,
+    req: &QueryReportRequest,
+    filter_map: &Map<String, Value>,
+) -> EngineResult<QueryReportResponse> {
+    let started = Instant::now();
+
+    let filters = match parse_invoice_filters(filter_map, false)? {
+        Ok(f) => f,
+        Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+    };
+    if filters.invoice_page.is_some() {
+        return run_invoice_detail_page(pool, auth, req, filter_map).await;
+    }
+
+    let from_str = filters.from_date.format("%Y-%m-%d").to_string();
+    let to_str = filters.to_date.format("%Y-%m-%d").to_string();
+    let link_filters = collect_link_filters(filter_map);
+    match authorize_profit_request(
+        pool,
+        auth,
+        &filters.company,
+        &from_str,
+        &to_str,
+        &link_filters,
+        false,
+    )
+    .await?
+    {
+        ProfitAuthOutcome::Unrestricted | ProfitAuthOutcome::CompanyOnlySafe => {}
+        ProfitAuthOutcome::Fallback(reason) => return Ok(EngineOutcome::fallback(reason)),
+    }
+
+    let mut conn = pool.acquire().await?;
+    let outcome = execute_invoice_full_batched(&mut conn, &filters, started).await;
+    let _ = raw_execute_conn(&mut conn, "ROLLBACK").await;
+    outcome
+}
+
+fn absorb_full_rendered_rows(
+    rendered: Vec<InvoiceRenderedRow>,
+    result_rows: &mut Vec<Value>,
+    total_base: &mut f64,
+    total_buying: &mut f64,
+    has_child: &mut bool,
+) {
+    for row in rendered {
+        if row.indent == Some(1.0) {
+            *has_child = true;
+            *total_base += row.selling_amount;
+            *total_buying += row.buying_amount;
+        }
+        result_rows.push(row.to_json_value());
+    }
+}
+
+async fn execute_invoice_full_batched(
+    conn: &mut MySqlConnection,
+    filters: &InvoiceFilters,
+    started: Instant,
+) -> EngineResult<QueryReportResponse> {
+    let co_q = sql_quote(&filters.company);
+    let wh_stmt = match filters.warehouse.as_deref() {
+        Some(wh) => {
+            let wh_q = sql_quote(wh);
+            format!(
+                "SELECT 6 AS `_rs`, `child`.`name` \
+                 FROM `{tab}` AS `parent` \
+                 INNER JOIN `{tab}` AS `child` \
+                   ON `child`.`lft` >= `parent`.`lft` AND `child`.`rgt` <= `parent`.`rgt` \
+                 WHERE `parent`.`name` = {wh_q} \
+                 ORDER BY `child`.`name` ASC; ",
+                tab = schema_catalog::TAB_WAREHOUSE
+            )
+        }
+        None => String::new(),
+    };
+    let detail_count_sql = build_detail_input_count_sql(7, filters);
+
+    let rtt1_sql = format!(
+        "SELECT 1 AS `_rs`, CAST(COUNT(DISTINCT `TRIGGER_NAME`) AS SIGNED) AS `cnt` \
+           FROM `information_schema`.`TRIGGERS` \
+           WHERE `TRIGGER_SCHEMA` = DATABASE() \
+             AND `EVENT_OBJECT_TABLE` = 'tabRepost Item Valuation' \
+             AND `TRIGGER_NAME` IN ('{t0}', '{t1}', '{t2}'); \
+         SELECT 2 AS `_rs`, `defkey`, `defvalue` \
+           FROM `tabDefaultValue` \
+           WHERE `parent` = '__default' \
+             AND `defkey` IN ('currency_precision', 'float_precision', 'rounding_method'); \
+         SELECT 3 AS `_rs`, `doctype`, `field`, `value` \
+           FROM `{tab_singles}` \
+           WHERE (`doctype` = 'System Settings' AND `field` IN ('currency_precision', 'float_precision', 'rounding_method')) \
+              OR (`doctype` = 'Buying Settings' AND `field` = 'supp_master_name') \
+              OR (`doctype` = 'Selling Settings' AND `field` = 'cust_master_name'); \
+         SELECT 4 AS `_rs`, `default_currency` FROM `{tab_co}` WHERE `name` = {co_q} LIMIT 1; \
+         SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; \
+         START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY; \
+         SELECT 5 AS `_rs`, 1 AS `active` FROM `{tab_riv}` \
+           WHERE `status` NOT IN ('Completed', 'Skipped') LIMIT 1; \
+         {wh_stmt}\
+         {detail_count_sql}",
+        t0 = REQUIRED_RIV_TRIGGERS[0],
+        t1 = REQUIRED_RIV_TRIGGERS[1],
+        t2 = REQUIRED_RIV_TRIGGERS[2],
+        tab_singles = schema_catalog::TAB_SINGLES,
+        tab_co = schema_catalog::TAB_COMPANY,
+        tab_riv = schema_catalog::TAB_REPOST_ITEM_VALUATION,
+    );
+
+    let rtt1_rows = raw_fetch_all_conn(conn, &rtt1_sql).await?;
+    let mut triggers_found: i64 = 0;
+    let mut default_pairs: Vec<(String, Option<String>)> = Vec::new();
+    let mut single_pairs: Vec<(String, Option<String>)> = Vec::new();
+    let mut supp_master_name = String::new();
+    let mut cust_master_name = String::new();
+    let mut company_currency: Option<String> = None;
+    let mut has_active_repost = false;
+    let mut wh_scope_rows: Vec<String> = Vec::new();
+    let mut detail_input_rows: i64 = 0;
+
+    for row in rtt1_rows {
+        match row_rs_tag(&row) {
+            1 => triggers_found = row_i64(&row, "cnt"),
+            2 => {
+                let k: String = row.try_get("defkey").unwrap_or_default();
+                let v: Option<String> = row.try_get("defvalue").ok().flatten();
+                default_pairs.push((k, v));
+            }
+            3 => {
+                let dt: String = row.try_get("doctype").unwrap_or_default();
+                let field: String = row.try_get("field").unwrap_or_default();
+                let val: Option<String> = row.try_get("value").ok().flatten();
+                if dt == "System Settings" {
+                    single_pairs.push((field, val));
+                } else if dt == "Buying Settings" {
+                    supp_master_name = val.unwrap_or_default();
+                } else if dt == "Selling Settings" {
+                    cust_master_name = val.unwrap_or_default();
+                }
+            }
+            4 => {
+                company_currency = row
+                    .try_get::<Option<String>, _>("default_currency")
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.is_empty());
+            }
+            5 => has_active_repost = true,
+            6 => {
+                if let Ok(name) = row.try_get::<String, _>("name")
+                    && !name.is_empty()
+                {
+                    wh_scope_rows.push(name);
+                }
+            }
+            7 => detail_input_rows = row_i64(&row, "input_rows"),
+            _ => {}
+        }
+    }
+
+    if triggers_found as usize != REQUIRED_RIV_TRIGGERS.len() || has_active_repost {
+        return Ok(EngineOutcome::fallback(
+            FallbackReason::BlockingRepostActive,
+        ));
+    }
+    if detail_input_rows > INVOICE_DETAIL_SYNC_ROW_BUDGET as i64 {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    }
+
+    let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
+    let currency = filters.currency.as_deref().or(company_currency.as_deref());
+    let hide_customer_name =
+        supp_master_name == "Supplier Name" && cust_master_name == "Customer Name";
+    let warehouse_scope = filters.warehouse.as_ref().map(|wh| {
+        if wh_scope_rows.is_empty() {
+            vec![wh.clone()]
+        } else {
+            wh_scope_rows
+        }
+    });
+
+    let mut result_rows: Vec<Value> = Vec::new();
+    let mut total_base = 0.0_f64;
+    let mut total_buying = 0.0_f64;
+    let mut has_child = false;
+    let mut day = filters.to_date;
+    while day >= filters.from_date {
+        let names =
+            fetch_all_day_invoice_names(conn, filters, warehouse_scope.as_deref(), day).await?;
+        for chunk in names.chunks(INVOICE_FULL_BATCH_SIZE) {
+            let rendered = match render_invoice_batch_with_options(
+                conn,
+                filters,
+                warehouse_scope.as_deref(),
+                chunk,
+                &flags,
+                currency,
+                LinkedReturnMode::Fold,
+                InvoiceLineOrder::Export,
+            )
+            .await?
+            {
+                Ok(rows) => rows,
+                Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+            };
+            absorb_full_rendered_rows(
+                rendered,
+                &mut result_rows,
+                &mut total_base,
+                &mut total_buying,
+                &mut has_child,
+            );
+        }
+        day -= Duration::days(1);
+    }
+
+    let phase0_names =
+        fetch_unabsorbed_phase0_linked_returns(conn, filters, warehouse_scope.as_deref()).await?;
+    for chunk in phase0_names.chunks(INVOICE_FULL_BATCH_SIZE) {
+        let rendered = match render_invoice_batch_with_options(
+            conn,
+            filters,
+            warehouse_scope.as_deref(),
+            chunk,
+            &flags,
+            currency,
+            LinkedReturnMode::SkipCertifiedClean,
+            InvoiceLineOrder::Export,
+        )
+        .await?
+        {
+            Ok(rows) => rows,
+            Err(reason) => return Ok(EngineOutcome::fallback(reason)),
+        };
+        absorb_full_rendered_rows(
+            rendered,
+            &mut result_rows,
+            &mut total_base,
+            &mut total_buying,
+            &mut has_child,
+        );
+    }
+
+    let total = build_invoice_total_row(
+        total_base,
+        total_buying,
+        has_child,
+        currency,
+        flags.currency_precision,
+        flags.rounding_method,
+    );
+    result_rows.push(total.to_json_value());
+
+    Ok(EngineOutcome::handled(QueryReportResponse {
+        result: result_rows,
+        columns: invoice_columns(hide_customer_name),
+        message: None,
+        chart: None,
+        report_summary: None,
+        skip_total_row: 0,
+        status: None,
+        execution_time: started.elapsed().as_secs_f64(),
+        add_total_row: 0,
+    }))
 }
 
 async fn execute_invoice_page_batched(
@@ -2632,4 +2979,33 @@ mod tests {
         );
         assert_eq!(resolved, Some(10.0));
     }
+    #[test]
+    fn detail_input_count_sql_counts_base_and_packed_rows_with_bounded_cap() {
+        let filters = InvoiceFilters {
+            company: "Khit Me Distribution".to_string(),
+            from_date: NaiveDate::from_ymd_opt(2026, 11, 26).unwrap(),
+            to_date: NaiveDate::from_ymd_opt(2026, 11, 26).unwrap(),
+            warehouse: Some("Shop 1 - KMD".to_string()),
+            include_returned_invoices: true,
+            customer: None,
+            item_code: None,
+            brand: None,
+            sales_invoice: Some("ACC-SINV-2026-00001".to_string()),
+            currency: None,
+            invoice_page: None,
+        };
+        let sql = build_detail_input_count_sql(7, &filters);
+
+        assert!(sql.contains("SELECT 7 AS `_rs`, COUNT(*) AS `input_rows`"));
+        assert!(sql.contains("UNION ALL"));
+        assert!(sql.contains("STRAIGHT_JOIN `tabPacked Item` AS `pi`"));
+        assert!(sql.contains(
+            "(`si`.`name` = 'ACC-SINV-2026-00001' OR `si`.`return_against` = 'ACC-SINV-2026-00001')"
+        ));
+        assert!(sql.contains("`si`.`is_return` IN (0, 1)"));
+        assert!(sql.contains("LIMIT 35001"));
+        assert!(!sql.contains("FORCE INDEX (`khitmee_si_co_ds_ret_date`)"));
+        assert!(sql.contains("FORCE INDEX (`khitmee_sii_parent_warehouse`)"));
+    }
+
 }
