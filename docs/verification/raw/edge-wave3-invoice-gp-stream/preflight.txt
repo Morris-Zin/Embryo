@@ -1,0 +1,7 @@
+ok   E: 105G free
+ok   WSL 4149MiB available
+ok   heavy lock free
+ok   perf-db connections 6/18
+info parity sidecar running: khitmee-perf-parity-1797106808 (About an hour ago)
+info exited container: khitmee-w3-cashier-configurator-1
+info exited container: khitmee-w3-sb-configurator-1

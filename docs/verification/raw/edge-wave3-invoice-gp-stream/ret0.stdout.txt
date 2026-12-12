@@ -1,0 +1,41 @@
+{
+  "canonical_bytes": 13011815,
+  "canonical_bytes_equal": true,
+  "edge_elapsed_ms": 22466.912,
+  "edge_handler": "rust",
+  "edge_payload_bytes": 13011818,
+  "edge_sha256_canonical": "82cdc87b32abc566ee66a56851cb2b0afdea93573073c1332de49248a9ccdfb6",
+  "edge_status": 200,
+  "fallback_reason": "",
+  "filters": {
+    "company": "Khit Me Distribution",
+    "from_date": "2026-10-27",
+    "group_by": "Invoice",
+    "include_returned_invoices": 0,
+    "to_date": "2026-11-26",
+    "warehouse": "Shop 1 - KMD"
+  },
+  "memory": {
+    "cpu_nr_throttled": 0,
+    "cpu_system_usec": 32278,
+    "cpu_throttled_usec": 0,
+    "cpu_usage_usec": 234016,
+    "cpu_user_usec": 201738,
+    "memory_current": 6057984,
+    "memory_max": 134217728,
+    "memory_peak": 19755008,
+    "memory_swap_current": 0,
+    "memory_swap_peak": 0,
+    "path": "/sys/fs/cgroup/system.slice/docker-c16aa6306f526a60b982b4eab3f65b3454db7cea7245aa5e0c7d481465560181.scope"
+  },
+  "memory_peak_under_100mib": true,
+  "oracle_payload_bytes": 13011813,
+  "oracle_sha256_canonical": "82cdc87b32abc566ee66a56851cb2b0afdea93573073c1332de49248a9ccdfb6",
+  "oracle_status": 200,
+  "returned": 0,
+  "rows": 24068,
+  "state": {
+    "container_status": "running",
+    "oom_killed": false
+  }
+}

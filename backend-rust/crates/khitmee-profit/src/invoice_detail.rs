@@ -27,8 +27,10 @@ use crate::sql_batch::{
     sql_quote, sql_quote_date, sql_quote_datetime, sql_quote_time,
 };
 use crate::summary::{
-    LinkedReturnEntry, REQUIRED_RIV_TRIGGERS, apply_linked_return_fold, get_filter_str,
-    is_empty_filter_value, parse_iso_date, value_is_truthy,
+    LinkedReturnEntry, REQUIRED_RIV_TRIGGERS, ReplaySleKey, ZeroPredecessorContext,
+    ZeroPredecessorContextSpec, apply_linked_return_fold, average_rate_from_boundary,
+    fetch_zero_predecessor_contexts, get_filter_str, is_empty_filter_value, parse_iso_date,
+    value_is_truthy,
 };
 
 pub const INVOICE_PAGE_SIZE: usize = 50;
@@ -1879,6 +1881,7 @@ struct RawInvoiceLine {
     customer_group: Option<String>,
     customer_name: Option<String>,
     posting_date: NaiveDate,
+    posting_time: NaiveTime,
     project: Option<String>,
     item_code: String,
     item_name: Option<String>,
@@ -1888,6 +1891,9 @@ struct RawInvoiceLine {
     warehouse: String,
     stock_qty: f64,
     base_net_amount: f64,
+    item_valuation_rate: f64,
+    item_standard_rate: f64,
+    valuation_method: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1951,6 +1957,52 @@ fn build_latest_sle_index<'a>(
     latest_sle
 }
 
+#[allow(clippy::too_many_arguments)]
+fn invoice_zero_predecessor_spec_if_needed(
+    tie_pairs: &HashSet<(String, String)>,
+    latest_sle: &HashMap<(&str, &str, &str, &str), usize>,
+    sle_records: &[SleRecord],
+    item_code: &str,
+    warehouse: &str,
+    voucher_no: &str,
+    voucher_detail_no: &str,
+    currency_precision: i32,
+    line_posting_datetime: NaiveDateTime,
+    qty: f64,
+    valuation_method: &str,
+) -> Option<(ReplaySleKey, ZeroPredecessorContextSpec)> {
+    if tie_pairs.contains(&(item_code.to_string(), warehouse.to_string())) {
+        return None;
+    }
+    let key = (item_code, warehouse, voucher_no, voucher_detail_no);
+    let sle = &sle_records[*latest_sle.get(&key)?].entry;
+    if sle.actual_qty == 0.0 {
+        return None;
+    }
+    let derived_prev = sle.stock_value - sle.stock_value_difference;
+    if derived_prev.abs() < 1e-4
+        || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
+    {
+        Some((
+            (
+                item_code.to_string(),
+                warehouse.to_string(),
+                voucher_no.to_string(),
+                voucher_detail_no.to_string(),
+            ),
+            ZeroPredecessorContextSpec {
+                posting_datetime: sle.posting_datetime,
+                creation: sle.creation,
+                line_posting_datetime,
+                qty,
+                valuation_method: valuation_method.to_string(),
+            },
+        ))
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PackedItemComponent {
     parent: String,
@@ -1960,6 +2012,9 @@ struct PackedItemComponent {
     warehouse: Option<String>,
     qty: f64,
     serial_and_batch_bundle: Option<String>,
+    item_valuation_rate: f64,
+    item_standard_rate: f64,
+    valuation_method: String,
 }
 
 /// Child-line ordering within each invoice family for `render_invoice_batch_with_options`.
@@ -1985,8 +2040,8 @@ impl InvoiceLineOrder {
 
     fn packed_sql(self) -> &'static str {
         match self {
-            Self::ReportPage => "`idx` ASC",
-            Self::Export => "`name` ASC",
+            Self::ReportPage => "`packed`.`idx` ASC",
+            Self::Export => "`packed`.`name` ASC",
         }
     }
 }
@@ -2116,13 +2171,28 @@ pub(crate) async fn render_invoice_batch(
 
     // RTT 1: Collapse ALL 4 invoice-batch queries into ONE single multi-statement `raw_sql` call!
     let batch_sql = format!(
-        "SELECT 1 AS `_rs`, `parent`, `parent_item`, \
-                COALESCE(`parent_detail_docname`, '') AS `parent_detail_docname`, \
-                COALESCE(`item_code`, '') AS `item_code`, `warehouse`, `qty`, `serial_and_batch_bundle` \
-         FROM `tabPacked Item` \
-         WHERE `docstatus` = 1 AND `parenttype` = 'Sales Invoice' \
-           AND `parent` IN ({names_in}) \
-         ORDER BY `parent` ASC, {packed_order}; \
+        "SELECT 1 AS `_rs`, `packed`.`parent`, COALESCE(`packed`.`parent_item`, '') AS `parent_item`, \
+                COALESCE(`packed`.`parent_detail_docname`, '') AS `parent_detail_docname`, \
+                COALESCE(`packed`.`item_code`, '') AS `item_code`, `packed`.`warehouse`, `packed`.`qty`, \
+                `packed`.`serial_and_batch_bundle`, \
+                COALESCE(`packed_item`.`name`, '') AS `item_master_name`, \
+                COALESCE(`packed_item`.`valuation_rate`, 0) AS `item_valuation_rate`, \
+                COALESCE(`packed_item`.`standard_rate`, 0) AS `item_standard_rate`, \
+                COALESCE(\
+                    NULLIF(`packed_item`.`valuation_method`, ''), \
+                    NULLIF(`company_valuation`.`valuation_method`, ''), \
+                    NULLIF(`stock_valuation`.`value`, ''), \
+                    'FIFO'\
+                ) AS `valuation_method` \
+         FROM `tabPacked Item` AS `packed` \
+         LEFT JOIN `{tab_item}` AS `packed_item` ON `packed_item`.`name` = `packed`.`item_code` \
+         LEFT JOIN `tabCompany` AS `company_valuation` ON `company_valuation`.`name` = {co_q} \
+         LEFT JOIN `tabSingles` AS `stock_valuation` \
+           ON `stock_valuation`.`doctype` = 'Stock Settings' \
+          AND `stock_valuation`.`field` = 'valuation_method' \
+         WHERE `packed`.`docstatus` = 1 AND `packed`.`parenttype` = 'Sales Invoice' \
+           AND `packed`.`parent` IN ({names_in}) \
+         ORDER BY `packed`.`parent` ASC, {packed_order}; \
          {ret_stmt}\
          SELECT 3 AS `_rs`, \
             `si`.`name` AS `parent`, \
@@ -2131,6 +2201,7 @@ pub(crate) async fn render_invoice_batch(
             `si`.`customer_group`, \
             `si`.`customer_name`, \
             `si`.`posting_date`, \
+            COALESCE(`si`.`posting_time`, '00:00:00') AS `posting_time`, \
             `si`.`project`, \
             `si`.`update_stock`, \
             COALESCE(`si`.`is_debit_note`, 0) AS `is_debit_note`, \
@@ -2144,10 +2215,28 @@ pub(crate) async fn render_invoice_batch(
             COALESCE(`sii`.`warehouse`, '') AS `warehouse`, \
             `sii`.`stock_qty`, \
             `sii`.`base_net_amount`, \
-            COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item` \
+            COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item`, \
+            COALESCE(`item`.`name`, '') AS `item_master_name`, \
+            COALESCE(`sii`.`serial_and_batch_bundle`, '') AS `serial_and_batch_bundle`, \
+            COALESCE(`sii`.`serial_no`, '') AS `serial_no`, \
+            COALESCE(`sii`.`batch_no`, '') AS `batch_no`, \
+            COALESCE(`item`.`has_serial_no`, 0) AS `has_serial_no`, \
+            COALESCE(`item`.`has_batch_no`, 0) AS `has_batch_no`, \
+            COALESCE(`item`.`valuation_rate`, 0) AS `item_valuation_rate`, \
+            COALESCE(`item`.`standard_rate`, 0) AS `item_standard_rate`, \
+            COALESCE(\
+                NULLIF(`item`.`valuation_method`, ''), \
+                NULLIF(`company_valuation`.`valuation_method`, ''), \
+                NULLIF(`stock_valuation`.`value`, ''), \
+                'FIFO'\
+            ) AS `valuation_method` \
          FROM `{tab_si}` AS `si` \
          INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
          LEFT JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+         LEFT JOIN `tabCompany` AS `company_valuation` ON `company_valuation`.`name` = {co_q} \
+         LEFT JOIN `tabSingles` AS `stock_valuation` \
+           ON `stock_valuation`.`doctype` = 'Stock Settings' \
+          AND `stock_valuation`.`field` = 'valuation_method' \
          WHERE {line_where_sql} \
          ORDER BY `si`.`name` ASC, {line_order}; \
          SELECT 4 AS `_rs`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
@@ -2253,8 +2342,26 @@ pub(crate) async fn render_invoice_batch(
                 .ok()
                 .flatten()
                 .filter(|s| !s.is_empty()),
+            item_valuation_rate: prow
+                .try_get::<Decimal, _>("item_valuation_rate")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
+            item_standard_rate: prow
+                .try_get::<Decimal, _>("item_standard_rate")
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0),
+            valuation_method: prow.try_get("valuation_method").unwrap_or_default(),
         };
-        if comp.serial_and_batch_bundle.is_some() || comp.item_code.is_empty() {
+        let item_master_name: String = prow.try_get("item_master_name").unwrap_or_default();
+        if comp.serial_and_batch_bundle.is_some()
+            || comp.item_code.is_empty()
+            || item_master_name.is_empty()
+            || !comp.item_valuation_rate.is_finite()
+            || !comp.item_standard_rate.is_finite()
+            || comp.valuation_method.is_empty()
+        {
             return Ok(Err(FallbackReason::ProductBundle));
         }
         packed_by_parent_item
@@ -2273,6 +2380,25 @@ pub(crate) async fn render_invoice_batch(
         let delivered_by_supplier = row_i64(&row, "delivered_by_supplier");
         let dn_detail: String = row.try_get("dn_detail").unwrap_or_default();
         let is_stock_item = row_i64(&row, "is_stock_item");
+        let item_master_name: String = row.try_get("item_master_name").unwrap_or_default();
+        let serial_and_batch_bundle: String = row
+            .try_get("serial_and_batch_bundle")
+            .unwrap_or_default();
+        let serial_no: String = row.try_get("serial_no").unwrap_or_default();
+        let batch_no: String = row.try_get("batch_no").unwrap_or_default();
+        let has_serial_no = row_i64(&row, "has_serial_no");
+        let has_batch_no = row_i64(&row, "has_batch_no");
+        let item_valuation_rate = row
+            .try_get::<Decimal, _>("item_valuation_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let item_standard_rate = row
+            .try_get::<Decimal, _>("item_standard_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let valuation_method: String = row.try_get("valuation_method").unwrap_or_default();
         let item_code: String = row.try_get("item_code").unwrap_or_default();
         let warehouse: String = row.try_get("warehouse").unwrap_or_default();
         let is_bundle = packed_by_parent_item
@@ -2286,6 +2412,15 @@ pub(crate) async fn render_invoice_batch(
             || (!is_bundle && is_stock_item != 1)
             || item_code.is_empty()
             || warehouse.is_empty()
+            || item_master_name.is_empty()
+            || !item_valuation_rate.is_finite()
+            || !item_standard_rate.is_finite()
+            || valuation_method.is_empty()
+            || !serial_and_batch_bundle.is_empty()
+            || !serial_no.is_empty()
+            || !batch_no.is_empty()
+            || has_serial_no != 0
+            || has_batch_no != 0
         {
             return Ok(Err(FallbackReason::SetBReplayRequired));
         }
@@ -2306,6 +2441,7 @@ pub(crate) async fn render_invoice_batch(
                 .ok()
                 .flatten(),
             posting_date: row.try_get("posting_date")?,
+            posting_time: row_naive_time(&row, "posting_time"),
             project: row.try_get::<Option<String>, _>("project").ok().flatten(),
             item_code,
             item_name: row.try_get::<Option<String>, _>("item_name").ok().flatten(),
@@ -2318,6 +2454,9 @@ pub(crate) async fn render_invoice_batch(
             warehouse,
             stock_qty: stock_qty.to_f64().unwrap_or(0.0),
             base_net_amount: base_net_amount.to_f64().unwrap_or(0.0),
+            item_valuation_rate,
+            item_standard_rate,
+            valuation_method,
         };
         raw_lines.push(line);
     }
@@ -2391,7 +2530,6 @@ pub(crate) async fn render_invoice_batch(
     let mut tie_pairs = detect_same_batch_ordering_ties(&sle_records);
     let latest_sle = build_latest_sle_index(&sle_records);
 
-    // RTT 2: Cross-voucher tie detection + ALL needed predecessor stock_value lookups in 1 batched RTT!
     let matched_tuples: Vec<PredKeyRef<'_>> = latest_sle
         .iter()
         .map(|((ic, wh, _, _), idx)| {
@@ -2399,24 +2537,57 @@ pub(crate) async fn render_invoice_batch(
             (*ic, *wh, entry.posting_datetime, entry.creation)
         })
         .collect();
-    let mut pred_needed: Vec<PredKeyRef<'_>> = Vec::new();
-    for ((ic, wh, _, _), idx) in &latest_sle {
-        let sle = &sle_records[*idx].entry;
-        let derived_prev = sle.stock_value - sle.stock_value_difference;
-        if derived_prev.abs() < 1e-4
-            || is_rounding_ambiguous(sle.stock_value_difference, Some(flags.currency_precision))
+    let (cross_voucher_ties, _) =
+        detect_ties_and_predecessors_batched(conn, &filters.company, &matched_tuples, &[]).await?;
+    tie_pairs.extend(cross_voucher_ties);
+
+    let mut zero_predecessor_specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec> =
+        HashMap::new();
+    for line in &raw_lines {
+        let line_posting_datetime = line.posting_date.and_time(line.posting_time);
+        if let Some(components) = packed_by_parent_item
+            .get(line.parent.as_str())
+            .and_then(|by_item| by_item.get(line.item_code.as_str()))
         {
-            pred_needed.push((*ic, *wh, sle.posting_datetime, sle.creation));
+            for comp in components {
+                if comp.parent_detail_docname != line.item_row {
+                    continue;
+                }
+                let comp_wh = comp.warehouse.as_deref().unwrap_or(&line.warehouse);
+                if let Some((key, spec)) = invoice_zero_predecessor_spec_if_needed(
+                    &tie_pairs,
+                    &latest_sle,
+                    &sle_records,
+                    &comp.item_code,
+                    comp_wh,
+                    &line.parent,
+                    &line.item_row,
+                    flags.currency_precision,
+                    line_posting_datetime,
+                    comp.qty,
+                    &comp.valuation_method,
+                ) {
+                    zero_predecessor_specs.entry(key).or_insert(spec);
+                }
+            }
+        } else if let Some((key, spec)) = invoice_zero_predecessor_spec_if_needed(
+            &tie_pairs,
+            &latest_sle,
+            &sle_records,
+            &line.item_code,
+            &line.warehouse,
+            &line.parent,
+            &line.item_row,
+            flags.currency_precision,
+            line_posting_datetime,
+            line.stock_qty,
+            &line.valuation_method,
+        ) {
+            zero_predecessor_specs.entry(key).or_insert(spec);
         }
     }
-    let (cross_voucher_ties, pred_values) = detect_ties_and_predecessors_batched(
-        conn,
-        &filters.company,
-        &matched_tuples,
-        &pred_needed,
-    )
-    .await?;
-    tie_pairs.extend(cross_voucher_ties);
+    let zero_predecessor_contexts =
+        fetch_zero_predecessor_contexts(conn, &filters.company, zero_predecessor_specs).await?;
 
     // Render each invoice in exact `invoice_names` order!
     let include_tree_keys = matches!(output, InvoiceOutput::ReportTree(_));
@@ -2469,8 +2640,16 @@ pub(crate) async fn render_invoice_batch(
                         &latest_sle,
                         &sle_records,
                         &tie_pairs,
-                        &pred_values,
+                        &zero_predecessor_contexts,
                         flags.currency_precision,
+                        if comp.item_valuation_rate != 0.0 {
+                            Some(comp.item_valuation_rate)
+                        } else if comp.item_standard_rate != 0.0 {
+                            Some(comp.item_standard_rate)
+                        } else {
+                            None
+                        },
+                        Some(comp.valuation_method.as_str()),
                     ) else {
                         return Ok(Err(FallbackReason::SetBReplayRequired));
                     };
@@ -2544,8 +2723,16 @@ pub(crate) async fn render_invoice_batch(
                     &latest_sle,
                     &sle_records,
                     &tie_pairs,
-                    &pred_values,
+                    &zero_predecessor_contexts,
                     flags.currency_precision,
+                    if line.item_valuation_rate != 0.0 {
+                        Some(line.item_valuation_rate)
+                    } else if line.item_standard_rate != 0.0 {
+                        Some(line.item_standard_rate)
+                    } else {
+                        None
+                    },
+                    Some(line.valuation_method.as_str()),
                 ) else {
                     return Ok(Err(FallbackReason::SetBReplayRequired));
                 };
@@ -2714,8 +2901,10 @@ fn resolve_sle_buying_raw_cached(
     latest_sle: &HashMap<(&str, &str, &str, &str), usize>,
     sle_records: &[SleRecord],
     tie_pairs: &HashSet<(String, String)>,
-    pred_values: &HashMap<PredKeyRef<'_>, Option<f64>>,
+    zero_predecessor_contexts: &HashMap<ReplaySleKey, ZeroPredecessorContext>,
     currency_precision: i32,
+    item_fallback_rate: Option<f64>,
+    valuation_method: Option<&str>,
 ) -> Option<f64> {
     if !tie_pairs.is_empty()
         && tie_pairs.contains(&(item_code.to_string(), warehouse.to_string()))
@@ -2731,10 +2920,25 @@ fn resolve_sle_buying_raw_cached(
     let prev_stock_value = if derived_prev.abs() < 1e-4
         || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
     {
-        let pkey = (item_code, warehouse, sle.posting_datetime, sle.creation);
-        match pred_values.get(&pkey).copied().flatten() {
+        let context_key: ReplaySleKey = (
+            item_code.to_string(),
+            warehouse.to_string(),
+            voucher_no.to_string(),
+            voucher_detail_no.to_string(),
+        );
+        let context = zero_predecessor_contexts.get(&context_key)?;
+        match context.predecessor_stock_value {
             Some(v) if v != 0.0 => v,
-            _ => return None,
+            _ => {
+                let boundary_rate = context.boundary_sle.as_ref().and_then(|boundary| {
+                    valuation_method
+                        .and_then(|method| average_rate_from_boundary(boundary, qty, method))
+                });
+                let average_rate = boundary_rate
+                    .or(context.last_valuation_rate)
+                    .or(item_fallback_rate);
+                return average_rate.map(|rate| qty * rate);
+            }
         }
     } else {
         (derived_prev * 1e9).round_ties_even() / 1e9
@@ -3136,6 +3340,8 @@ mod tests {
             &HashSet::new(),
             &HashMap::new(),
             3,
+            None,
+            None,
         );
         assert_eq!(resolved, Some(5.0));
     }
@@ -3247,7 +3453,7 @@ mod tests {
         let latest_borrowed = build_latest_sle_index(&records);
         let tie_pairs = HashSet::new();
         let owned_preds = HashMap::new();
-        let borrowed_preds = HashMap::new();
+        let zero_contexts = HashMap::new();
         let run_old = || {
             let mut sum = 0.0;
             for record in &records {
@@ -3279,8 +3485,10 @@ mod tests {
                     &latest_borrowed,
                     &records,
                     &tie_pairs,
-                    &borrowed_preds,
+                    &zero_contexts,
                     3,
+                    None,
+                    None,
                 ) {
                     sum += value;
                 }
@@ -3325,19 +3533,59 @@ mod tests {
     }
 
     #[test]
+    fn zero_predecessor_uses_item_master_fallback_rate() {
+        let record = sle_record("SII-1", 0, 0, 15.43, 15.43, 1.0);
+        let records = vec![record];
+        let latest = build_latest_sle_index(&records);
+        let mut zero_contexts = HashMap::new();
+        zero_contexts.insert(
+            (
+                records[0].item_code.clone(),
+                records[0].warehouse.clone(),
+                records[0].voucher_no.clone(),
+                records[0].voucher_detail_no.clone(),
+            ),
+            ZeroPredecessorContext {
+                predecessor_stock_value: None,
+                boundary_sle: None,
+                last_valuation_rate: None,
+            },
+        );
+        let resolved = resolve_sle_buying_raw_cached(
+            "KM-ITEM-1",
+            "Shop 1 - KMD",
+            "ACC-SINV-2026-00001",
+            "SII-1",
+            -1.0,
+            &latest,
+            &records,
+            &HashSet::new(),
+            &zero_contexts,
+            3,
+            Some(15.43),
+            Some("FIFO"),
+        );
+        assert_eq!(resolved, Some(-15.43));
+    }
+
+    #[test]
     fn predecessor_values_resolve_through_borrowed_keys() {
         let record = sle_record("SII-1", 0, 0, 100.0, 100.0, 4.0);
         let records = vec![record];
         let latest = build_latest_sle_index(&records);
-        let mut pred_values = HashMap::new();
-        pred_values.insert(
+        let mut zero_contexts = HashMap::new();
+        zero_contexts.insert(
             (
-                records[0].item_code.as_str(),
-                records[0].warehouse.as_str(),
-                records[0].entry.posting_datetime,
-                records[0].entry.creation,
+                records[0].item_code.clone(),
+                records[0].warehouse.clone(),
+                records[0].voucher_no.clone(),
+                records[0].voucher_detail_no.clone(),
             ),
-            Some(120.0),
+            ZeroPredecessorContext {
+                predecessor_stock_value: Some(120.0),
+                boundary_sle: None,
+                last_valuation_rate: None,
+            },
         );
         let resolved = resolve_sle_buying_raw_cached(
             "KM-ITEM-1",
@@ -3348,8 +3596,10 @@ mod tests {
             &latest,
             &records,
             &HashSet::new(),
-            &pred_values,
+            &zero_contexts,
             3,
+            None,
+            None,
         );
         assert_eq!(resolved, Some(10.0));
     }
