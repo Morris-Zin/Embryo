@@ -15,6 +15,7 @@ ports and container names outside the required private prefix.
 
 import argparse
 import json
+import re
 import statistics
 import threading
 import time
@@ -107,12 +108,30 @@ class EdgeClient:
         if login.status_code != 200:
             raise RuntimeError(f"login failed on {self.base_url}: HTTP {login.status_code}")
         self.site = site
+        self.csrf_token = self._acquire_csrf_token()
+        if not self.csrf_token:
+            raise RuntimeError(f"could not acquire csrf token on {self.base_url}")
+
+    def _acquire_csrf_token(self):
+        cookie_token = self.session.cookies.get("csrf_token")
+        if cookie_token:
+            return cookie_token
+        boot = self.session.get(
+            f"{self.base_url}/app",
+            headers={"Accept": "text/html,application/xhtml+xml"},
+            timeout=30,
+        )
+        if boot.status_code != 200:
+            return ""
+        match = re.search(r"csrf_token[\"']?\s*=\s*[\"']([0-9a-f]{32,})[\"']", boot.text)
+        return match.group(1) if match else ""
 
     def stock_balance(self, filters, timeout=180):
         started = time.monotonic()
         response = self.session.post(
             f"{self.base_url}/api/method/frappe.desk.query_report.run",
             json={"report_name": "Stock Balance", "filters": filters, "ignore_prepared_report": 1},
+            headers={"X-Frappe-CSRF-Token": self.csrf_token},
             timeout=timeout,
         )
         elapsed = time.monotonic() - started
