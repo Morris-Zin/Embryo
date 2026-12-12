@@ -23,6 +23,8 @@ A rollback-only probe repeated identical semantic payloads without committing wr
 
 The detailed measurements are in `docs/verification/edge-wave2-large-transfer-native-bottleneck.json`; raw probe output is under `docs/verification/raw/edge-wave2-large-transfer-native-probe-frequency.json`.
 
+The cost is material. In the rollback-only attribution run, estimated fallback totals were 441.8 ms at 20 lines, 1,031.6 ms at the seasonal 50-line shape, and 4,310.4 ms at 200 lines. Direct ERPNext posting accounted for 98.8-99.3% of those totals; Edge pre-fallback work accounted for only 0.7-1.1%. Forced-native internal rollback measurements, inflated by parity snapshot capture, were 11.2 ms, 19.7 ms, and 78.7 ms respectively. These numbers show why native transfer posting is valuable, but they do not make an incorrect `against` value acceptable.
+
 ## Decision required from the owner
 
 Edge must not silently select one counterpart and declare exact ERPNext parity while the oracle remains input-nondeterministic. Until one of the contract changes below is explicitly approved, Edge keeps the existing fallback for a surviving stock-adjustment row between distinct warehouse stock accounts.
