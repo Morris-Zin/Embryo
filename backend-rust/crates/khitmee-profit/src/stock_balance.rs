@@ -529,6 +529,18 @@ async fn authorize_stock_balance(
         return Ok(Err(FallbackReason::RestrictedUserPermissions));
     }
 
+    let masked_field_rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM `tabDocField` WHERE `parent` = 'Stock Ledger Entry' AND `mask` = 1) \
+         + (SELECT COUNT(*) FROM `tabCustom Field` WHERE `dt` = 'Stock Ledger Entry' AND `mask` = 1) \
+         + (SELECT COUNT(*) FROM `tabProperty Setter` WHERE `doc_type` = 'Stock Ledger Entry' \
+            AND `doctype_or_field` = 'DocField' AND `property` = 'mask')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if masked_field_rows > 0 {
+        return Ok(Err(FallbackReason::UnsupportedEndpoint));
+    }
+
     let allowed_roles = match role_rows_for_report(pool).await? {
         Ok(roles) => roles,
         Err(reason) => return Ok(Err(reason)),

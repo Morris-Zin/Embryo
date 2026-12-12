@@ -24,7 +24,7 @@ Implement Stock Balance natively in Rust inside the reporting engine, following 
 
 The implementation reads the same closing-entry selection, closing-balance rows, stock-ledger rows, opening-voucher set, Stock Reconciliation counts, adjustment vouchers, warehouse nested-set range, reserved-stock totals, report metadata, permissions, precision, rounding method, and company currency from MariaDB. It streams the stock-ledger scan, preserves first-insertion row order, reproduces Adjustment Entry netting and reconciliation balance resets, applies the configured Frappe rounding method and float precision, emits the same column dictionaries and row-key order, and computes the totals row in the same column-then-row accumulation order.
 
-The native path fails closed to ERPNext for unsupported filters, multiple warehouses, inventory dimensions, prepared-report reads, non-English translations, restricted or ambiguous permissions, custom report definitions, ageing/variant/alternate-UOM/dimension-wise shapes, missing master data, and any shape it cannot prove exact. Comparators and tolerances are not widened.
+The native path fails closed to ERPNext for unsupported filters, multiple warehouses, inventory dimensions, prepared-report reads, non-English translations, restricted or ambiguous permissions, masked reference-doctype fields, custom report definitions, ageing/variant/alternate-UOM/dimension-wise shapes, missing master data, and any shape it cannot prove exact. Comparators and tolerances are not widened.
 
 ## Consequences
 
