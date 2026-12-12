@@ -2988,6 +2988,19 @@ mod tests {
         ))
     }
 
+    #[cfg(target_os = "linux")]
+    fn test_rss_bytes() -> Option<usize> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+        let kib = line.split_whitespace().nth(1)?.parse::<usize>().ok()?;
+        Some(kib * 1024)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn test_rss_bytes() -> Option<usize> {
+        None
+    }
+
     #[test]
     fn spooled_query_report_json_matches_materialized_envelope() {
         let path = test_spool_path("exact");
@@ -3044,9 +3057,10 @@ mod tests {
     }
 
     #[test]
-    fn spooled_query_report_serializes_25k_rows_incrementally() {
+    fn spooled_query_report_serializes_25k_rows_with_bounded_rss() {
         let path = test_spool_path("25k");
         let columns = invoice_columns(false);
+        let rss_before = test_rss_bytes();
         let mut writer = QueryReportJsonSpoolWriter::create_at_path(path.clone()).unwrap();
         for idx in 0..25_000usize {
             writer
@@ -3055,6 +3069,13 @@ mod tests {
             assert_eq!(writer.rows_written, idx + 1);
         }
         let finished = writer.finish(&columns, 1.0).unwrap();
+        let rss_after_rows = test_rss_bytes();
+        if let (Some(before), Some(after)) = (rss_before, rss_after_rows) {
+            assert!(
+                after.saturating_sub(before) < 32 * 1024 * 1024,
+                "25k-row spool serialization RSS delta exceeded 32 MiB: before={before} after={after}"
+            );
+        }
         let spooled = std::fs::read(&finished).unwrap();
         let _ = std::fs::remove_file(&finished);
         assert!(spooled.len() > 8 * 1024 * 1024);
