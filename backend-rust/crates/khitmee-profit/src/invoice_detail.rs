@@ -268,6 +268,7 @@ impl InvoiceRenderedRow {
                 .as_ref()
                 .map_or(Value::Null, |s| Value::String(s.clone())),
         );
+        m.insert("currency".into(), opt_str_val(&self.currency));
         m.insert("sales_invoice".into(), Value::String(self.sales_invoice.clone()));
         m.insert("customer".into(), opt_str_val(&self.customer));
         m.insert("customer_group".into(), opt_str_val(&self.customer_group));
@@ -293,7 +294,6 @@ impl InvoiceRenderedRow {
         m.insert("gross_profit".into(), json!(self.gross_profit));
         m.insert("gross_profit_%".into(), json!(self.gross_profit_percent));
         m.insert("project".into(), opt_str_val(&self.project));
-        m.insert("currency".into(), opt_str_val(&self.currency));
         Value::Object(m)
     }
 }
@@ -432,29 +432,29 @@ pub async fn load_hide_customer_name_setting(
 pub fn invoice_columns(hide_customer_name: bool) -> Vec<Value> {
     let mut cols = vec![
         json!({
-            "fieldname": "sales_invoice",
-            "fieldtype": "Link",
             "label": "Sales Invoice",
+            "fieldtype": "Link",
             "options": "Item",
-            "width": 300
+            "width": 300,
+            "fieldname": "sales_invoice"
         }),
         json!({
+            "label": "Item Name",
             "fieldname": "item_name",
             "fieldtype": "Data",
-            "label": "Item Name",
             "width": 100
         }),
         json!({
+            "label": "Customer",
             "fieldname": "customer",
             "fieldtype": "Link",
-            "label": "Customer",
             "options": "Customer",
             "width": 100
         }),
         json!({
+            "label": "Customer Group",
             "fieldname": "customer_group",
             "fieldtype": "Link",
-            "label": "Customer Group",
             "options": "Customer Group",
             "width": 100
         }),
@@ -462,107 +462,107 @@ pub fn invoice_columns(hide_customer_name: bool) -> Vec<Value> {
 
     if !hide_customer_name {
         cols.push(json!({
+            "label": "Customer Name",
             "fieldname": "customer_name",
             "fieldtype": "Data",
-            "label": "Customer Name",
-            "width": 100
+            "width": 150
         }));
     }
 
     cols.extend([
         json!({
+            "label": "Posting Date",
             "fieldname": "posting_date",
             "fieldtype": "Date",
-            "label": "Posting Date",
             "width": 120
         }),
         json!({
+            "label": "Item Group",
             "fieldname": "item_group",
             "fieldtype": "Link",
-            "label": "Item Group",
             "options": "Item Group",
             "width": 100
         }),
         json!({
-            "fieldname": "brand",
-            "fieldtype": "Link",
             "label": "Brand",
+            "fieldtype": "Link",
             "options": "Brand",
-            "width": 100
+            "width": 100,
+            "fieldname": "brand"
         }),
         json!({
+            "label": "Description",
             "fieldname": "description",
             "fieldtype": "Data",
-            "label": "Description",
             "width": 100
         }),
         json!({
+            "label": "Warehouse",
             "fieldname": "warehouse",
             "fieldtype": "Link",
-            "label": "Warehouse",
             "options": "Warehouse",
             "width": 100
         }),
         json!({
+            "label": "Qty",
             "fieldname": "qty",
             "fieldtype": "Float",
-            "label": "Qty",
             "width": 80
         }),
         json!({
+            "label": "Avg. Selling Rate",
             "fieldname": "avg._selling_rate",
             "fieldtype": "Currency",
-            "label": "Avg. Selling Rate",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Valuation Rate",
             "fieldname": "valuation_rate",
             "fieldtype": "Currency",
-            "label": "Valuation Rate",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Selling Amount",
             "fieldname": "selling_amount",
             "fieldtype": "Currency",
-            "label": "Selling Amount",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Buying Amount",
             "fieldname": "buying_amount",
             "fieldtype": "Currency",
-            "label": "Buying Amount",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Gross Profit",
             "fieldname": "gross_profit",
             "fieldtype": "Currency",
-            "label": "Gross Profit",
             "options": "currency",
             "width": 100
         }),
         json!({
+            "label": "Gross Profit Percent",
             "fieldname": "gross_profit_%",
             "fieldtype": "Percent",
-            "label": "Gross Profit Percent",
             "width": 100
         }),
         json!({
+            "label": "Project",
             "fieldname": "project",
             "fieldtype": "Link",
-            "label": "Project",
             "options": "Project",
             "width": 140
         }),
         json!({
             "fieldname": "currency",
-            "fieldtype": "Link",
-            "hidden": 1,
             "label": "Currency",
-            "options": "Currency"
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1
         }),
     ]);
 
@@ -3007,6 +3007,24 @@ mod tests {
         let finished = writer.finish(&columns, execution_time).unwrap();
         let spooled = std::fs::read(&finished).unwrap();
         let _ = std::fs::remove_file(&finished);
+
+        let first_row_json = serde_json::to_string(&row_values[0]).unwrap();
+        assert!(first_row_json.starts_with(
+            r#"{"indent":1.0,"parent_invoice":"ACC-SINV-2026-00000","currency":"USD","sales_invoice":"#
+        ));
+        let hidden_name_columns = invoice_columns(true);
+        assert_eq!(
+            serde_json::to_string(&hidden_name_columns[0]).unwrap(),
+            r#"{"label":"Sales Invoice","fieldtype":"Link","options":"Item","width":300,"fieldname":"sales_invoice"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&hidden_name_columns[6]).unwrap(),
+            r#"{"label":"Brand","fieldtype":"Link","options":"Brand","width":100,"fieldname":"brand"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(hidden_name_columns.last().unwrap()).unwrap(),
+            r#"{"fieldname":"currency","label":"Currency","fieldtype":"Link","options":"Currency","hidden":1}"#
+        );
 
         let response = QueryReportResponse {
             result: row_values,
