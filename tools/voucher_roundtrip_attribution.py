@@ -93,6 +93,10 @@ def classify(event: QueryEvent) -> str:
     return "other"
 
 
+def statement_count(sql: str) -> int:
+    return sum(1 for part in sql.split(";") if part.strip())
+
+
 def median(values: list[float]) -> float:
     if not values:
         return 0.0
@@ -155,6 +159,7 @@ def find_voucher_group(events: list[QueryEvent], client_id: str) -> dict[str, An
                 "class": classify(event),
                 "elapsed_ms": event.elapsed_ms,
                 "rows_returned": event.rows_returned,
+                "statement_count": statement_count(event.statement),
                 "sql_text_bytes": len(event.statement.encode()),
                 "completed_at": event.ts.isoformat(),
                 "summary": event.summary,
@@ -196,11 +201,13 @@ def summarize(groups: list[dict[str, Any]], transport_floor_ms: float) -> dict[s
         per_group_elapsed = []
         per_group_count = []
         per_group_bytes = []
+        per_group_statements = []
         for group in successful:
             rows = [row for row in group["events"] if row["class"] == cls]
             per_group_count.append(len(rows))
             per_group_elapsed.append(sum(row["elapsed_ms"] for row in rows))
             per_group_bytes.append(sum(row["sql_text_bytes"] for row in rows))
+            per_group_statements.append(sum(row["statement_count"] for row in rows))
         server_estimates = [max(elapsed - transport_floor_ms, 0.0) for elapsed in per_group_elapsed]
         by_class[cls] = {
             "round_trips_per_voucher": median([float(v) for v in per_group_count]),
@@ -208,12 +215,16 @@ def summarize(groups: list[dict[str, Any]], transport_floor_ms: float) -> dict[s
             "server_execution_estimate_ms": quantiles(server_estimates),
             "transport_floor_estimate_ms": transport_floor_ms if median([float(v) for v in per_group_count]) else 0.0,
             "sql_text_bytes": quantiles([float(v) for v in per_group_bytes]),
+            "statements_per_voucher": quantiles([float(v) for v in per_group_statements]),
         }
 
     return {
         "n": len(successful),
         "errors": [group for group in groups if "error" in group],
         "round_trips_per_voucher": quantiles([float(group["round_trips"]) for group in successful]),
+        "statements_per_voucher": quantiles(
+            [float(sum(row["statement_count"] for row in group["events"])) for group in successful]
+        ),
         "lock_held_round_trips_including_acquire": quantiles(
             [float(group["lock_held_round_trips_including_acquire"]) for group in successful]
         ),
