@@ -130,6 +130,13 @@ impl ErpClient {
         self.csrf_token.read().ok().and_then(|token| token.clone())
     }
 
+    /// Reuses the Desk CSRF token issued earlier to this same session.
+    pub fn set_csrf_token(&self, token: String) {
+        if let Ok(mut slot) = self.csrf_token.write() {
+            *slot = Some(token);
+        }
+    }
+
     pub fn post_method(&self, endpoint: &str, payload: &Value) -> ErpResult<Value> {
         let body = self.post_method_body(endpoint, payload)?;
         Ok(body.get("message").cloned().unwrap_or(body))
