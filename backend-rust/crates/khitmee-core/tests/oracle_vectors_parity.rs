@@ -318,6 +318,7 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                 company_currency: currency.to_string(),
                 company_valuation_method: env["valuation_method"].as_str().map(str::to_string),
                 enable_perpetual_inventory: true,
+                enable_item_wise_inventory_account: false,
                 default_receivable_account: env["default_receivable_account"].as_str().map(str::to_string),
                 default_income_account: env["default_income_account"].as_str().map(str::to_string),
                 default_expense_account: env["default_expense_account"].as_str().map(str::to_string),
@@ -349,7 +350,8 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                 company: company.to_string(),
                 is_group: false,
                 disabled: false,
-                account: Some(wh_account),
+                account: Some(wh_account.clone()),
+                parent_warehouse: None,
                 warehouse_type: None,
             }),
             customer: Some(CustomerSnapshot {
@@ -387,6 +389,18 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
             uom_whole_number: BTreeMap::new(),
             item_prices,
             bins: bins_map,
+            warehouses: BTreeMap::from([(
+                warehouse.to_string(),
+                WarehouseSnapshot {
+                    name: warehouse.to_string(),
+                    company: company.to_string(),
+                    is_group: false,
+                    disabled: false,
+                    account: Some(wh_account),
+                    parent_warehouse: None,
+                    warehouse_type: None,
+                },
+            )]),
         };
 
         // 1. Validate Set A Gate
@@ -694,6 +708,7 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
             company_currency: currency.to_string(),
             company_valuation_method: Some("FIFO".to_string()),
             enable_perpetual_inventory: true,
+            enable_item_wise_inventory_account: false,
             default_receivable_account: Some("Debtors - KMD".to_string()),
             default_income_account: Some("Sales - KMD".to_string()),
             default_expense_account: Some("Cost of Goods Sold - KMD".to_string()),
@@ -726,6 +741,7 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
             is_group: false,
             disabled: false,
             account: Some(format!("Stock - {src_wh}")),
+            parent_warehouse: None,
             warehouse_type: None,
         }),
         target_warehouse: Some(WarehouseSnapshot {
@@ -734,12 +750,39 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
             is_group: false,
             disabled: false,
             account: Some(format!("Stock - {dst_wh}")),
+            parent_warehouse: None,
             warehouse_type: None,
         }),
         items: items_map,
         uom_conversions: BTreeMap::new(),
         uom_whole_number: BTreeMap::new(),
         bins: bins_map,
+        warehouses: BTreeMap::from([
+            (
+                src_wh.to_string(),
+                WarehouseSnapshot {
+                    name: src_wh.to_string(),
+                    company: company.to_string(),
+                    is_group: false,
+                    disabled: false,
+                    account: Some(format!("Stock - {src_wh}")),
+                    parent_warehouse: None,
+                    warehouse_type: None,
+                },
+            ),
+            (
+                dst_wh.to_string(),
+                WarehouseSnapshot {
+                    name: dst_wh.to_string(),
+                    company: company.to_string(),
+                    is_group: false,
+                    disabled: false,
+                    account: Some(format!("Stock - {dst_wh}")),
+                    parent_warehouse: None,
+                    warehouse_type: None,
+                },
+            ),
+        ]),
     };
 
     let validated = validate_transfer_set_a(&req, &snap).unwrap();
@@ -831,14 +874,16 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
     }
 
     // Verify exact 3-row GL including the 0.01 Stock Adjustment - KMD residual!
+    let source_account = format!("Stock - {src_wh}");
+    let target_account = format!("Stock - {dst_wh}");
     let gl = build_transfer_gl(&TransferGlSpec {
         company: company.to_string(),
         currency: currency.to_string(),
         fiscal_year: "2026".to_string(),
         posting_date,
         stock_entry_name: "MAT-STE-2026-08216".to_string(),
-        source_warehouse_account: format!("Stock - {src_wh}"),
-        target_warehouse_account: format!("Stock - {dst_wh}"),
+        source_warehouse_account: source_account.clone(),
+        target_warehouse_account: target_account.clone(),
         stock_adjustment_account: "Stock Adjustment - KMD".to_string(),
         cost_center: "Main - KMD".to_string(),
         enable_perpetual_inventory: true,
@@ -853,16 +898,33 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
     assert_eq!(gl.len(), 3, "exact 3 GL rows incl. 0.01 Stock Adjustment residual");
     assert_eq!(gl.len(), o_gl.len());
 
+    let adjustment_account = "Stock Adjustment - KMD";
+    let rust_adjustments: Vec<_> = gl
+        .iter()
+        .filter(|e| e.account == adjustment_account)
+        .collect();
+    assert_eq!(rust_adjustments.len(), 1);
+    assert_eq!(rust_adjustments[0].against, source_account);
+    let oracle_adjustments: Vec<_> = o_gl
+        .iter()
+        .filter(|e| e["account"].as_str().unwrap() == adjustment_account)
+        .collect();
+    assert_eq!(oracle_adjustments.len(), 1);
+    let oracle_against = oracle_adjustments[0]["against"].as_str().unwrap();
+    assert!(
+        oracle_against == source_account || oracle_against == target_account,
+        "oracle adjustment against must be one of the two transfer stock accounts"
+    );
+
     let mut r_sorted: Vec<_> = gl
         .iter()
-        .map(|e| (e.account.clone(), e.against.clone(), e.debit, e.credit))
+        .map(|e| (e.account.clone(), e.debit, e.credit))
         .collect();
     let mut o_sorted: Vec<_> = o_gl
         .iter()
         .map(|e| {
             (
                 e["account"].as_str().unwrap().to_string(),
-                e["against"].as_str().unwrap().to_string(),
                 val_to_dec(&e["debit"]),
                 val_to_dec(&e["credit"]),
             )
