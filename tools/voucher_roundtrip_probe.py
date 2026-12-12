@@ -82,26 +82,6 @@ def stock_items(container: str, limit: int = 200) -> list[dict[str, Any]]:
     return rows
 
 
-def transfer_stock_items(container: str, limit: int = 200) -> list[dict[str, Any]]:
-    out = docker_sql(
-        container,
-        "SELECT s.item_code, i.stock_uom FROM `tabBin` s "
-        "JOIN `tabBin` t ON t.item_code = s.item_code "
-        "JOIN `tabItem` i ON i.name = s.item_code "
-        "WHERE s.warehouse = 'Dist Hub 1 - KMD' AND t.warehouse = 'Shop 2 - KMD' "
-        "AND s.actual_qty > 100 AND t.actual_qty > 100 "
-        "AND t.stock_value - t.actual_qty * t.valuation_rate = 0 "
-        f"ORDER BY s.item_code LIMIT {int(limit)}",
-    )
-    rows = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        name, uom = (line.split("\t") + ["Nos"])[:2]
-        rows.append({"item_code": name, "qty": 1, "uom": uom or "Nos"})
-    return rows
-
-
 def sale_payload(lines: int, client_id: str, items: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "client_voucher_id": client_id,
@@ -188,9 +168,7 @@ def main() -> int:
     csrf = f"{args.seed_prefix}-csrf"
     ensure_session(args.db_container, args.user, raw_sid, csrf)
     items = stock_items(args.db_container, 200)
-    transfer_items = stock_items(args.db_container, 200)
-    if args.include_transfers:
-        transfer_items = transfer_stock_items(args.db_container, 200)
+    transfer_seed_items = stock_items(args.db_container, 3)
     cases: list[tuple[str, str, int]] = [("sale", "submit_sale", lines) for lines in (3, 20, 200)]
     if args.include_transfers:
         cases.extend(("transfer", "submit_transfer", lines) for lines in (3, 20))
@@ -212,7 +190,11 @@ def main() -> int:
         total = args.warmups + args.samples
         for idx in range(total):
             cid = f"{args.seed_prefix}-{kind}-{lines}L-{idx}"
-            payload = sale_payload(lines, cid, items) if kind == "sale" else transfer_payload(lines, cid, transfer_items)
+            if kind == "sale":
+                payload = sale_payload(lines, cid, items)
+            else:
+                repeated = [transfer_seed_items[i % len(transfer_seed_items)] for i in range(lines)]
+                payload = transfer_payload(lines, cid, repeated)
             status, headers, body, elapsed = post_json(endpoint, payload, raw_sid, csrf, timeout=30.0)
             if idx >= args.warmups:
                 times.append(elapsed * 1000.0)
