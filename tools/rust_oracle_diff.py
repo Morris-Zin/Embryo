@@ -2199,56 +2199,70 @@ def run_inside_container(args: argparse.Namespace) -> int:
 
 		# 4. STOCK BALANCE DIFFERENTIAL
 		if "sb" in sections:
-			sb_filters = {
-				"company": company,
-				"from_date": perf_parity.DATE_1D_FROM,
-				"to_date": perf_parity.DATE_TO,
-				"warehouse": shop1,
-			}
-			t0 = time.monotonic()
-			with _disable_edge_bridge():
-				oracle_sb_raw = frappe.get_attr("frappe.desk.query_report.run")(
-					"Stock Balance",
-					filters=sb_filters,
-					ignore_prepared_report=True,
-					are_default_filters=False,
-				)
-			oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
-			oracle_sb_cols = oracle_sb_wire.get("columns") or []
-			oracle_sb_rows = oracle_sb_wire.get("result") or []
-			rust_http = report_client().post_json(
-				"/api/method/frappe.desk.query_report.run",
-				{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
-			)
-			handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
-			diffs = []
-			if rust_http["status_code"] != 200:
-				diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
-			else:
-				msg = (rust_http.get("body") or {}).get("message") or {}
-				diffs.extend(
-					perf_parity.compare_stock_balance_rows(
-						msg.get("columns") or [],
-						msg.get("result") or [],
-						oracle_sb_cols or [],
-						oracle_sb_rows or [],
+			sb_cases = [
+				(
+					"1d-Shop_1-Stock_Balance",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_1D_FROM,
+						"to_date": perf_parity.DATE_TO,
+						"warehouse": shop1,
+					},
+				),
+				(
+					"1d-company-wide-Stock_Balance",
+					{
+						"company": company,
+						"from_date": perf_parity.DATE_1D_FROM,
+						"to_date": perf_parity.DATE_TO,
+					},
+				),
+			]
+			for sb_case_name, sb_filters in sb_cases:
+				t0 = time.monotonic()
+				with _disable_edge_bridge():
+					oracle_sb_raw = frappe.get_attr("frappe.desk.query_report.run")(
+						"Stock Balance",
+						filters=sb_filters,
+						ignore_prepared_report=True,
+						are_default_filters=False,
 					)
+				oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
+				oracle_sb_cols = oracle_sb_wire.get("columns") or []
+				oracle_sb_rows = oracle_sb_wire.get("result") or []
+				rust_http = report_client().post_json(
+					"/api/method/frappe.desk.query_report.run",
+					{"report_name": "Stock Balance", "filters": sb_filters, "ignore_prepared_report": 1},
 				)
-			ok = len(diffs) == 0
-			if not ok:
-				report["passed"] = False
-			report["cases"].append(
-				{
-					"section": "sb",
-					"case": "1d-Shop_1-Stock_Balance",
-					"handled_by": handled_by,
-					"fallback_reason": fallback_reason,
-					"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
-					"passed": ok,
-					"diff_count": len(diffs),
-					"diffs": diffs[:10],
-				}
-			)
+				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
+				diffs = []
+				if rust_http["status_code"] != 200:
+					diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
+				else:
+					msg = (rust_http.get("body") or {}).get("message") or {}
+					diffs.extend(
+						perf_parity.compare_stock_balance_rows(
+							msg.get("columns") or [],
+							msg.get("result") or [],
+							oracle_sb_cols or [],
+							oracle_sb_rows or [],
+						)
+					)
+				ok = len(diffs) == 0
+				if not ok:
+					report["passed"] = False
+				report["cases"].append(
+					{
+						"section": "sb",
+						"case": sb_case_name,
+						"handled_by": handled_by,
+						"fallback_reason": fallback_reason,
+						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+						"passed": ok,
+						"diff_count": len(diffs),
+						"diffs": diffs[:10],
+					}
+				)
 
 		# 5. PERMISSIONS (Guest 403 / Bad-CSRF 400 checks over live HTTP)
 		if "permissions" in sections:

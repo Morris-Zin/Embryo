@@ -737,36 +737,32 @@ async fn load_stock_reco_counts(
     Ok(out)
 }
 
-async fn load_reserved_stock(
-    pool: &Pool<MySql>,
-    rows: &[BalanceRow],
-) -> Result<HashMap<(String, String), f64>, EngineError> {
-    if rows.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let mut item_sql = String::new();
-    let mut warehouse_sql = String::new();
-    for idx in 0..rows.len() {
-        if idx > 0 {
-            item_sql.push(',');
-            warehouse_sql.push(',');
-        }
-        item_sql.push('?');
-        warehouse_sql.push('?');
-    }
-    let sql = format!(
+fn reserved_stock_sql(has_warehouse: bool) -> String {
+    let mut sql = String::from(
         "SELECT `item_code`, `warehouse`, SUM(`reserved_qty` - `delivered_qty` - `transferred_qty` - `consumed_qty`) AS `reserved_qty` \
          FROM `tabStock Reservation Entry` \
-         WHERE `docstatus` = 1 AND `item_code` IN ({item_sql}) AND `delivered_qty` < `reserved_qty` \
-           AND `status` NOT IN ('Closed', 'Delivered') AND `warehouse` IN ({warehouse_sql}) \
-         GROUP BY `item_code`, `warehouse`"
+         WHERE `docstatus` = 1 AND `delivered_qty` < `reserved_qty` \
+           AND `status` NOT IN ('Closed', 'Delivered')",
     );
-    let mut query = sqlx::query(&sql);
-    for row in rows {
-        query = query.bind(&row.item_code);
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Reservation Entry`.`warehouse`)",
+        );
     }
-    for row in rows {
-        query = query.bind(&row.warehouse);
+    sql.push_str(" GROUP BY `item_code`, `warehouse`");
+    sql
+}
+
+async fn load_reserved_stock(
+    pool: &Pool<MySql>,
+    range: Option<(i64, i64)>,
+) -> Result<HashMap<(String, String), f64>, EngineError> {
+    let sql = reserved_stock_sql(range.is_some());
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
     }
     let rows_out = query.fetch_all(pool).await?;
     let mut out = HashMap::new();
@@ -777,6 +773,78 @@ async fn load_reserved_stock(
         );
     }
     Ok(out)
+}
+
+const SB_NATIVE_MAX_BALANCE_KEYS: i64 = 20_000;
+const SB_NATIVE_MAX_SCAN_ROWS: i64 = 400_000;
+
+fn resource_budget_exceeded(scan_rows: i64, scan_keys: i64, closing_keys: i64) -> bool {
+    scan_rows > SB_NATIVE_MAX_SCAN_ROWS || scan_keys + closing_keys > SB_NATIVE_MAX_BALANCE_KEYS
+}
+
+fn scan_count_sql(has_warehouse: bool, has_start: bool) -> String {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `scan_rows`, \
+         COUNT(DISTINCT `tabStock Ledger Entry`.`item_code`, `tabStock Ledger Entry`.`warehouse`) AS `scan_keys` \
+         FROM `tabStock Ledger Entry` \
+         WHERE `tabStock Ledger Entry`.`docstatus` < 2 AND `tabStock Ledger Entry`.`is_cancelled` = 0",
+    );
+    if has_warehouse {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Ledger Entry`.`warehouse`)",
+        );
+    }
+    if has_start {
+        sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` >= ?");
+    }
+    sql.push_str(" AND `tabStock Ledger Entry`.`posting_date` <= ?");
+    sql.push_str(" AND `tabStock Ledger Entry`.`company` = ?");
+    sql
+}
+
+async fn preflight_scan_counts(
+    pool: &Pool<MySql>,
+    range: Option<(i64, i64)>,
+    start_from: Option<NaiveDate>,
+    to_date: NaiveDate,
+    company: &str,
+) -> Result<(i64, i64), EngineError> {
+    let sql = scan_count_sql(range.is_some(), start_from.is_some());
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    if let Some(start) = start_from {
+        query = query.bind(start);
+    }
+    query = query.bind(to_date).bind(company);
+    let row = query.fetch_one(pool).await?;
+    Ok((row_i64(&row, "scan_rows"), row_i64(&row, "scan_keys")))
+}
+
+async fn preflight_closing_key_count(
+    pool: &Pool<MySql>,
+    closing_name: &str,
+    range: Option<(i64, i64)>,
+) -> Result<i64, EngineError> {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `closing_keys` FROM `tabStock Closing Balance` \
+         WHERE `tabStock Closing Balance`.`stock_closing_entry` = ?",
+    );
+    if range.is_some() {
+        sql.push_str(
+            " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+             WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+             AND `tabWarehouse`.`name` = `tabStock Closing Balance`.`warehouse`)",
+        );
+    }
+    let mut query = sqlx::query(&sql).bind(closing_name);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    Ok(row_i64(&query.fetch_one(pool).await?, "closing_keys"))
 }
 
 fn decode_sle(row: &MySqlRow) -> Result<SleEntry, EngineError> {
@@ -1219,6 +1287,18 @@ pub async fn run_stock_balance_report(
         }
     }
 
+    let closing_keys = match closing.as_ref().map(|(name, _)| name.as_str()) {
+        Some(name) => preflight_closing_key_count(pool, name, range).await?,
+        None => 0,
+    };
+    let (scan_rows, scan_keys) =
+        preflight_scan_counts(pool, range, start_from, filters.to_date, &filters.company).await?;
+    if resource_budget_exceeded(scan_rows, scan_keys, closing_keys) {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "stock balance shape exceeds native resource budget".into(),
+        )));
+    }
+
     let mut balances = BalanceMap::default();
     if let Some((closing_name, _)) = &closing {
         let mut sql = String::from(
@@ -1336,7 +1416,7 @@ pub async fn run_stock_balance_report(
     }
 
     round_and_filter_rows(&mut balances, &settings);
-    let reserved = load_reserved_stock(pool, &balances.rows).await?;
+    let reserved = load_reserved_stock(pool, range).await?;
     let mut result_rows = Vec::new();
     for mut row in balances.rows {
         row.reserved_stock = reserved
@@ -1435,5 +1515,39 @@ mod tests {
         let rows = vec![json!({"reserved_stock": 4.0}), json!({"reserved_stock": -4.0})];
         let total = add_total_row(&rows, &columns);
         assert_eq!(total[14], json!(0.0));
+    }
+
+    #[test]
+    fn reserved_stock_sql_binds_constant_placeholders() {
+        let unfiltered = reserved_stock_sql(false);
+        assert_eq!(unfiltered.matches('?').count(), 0);
+        assert!(!unfiltered.contains("`item_code` IN"));
+        assert!(!unfiltered.contains("`warehouse` IN"));
+        let filtered = reserved_stock_sql(true);
+        assert_eq!(filtered.matches('?').count(), 2);
+        assert!(filtered.contains("tabStock Reservation Entry`.`warehouse"));
+    }
+
+    #[test]
+    fn scan_count_sql_mirrors_scan_predicate_order() {
+        let sql = scan_count_sql(true, true);
+        assert_eq!(sql.matches('?').count(), 5);
+        let no_start = scan_count_sql(true, false);
+        assert_eq!(no_start.matches('?').count(), 4);
+        let no_warehouse = scan_count_sql(false, false);
+        assert_eq!(no_warehouse.matches('?').count(), 2);
+        assert!(sql.contains("COUNT(DISTINCT"));
+        assert!(sql.contains("posting_date` <="));
+    }
+
+    #[test]
+    fn resource_budget_exceeded_boundaries() {
+        assert!(!resource_budget_exceeded(400_000, 10_000, 10_000));
+        assert!(resource_budget_exceeded(400_001, 0, 0));
+        assert!(resource_budget_exceeded(0, 10_001, 10_000));
+        assert!(!resource_budget_exceeded(0, 20_000, 0));
+        assert!(resource_budget_exceeded(0, 20_001, 0));
+        assert!(!resource_budget_exceeded(241_000, 11_000, 0));
+        assert!(resource_budget_exceeded(1_207_912, 64_826, 0));
     }
 }
