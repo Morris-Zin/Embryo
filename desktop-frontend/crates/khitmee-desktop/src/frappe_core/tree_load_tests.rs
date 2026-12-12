@@ -58,7 +58,7 @@ fn tree_load_keeps_depth_first_nodes_and_limits() {
         let requests = expected_nodes(1, expanded.as_deref(), &mut expected);
         assert_eq!(tree.title, "Account Tree");
         assert_eq!(shape(&tree), expected);
-        assert!((requests..requests + 8).contains(&server.routes().len()));
+        assert!((requests..=requests + 2 * TREE_FETCH_BATCH).contains(&server.routes().len()), "{requests} expected, {} sent", server.routes().len());
     }
 }
 
