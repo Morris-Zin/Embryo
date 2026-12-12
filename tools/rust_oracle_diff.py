@@ -2248,10 +2248,6 @@ def run_inside_container(args: argparse.Namespace) -> int:
 							oracle_sb_rows or [],
 						)
 					)
-				# The company-wide shape exceeds the native resource budget at fixture scale and
-				# must fall back before the scan; a fallback edge response is oracle-proxied and
-				# therefore correct by construction even when the oracle itself cannot complete
-				# inside the backend memory envelope. Per-warehouse shapes must still match.
 				correct_fallback = handled_by == "fallback" and bool(fallback_reason)
 				ok = len(diffs) == 0 or (sb_case_name == "1d-company-wide-Stock_Balance" and correct_fallback)
 				if not ok:

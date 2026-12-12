@@ -1410,7 +1410,15 @@ pub async fn run_stock_balance_report_spooled(
     auth: &AuthContext,
     req: &QueryReportRequest,
 ) -> EngineResult<QueryReportSpool> {
-    let mut writer = QueryReportJsonSpoolWriter::create("stock-balance")?;
+    let mut writer = match QueryReportJsonSpoolWriter::create("stock-balance") {
+        Ok(writer) => writer,
+        Err(error) => {
+            tracing::warn!(error = %error, "stock balance spool unavailable");
+            return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
+                "query_report_spool_unavailable".to_owned(),
+            )));
+        }
+    };
     let mut sink = |row: Value| -> Result<(), EngineError> { writer.write_result_row(&row) };
     let outcome = execute_stock_balance(pool, auth, req, &mut sink).await?;
     match outcome {
