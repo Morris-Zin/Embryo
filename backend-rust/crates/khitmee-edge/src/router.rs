@@ -437,6 +437,21 @@ fn param_truthy(params: &Map<String, Value>, key: &str) -> bool {
     }
 }
 
+fn param_sbool_truthy(params: &Map<String, Value>, key: &str) -> bool {
+    match params.get(key) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
+        Some(Value::String(s)) => match s.to_ascii_lowercase().as_str() {
+            "true" | "1" => true,
+            "false" | "0" | "" => false,
+            _ => true,
+        },
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
 fn param_include_rates(params: &Map<String, Value>) -> bool {
     match params.get("include_rates") {
         None | Some(Value::Null) => true,
@@ -1061,7 +1076,15 @@ async fn execute_hot_route(
         }
         HotRoute::QueryReportRun => {
             let report_name = param_nonempty_str(&params, "report_name").unwrap_or_default();
-            if report_name != "Fast Gross Profit" {
+            let stock_shape_supported = report_name != "Stock Balance"
+                || (!param_sbool_truthy(&params, "custom_columns")
+                    && !param_sbool_truthy(&params, "is_tree")
+                    && !param_sbool_truthy(&params, "parent_field")
+                    && !param_sbool_truthy(&params, "user")
+                    && !param_sbool_truthy(&params, "js_filters"));
+            if !matches!(report_name.as_str(), "Fast Gross Profit" | "Stock Balance")
+                || !stock_shape_supported
+            {
                 Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
             } else {
                 match parse_json_value(params.get("filters")) {

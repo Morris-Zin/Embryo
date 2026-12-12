@@ -15,6 +15,7 @@ pub mod rounding;
 pub mod scheduler;
 pub mod segment_store;
 pub mod sql_batch;
+pub mod stock_balance;
 pub mod summary;
 
 use std::path::PathBuf;
@@ -136,6 +137,9 @@ impl ProfitEngine for DirectProfitEngine {
         auth: &AuthContext,
         req: &QueryReportRequest,
     ) -> EngineResult<QueryReportResponse> {
+        if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
+            return stock_balance::run_stock_balance_report(&self.pool, auth, req).await;
+        }
         if req.report_name != authz::PROFIT_REPORT_NAME {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         }

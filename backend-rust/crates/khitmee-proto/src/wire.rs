@@ -287,8 +287,19 @@ pub struct QueryReportResponse {
     pub status: Option<Value>,
     #[serde(default)]
     pub execution_time: f64,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_add_total_row")]
     pub add_total_row: i32,
+}
+
+fn serialize_add_total_row<S: serde::Serializer>(
+    value: &i32,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if *value == 0 {
+        serializer.serialize_i32(0)
+    } else {
+        serializer.serialize_bool(true)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
