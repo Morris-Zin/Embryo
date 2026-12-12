@@ -6,7 +6,7 @@
 //! - Exact `REPEATABLE READ` snapshot checking `tabRepost Item Valuation` blocking reposts,
 //!   cumulative completed-repost `(count, max_modified, BIT_XOR(CRC32))` signatures,
 //!   `tabKhitmee Profit Dirty Range`, every day in `tabKhitmee Profit Day State`,
-//!   and zero `tabKhitmee Profit Replay Candidate` rows in `[from_date..=to_date]`.
+//!   and bounded replay of visible `tabKhitmee Profit Replay Candidate` rows in `[from_date..=to_date]`.
 //! - Exact `rust_decimal::Decimal` accumulation from `tabDaily Profit by Shop` with
 //!   `MAX_SAFE_ABS_SUM` envelope check, `expand_warehouse_scope` (`lft..rgt`),
 //!   blank warehouse exclusion for `Warehouse` ONLY (included for `Monthly`),
@@ -28,14 +28,14 @@ use serde_json::{Map, Value, json};
 use sqlx::{MySql, MySqlConnection, Pool, Row};
 
 use crate::authz::{ProfitAuthOutcome, authorize_profit_request, collect_link_filters};
-use crate::invoice_detail::{detect_cross_voucher_sle_ties, fetch_exact_predecessor_stock_value};
+use crate::invoice_detail::detect_cross_voucher_sle_ties;
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
     max_safe_abs_sum, parse_site_profit_flags_from_pairs, resolve_site_now_fast,
 };
 use crate::sql_batch::{
     raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, row_u64,
-    sql_in_list, sql_quote, sql_quote_date,
+    sql_in_list, sql_quote, sql_quote_date, sql_quote_datetime,
 };
 
 pub const REQUIRED_RIV_TRIGGERS: [&str; 3] = [
@@ -311,8 +311,7 @@ pub fn month_label(posting_date: NaiveDate) -> String {
 /// - matching `calc_version`, `currency_precision`, `float_precision`, `rounding_method`
 /// - `is_additive_safe == true`
 /// - matching cumulative `RepostSignature`
-/// - not covered by any blocking repost or active dirty range
-/// - AND zero Set B replay candidates exist in `[from_date..=to_date]`.
+/// - not covered by any blocking repost or active dirty range.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_all_days_clean(
     from_date: NaiveDate,
@@ -323,7 +322,6 @@ pub fn verify_all_days_clean(
     repost_sigs: &HashMap<NaiveDate, RepostSignature>,
     min_blocking_repost_date: Option<NaiveDate>,
     min_dirty_range_effective_date: Option<NaiveDate>,
-    has_replay_candidates: bool,
 ) -> Result<(), FallbackReason> {
     if max_precision_exceeds_storage(expected_flags) {
         return Err(FallbackReason::PrecisionEnvelopeExceeded);
@@ -336,10 +334,6 @@ pub fn verify_all_days_clean(
     if to_date >= site_today {
         return Err(FallbackReason::MissingOrDirtyProfitDays);
     }
-    if has_replay_candidates {
-        return Err(FallbackReason::SetBReplayRequired);
-    }
-
     let expected_rounding = expected_flags.rounding_method.as_erpnext_str();
     let mut current = from_date;
     while current <= to_date {
@@ -834,15 +828,15 @@ fn format_ordered_summary_groups(
 pub fn summary_columns(group_by: SummaryGroupBy) -> Vec<Value> {
     let group_col = match group_by {
         SummaryGroupBy::Warehouse => json!({
-            "fieldname": "warehouse",
             "label": "Warehouse",
+            "fieldname": "warehouse",
             "fieldtype": "Link",
             "options": "Warehouse",
             "width": 100
         }),
         SummaryGroupBy::Monthly => json!({
-            "fieldname": "monthly",
             "label": "Monthly",
+            "fieldname": "monthly",
             "fieldtype": "Data",
             "width": 100
         }),
@@ -851,49 +845,49 @@ pub fn summary_columns(group_by: SummaryGroupBy) -> Vec<Value> {
     vec![
         group_col,
         json!({
-            "fieldname": "qty",
             "label": "Qty",
+            "fieldname": "qty",
             "fieldtype": "Float",
             "width": 80
         }),
         json!({
-            "fieldname": "avg._selling_rate",
             "label": "Avg. Selling Rate",
+            "fieldname": "avg._selling_rate",
             "fieldtype": "Currency",
             "options": "currency",
             "width": 100
         }),
         json!({
-            "fieldname": "valuation_rate",
             "label": "Valuation Rate",
+            "fieldname": "valuation_rate",
             "fieldtype": "Currency",
             "options": "currency",
             "width": 100
         }),
         json!({
-            "fieldname": "selling_amount",
             "label": "Selling Amount",
+            "fieldname": "selling_amount",
             "fieldtype": "Currency",
             "options": "currency",
             "width": 100
         }),
         json!({
-            "fieldname": "buying_amount",
             "label": "Buying Amount",
+            "fieldname": "buying_amount",
             "fieldtype": "Currency",
             "options": "currency",
             "width": 100
         }),
         json!({
-            "fieldname": "gross_profit",
             "label": "Gross Profit",
+            "fieldname": "gross_profit",
             "fieldtype": "Currency",
             "options": "currency",
             "width": 100
         }),
         json!({
-            "fieldname": "gross_profit_%",
             "label": "Gross Profit Percent",
+            "fieldname": "gross_profit_%",
             "fieldtype": "Percent",
             "width": 100
         }),
@@ -1436,7 +1430,6 @@ async fn execute_summary_batched(
         &repost_sigs,
         min_blocking,
         min_dirty_eff,
-        all_replay_count != 0,
     ) {
         return Ok(EngineOutcome::fallback(reason));
     }
@@ -1536,8 +1529,9 @@ async fn execute_summary_batched(
         chart: None,
         report_summary: None,
         skip_total_row: 0,
-        prepared_report: false,
+        status: None,
         execution_time: started.elapsed().as_secs_f64(),
+        add_total_row: 0,
     }))
 }
 
@@ -1596,6 +1590,9 @@ struct ReplayRawLine {
     warehouse: String,
     stock_qty: f64,
     base_net_amount: f64,
+    item_valuation_rate: f64,
+    item_standard_rate: f64,
+    valuation_method: String,
     query_phase: u8,
 }
 
@@ -1605,10 +1602,14 @@ struct ReplayPackedComp {
     item_code: String,
     warehouse: Option<String>,
     qty: f64,
+    item_valuation_rate: f64,
+    item_standard_rate: f64,
+    valuation_method: String,
 }
 
 #[derive(Debug, Clone)]
 struct ReplaySle {
+    name: String,
     stock_value: f64,
     stock_value_difference: f64,
     actual_qty: f64,
@@ -1616,10 +1617,14 @@ struct ReplaySle {
     creation: NaiveDateTime,
 }
 
+type ReplaySleKey = (String, String, String, String);
+
 /// Exact port of `replay.collect_replay_contributions` + `fast_gross_profit.py::collect_profit_contributions`
 /// for Set B candidates whose visible rows are positive-SLE (plain or Product Bundle) and
-/// non-legacy linked returns. Any non-SLE / legacy-return / zero-predecessor / tie / dropship /
-/// non-update-stock row fails closed (`Ok(Err(FallbackReason::SetBReplayRequired))`) to ERPNext Oracle!
+/// non-legacy linked returns. Zero-predecessor rows use ERPNext's exact boundary-SLE,
+/// last-valuation-rate, then item-master fallback chain where those inputs are available. Any other
+/// non-SLE / legacy-return / unresolved zero-predecessor / tie / dropship / non-update-stock row fails closed
+/// (`Ok(Err(FallbackReason::SetBReplayRequired))`) to ERPNext Oracle!
 async fn replay_set_b_contributions_in_snapshot(
     conn: &mut MySqlConnection,
     filters: &SummaryFilters,
@@ -1679,19 +1684,52 @@ async fn replay_set_b_contributions_in_snapshot(
             COALESCE(`sii`.`warehouse`, '') AS `warehouse`, \
             `sii`.`stock_qty`, \
             `sii`.`base_net_amount`, \
-            COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item` \
+            COALESCE(`item`.`is_stock_item`, 1) AS `is_stock_item`, \
+            COALESCE(`item`.`name`, '') AS `item_master_name`, \
+            COALESCE(`sii`.`serial_and_batch_bundle`, '') AS `serial_and_batch_bundle`, \
+            COALESCE(`sii`.`serial_no`, '') AS `serial_no`, \
+            COALESCE(`sii`.`batch_no`, '') AS `batch_no`, \
+            COALESCE(`item`.`has_serial_no`, 0) AS `has_serial_no`, \
+            COALESCE(`item`.`has_batch_no`, 0) AS `has_batch_no`, \
+            COALESCE(`item`.`valuation_rate`, 0) AS `item_valuation_rate`, \
+            COALESCE(`item`.`standard_rate`, 0) AS `item_standard_rate`, \
+            COALESCE(\
+                NULLIF(`item`.`valuation_method`, ''), \
+                NULLIF(`company_valuation`.`valuation_method`, ''), \
+                NULLIF(`stock_valuation`.`value`, ''), \
+                'FIFO'\
+            ) AS `valuation_method` \
          FROM `{tab_si}` AS `si` \
          INNER JOIN `{tab_sii}` AS `sii` ON `sii`.`parent` = `si`.`name` \
          LEFT JOIN `{tab_item}` AS `item` ON `item`.`name` = `sii`.`item_code` \
+         LEFT JOIN `tabCompany` AS `company_valuation` ON `company_valuation`.`name` = {co_q} \
+         LEFT JOIN `tabSingles` AS `stock_valuation` \
+           ON `stock_valuation`.`doctype` = 'Stock Settings' \
+          AND `stock_valuation`.`field` = 'valuation_method' \
          WHERE {line_where} \
          ORDER BY `si`.`posting_date` DESC, COALESCE(`si`.`posting_time`, '00:00:00') DESC, \
                   `si`.`name` ASC, `sii`.`idx` ASC; \
-         SELECT 2 AS `_rs`, `parent`, COALESCE(`parent_item`, '') AS `parent_item`, \
-                COALESCE(`parent_detail_docname`, '') AS `parent_detail_docname`, \
-                COALESCE(`item_code`, '') AS `item_code`, `warehouse`, `qty`, `serial_and_batch_bundle` \
-         FROM `tabPacked Item` \
-         WHERE `docstatus` = 1 AND `parenttype` = 'Sales Invoice' AND `parent` IN ({ids_in}) \
-         ORDER BY `parent` ASC, `idx` ASC; \
+         SELECT 2 AS `_rs`, `packed`.`parent`, COALESCE(`packed`.`parent_item`, '') AS `parent_item`, \
+                COALESCE(`packed`.`parent_detail_docname`, '') AS `parent_detail_docname`, \
+                COALESCE(`packed`.`item_code`, '') AS `item_code`, `packed`.`warehouse`, `packed`.`qty`, \
+                `packed`.`serial_and_batch_bundle`, \
+                COALESCE(`packed_item`.`name`, '') AS `item_master_name`, \
+                COALESCE(`packed_item`.`valuation_rate`, 0) AS `item_valuation_rate`, \
+                COALESCE(`packed_item`.`standard_rate`, 0) AS `item_standard_rate`, \
+                COALESCE(\
+                    NULLIF(`packed_item`.`valuation_method`, ''), \
+                    NULLIF(`company_valuation`.`valuation_method`, ''), \
+                    NULLIF(`stock_valuation`.`value`, ''), \
+                    'FIFO'\
+                ) AS `valuation_method` \
+         FROM `tabPacked Item` AS `packed` \
+         LEFT JOIN `{tab_item}` AS `packed_item` ON `packed_item`.`name` = `packed`.`item_code` \
+         LEFT JOIN `tabCompany` AS `company_valuation` ON `company_valuation`.`name` = {co_q} \
+         LEFT JOIN `tabSingles` AS `stock_valuation` \
+           ON `stock_valuation`.`doctype` = 'Stock Settings' \
+          AND `stock_valuation`.`field` = 'valuation_method' \
+         WHERE `packed`.`docstatus` = 1 AND `packed`.`parenttype` = 'Sales Invoice' AND `packed`.`parent` IN ({ids_in}) \
+         ORDER BY `packed`.`parent` ASC, `packed`.`idx` ASC; \
          SELECT 3 AS `_rs`, `si`.`return_against`, `sii`.`sales_invoice_item`, \
                 `sii`.`stock_qty` AS `qty`, `sii`.`base_net_amount` AS `base_amount` \
          FROM `{tab_si}` AS `si` \
@@ -1701,7 +1739,7 @@ async fn replay_set_b_contributions_in_snapshot(
            AND `si`.`is_return` = 1 \
            AND `si`.`posting_date` BETWEEN {from_q} AND {to_q} \
            AND `si`.`return_against` IN ({ids_in}); \
-         SELECT 4 AS `_rs`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
+         SELECT 4 AS `_rs`, `name`, `item_code`, `warehouse`, `voucher_no`, `voucher_detail_no`, \
                 `stock_value`, `stock_value_difference`, `actual_qty`, \
                 `posting_datetime`, `creation` \
          FROM `{tab_sle}` \
@@ -1716,7 +1754,13 @@ async fn replay_set_b_contributions_in_snapshot(
         line_where = where_parts.join(" AND "),
     );
 
+    let initial_batch_started = Instant::now();
     let batch_rows = raw_fetch_all_conn(conn, &batch_sql).await?;
+    tracing::debug!(
+        elapsed_ms = initial_batch_started.elapsed().as_secs_f64() * 1000.0,
+        rows = batch_rows.len(),
+        "set-b replay initial batch"
+    );
 
     let mut raw_line_rows = Vec::new();
     let mut packed_rows = Vec::new();
@@ -1750,6 +1794,25 @@ async fn replay_set_b_contributions_in_snapshot(
         }
         let parent: String = prow.try_get("parent")?;
         let parent_item: String = prow.try_get("parent_item").unwrap_or_default();
+        let item_master_name: String = prow.try_get("item_master_name").unwrap_or_default();
+        let item_valuation_rate = prow
+            .try_get::<Decimal, _>("item_valuation_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let item_standard_rate = prow
+            .try_get::<Decimal, _>("item_standard_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let valuation_method: String = prow.try_get("valuation_method").unwrap_or_default();
+        if item_master_name.is_empty()
+            || !item_valuation_rate.is_finite()
+            || !item_standard_rate.is_finite()
+            || valuation_method.is_empty()
+        {
+            return Ok(Err(FallbackReason::SetBReplayRequired));
+        }
         packed_by_parent_item
             .entry((parent, parent_item))
             .or_default()
@@ -1768,6 +1831,9 @@ async fn replay_set_b_contributions_in_snapshot(
                     .unwrap_or(Decimal::ZERO)
                     .to_f64()
                     .unwrap_or(0.0),
+                item_valuation_rate,
+                item_standard_rate,
+                valuation_method,
             });
     }
 
@@ -1791,6 +1857,25 @@ async fn replay_set_b_contributions_in_snapshot(
         let is_stock_item = row_i64(&row, "is_stock_item");
         let item_code: String = row.try_get("item_code").unwrap_or_default();
         let warehouse: String = row.try_get("warehouse").unwrap_or_default();
+        let item_master_name: String = row.try_get("item_master_name").unwrap_or_default();
+        let serial_and_batch_bundle: String = row
+            .try_get("serial_and_batch_bundle")
+            .unwrap_or_default();
+        let serial_no: String = row.try_get("serial_no").unwrap_or_default();
+        let batch_no: String = row.try_get("batch_no").unwrap_or_default();
+        let has_serial_no = row_i64(&row, "has_serial_no");
+        let has_batch_no = row_i64(&row, "has_batch_no");
+        let item_valuation_rate = row
+            .try_get::<Decimal, _>("item_valuation_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let item_standard_rate = row
+            .try_get::<Decimal, _>("item_standard_rate")
+            .unwrap_or(Decimal::ZERO)
+            .to_f64()
+            .unwrap_or(0.0);
+        let valuation_method: String = row.try_get("valuation_method").unwrap_or_default();
         let is_bundle = packed_by_parent_item.contains_key(&(parent.clone(), item_code.clone()));
 
         if update_stock != 1
@@ -1800,6 +1885,15 @@ async fn replay_set_b_contributions_in_snapshot(
             || (!is_bundle && is_stock_item != 1)
             || item_code.is_empty()
             || warehouse.is_empty()
+            || item_master_name.is_empty()
+            || !item_valuation_rate.is_finite()
+            || !item_standard_rate.is_finite()
+            || valuation_method.is_empty()
+            || !serial_and_batch_bundle.is_empty()
+            || !serial_no.is_empty()
+            || !batch_no.is_empty()
+            || has_serial_no != 0
+            || has_batch_no != 0
         {
             return Ok(Err(FallbackReason::SetBReplayRequired));
         }
@@ -1823,6 +1917,9 @@ async fn replay_set_b_contributions_in_snapshot(
                 .unwrap_or(Decimal::ZERO)
                 .to_f64()
                 .unwrap_or(0.0),
+            item_valuation_rate,
+            item_standard_rate,
+            valuation_method,
             query_phase: if is_phase0 { 0 } else { 1 },
         };
         if is_phase0 {
@@ -1885,8 +1982,7 @@ async fn replay_set_b_contributions_in_snapshot(
             });
     }
 
-    type SleKey = (String, String, String, String);
-    let mut latest_sle: HashMap<SleKey, ReplaySle> = HashMap::with_capacity(sle_rows.len());
+    let mut latest_sle: HashMap<ReplaySleKey, ReplaySle> = HashMap::with_capacity(sle_rows.len());
     let mut seen_orderings: HashMap<(String, String), HashSet<(NaiveDateTime, NaiveDateTime)>> =
         HashMap::new();
     let mut tie_pairs: HashSet<(String, String)> = HashSet::new();
@@ -1910,6 +2006,7 @@ async fn replay_set_b_contributions_in_snapshot(
             tie_pairs.insert(pair);
         }
         let entry = ReplaySle {
+            name: row.try_get::<String, _>("name").unwrap_or_default(),
             stock_value: row.try_get::<Decimal, _>("stock_value").unwrap_or(Decimal::ZERO).to_f64().unwrap_or(0.0),
             stock_value_difference: row.try_get::<Decimal, _>("stock_value_difference").unwrap_or(Decimal::ZERO).to_f64().unwrap_or(0.0),
             actual_qty: row.try_get::<Decimal, _>("actual_qty").unwrap_or(Decimal::ZERO).to_f64().unwrap_or(0.0),
@@ -1929,7 +2026,62 @@ async fn replay_set_b_contributions_in_snapshot(
         .iter()
         .map(|((ic, wh, _, _), e)| (ic.clone(), wh.clone(), e.posting_datetime, e.creation))
         .collect();
+    let tie_started = Instant::now();
     tie_pairs.extend(detect_cross_voucher_sle_ties(conn, &filters.company, &matched_tuples).await?);
+    tracing::debug!(
+        elapsed_ms = tie_started.elapsed().as_secs_f64() * 1000.0,
+        tuples = matched_tuples.len(),
+        "set-b replay tie detection"
+    );
+
+    let mut zero_predecessor_specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec> = HashMap::new();
+    for line in &all_lines {
+        let line_posting_datetime = line.posting_date.and_time(line.posting_time);
+        let bundle_key = (line.parent.clone(), line.item_code.clone());
+        if let Some(comps) = packed_by_parent_item.get(&bundle_key) {
+            for comp in comps {
+                if comp.parent_detail_docname != line.item_row {
+                    continue;
+                }
+                let comp_wh = comp.warehouse.as_deref().unwrap_or(&line.warehouse);
+                if let Some((key, spec)) = zero_predecessor_spec_if_needed(
+                    &tie_pairs,
+                    &latest_sle,
+                    &comp.item_code,
+                    comp_wh,
+                    &line.parent,
+                    &line.item_row,
+                    flags.currency_precision,
+                    line_posting_datetime,
+                    comp.qty,
+                    &comp.valuation_method,
+                ) {
+                    zero_predecessor_specs.entry(key).or_insert(spec);
+                }
+            }
+        } else if let Some((key, spec)) = zero_predecessor_spec_if_needed(
+            &tie_pairs,
+            &latest_sle,
+            &line.item_code,
+            &line.warehouse,
+            &line.parent,
+            &line.item_row,
+            flags.currency_precision,
+            line_posting_datetime,
+            line.stock_qty,
+            &line.valuation_method,
+        ) {
+            zero_predecessor_specs.entry(key).or_insert(spec);
+        }
+    }
+    let zero_context_started = Instant::now();
+    let zero_predecessor_contexts =
+        fetch_zero_predecessor_contexts(conn, &filters.company, zero_predecessor_specs).await?;
+    tracing::debug!(
+        elapsed_ms = zero_context_started.elapsed().as_secs_f64() * 1000.0,
+        contexts = zero_predecessor_contexts.len(),
+        "set-b replay zero-predecessor contexts"
+    );
 
     // 4. Process rows in `reversed` order (`fast_gross_profit.py:1736`) and fold linked returns!
     let mut contributions = Vec::with_capacity(all_lines.len());
@@ -1950,8 +2102,6 @@ async fn replay_set_b_contributions_in_snapshot(
                 }
                 let comp_wh = comp.warehouse.as_deref().unwrap_or(&line.warehouse);
                 let Some(v) = resolve_replay_sle_buying_raw(
-                    conn,
-                    &filters.company,
                     &comp.item_code,
                     comp_wh,
                     &line.parent,
@@ -1959,9 +2109,17 @@ async fn replay_set_b_contributions_in_snapshot(
                     comp.qty,
                     &latest_sle,
                     &tie_pairs,
+                    &zero_predecessor_contexts,
                     flags.currency_precision,
-                )
-                .await?
+                    if comp.item_valuation_rate != 0.0 {
+                        Some(comp.item_valuation_rate)
+                    } else if comp.item_standard_rate != 0.0 {
+                        Some(comp.item_standard_rate)
+                    } else {
+                        None
+                    },
+                    Some(comp.valuation_method.as_str()),
+                )?
                 else {
                     return Ok(Err(FallbackReason::SetBReplayRequired));
                 };
@@ -1970,8 +2128,6 @@ async fn replay_set_b_contributions_in_snapshot(
             flt(sum, Some(flags.currency_precision), flags.rounding_method)
         } else {
             let Some(v) = resolve_replay_sle_buying_raw(
-                conn,
-                &filters.company,
                 &line.item_code,
                 &line.warehouse,
                 &line.parent,
@@ -1979,9 +2135,17 @@ async fn replay_set_b_contributions_in_snapshot(
                 qty,
                 &latest_sle,
                 &tie_pairs,
+                &zero_predecessor_contexts,
                 flags.currency_precision,
-            )
-            .await?
+                if line.item_valuation_rate != 0.0 {
+                    Some(line.item_valuation_rate)
+                } else if line.item_standard_rate != 0.0 {
+                    Some(line.item_standard_rate)
+                } else {
+                    None
+                },
+                Some(line.valuation_method.as_str()),
+            )?
             else {
                 return Ok(Err(FallbackReason::SetBReplayRequired));
             };
@@ -2052,18 +2216,476 @@ async fn replay_set_b_contributions_in_snapshot(
     Ok(Ok(contributions))
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn resolve_replay_sle_buying_raw(
+#[derive(Clone)]
+struct ReplayAverageSle {
+    valuation_rate: f64,
+    stock_queue: String,
+    voucher_type: String,
+    voucher_no: String,
+}
+
+struct ZeroPredecessorContext {
+    predecessor_stock_value: Option<f64>,
+    boundary_sle: Option<ReplayAverageSle>,
+    last_valuation_rate: Option<f64>,
+}
+
+struct ZeroPredecessorContextSpec {
+    posting_datetime: NaiveDateTime,
+    creation: NaiveDateTime,
+    line_posting_datetime: NaiveDateTime,
+    qty: f64,
+    valuation_method: String,
+}
+
+fn zero_predecessor_spec_if_needed(
+    tie_pairs: &HashSet<(String, String)>,
+    latest_sle: &HashMap<ReplaySleKey, ReplaySle>,
+    item_code: &str,
+    warehouse: &str,
+    voucher_no: &str,
+    voucher_detail_no: &str,
+    currency_precision: i32,
+    line_posting_datetime: NaiveDateTime,
+    qty: f64,
+    valuation_method: &str,
+) -> Option<(ReplaySleKey, ZeroPredecessorContextSpec)> {
+    if tie_pairs.contains(&(item_code.to_string(), warehouse.to_string())) {
+        return None;
+    }
+    let key = (
+        item_code.to_string(),
+        warehouse.to_string(),
+        voucher_no.to_string(),
+        voucher_detail_no.to_string(),
+    );
+    let sle = latest_sle.get(&key)?;
+    if sle.actual_qty == 0.0 || sle.name.is_empty() {
+        return None;
+    }
+    let derived_prev = sle.stock_value - sle.stock_value_difference;
+    if derived_prev.abs() < 1e-4
+        || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
+    {
+        Some((
+            key,
+            ZeroPredecessorContextSpec {
+                posting_datetime: sle.posting_datetime,
+                creation: sle.creation,
+                line_posting_datetime,
+                qty,
+                valuation_method: valuation_method.to_string(),
+            },
+        ))
+    } else {
+        None
+    }
+}
+
+struct ReplayPredecessorRow {
+    stock_value: f64,
+    valuation_rate: f64,
+    stock_queue: String,
+    voucher_type: String,
+    voucher_no: String,
+    posting_datetime: NaiveDateTime,
+}
+
+async fn fetch_zero_predecessor_contexts(
     conn: &mut MySqlConnection,
     company: &str,
+    specs: HashMap<ReplaySleKey, ZeroPredecessorContextSpec>,
+) -> Result<HashMap<ReplaySleKey, ZeroPredecessorContext>, EngineError> {
+    if specs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let entries: Vec<(ReplaySleKey, ZeroPredecessorContextSpec)> = specs.into_iter().collect();
+    let company_q = sql_quote(company);
+
+    let mut predecessor_statements = Vec::new();
+    for (chunk_idx, chunk) in entries.chunks(100).enumerate() {
+        let chunk_offset = chunk_idx * 100;
+        let mut branches = Vec::with_capacity(chunk.len());
+        for (local_idx, (key, spec)) in chunk.iter().enumerate() {
+            let idx = chunk_offset + local_idx;
+            let item_q = sql_quote(&key.0);
+            let warehouse_q = sql_quote(&key.1);
+            let posting_q = sql_quote_datetime(spec.posting_datetime);
+            let creation_q = sql_quote_datetime(spec.creation);
+            branches.push(format!(
+                "(SELECT 1 AS `_rs`, {idx} AS `context_key`, `stock_value`, \
+                        `valuation_rate`, COALESCE(`stock_queue`, '') AS `stock_queue`, \
+                        COALESCE(`voucher_type`, '') AS `voucher_type`, COALESCE(`voucher_no`, '') AS `voucher_no`, `posting_datetime` \
+                 FROM `{tab_sle}` \
+                 WHERE `company` = {company_q} \
+                   AND `item_code` = {item_q} \
+                   AND `warehouse` = {warehouse_q} \
+                   AND `is_cancelled` = 0 \
+                   AND (`posting_datetime` < {posting_q} \
+                        OR (`posting_datetime` = {posting_q} AND `creation` < {creation_q})) \
+                 ORDER BY `posting_datetime` DESC, `creation` DESC \
+                 LIMIT 1)",
+                tab_sle = schema_catalog::TAB_STOCK_LEDGER_ENTRY,
+            ));
+        }
+        predecessor_statements.push(branches.join(" UNION ALL "));
+    }
+
+    let rows = raw_fetch_all_conn(conn, &predecessor_statements.join("; ")).await?;
+    let mut predecessor_rows: HashMap<usize, ReplayPredecessorRow> = HashMap::new();
+    for row in rows {
+        if row_rs_tag(&row) != 1 {
+            continue;
+        }
+        let context_idx = row.try_get::<i64, _>("context_key")?;
+        let Ok(context_idx) = usize::try_from(context_idx) else {
+            continue;
+        };
+        let stock_value = row
+            .try_get::<Option<Decimal>, _>("stock_value")
+            .ok()
+            .flatten()
+            .and_then(|d| d.to_f64());
+        let valuation_rate = row
+            .try_get::<Option<Decimal>, _>("valuation_rate")
+            .ok()
+            .flatten()
+            .and_then(|d| d.to_f64())
+            .unwrap_or(0.0);
+        let stock_queue = row
+            .try_get::<Option<String>, _>("stock_queue")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let voucher_type = row
+            .try_get::<Option<String>, _>("voucher_type")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let voucher_no = row
+            .try_get::<Option<String>, _>("voucher_no")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let posting_datetime = row
+            .try_get::<Option<NaiveDateTime>, _>("posting_datetime")
+            .ok()
+            .flatten();
+        if let (Some(stock_value), Some(posting_datetime)) = (stock_value, posting_datetime) {
+            predecessor_rows.insert(
+                context_idx,
+                ReplayPredecessorRow {
+                    stock_value,
+                    valuation_rate,
+                    stock_queue,
+                    voucher_type,
+                    voucher_no,
+                    posting_datetime,
+                },
+            );
+        }
+    }
+
+    let mut boundary_indices = Vec::new();
+    let mut derived_boundaries: HashMap<usize, Option<ReplayAverageSle>> = HashMap::new();
+    for (idx, (_, spec)) in entries.iter().enumerate() {
+        let predecessor = predecessor_rows.get(&idx);
+        let average_rate_needed = predecessor
+            .map(|row| row.stock_value == 0.0)
+            .unwrap_or(true);
+        if !average_rate_needed {
+            derived_boundaries.insert(idx, None);
+            continue;
+        }
+        if spec.posting_datetime > spec.line_posting_datetime {
+            let boundary = predecessor.and_then(|row| {
+                (row.posting_datetime <= spec.line_posting_datetime).then(|| ReplayAverageSle {
+                    valuation_rate: row.valuation_rate,
+                    stock_queue: row.stock_queue.clone(),
+                    voucher_type: row.voucher_type.clone(),
+                    voucher_no: row.voucher_no.clone(),
+                })
+            });
+            derived_boundaries.insert(idx, boundary);
+        } else {
+            boundary_indices.push(idx);
+        }
+    }
+
+    let mut fetched_boundaries: HashMap<usize, ReplayAverageSle> = HashMap::new();
+    if !boundary_indices.is_empty() {
+        let mut boundary_statements = Vec::new();
+        for chunk in boundary_indices.chunks(100) {
+            let mut branches = Vec::with_capacity(chunk.len());
+            for idx in chunk {
+                let (key, spec) = &entries[*idx];
+                let item_q = sql_quote(&key.0);
+                let warehouse_q = sql_quote(&key.1);
+                let line_posting_q = sql_quote_datetime(spec.line_posting_datetime);
+                branches.push(format!(
+                    "(SELECT 2 AS `_rs`, {idx} AS `context_key`, \
+                            `valuation_rate`, COALESCE(`stock_queue`, '') AS `stock_queue`, \
+                            COALESCE(`voucher_type`, '') AS `voucher_type`, COALESCE(`voucher_no`, '') AS `voucher_no` \
+                     FROM `{tab_sle}` \
+                     WHERE `company` = {company_q} \
+                       AND `item_code` = {item_q} \
+                       AND `warehouse` = {warehouse_q} \
+                       AND `is_cancelled` = 0 \
+                       AND `posting_datetime` <= {line_posting_q} \
+                     ORDER BY `posting_datetime` DESC, `creation` DESC \
+                     LIMIT 1)",
+                    tab_sle = schema_catalog::TAB_STOCK_LEDGER_ENTRY,
+                ));
+            }
+            boundary_statements.push(branches.join(" UNION ALL "));
+        }
+        let rows = raw_fetch_all_conn(conn, &boundary_statements.join("; ")).await?;
+        for row in rows {
+            if row_rs_tag(&row) != 2 {
+                continue;
+            }
+            let context_idx = row.try_get::<i64, _>("context_key")?;
+            let Ok(context_idx) = usize::try_from(context_idx) else {
+                continue;
+            };
+            let valuation_rate = row
+                .try_get::<Option<Decimal>, _>("valuation_rate")
+                .ok()
+                .flatten()
+                .and_then(|d| d.to_f64())
+                .unwrap_or(0.0);
+            let stock_queue = row
+                .try_get::<Option<String>, _>("stock_queue")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let voucher_type = row
+                .try_get::<Option<String>, _>("voucher_type")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let voucher_no = row
+                .try_get::<Option<String>, _>("voucher_no")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            fetched_boundaries.insert(
+                context_idx,
+                ReplayAverageSle {
+                    valuation_rate,
+                    stock_queue,
+                    voucher_type,
+                    voucher_no,
+                },
+            );
+        }
+    }
+
+    let boundary_for_idx = |idx: usize| {
+        if boundary_indices.contains(&idx) {
+            fetched_boundaries.get(&idx).cloned()
+        } else {
+            derived_boundaries.get(&idx).cloned().flatten()
+        }
+    };
+
+    let mut last_valuation_indices = Vec::new();
+    let mut last_valuation_rates: HashMap<usize, f64> = HashMap::new();
+    for (idx, (key, spec)) in entries.iter().enumerate() {
+        let predecessor_stock_value = predecessor_rows.get(&idx).map(|row| row.stock_value);
+        if matches!(predecessor_stock_value, Some(value) if value != 0.0) {
+            continue;
+        }
+        let boundary = boundary_for_idx(idx);
+        let boundary_rate = boundary
+            .as_ref()
+            .and_then(|boundary| average_rate_from_boundary(boundary, spec.qty, &spec.valuation_method));
+        if boundary_rate.is_some() {
+            continue;
+        }
+        let Some(boundary) = boundary else {
+            continue;
+        };
+        let same_voucher = boundary.voucher_no == key.2 && boundary.voucher_type == "Sales Invoice";
+        if !same_voucher && boundary.valuation_rate.is_finite() && boundary.valuation_rate >= 0.0 {
+            last_valuation_rates.insert(idx, boundary.valuation_rate);
+        } else {
+            last_valuation_indices.push(idx);
+        }
+    }
+
+    if !last_valuation_indices.is_empty() {
+        let mut last_valuation_statements = Vec::new();
+        for chunk in last_valuation_indices.chunks(100) {
+            let mut branches = Vec::with_capacity(chunk.len());
+            for idx in chunk {
+                let (key, spec) = &entries[*idx];
+                let item_q = sql_quote(&key.0);
+                let warehouse_q = sql_quote(&key.1);
+                let voucher_no_q = sql_quote(&key.2);
+                let line_posting_q = sql_quote_datetime(spec.line_posting_datetime);
+                branches.push(format!(
+                    "(SELECT 3 AS `_rs`, {idx} AS `context_key`, `valuation_rate` \
+                     FROM `{tab_sle}` \
+                     WHERE `item_code` = {item_q} \
+                       AND `warehouse` = {warehouse_q} \
+                       AND `valuation_rate` >= 0 \
+                       AND `is_cancelled` = 0 \
+                       AND NOT (`voucher_no` = {voucher_no_q} AND `voucher_type` = 'Sales Invoice') \
+                       AND `posting_datetime` <= {line_posting_q} \
+                     ORDER BY `posting_datetime` DESC, `creation` DESC \
+                     LIMIT 1)",
+                    tab_sle = schema_catalog::TAB_STOCK_LEDGER_ENTRY,
+                ));
+            }
+            last_valuation_statements.push(branches.join(" UNION ALL "));
+        }
+        let rows = raw_fetch_all_conn(conn, &last_valuation_statements.join("; ")).await?;
+        for row in rows {
+            if row_rs_tag(&row) != 3 {
+                continue;
+            }
+            let context_idx = row.try_get::<i64, _>("context_key")?;
+            let Ok(context_idx) = usize::try_from(context_idx) else {
+                continue;
+            };
+            if let Some(rate) = row
+                .try_get::<Option<Decimal>, _>("valuation_rate")
+                .ok()
+                .flatten()
+                .and_then(|d| d.to_f64())
+                .filter(|rate| rate.is_finite())
+            {
+                last_valuation_rates.insert(context_idx, rate);
+            }
+        }
+    }
+
+    let mut out = HashMap::with_capacity(entries.len());
+    for (idx, (key, _)) in entries.into_iter().enumerate() {
+        let boundary_sle = if boundary_indices.contains(&idx) {
+            fetched_boundaries.remove(&idx)
+        } else {
+            derived_boundaries.remove(&idx).flatten()
+        };
+        out.insert(
+            key,
+            ZeroPredecessorContext {
+                predecessor_stock_value: predecessor_rows.get(&idx).map(|row| row.stock_value),
+                boundary_sle,
+                last_valuation_rate: last_valuation_rates.get(&idx).copied(),
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn round_off_if_near_zero(value: f64) -> f64 {
+    if value.abs() < 1e-7 { 0.0 } else { value }
+}
+
+fn fifo_lifo_stock_queue_rate(raw_queue: &str, qty: f64, valuation_method: &str) -> Option<f64> {
+    let value: Value = serde_json::from_str(raw_queue).ok()?;
+    let layers = value.as_array()?;
+    let mut bins = Vec::with_capacity(layers.len());
+    for layer in layers {
+        let pair = layer.as_array()?;
+        if pair.len() != 2 {
+            return None;
+        }
+        let layer_qty = pair[0].as_f64()?;
+        let rate = pair[1].as_f64()?;
+        if !layer_qty.is_finite() || !rate.is_finite() {
+            return None;
+        }
+        bins.push((layer_qty, rate));
+    }
+
+    if qty >= 0.0 {
+        let total_qty = round_off_if_near_zero(bins.iter().map(|(layer_qty, _)| layer_qty).sum());
+        let total_value =
+            round_off_if_near_zero(bins.iter().map(|(layer_qty, rate)| layer_qty * rate).sum());
+        return Some(if total_qty != 0.0 {
+            total_value / total_qty
+        } else {
+            0.0
+        });
+    }
+
+    let lifo = valuation_method == "LIFO";
+    let mut remaining = qty.abs();
+    let mut consumed_qty = 0.0_f64;
+    let mut consumed_value = 0.0_f64;
+    while remaining != 0.0 {
+        let position = if bins.is_empty() {
+            None
+        } else if lifo {
+            bins.len().checked_sub(1)
+        } else {
+            Some(0)
+        };
+        let Some(position) = position else {
+            consumed_qty += remaining;
+            break;
+        };
+        let (layer_qty, rate) = bins[position];
+        if layer_qty <= 0.0 {
+            return None;
+        }
+        let take = remaining.min(layer_qty);
+        consumed_qty += take;
+        consumed_value += take * rate;
+        remaining = round_off_if_near_zero(remaining - take);
+        if take == layer_qty {
+            bins.remove(position);
+        } else {
+            bins[position].0 = round_off_if_near_zero(layer_qty - take);
+        }
+    }
+    let consumed_qty = round_off_if_near_zero(consumed_qty);
+    let consumed_value = round_off_if_near_zero(consumed_value);
+    Some(if consumed_qty != 0.0 {
+        consumed_value / consumed_qty
+    } else {
+        0.0
+    })
+}
+
+fn average_rate_from_boundary(
+    boundary: &ReplayAverageSle,
+    qty: f64,
+    valuation_method: &str,
+) -> Option<f64> {
+    match valuation_method {
+        "FIFO" | "LIFO" => {
+            let has_layers = serde_json::from_str::<Value>(&boundary.stock_queue)
+                .ok()
+                .and_then(|value| value.as_array().map(|layers| !layers.is_empty()))
+                .unwrap_or(false);
+            if !has_layers {
+                None
+            } else {
+                fifo_lifo_stock_queue_rate(&boundary.stock_queue, qty, valuation_method)
+            }
+        }
+        "Moving Average" if boundary.valuation_rate.is_finite() => Some(boundary.valuation_rate),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_replay_sle_buying_raw(
     item_code: &str,
     warehouse: &str,
     voucher_no: &str,
     voucher_detail_no: &str,
     qty: f64,
-    latest_sle: &HashMap<(String, String, String, String), ReplaySle>,
+    latest_sle: &HashMap<ReplaySleKey, ReplaySle>,
     tie_pairs: &HashSet<(String, String)>,
+    zero_predecessor_contexts: &HashMap<ReplaySleKey, ZeroPredecessorContext>,
     currency_precision: i32,
+    item_fallback_rate: Option<f64>,
+    valuation_method: Option<&str>,
 ) -> Result<Option<f64>, EngineError> {
     if tie_pairs.contains(&(item_code.to_string(), warehouse.to_string())) {
         return Ok(None);
@@ -2077,25 +2699,28 @@ async fn resolve_replay_sle_buying_raw(
     let Some(sle) = latest_sle.get(&key) else {
         return Ok(None);
     };
-    if sle.actual_qty == 0.0 {
+    if sle.actual_qty == 0.0 || sle.name.is_empty() {
         return Ok(None);
     }
     let derived_prev = sle.stock_value - sle.stock_value_difference;
     let prev_sv = if derived_prev.abs() < 1e-4
         || is_rounding_ambiguous(sle.stock_value_difference, Some(currency_precision))
     {
-        match fetch_exact_predecessor_stock_value(
-            conn,
-            company,
-            item_code,
-            warehouse,
-            sle.posting_datetime,
-            sle.creation,
-        )
-        .await?
-        {
+        let Some(context) = zero_predecessor_contexts.get(&key) else {
+            return Ok(None);
+        };
+        match context.predecessor_stock_value {
             Some(v) if v != 0.0 => v,
-            _ => return Ok(None),
+            _ => {
+                let boundary_rate = context
+                    .boundary_sle
+                    .as_ref()
+                    .and_then(|boundary| valuation_method.and_then(|method| average_rate_from_boundary(boundary, qty, method)));
+                let average_rate = boundary_rate
+                    .or(context.last_valuation_rate)
+                    .or(item_fallback_rate);
+                return Ok(average_rate.map(|rate| qty * rate));
+            }
         }
     } else {
         (derived_prev * 1e9).round_ties_even() / 1e9
@@ -2312,5 +2937,72 @@ mod tests {
         assert!(with_returns.contains("GROUP BY EXTRACT(YEAR_MONTH FROM `posting_date`)"));
         assert!(!with_returns.contains("CHAR_LENGTH(`warehouse`) > 0"));
         assert!(without_returns.len() < with_returns.len());
+    }
+
+    #[test]
+    fn fifo_lifo_stock_queue_rate_matches_bin_consumption_order() {
+        let queue = "[[2.0, 10.0], [2.0, 20.0]]";
+        let fifo = fifo_lifo_stock_queue_rate(queue, -3.0, "FIFO").unwrap();
+        let lifo = fifo_lifo_stock_queue_rate(queue, -3.0, "LIFO").unwrap();
+        let positive = fifo_lifo_stock_queue_rate(queue, 1.0, "FIFO").unwrap();
+        assert!((fifo - (40.0 / 3.0)).abs() < 1e-9);
+        assert!((lifo - (50.0 / 3.0)).abs() < 1e-9);
+        assert!((positive - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fifo_stock_queue_rate_dilutes_unsatisfied_qty_like_erpnext() {
+        let rate = fifo_lifo_stock_queue_rate("[[2.0, 10.0], [2.0, 20.0]]", -5.0, "FIFO").unwrap();
+        assert!((rate - 12.0).abs() < 1e-9);
+        assert_eq!(fifo_lifo_stock_queue_rate("[[-2.0, 10.0]]", -1.0, "FIFO"), None);
+        assert_eq!(fifo_lifo_stock_queue_rate("not-json", -1.0, "FIFO"), None);
+    }
+
+    #[test]
+    fn fifo_stock_queue_rate_rounds_near_zero_totals_like_erpnext() {
+        assert_eq!(fifo_lifo_stock_queue_rate("[[0.00000009, 10.0]]", 1.0, "FIFO"), Some(0.0));
+        assert_eq!(
+            fifo_lifo_stock_queue_rate("[[1.0, 10.0]]", -1.00000009, "FIFO"),
+            Some(10.0)
+        );
+    }
+
+    #[test]
+    fn empty_fifo_boundary_queue_defers_to_last_valuation_fallback_chain() {
+        let boundary = ReplayAverageSle {
+            valuation_rate: 12.5,
+            stock_queue: "[]".to_string(),
+            voucher_type: "Stock Entry".to_string(),
+            voucher_no: "STE-0001".to_string(),
+        };
+        assert_eq!(average_rate_from_boundary(&boundary, 1.0, "FIFO"), None);
+        assert_eq!(
+            average_rate_from_boundary(&boundary, 1.0, "Moving Average"),
+            Some(12.5)
+        );
+    }
+
+    #[test]
+    fn grouped_report_wire_shape_matches_erpnext_key_order() {
+        let column = serde_json::to_string(&summary_columns(SummaryGroupBy::Monthly)[0]).unwrap();
+        assert_eq!(
+            column,
+            r#"{"label":"Monthly","fieldname":"monthly","fieldtype":"Data","width":100}"#
+        );
+        let response = QueryReportResponse {
+            result: Vec::new(),
+            columns: Vec::new(),
+            message: None,
+            chart: None,
+            report_summary: None,
+            skip_total_row: 0,
+            status: None,
+            execution_time: 0.0,
+            add_total_row: 0,
+        };
+        assert_eq!(
+            serde_json::to_string(&response).unwrap(),
+            r#"{"result":[],"columns":[],"message":null,"chart":null,"report_summary":null,"skip_total_row":0,"status":null,"execution_time":0.0,"add_total_row":0}"#
+        );
     }
 }

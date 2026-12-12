@@ -928,8 +928,9 @@ async fn execute_invoice_page_batched(
         chart: None,
         report_summary: None,
         skip_total_row: 0,
-        prepared_report: false,
+        status: None,
         execution_time: started.elapsed().as_secs_f64(),
+        add_total_row: 0,
     }))
 }
 
@@ -2186,35 +2187,39 @@ async fn detect_ties_and_predecessors_batched<'a>(
             .collect()
     };
 
-    let mut sql = String::with_capacity(unique_ties.len() * 64 + unique_preds.len() * 256);
+    let tie_key_lookup: HashSet<PredKeyRef<'a>> = unique_ties.iter().copied().collect();
+    let mut sql = String::with_capacity(unique_ties.len() * 96 + unique_preds.len() * 256);
     for chunk in unique_ties.chunks(300) {
         if !sql.is_empty() {
             sql.push_str("; ");
         }
+        let mut seen_pairs = HashSet::new();
+        let mut seen_postings = HashSet::new();
+        let mut pair_clauses = Vec::new();
+        let mut posting_values = Vec::new();
+        for (ic, wh, pdt, _) in chunk {
+            if seen_pairs.insert((*ic, *wh)) {
+                pair_clauses.push(format!(
+                    "(`item_code` = {} AND `warehouse` = {})",
+                    sql_quote(ic),
+                    sql_quote(wh)
+                ));
+            }
+            if seen_postings.insert(*pdt) {
+                posting_values.push(sql_quote_datetime(*pdt));
+            }
+        }
         sql.push_str(&format!(
-            "SELECT 1 AS `_rs`, `item_code`, `warehouse` \
+            "SELECT 1 AS `_rs`, `item_code`, `warehouse`, `posting_datetime`, `creation` \
              FROM `{}` \
              WHERE `company` = {co_q} AND `is_cancelled` = 0 \
-               AND (`item_code`, `warehouse`, `posting_datetime`, `creation`) IN (",
-            schema_catalog::TAB_STOCK_LEDGER_ENTRY
+               AND `posting_datetime` IN ({}) \
+               AND ({}) \
+             GROUP BY `item_code`, `warehouse`, `posting_datetime`, `creation` HAVING COUNT(*) > 1",
+            schema_catalog::TAB_STOCK_LEDGER_ENTRY,
+            posting_values.join(", "),
+            pair_clauses.join(" OR ")
         ));
-        for (idx, (ic, wh, pdt, cr)) in chunk.iter().enumerate() {
-            if idx > 0 {
-                sql.push_str(", ");
-            }
-            sql.push('(');
-            sql.push_str(&sql_quote(ic));
-            sql.push_str(", ");
-            sql.push_str(&sql_quote(wh));
-            sql.push_str(", ");
-            sql.push_str(&sql_quote_datetime(*pdt));
-            sql.push_str(", ");
-            sql.push_str(&sql_quote_datetime(*cr));
-            sql.push(')');
-        }
-        sql.push_str(
-            ") GROUP BY `item_code`, `warehouse`, `posting_datetime`, `creation` HAVING COUNT(*) > 1",
-        );
     }
 
     for (idx, (ic, wh, pdt, cr)) in unique_preds.iter().enumerate() {
@@ -2256,7 +2261,19 @@ async fn detect_ties_and_predecessors_batched<'a>(
                     .ok()
                     .flatten()
                     .unwrap_or_default();
-                ties.insert((ic, wh));
+                let posting_datetime = row
+                    .try_get::<Option<NaiveDateTime>, _>("posting_datetime")
+                    .ok()
+                    .flatten();
+                let creation = row
+                    .try_get::<Option<NaiveDateTime>, _>("creation")
+                    .ok()
+                    .flatten();
+                if let (Some(posting_datetime), Some(creation)) = (posting_datetime, creation)
+                    && tie_key_lookup.contains(&(ic.as_str(), wh.as_str(), posting_datetime, creation))
+                {
+                    ties.insert((ic, wh));
+                }
             }
             2 => {
                 let idx = row_i64(&row, "pred_idx") as usize;

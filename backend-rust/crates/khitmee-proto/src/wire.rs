@@ -279,18 +279,16 @@ pub struct QueryReportRequest {
 pub struct QueryReportResponse {
     pub result: Vec<Value>,
     pub columns: Vec<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub chart: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub report_summary: Option<Value>,
     #[serde(default)]
     pub skip_total_row: i32,
-    #[serde(default)]
-    pub prepared_report: bool,
+    pub status: Option<Value>,
     #[serde(default)]
     pub execution_time: f64,
+    #[serde(default)]
+    pub add_total_row: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
