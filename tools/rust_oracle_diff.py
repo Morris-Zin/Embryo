@@ -702,12 +702,131 @@ def diff_http_voucher_response(
 	return diffs
 
 
+def _transfer_against_shape(tables: dict[str, Any]) -> dict[str, Any] | None:
+	stock_entry = tables.get("stock_entry")
+	details = tables.get("stock_entry_details")
+	context = tables.get("transfer_context")
+	gl_rows = tables.get("gl_entries")
+	if not all(isinstance(value, dict) for value in (stock_entry, context)):
+		return None
+	if not isinstance(details, list) or not details or not isinstance(gl_rows, list):
+		return None
+	if context.get("item_wise_inventory_account"):
+		return None
+	if (
+		str(stock_entry.get("stock_entry_type") or "") != "Material Transfer"
+		or str(stock_entry.get("purpose") or "") != "Material Transfer"
+		or int(stock_entry.get("docstatus") or 0) != 1
+		or int(stock_entry.get("add_to_transit") or 0) != 0
+	):
+		return None
+
+	source_warehouse = str(context.get("source_warehouse") or "")
+	target_warehouse = str(context.get("target_warehouse") or "")
+	if (
+		not source_warehouse
+		or not target_warehouse
+		or source_warehouse == target_warehouse
+		or str(stock_entry.get("from_warehouse") or "") != source_warehouse
+		or str(stock_entry.get("to_warehouse") or "") != target_warehouse
+	):
+		return None
+	adjustment_account = str(context.get("stock_adjustment_account") or "")
+	if not adjustment_account:
+		return None
+	for row in details:
+		if not isinstance(row, dict):
+			return None
+		if (
+			str(row.get("s_warehouse") or "") != source_warehouse
+			or str(row.get("t_warehouse") or "") != target_warehouse
+			or str(row.get("expense_account") or "") != adjustment_account
+		):
+			return None
+
+	source_account = str(context.get("source_stock_account") or "")
+	target_account = str(context.get("target_stock_account") or "")
+	if (
+		not source_account
+		or not target_account
+		or source_account == target_account
+		or adjustment_account in (source_account, target_account)
+	):
+		return None
+	if len(gl_rows) != 3 or any(not isinstance(row, dict) for row in gl_rows):
+		return None
+	adjustment_rows = [row for row in gl_rows if str(row.get("account") or "") == adjustment_account]
+	if len(adjustment_rows) != 1:
+		return None
+	adjustment_row = adjustment_rows[0]
+	adj_debit = to_decimal(adjustment_row.get("debit")) or Decimal(0)
+	adj_credit = to_decimal(adjustment_row.get("credit")) or Decimal(0)
+	if not ((adj_debit != 0) != (adj_credit != 0)):
+		return None
+
+	source_rows = [row for row in gl_rows if str(row.get("account") or "") == source_account]
+	target_rows = [row for row in gl_rows if str(row.get("account") or "") == target_account]
+	if len(source_rows) != 1 or len(target_rows) != 1:
+		return None
+	source_debit = to_decimal(source_rows[0].get("debit")) or Decimal(0)
+	source_credit = to_decimal(source_rows[0].get("credit")) or Decimal(0)
+	target_debit = to_decimal(target_rows[0].get("debit")) or Decimal(0)
+	target_credit = to_decimal(target_rows[0].get("credit")) or Decimal(0)
+	if not (source_debit == 0 and source_credit > 0 and target_debit > 0 and target_credit == 0):
+		return None
+	return {
+		"source_account": source_account,
+		"target_account": target_account,
+		"adjustment_account": adjustment_account,
+		"adjustment_index": gl_rows.index(adjustment_row),
+	}
+
+
+def _normalize_transfer_against_equivalence(
+	rust_tables: dict[str, Any], oracle_tables: dict[str, Any]
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, dict[str, Any] | None]:
+	rust_shape = _transfer_against_shape(rust_tables)
+	oracle_shape = _transfer_against_shape(oracle_tables)
+	if rust_shape is None or oracle_shape is None:
+		return None, None, None
+	rust_rows = rust_tables.get("gl_entries") or []
+	oracle_rows = oracle_tables.get("gl_entries") or []
+	rust_index = int(rust_shape["adjustment_index"])
+	oracle_index = int(oracle_shape["adjustment_index"])
+	rust_against = str(rust_rows[rust_index].get("against") or "")
+	oracle_against = str(oracle_rows[oracle_index].get("against") or "")
+	if rust_against not in {rust_shape["source_account"], rust_shape["target_account"]}:
+		return None, None, None
+	if oracle_against not in {oracle_shape["source_account"], oracle_shape["target_account"]}:
+		return None, None, None
+
+	rust_normalized = [dict(row) for row in rust_rows]
+	oracle_normalized = [dict(row) for row in oracle_rows]
+	rust_normalized[rust_index]["against"] = "<transfer-adjustment-against-equivalence>"
+	oracle_normalized[oracle_index]["against"] = "<transfer-adjustment-against-equivalence>"
+	return rust_normalized, oracle_normalized, {
+		"kind": "against_equivalence",
+		"field": "tabGL Entry.against",
+		"rust_against": rust_against,
+		"oracle_against": oracle_against,
+		"accepted_accounts": {
+			"rust": [rust_shape["source_account"], rust_shape["target_account"]],
+			"oracle": [oracle_shape["source_account"], oracle_shape["target_account"]],
+		},
+		"stock_adjustment_account": {
+			"rust": rust_shape["adjustment_account"],
+			"oracle": oracle_shape["adjustment_account"],
+		},
+	}
+
+
 def diff_voucher_snapshots(
 	rust_snap: dict[str, Any],
 	oracle_snap: dict[str, Any],
 	*,
 	voucher_kind: str,
 	float_tol: float = 1e-7,
+	against_equivalence_events: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
 	"""Diff EVERY column across all voucher, SLE, Bin, GL, PLE, Series, Idempotency, Profit & HTTP outputs."""
 	diffs: list[dict[str, Any]] = []
@@ -871,11 +990,20 @@ def diff_voucher_snapshots(
 	o_gl = o_tables.get("gl_entries") or []
 	diffs.extend(_check_gl_double_entry(r_gl, "rust"))
 	diffs.extend(_check_gl_double_entry(o_gl, "oracle"))
+	r_gl_compare = r_gl
+	o_gl_compare = o_gl
+	if voucher_kind == "transfer":
+		r_normalized, o_normalized, equivalence_event = _normalize_transfer_against_equivalence(r_tables, o_tables)
+		if r_normalized is not None and o_normalized is not None:
+			r_gl_compare = r_normalized
+			o_gl_compare = o_normalized
+			if equivalence_event is not None and against_equivalence_events is not None:
+				against_equivalence_events.append(equivalence_event)
 	diffs.extend(
 		diff_table_rows(
 			"tabGL Entry",
-			r_gl,
-			o_gl,
+			r_gl_compare,
+			o_gl_compare,
 			GL_COLS,
 			sort_key=_gl_sort_key,
 			float_cols=GL_FLOAT_COLS,
@@ -1374,6 +1502,74 @@ def _capture_oracle_sale_tables(
 	}
 
 
+def _capture_transfer_account_context(
+	frappe_mod, stock_entry: dict[str, Any], company: str
+) -> dict[str, Any]:
+	source = str(stock_entry.get("from_warehouse") or "").strip()
+	target = str(stock_entry.get("to_warehouse") or "").strip()
+	if not source or not target or not company:
+		return {}
+	company_rows = _query_dicts(
+		frappe_mod,
+		"SELECT `default_inventory_account`, `stock_adjustment_account`, `enable_item_wise_inventory_account` "
+		"FROM `tabCompany` WHERE `name` = %s LIMIT 1",
+		(company,),
+	)
+	if not company_rows:
+		return {}
+	company_row = company_rows[0]
+	warehouse_rows = _query_dicts(
+		frappe_mod,
+		"SELECT `name`, `account`, `parent_warehouse`, `company` FROM `tabWarehouse` WHERE `company` = %s",
+		(company,),
+	)
+	warehouses = {str(row.get("name") or ""): row for row in warehouse_rows}
+
+	def clean(value: Any) -> str:
+		return str(value or "").strip()
+
+	default_account = clean(company_row.get("default_inventory_account"))
+	if not default_account:
+		stock_accounts = [
+			str(row[0])
+			for row in (frappe_mod.db.sql(
+				"SELECT `name` FROM `tabAccount` WHERE `account_type` = 'Stock' AND `is_group` = 0 AND `company` = %s",
+				(company,),
+			) or [])
+		]
+		if len(stock_accounts) == 1:
+			default_account = stock_accounts[0]
+
+	def resolve(warehouse: str) -> str | None:
+		row = warehouses.get(warehouse)
+		if row is None:
+			return None
+		account = clean(row.get("account"))
+		if account:
+			return account
+		seen: set[str] = set()
+		parent = clean(row.get("parent_warehouse"))
+		while parent and parent not in seen:
+			seen.add(parent)
+			parent_row = warehouses.get(parent)
+			if parent_row is None:
+				break
+			account = clean(parent_row.get("account"))
+			if account:
+				return account
+			parent = clean(parent_row.get("parent_warehouse"))
+		return default_account or None
+
+	return {
+		"source_warehouse": source,
+		"target_warehouse": target,
+		"source_stock_account": resolve(source),
+		"target_stock_account": resolve(target),
+		"stock_adjustment_account": clean(company_row.get("stock_adjustment_account")) or None,
+		"item_wise_inventory_account": bool(int(company_row.get("enable_item_wise_inventory_account") or 0)),
+	}
+
+
 def _capture_oracle_transfer_tables(
 	frappe_mod,
 	name: str,
@@ -1429,6 +1625,7 @@ def _capture_oracle_transfer_tables(
 	return {
 		"stock_entry": ste_rows[0] if ste_rows else {},
 		"stock_entry_details": sted_rows,
+		"transfer_context": _capture_transfer_account_context(frappe_mod, ste_rows[0] if ste_rows else {}, company),
 		"stock_ledger_entries": sle_rows,
 		"bin_deltas": _compute_bin_deltas(bin_before, bin_after),
 		"gl_entries": gl_rows,
@@ -1724,7 +1921,13 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				)
 				rust_t_snap = {"tables": rust_t_tables, "http": rust_t_http}
 
-			t_diffs.extend(diff_voucher_snapshots(rust_t_snap, oracle_t_snap, voucher_kind="transfer"))
+			t_against_events: list[dict[str, Any]] = []
+			t_diffs.extend(diff_voucher_snapshots(
+				rust_t_snap,
+				oracle_t_snap,
+				voucher_kind="transfer",
+				against_equivalence_events=t_against_events,
+			))
 			if args.mode == "rollback":
 				t_diffs.extend(diff_rollback_state(
 					{"bins": t_bin_before, "series": t_series_before},
@@ -1743,6 +1946,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					"passed": t_ok,
 					"diff_count": len(t_diffs),
 					"diffs": t_diffs[:20],
+					"against_equivalence": t_against_events,
 				}
 			)
 

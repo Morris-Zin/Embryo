@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 import unittest
@@ -193,6 +194,123 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 	}
 
 
+def _transfer_gl_row(account, debit, credit, against):
+	return {
+		"account": account,
+		"party_type": None,
+		"party": None,
+		"debit": debit,
+		"credit": credit,
+		"debit_in_account_currency": debit,
+		"credit_in_account_currency": credit,
+		"account_currency": "USD",
+		"against": against,
+		"against_voucher_type": None,
+		"cost_center": "Main - KMD",
+		"fiscal_year": "2026",
+		"is_opening": "No",
+		"is_advance": "No",
+		"is_cancelled": 0,
+	}
+
+
+def _sample_transfer_snapshot(
+	*,
+	voucher_no="MAT-STE-2026-00001",
+	residual="credit",
+	adjustment_against="Stock - Dist Hub 1 - KMD",
+):
+	source = "Stock - Dist Hub 1 - KMD"
+	target = "Stock - Shop 2 - KMD"
+	adjustment = "Stock Adjustment - KMD"
+	if residual == "credit":
+		gl_rows = [
+			_transfer_gl_row(target, "0.75", "0", adjustment),
+			_transfer_gl_row(source, "0", "0.74", adjustment),
+			_transfer_gl_row(adjustment, "0", "0.01", adjustment_against),
+		]
+	elif residual == "debit":
+		gl_rows = [
+			_transfer_gl_row(target, "0.74", "0", adjustment),
+			_transfer_gl_row(source, "0", "0.75", adjustment),
+			_transfer_gl_row(adjustment, "0.01", "0", adjustment_against),
+		]
+	elif residual == "zero":
+		gl_rows = [
+			_transfer_gl_row(target, "0.74", "0", adjustment),
+			_transfer_gl_row(source, "0", "0.74", adjustment),
+		]
+	else:
+		raise ValueError(residual)
+	return {
+		"tables": {
+			"stock_entry": {
+				"stock_entry_type": "Material Transfer",
+				"purpose": "Material Transfer",
+				"company": "Khit Me Distribution",
+				"posting_date": "2026-12-05",
+				"from_warehouse": "Dist Hub 1 - KMD",
+				"to_warehouse": "Shop 2 - KMD",
+				"add_to_transit": 0,
+				"total_outgoing_value": "0.74",
+				"total_incoming_value": "0.74",
+				"value_difference": "0",
+				"total_amount": "0.74",
+				"docstatus": 1,
+			},
+			"stock_entry_details": [
+				{
+					"idx": 1,
+					"item_code": "KM-00001",
+					"s_warehouse": "Dist Hub 1 - KMD",
+					"t_warehouse": "Shop 2 - KMD",
+					"qty": "1",
+					"transfer_qty": "1",
+					"uom": "Nos",
+					"stock_uom": "Nos",
+					"conversion_factor": "1",
+					"basic_rate": "0.74",
+					"valuation_rate": "0.74",
+					"basic_amount": "0.74",
+					"amount": "0.74",
+					"expense_account": adjustment,
+					"cost_center": "Main - KMD",
+				}
+			],
+			"transfer_context": {
+				"source_warehouse": "Dist Hub 1 - KMD",
+				"target_warehouse": "Shop 2 - KMD",
+				"source_stock_account": source,
+				"target_stock_account": target,
+				"stock_adjustment_account": adjustment,
+				"item_wise_inventory_account": False,
+			},
+			"stock_ledger_entries": [],
+			"bin_deltas": {},
+			"gl_entries": gl_rows,
+			"payment_ledger_entries": [],
+			"series_deltas": {},
+			"idempotency_log": {
+				"idempotency_key": "Administrator:transfer:v1",
+				"reference_doctype": "Stock Entry",
+				"reference_name": voucher_no,
+				"request_fingerprint": "abc",
+			},
+			"profit_dirty_range_added": 0,
+		},
+		"http": {
+			"status_code": 200,
+			"body": {
+				"message": {
+					"voucher_no": voucher_no,
+					"doctype": "Stock Entry",
+					"receipt_payload": {"voucher_no": voucher_no},
+				}
+			},
+		},
+	}
+
+
 class TestRustOracleDiff(unittest.TestCase):
 	def test_refuses_live_stack_urls_and_sites(self):
 		for bad_url in ("http://khitmee.localhost:8080", "http://127.0.0.1:18085"):
@@ -212,6 +330,115 @@ class TestRustOracleDiff(unittest.TestCase):
 		oracle = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317831", sle_queue="[[10.0, 26.46]]")
 		diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
 		self.assertEqual(diffs, [])
+
+	def test_transfer_against_equivalence_accepts_pair_for_both_residual_signs(self):
+		source = "Stock - Dist Hub 1 - KMD"
+		target = "Stock - Shop 2 - KMD"
+		for residual in ("credit", "debit"):
+			for rust_against, oracle_against in ((source, source), (source, target), (target, source), (target, target)):
+				with self.subTest(residual=residual, rust_against=rust_against, oracle_against=oracle_against):
+					rust = _sample_transfer_snapshot(residual=residual, adjustment_against=rust_against)
+					oracle = _sample_transfer_snapshot(residual=residual, adjustment_against=oracle_against)
+					events = []
+					diffs = rod.diff_voucher_snapshots(
+						rust,
+						oracle,
+						voucher_kind="transfer",
+						against_equivalence_events=events,
+					)
+					self.assertEqual(diffs, [])
+					self.assertEqual(len(events), 1)
+					self.assertEqual(events[0]["kind"], "against_equivalence")
+					self.assertEqual(rust["tables"]["gl_entries"][2]["against"], rust_against)
+					self.assertEqual(oracle["tables"]["gl_entries"][2]["against"], oracle_against)
+
+	def test_transfer_against_negative_mutations_still_reject(self):
+		oracle = _sample_transfer_snapshot(adjustment_against="Stock - Shop 2 - KMD")
+
+		def wrong_counterpart(snap):
+			snap["tables"]["gl_entries"][2]["against"] = "Sales - KMD"
+
+		def wrong_amount(snap):
+			snap["tables"]["gl_entries"][2]["credit"] = "0.02"
+
+		def wrong_account(snap):
+			snap["tables"]["gl_entries"][2]["account"] = "Stock Expenses - KMD"
+
+		def wrong_cost_center(snap):
+			snap["tables"]["gl_entries"][2]["cost_center"] = "Other - KMD"
+
+		def wrong_row_count(snap):
+			snap["tables"]["gl_entries"].append(dict(snap["tables"]["gl_entries"][0]))
+
+		def unrelated_voucher(snap):
+			snap["tables"]["stock_entry"]["purpose"] = "Material Issue"
+			snap["tables"]["stock_entry"]["stock_entry_type"] = "Material Issue"
+
+		for label, mutate in (
+			("wrong_counterpart", wrong_counterpart),
+			("wrong_amount", wrong_amount),
+			("wrong_account", wrong_account),
+			("wrong_cost_center", wrong_cost_center),
+			("wrong_row_count", wrong_row_count),
+			("unrelated_voucher", unrelated_voucher),
+		):
+			with self.subTest(label=label):
+				rust = _sample_transfer_snapshot()
+				mutate(rust)
+				events = []
+				diffs = rod.diff_voucher_snapshots(
+					rust,
+					oracle,
+					voucher_kind="transfer",
+					against_equivalence_events=events,
+				)
+				self.assertTrue(diffs, label)
+
+		for mutate_side in ("rust", "oracle"):
+			with self.subTest(mutate_side=mutate_side):
+				rust = _sample_transfer_snapshot()
+				oracle_snap = copy.deepcopy(oracle)
+				(wrong_counterpart(rust) if mutate_side == "rust" else wrong_counterpart(oracle_snap))
+				self.assertTrue(rod.diff_voucher_snapshots(rust, oracle_snap, voucher_kind="transfer"))
+
+	def test_transfer_exact_shape_outside_equivalence_stays_exact(self):
+		zero_rust = _sample_transfer_snapshot(residual="zero")
+		zero_oracle = _sample_transfer_snapshot(residual="zero")
+		events = []
+		self.assertEqual(
+			rod.diff_voucher_snapshots(
+				zero_rust,
+				zero_oracle,
+				voucher_kind="transfer",
+				against_equivalence_events=events,
+			),
+			[],
+		)
+		self.assertEqual(events, [])
+
+		source = "Stock In Hand - KMD"
+		adjustment = "Stock Adjustment - KMD"
+		same_account = _sample_transfer_snapshot()
+		same_account["tables"]["transfer_context"]["source_stock_account"] = source
+		same_account["tables"]["transfer_context"]["target_stock_account"] = source
+		same_account["tables"]["gl_entries"] = [
+			_transfer_gl_row(source, "0.01", "0", adjustment),
+			_transfer_gl_row(adjustment, "0", "0.01", source),
+		]
+		self.assertEqual(
+			rod.diff_voucher_snapshots(
+				copy.deepcopy(same_account),
+				same_account,
+				voucher_kind="transfer",
+				against_equivalence_events=events,
+			),
+			[],
+		)
+		self.assertEqual(events, [])
+
+		mismatched_zero = copy.deepcopy(zero_oracle)
+		mismatched_zero["tables"]["gl_entries"][0]["against"] = "Sales - KMD"
+		self.assertTrue(rod.diff_voucher_snapshots(zero_rust, mismatched_zero, voucher_kind="transfer"))
 
 	def test_detects_exact_decimal_stock_queue_and_gl_imbalance(self):
 		rust = _sample_sale_snapshot(grand_total="76.19", sle_queue="[[9.0, 26.46]]")

@@ -1391,6 +1391,14 @@ impl DirectLedgerEngine {
         );
 
         if let Some(series_before) = parity_series_before {
+            let transfer_context = json!({
+                "source_warehouse": src.name.clone(),
+                "target_warehouse": dst.name.clone(),
+                "source_stock_account": src_account,
+                "target_stock_account": dst_account,
+                "stock_adjustment_account": stock_adj_account,
+                "item_wise_inventory_account": g.enable_item_wise_inventory_account,
+            });
             // Read back ACTUAL MariaDB rows & deltas inside the tx BEFORE rollback (#53 finding #6).
             let tables = read_back_transfer_parity_tables(
                 &mut tx,
@@ -1401,6 +1409,7 @@ impl DirectLedgerEngine {
                 &series_before,
                 &parity_prefixes,
                 key,
+                transfer_context,
             )
             .await?;
             tx.rollback().await?;
@@ -3693,6 +3702,7 @@ async fn read_back_transfer_parity_tables(
     series_before: &BTreeMap<String, i64>,
     series_prefixes: &[&str],
     idem_key: &str,
+    transfer_context: Value,
 ) -> Result<Value, EngineError> {
     let se_sql = format!(
         "SELECT `stock_entry_type`, `purpose`, `company`, `posting_date`, `from_warehouse`, \
@@ -3770,6 +3780,7 @@ async fn read_back_transfer_parity_tables(
     Ok(json!({
         "stock_entry": se_json,
         "stock_entry_details": sed_json,
+        "transfer_context": transfer_context,
         "stock_ledger_entries": read_back_sle_json(tx, "Stock Entry", ste_name).await?,
         "bin_deltas": Value::Object(read_back_bin_deltas(tx, bin_pairs, bins_before).await?),
         "gl_entries": read_back_gl_json(tx, "Stock Entry", ste_name).await?,
