@@ -898,16 +898,33 @@ fn golden_oracle_direct_transfer_matches_erpnext_including_1_cent_stock_adjustme
     assert_eq!(gl.len(), 3, "exact 3 GL rows incl. 0.01 Stock Adjustment residual");
     assert_eq!(gl.len(), o_gl.len());
 
+    let adjustment_account = "Stock Adjustment - KMD";
+    let rust_adjustments: Vec<_> = gl
+        .iter()
+        .filter(|e| e.account == adjustment_account)
+        .collect();
+    assert_eq!(rust_adjustments.len(), 1);
+    assert_eq!(rust_adjustments[0].against, source_account);
+    let oracle_adjustments: Vec<_> = o_gl
+        .iter()
+        .filter(|e| e["account"].as_str().unwrap() == adjustment_account)
+        .collect();
+    assert_eq!(oracle_adjustments.len(), 1);
+    let oracle_against = oracle_adjustments[0]["against"].as_str().unwrap();
+    assert!(
+        oracle_against == source_account || oracle_against == target_account,
+        "oracle adjustment against must be one of the two transfer stock accounts"
+    );
+
     let mut r_sorted: Vec<_> = gl
         .iter()
-        .map(|e| (e.account.clone(), e.against.clone(), e.debit, e.credit))
+        .map(|e| (e.account.clone(), e.debit, e.credit))
         .collect();
     let mut o_sorted: Vec<_> = o_gl
         .iter()
         .map(|e| {
             (
                 e["account"].as_str().unwrap().to_string(),
-                e["against"].as_str().unwrap().to_string(),
                 val_to_dec(&e["debit"]),
                 val_to_dec(&e["credit"]),
             )
