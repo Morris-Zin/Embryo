@@ -695,9 +695,6 @@ fn build_day_invoice_key_counts_sql(
         None => String::new(),
     };
 
-    // Exact rendered row count matching `invoice_batches.py:125-133`:
-    // `1 + COUNT(sii.name) + SUM(packed_count)` where packed_count counts `tabPacked Item`
-    // rows for `(si.name, sii.item_code)`.
     format!(
         "SELECT {rs_prefix}\
             `si`.`name`, \
@@ -820,7 +817,6 @@ pub async fn run_invoice_detail_page(
     };
     let page = filters.invoice_page.unwrap_or(1);
 
-    // 1. Authorization & fail-closed permission check (0 RTT for Admin, 1 batched RTT otherwise).
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
     let link_filters = collect_link_filters(filter_map);
