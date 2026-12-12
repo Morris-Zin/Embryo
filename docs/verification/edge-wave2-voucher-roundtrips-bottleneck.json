@@ -1,0 +1,823 @@
+{
+  "attribution_summary": {
+    "commit": "durable COMMIT medians are only about 0.6-1.0 ms in the main attribution run; roughly 2% of sale-200L wall and at most about 11% of transfer-3L wall.",
+    "composition": "3 pre-lock auth/authorization trips; BEGIN; RTT1 idempotency reservation + canonical Item-before-Bin FOR UPDATE reads + clock/settings/warehouse; RTT2 company/master/pricing/valuation reads; naming-series allocation; one multi-statement row write batch; COMMIT.",
+    "dominant_time": "server-side execution of RTT2 valuation/master reads and the row-write batch dominates, especially at 200 lines. Client transport/decode residual is only about 12-19% of client SQL time even when interpreted as an upper bound, and much of it is row/payload decoding that batch fusion would not remove.",
+    "lock_window": "lock windows are dominated by server execution inside RTT2 and row writes plus Rust valuation/write construction, not by discrete round-trip waits.",
+    "round_trips": "exactly 9 per non-administrator voucher for every workload; fixed cost 9 and per-line round-trip slope 0. Five round trips (RTT1 acquisition batch, RTT2, series allocation, write batch, COMMIT) are wholly or partly inside the Item/Bin lock window."
+  },
+  "baseline": {
+    "edge_binary_sha256": "72f6cb2a29c2f7bd2318e8d5ad3ea789c06b74dae02c8cab48f933d895d57efa",
+    "receipt_created_at_tree_commit": "aba56963020a6679eb1a03fe390ce4fb4a05f2ab",
+    "rust_tooling_commits_do_not_change_binary": true,
+    "source_commit": "eaca07fc"
+  },
+  "cases": {
+    "sale_200L": {
+      "authz_before_lock": {
+        "client_ms_median": 1.447,
+        "pct_clean_wall": 3.8,
+        "round_trips": 3
+      },
+      "class_attribution": {
+        "client_elapsed_ms_median": {
+          "auth_session": 0.277,
+          "authz_context": 0.595,
+          "naming_series": 0.272,
+          "role_docperm": 0.575,
+          "row_write_batch": 16.032,
+          "rtt1_idempotency_item_bin_locks": 2.553,
+          "rtt2_master_valuation_reads": 10.552,
+          "tx_begin": 0.058,
+          "tx_commit": 1.015
+        },
+        "server_execution_estimate_ms_median": {
+          "auth_session": 0.217,
+          "authz_context": 0.535,
+          "naming_series": 0.212,
+          "role_docperm": 0.515,
+          "row_write_batch": 15.972,
+          "rtt1_idempotency_item_bin_locks": 2.493,
+          "rtt2_master_valuation_reads": 10.492,
+          "tx_begin": 0.0,
+          "tx_commit": 0.955
+        },
+        "statements_per_voucher_median": {
+          "auth_session": 1.0,
+          "authz_context": 1.0,
+          "naming_series": 2.0,
+          "role_docperm": 3.0,
+          "row_write_batch": 9.0,
+          "rtt1_idempotency_item_bin_locks": 7.0,
+          "rtt2_master_valuation_reads": 12.0,
+          "tx_begin": 0.0,
+          "tx_commit": 0.0
+        }
+      },
+      "clean_wall_ms": {
+        "n": 42,
+        "pooled": {
+          "max": 123.912,
+          "median": 38.485,
+          "min": 34.634,
+          "q1": 36.707,
+          "q3": 46.253
+        },
+        "run_medians": [
+          46.196,
+          37.082
+        ],
+        "samples_ms": [
+          49.402,
+          44.194,
+          66.071,
+          123.912,
+          73.767,
+          52.456,
+          82.492,
+          53.015,
+          45.646,
+          49.228,
+          46.196,
+          74.164,
+          47.446,
+          38.421,
+          46.124,
+          35.756,
+          44.787,
+          42.874,
+          37.348,
+          34.952,
+          35.084,
+          37.531,
+          36.916,
+          35.295,
+          36.061,
+          36.133,
+          36.788,
+          38.476,
+          38.494,
+          35.735,
+          37.554,
+          41.693,
+          46.272,
+          40.16,
+          37.082,
+          37.09,
+          34.634,
+          35.042,
+          36.268,
+          37.647,
+          39.031,
+          36.68
+        ]
+      },
+      "durable_commit": {
+        "note": "COMMIT with innodb_flush_log_at_trx_commit=1; client-observed durable commit upper bound, not a pure fsync counter",
+        "pct_clean_wall": 2.6,
+        "tx_commit_client_ms_median": 1.015
+      },
+      "line_count": 200,
+      "lock_window": {
+        "bound_method": "lower bound starts when the lock-acquiring RTT1 completes; upper bound starts at RTT1 client-call start because the exact statement instant inside the multi-statement batch is not client-visible",
+        "lower_bound_ms": {
+          "max": 41.80288314819336,
+          "median": 31.959056854248047,
+          "min": 28.912067413330078
+        },
+        "lower_bound_pct_clean_wall": 83.0,
+        "round_trips_including_acquire": 5.0,
+        "upper_bound_ms": {
+          "max": 46.49662971496582,
+          "median": 34.526824951171875,
+          "min": 31.450986862182617
+        }
+      },
+      "round_trips_per_line": 0.045,
+      "round_trips_per_voucher": 9.0,
+      "roundtrip_fixed_cost_vs_line_slope": {
+        "fixed_round_trips": 9.0,
+        "note": "count is invariant at 3, 20 and 200 lines because item, valuation and write work is already inside multi-statement or multi-row batches",
+        "slope_round_trips_per_line": 0.0
+      },
+      "slowlog_server_split_diagnostic": {
+        "client_minus_server_by_class_ms_median": {
+          "auth_session": 0.101,
+          "authz_context": 0.121,
+          "naming_series": 0.123,
+          "role_docperm": 0.115,
+          "row_write_batch": 0.461,
+          "rtt1_idempotency_item_bin_locks": 0.237,
+          "rtt2_master_valuation_reads": 0.448,
+          "tx_begin": 0.054,
+          "tx_commit": 0.084
+        },
+        "client_minus_server_total_ms_median": 1.78,
+        "client_sql_total_ms_median": 36.856,
+        "n": 3,
+        "server_share_of_client_sql_pct": 94.9,
+        "server_total_ms_median": 34.986
+      },
+      "sql_client_elapsed_total_ms": {
+        "max": 44.030977,
+        "median": 32.893640000000005,
+        "min": 29.950977
+      },
+      "statements_per_voucher": 35.0
+    },
+    "sale_20L": {
+      "authz_before_lock": {
+        "client_ms_median": 1.246,
+        "pct_clean_wall": 11.6,
+        "round_trips": 3
+      },
+      "class_attribution": {
+        "client_elapsed_ms_median": {
+          "auth_session": 0.173,
+          "authz_context": 0.507,
+          "naming_series": 0.182,
+          "role_docperm": 0.566,
+          "row_write_batch": 3.109,
+          "rtt1_idempotency_item_bin_locks": 0.826,
+          "rtt2_master_valuation_reads": 2.14,
+          "tx_begin": 0.065,
+          "tx_commit": 0.688
+        },
+        "server_execution_estimate_ms_median": {
+          "auth_session": 0.113,
+          "authz_context": 0.447,
+          "naming_series": 0.122,
+          "role_docperm": 0.506,
+          "row_write_batch": 3.049,
+          "rtt1_idempotency_item_bin_locks": 0.766,
+          "rtt2_master_valuation_reads": 2.08,
+          "tx_begin": 0.005,
+          "tx_commit": 0.628
+        },
+        "statements_per_voucher_median": {
+          "auth_session": 1.0,
+          "authz_context": 1.0,
+          "naming_series": 2.0,
+          "role_docperm": 3.0,
+          "row_write_batch": 9.0,
+          "rtt1_idempotency_item_bin_locks": 7.0,
+          "rtt2_master_valuation_reads": 12.0,
+          "tx_begin": 0.0,
+          "tx_commit": 0.0
+        }
+      },
+      "clean_wall_ms": {
+        "n": 42,
+        "pooled": {
+          "max": 17.905,
+          "median": 10.785,
+          "min": 9.197,
+          "q1": 10.127,
+          "q3": 11.793
+        },
+        "run_medians": [
+          11.077,
+          10.283
+        ],
+        "samples_ms": [
+          10.438,
+          17.822,
+          10.253,
+          9.823,
+          9.197,
+          11.35,
+          10.855,
+          11.453,
+          10.127,
+          9.978,
+          17.905,
+          14.971,
+          14.736,
+          10.801,
+          10.769,
+          14.311,
+          14.985,
+          11.007,
+          11.077,
+          13.962,
+          13.597,
+          11.716,
+          10.669,
+          11.818,
+          14.203,
+          9.757,
+          10.017,
+          10.283,
+          10.184,
+          10.281,
+          10.684,
+          9.934,
+          10.998,
+          9.349,
+          11.278,
+          10.803,
+          10.127,
+          12.668,
+          10.358,
+          9.836,
+          9.893,
+          9.707
+        ]
+      },
+      "durable_commit": {
+        "note": "COMMIT with innodb_flush_log_at_trx_commit=1; client-observed durable commit upper bound, not a pure fsync counter",
+        "pct_clean_wall": 6.4,
+        "tx_commit_client_ms_median": 0.688
+      },
+      "line_count": 20,
+      "lock_window": {
+        "bound_method": "lower bound starts when the lock-acquiring RTT1 completes; upper bound starts at RTT1 client-call start because the exact statement instant inside the multi-statement batch is not client-visible",
+        "lower_bound_ms": {
+          "max": 9.489774703979492,
+          "median": 6.765127182006836,
+          "min": 6.3419342041015625
+        },
+        "lower_bound_pct_clean_wall": 62.7,
+        "round_trips_including_acquire": 5.0,
+        "upper_bound_ms": {
+          "max": 10.402441024780273,
+          "median": 7.654666900634766,
+          "min": 7.128715515136719
+        }
+      },
+      "round_trips_per_line": 0.45,
+      "round_trips_per_voucher": 9.0,
+      "roundtrip_fixed_cost_vs_line_slope": {
+        "fixed_round_trips": 9.0,
+        "note": "count is invariant at 3, 20 and 200 lines because item, valuation and write work is already inside multi-statement or multi-row batches",
+        "slope_round_trips_per_line": 0.0
+      },
+      "slowlog_server_split_diagnostic": {
+        "client_minus_server_by_class_ms_median": {
+          "auth_session": 0.078,
+          "authz_context": 0.074,
+          "naming_series": 0.082,
+          "role_docperm": 0.108,
+          "row_write_batch": 0.286,
+          "rtt1_idempotency_item_bin_locks": 0.167,
+          "rtt2_master_valuation_reads": 0.31,
+          "tx_begin": 0.051,
+          "tx_commit": 0.114
+        },
+        "client_minus_server_total_ms_median": 1.282,
+        "client_sql_total_ms_median": 10.702,
+        "n": 3,
+        "server_share_of_client_sql_pct": 88.0,
+        "server_total_ms_median": 9.42
+      },
+      "sql_client_elapsed_total_ms": {
+        "max": 11.041437,
+        "median": 8.349087,
+        "min": 7.736929
+      },
+      "statements_per_voucher": 35.0
+    },
+    "sale_3L": {
+      "authz_before_lock": {
+        "client_ms_median": 1.166,
+        "pct_clean_wall": 15.3,
+        "round_trips": 3
+      },
+      "class_attribution": {
+        "client_elapsed_ms_median": {
+          "auth_session": 0.166,
+          "authz_context": 0.459,
+          "naming_series": 0.163,
+          "role_docperm": 0.541,
+          "row_write_batch": 1.88,
+          "rtt1_idempotency_item_bin_locks": 0.621,
+          "rtt2_master_valuation_reads": 1.287,
+          "tx_begin": 0.06,
+          "tx_commit": 0.608
+        },
+        "server_execution_estimate_ms_median": {
+          "auth_session": 0.106,
+          "authz_context": 0.399,
+          "naming_series": 0.103,
+          "role_docperm": 0.481,
+          "row_write_batch": 1.82,
+          "rtt1_idempotency_item_bin_locks": 0.561,
+          "rtt2_master_valuation_reads": 1.227,
+          "tx_begin": 0.0,
+          "tx_commit": 0.548
+        },
+        "statements_per_voucher_median": {
+          "auth_session": 1.0,
+          "authz_context": 1.0,
+          "naming_series": 2.0,
+          "role_docperm": 3.0,
+          "row_write_batch": 9.0,
+          "rtt1_idempotency_item_bin_locks": 7.0,
+          "rtt2_master_valuation_reads": 12.0,
+          "tx_begin": 0.0,
+          "tx_commit": 0.0
+        }
+      },
+      "clean_wall_ms": {
+        "n": 42,
+        "pooled": {
+          "max": 11.9,
+          "median": 7.595,
+          "min": 5.941,
+          "q1": 7.133,
+          "q3": 9.031
+        },
+        "run_medians": [
+          7.143,
+          8.44
+        ],
+        "samples_ms": [
+          7.187,
+          7.022,
+          6.574,
+          6.668,
+          7.482,
+          6.991,
+          8.288,
+          9.282,
+          8.561,
+          7.573,
+          6.014,
+          5.941,
+          6.775,
+          6.438,
+          7.131,
+          6.387,
+          7.171,
+          7.431,
+          9.307,
+          7.858,
+          7.143,
+          11.24,
+          7.616,
+          8.241,
+          7.193,
+          10.043,
+          9.476,
+          9.063,
+          7.57,
+          10.808,
+          7.82,
+          7.344,
+          7.738,
+          9.47,
+          9.627,
+          11.9,
+          8.355,
+          7.137,
+          7.057,
+          8.935,
+          9.278,
+          8.44
+        ]
+      },
+      "durable_commit": {
+        "note": "COMMIT with innodb_flush_log_at_trx_commit=1; client-observed durable commit upper bound, not a pure fsync counter",
+        "pct_clean_wall": 8.0,
+        "tx_commit_client_ms_median": 0.608
+      },
+      "line_count": 3,
+      "lock_window": {
+        "bound_method": "lower bound starts when the lock-acquiring RTT1 completes; upper bound starts at RTT1 client-call start because the exact statement instant inside the multi-statement batch is not client-visible",
+        "lower_bound_ms": {
+          "max": 5.909919738769531,
+          "median": 4.456043243408203,
+          "min": 3.532886505126953
+        },
+        "lower_bound_pct_clean_wall": 58.7,
+        "round_trips_including_acquire": 5.0,
+        "upper_bound_ms": {
+          "max": 6.5631866455078125,
+          "median": 5.113363265991211,
+          "min": 4.15349006652832
+        }
+      },
+      "round_trips_per_line": 3.0,
+      "round_trips_per_voucher": 9.0,
+      "roundtrip_fixed_cost_vs_line_slope": {
+        "fixed_round_trips": 9.0,
+        "note": "count is invariant at 3, 20 and 200 lines because item, valuation and write work is already inside multi-statement or multi-row batches",
+        "slope_round_trips_per_line": 0.0
+      },
+      "slowlog_server_split_diagnostic": {
+        "client_minus_server_by_class_ms_median": {
+          "auth_session": 0.088,
+          "authz_context": 0.102,
+          "naming_series": 0.09,
+          "role_docperm": 0.106,
+          "row_write_batch": 0.259,
+          "rtt1_idempotency_item_bin_locks": 0.167,
+          "rtt2_master_valuation_reads": 0.307,
+          "tx_begin": 0.04,
+          "tx_commit": 0.065
+        },
+        "client_minus_server_total_ms_median": 1.228,
+        "client_sql_total_ms_median": 8.872,
+        "n": 3,
+        "server_share_of_client_sql_pct": 86.2,
+        "server_total_ms_median": 7.644
+      },
+      "sql_client_elapsed_total_ms": {
+        "max": 7.350999,
+        "median": 5.981298000000001,
+        "min": 4.989248
+      },
+      "statements_per_voucher": 35.0
+    },
+    "transfer_20L": {
+      "authz_before_lock": {
+        "client_ms_median": 1.165,
+        "pct_clean_wall": 13.8,
+        "round_trips": 3
+      },
+      "class_attribution": {
+        "client_elapsed_ms_median": {
+          "auth_session": 0.192,
+          "authz_context": 0.526,
+          "naming_series": 0.179,
+          "role_docperm": 0.447,
+          "row_write_batch": 3.002,
+          "rtt1_idempotency_item_bin_locks": 0.707,
+          "rtt2_master_valuation_reads": 0.873,
+          "tx_begin": 0.062,
+          "tx_commit": 0.724
+        },
+        "server_execution_estimate_ms_median": {
+          "auth_session": 0.132,
+          "authz_context": 0.466,
+          "naming_series": 0.119,
+          "role_docperm": 0.387,
+          "row_write_batch": 2.942,
+          "rtt1_idempotency_item_bin_locks": 0.647,
+          "rtt2_master_valuation_reads": 0.813,
+          "tx_begin": 0.002,
+          "tx_commit": 0.664
+        },
+        "statements_per_voucher_median": {
+          "auth_session": 1.0,
+          "authz_context": 1.0,
+          "naming_series": 2.0,
+          "role_docperm": 3.0,
+          "row_write_batch": 7.0,
+          "rtt1_idempotency_item_bin_locks": 7.0,
+          "rtt2_master_valuation_reads": 4.0,
+          "tx_begin": 0.0,
+          "tx_commit": 0.0
+        }
+      },
+      "clean_wall_ms": {
+        "n": 42,
+        "pooled": {
+          "max": 30.284,
+          "median": 8.415,
+          "min": 7.236,
+          "q1": 7.653,
+          "q3": 9.027
+        },
+        "run_medians": [
+          7.593,
+          8.756
+        ],
+        "samples_ms": [
+          7.521,
+          9.54,
+          7.24,
+          7.587,
+          7.364,
+          8.899,
+          8.044,
+          7.513,
+          7.508,
+          9.599,
+          8.423,
+          9.068,
+          7.494,
+          7.236,
+          7.311,
+          7.593,
+          8.733,
+          7.297,
+          7.974,
+          30.284,
+          8.511,
+          9.191,
+          8.846,
+          8.905,
+          8.408,
+          7.977,
+          12.464,
+          8.4,
+          8.759,
+          9.436,
+          8.716,
+          8.04,
+          8.387,
+          8.756,
+          9.758,
+          9.242,
+          9.781,
+          7.834,
+          8.19,
+          8.489,
+          8.066,
+          11.599
+        ]
+      },
+      "durable_commit": {
+        "note": "COMMIT with innodb_flush_log_at_trx_commit=1; client-observed durable commit upper bound, not a pure fsync counter",
+        "pct_clean_wall": 8.6,
+        "tx_commit_client_ms_median": 0.724
+      },
+      "line_count": 20,
+      "lock_window": {
+        "bound_method": "lower bound starts when the lock-acquiring RTT1 completes; upper bound starts at RTT1 client-call start because the exact statement instant inside the multi-statement batch is not client-visible",
+        "lower_bound_ms": {
+          "max": 7.593870162963867,
+          "median": 5.786895751953125,
+          "min": 5.118131637573242
+        },
+        "lower_bound_pct_clean_wall": 68.8,
+        "round_trips_including_acquire": 5.0,
+        "upper_bound_ms": {
+          "max": 8.379697799682617,
+          "median": 6.551265716552734,
+          "min": 5.757570266723633
+        }
+      },
+      "round_trips_per_line": 0.45,
+      "round_trips_per_voucher": 9.0,
+      "roundtrip_fixed_cost_vs_line_slope": {
+        "fixed_round_trips": 9.0,
+        "note": "count is invariant at 3, 20 and 200 lines because item, valuation and write work is already inside multi-statement or multi-row batches",
+        "slope_round_trips_per_line": 0.0
+      },
+      "slowlog_server_split_diagnostic": {
+        "client_minus_server_by_class_ms_median": {
+          "auth_session": 0.102,
+          "authz_context": 0.114,
+          "naming_series": 0.085,
+          "role_docperm": 0.136,
+          "row_write_batch": 0.29,
+          "rtt1_idempotency_item_bin_locks": 0.212,
+          "rtt2_master_valuation_reads": 0.21,
+          "tx_begin": 0.073,
+          "tx_commit": 0.125
+        },
+        "client_minus_server_total_ms_median": 1.336,
+        "client_sql_total_ms_median": 8.859,
+        "n": 3,
+        "server_share_of_client_sql_pct": 84.6,
+        "server_total_ms_median": 7.494
+      },
+      "sql_client_elapsed_total_ms": {
+        "max": 8.615068,
+        "median": 6.776803,
+        "min": 6.028913999999999
+      },
+      "statements_per_voucher": 25.0
+    },
+    "transfer_3L": {
+      "authz_before_lock": {
+        "client_ms_median": 1.12,
+        "pct_clean_wall": 17.6,
+        "round_trips": 3
+      },
+      "class_attribution": {
+        "client_elapsed_ms_median": {
+          "auth_session": 0.18,
+          "authz_context": 0.508,
+          "naming_series": 0.187,
+          "role_docperm": 0.432,
+          "row_write_batch": 1.411,
+          "rtt1_idempotency_item_bin_locks": 0.703,
+          "rtt2_master_valuation_reads": 0.857,
+          "tx_begin": 0.057,
+          "tx_commit": 0.638
+        },
+        "server_execution_estimate_ms_median": {
+          "auth_session": 0.12,
+          "authz_context": 0.448,
+          "naming_series": 0.127,
+          "role_docperm": 0.372,
+          "row_write_batch": 1.351,
+          "rtt1_idempotency_item_bin_locks": 0.643,
+          "rtt2_master_valuation_reads": 0.797,
+          "tx_begin": 0.0,
+          "tx_commit": 0.578
+        },
+        "statements_per_voucher_median": {
+          "auth_session": 1.0,
+          "authz_context": 1.0,
+          "naming_series": 2.0,
+          "role_docperm": 3.0,
+          "row_write_batch": 7.0,
+          "rtt1_idempotency_item_bin_locks": 7.0,
+          "rtt2_master_valuation_reads": 4.0,
+          "tx_begin": 0.0,
+          "tx_commit": 0.0
+        }
+      },
+      "clean_wall_ms": {
+        "n": 42,
+        "pooled": {
+          "max": 24.708,
+          "median": 6.379,
+          "min": 5.082,
+          "q1": 5.7,
+          "q3": 7.754
+        },
+        "run_medians": [
+          5.681,
+          7.766
+        ],
+        "samples_ms": [
+          5.952,
+          5.495,
+          5.962,
+          5.759,
+          5.267,
+          6.182,
+          5.541,
+          5.454,
+          5.082,
+          5.681,
+          5.174,
+          5.203,
+          5.809,
+          5.681,
+          6.195,
+          6.276,
+          5.55,
+          5.761,
+          5.592,
+          6.326,
+          5.934,
+          7.194,
+          7.023,
+          7.527,
+          8.305,
+          7.854,
+          7.538,
+          7.719,
+          7.766,
+          9.086,
+          24.708,
+          24.127,
+          10.091,
+          7.181,
+          6.432,
+          7.239,
+          9.409,
+          8.732,
+          7.241,
+          7.863,
+          7.858,
+          7.476
+        ]
+      },
+      "durable_commit": {
+        "note": "COMMIT with innodb_flush_log_at_trx_commit=1; client-observed durable commit upper bound, not a pure fsync counter",
+        "pct_clean_wall": 10.0,
+        "tx_commit_client_ms_median": 0.638
+      },
+      "line_count": 3,
+      "lock_window": {
+        "bound_method": "lower bound starts when the lock-acquiring RTT1 completes; upper bound starts at RTT1 client-call start because the exact statement instant inside the multi-statement batch is not client-visible",
+        "lower_bound_ms": {
+          "max": 4.556894302368164,
+          "median": 3.5028457641601562,
+          "min": 3.0870437622070312
+        },
+        "lower_bound_pct_clean_wall": 54.9,
+        "round_trips_including_acquire": 5.0,
+        "upper_bound_ms": {
+          "max": 5.213022232055664,
+          "median": 4.254817962646484,
+          "min": 3.780364990234375
+        }
+      },
+      "round_trips_per_line": 3.0,
+      "round_trips_per_voucher": 9.0,
+      "roundtrip_fixed_cost_vs_line_slope": {
+        "fixed_round_trips": 9.0,
+        "note": "count is invariant at 3, 20 and 200 lines because item, valuation and write work is already inside multi-statement or multi-row batches",
+        "slope_round_trips_per_line": 0.0
+      },
+      "slowlog_server_split_diagnostic": {
+        "client_minus_server_by_class_ms_median": {
+          "auth_session": 0.108,
+          "authz_context": 0.107,
+          "naming_series": 0.097,
+          "role_docperm": 0.122,
+          "row_write_batch": 0.252,
+          "rtt1_idempotency_item_bin_locks": 0.207,
+          "rtt2_master_valuation_reads": 0.168,
+          "tx_begin": 0.054,
+          "tx_commit": 0.081
+        },
+        "client_minus_server_total_ms_median": 1.233,
+        "client_sql_total_ms_median": 6.631,
+        "n": 3,
+        "server_share_of_client_sql_pct": 81.3,
+        "server_total_ms_median": 5.394
+      },
+      "sql_client_elapsed_total_ms": {
+        "max": 6.015567,
+        "median": 5.0383379999999995,
+        "min": 4.531979
+      },
+      "statements_per_voucher": 25.0
+    }
+  },
+  "commands": {
+    "clean_wall": "KHITMEE_PROBE_DB_PASSWORD=<fixture-password> python3 tools/voucher_roundtrip_probe.py --samples 21 --warmups 3 --seed-prefix w2finalclean --include-transfers --json-out /tmp/w2finalclean-probe.json (repeated with w2finalclean2)",
+    "exact_attribution": "python3 tools/voucher_roundtrip_probe.py --samples 21 --warmups 3 --seed-prefix w2finaldiag --include-transfers --json-out /tmp/w2finaldiag-probe.json && python3 tools/voucher_roundtrip_attribution.py --seed-prefix w2finaldiag --samples 21 --warmups 3 --json-out /tmp/w2finaldiag-attr.json",
+    "private_edge": "baseline binary mounted read-only, KHITMEE_DB_SOCKET=/run/mysqld/mysqld.sock, KHITMEE_DB_POOL_MAX=8, RUST_LOG=info for wall or info,sqlx::query=debug for attribution",
+    "server_split": "restart private DB with --long-query-time=0; KHITMEE_PROBE_DB_PASSWORD=<fixture-password> python3 tools/voucher_roundtrip_probe.py --samples 3 --warmups 1 --seed-prefix w2slowmed --include-transfers; parse /var/lib/mysql/mariadb-slow.log"
+  },
+  "decision": "stop-negative-result",
+  "environment": {
+    "db_image": "mariadb:11.8",
+    "db_transport": "unix socket",
+    "durability": "private durable commits with innodb_flush_log_at_trx_commit=1 and innodb_flush_method=O_DIRECT",
+    "fixture": "/srv/khitmee-perf/year-db-runtime-profile-20261128.tar.gz restored privately; four missing current Khitmee DDL tables copied from khitmee-perf-db-1; zero probe rows before final measurement",
+    "oracle_url": "http://127.0.0.1:9 (deliberately unreachable so unnoticed fallback would fail)",
+    "performance_schema": "OFF; exact client round trips measured with sqlx instrumentation, server time cross-checked with slow query log",
+    "private_db_container": "khitmee-w2-voucher-roundtrips-db",
+    "private_edge_container": "khitmee-w2-voucher-roundtrips-edge-base",
+    "private_edge_url": "http://127.0.0.1:18110",
+    "shared_fixture_writes": "none; all measured vouchers committed only in the private restored database"
+  },
+  "materiality_analysis": {
+    "lock_holding_projection": "Even aggressive removal of one or two lock-window boundaries saves only fixed client boundary cost, while RTT2 and row-write server work remains. Given W2-5's null throughput result after a 25% lock-wait reduction, this does not meet the wave materiality bar.",
+    "negative_result": "Round-trip count is already architecturally collapsed: fixed 9 trips with zero per-line slope. The bottleneck is not packet count; it is server execution of batched valuation/master reads and row writes, with a small durable-commit component.",
+    "projection": "No safe round-trip fusion projects a 10% commit-path wall improvement. Fusing role DocPerm with auth removes at most one small fixed boundary (~0.1 ms class residual, about 1-2% of small-voucher wall) and does not shorten the lock window. RTT1/RTT2 fusion would preserve the same server reads and row decoding; naming-series/write fusion is constrained by invoice-name dependence and burn-on-failure semantics. BEGIN/COMMIT cannot be removed from durable posting. The large remaining time is server execution inside already batched statements.",
+    "threshold": "15% of the objective metric attributable to the component to change, or evidence projecting at least 10% improvement"
+  },
+  "measurement_method": {
+    "roundtrip_counting": "one sqlx::query record is one client-to-MariaDB call. raw_sql multi-statement batches are one COM_QUERY round trip regardless of the number of SQL statements. Groups are correlated by unique client_voucher_id and include auth, BEGIN, RTT1/RTT2, series allocation, write batch and COMMIT.",
+    "server_split": "MariaDB slow query log with long_query_time=0 on the private DB; per-statement Query_time values summed using the fixed statement layout and compared with sqlx elapsed for the same vouchers",
+    "transport_interpretation": "client-minus-server is an upper-bound residual containing unix-socket transport plus client row decode/serialization. The median BEGIN residual (about 0.04-0.07 ms) is the fixed round-trip floor; residuals of large read/write batches include row/payload work that merging batches would not eliminate.",
+    "wall_time": "measured in separate RUST_LOG=info clean runs so debug SQL text logging does not inflate the objective wall time"
+  },
+  "objective": "voucher-roundtrips",
+  "schema": "edge-wave2-bottleneck-v1",
+  "workload": {
+    "actor": "cashier@seasonal.invalid (non-administrator Khitmee Seasonal Cashier)",
+    "boundary": "end-to-end public HTTP POST on a warm persistent pool; one-time pool connection setup is excluded from per-voucher counts. A cold new connection adds SET sql_mode and SET SESSION transaction_isolation once per connection, not once per voucher.",
+    "concurrency": 1,
+    "public_http_endpoints": [
+      "submit_sale",
+      "submit_transfer"
+    ],
+    "sale": "cash sale, warehouse Shop 1 - KMD, customer KM-CUST-0001, Cash payment, qty 1, first N stocked items, 3/20/200 lines",
+    "samples_per_case": "21 in each of two clean-wall runs (42 pooled); 21 in the exact-attribution run; 3 in the slow-log server split",
+    "transfer": "direct Material Transfer Dist Hub 1 - KMD to Shop 2 - KMD, qty 1, 3/20 lines; the 20-line case repeats the native-capable first three low-residual items because arbitrary high-residual unique baskets correctly take the designed transfer_adjustment_account_order fallback",
+    "warmups_per_case": 3
+  }
+}
