@@ -109,6 +109,15 @@ def query_path_evidence(query):
 
 
 def voucher_class(row):
+    voucher_no = str(row.get("voucher_no") or "")
+    if voucher_no.startswith("ACC-PINV-"):
+        return "purchase_invoice_savedocs"
+    if voucher_no.startswith("MAT-PRE-"):
+        return "purchase_receipt_savedocs"
+    if voucher_no.startswith("ACC-SINV-"):
+        return "python_fallback_sale"
+    if voucher_no.startswith("MAT-STE-"):
+        return "python_fallback_transfer"
     if row["type"] == "purchase_receipt":
         return "purchase_receipt_savedocs"
     if row["type"] == "purchase_invoice":
@@ -218,7 +227,11 @@ def analyze(engine_path, k6_log):
         classification_basis = "sql_fingerprint" if path else "unclassified"
         if path is None and engine == "python" and correlation is not None:
             candidate = voucher_class(correlation)
-            if len(overlaps) == 1 or overlaps[0][0] >= overlaps[1][0] * 1.5:
+            voucher_no = str(correlation.get("voucher_no") or "")
+            if voucher_no.startswith(("ACC-PINV-", "MAT-PRE-", "ACC-SINV-", "MAT-STE-")):
+                path = candidate
+                classification_basis = "k6_voucher_prefix"
+            elif len(overlaps) == 1 or overlaps[0][0] >= overlaps[1][0] * 1.5:
                 path = candidate
                 classification_basis = "k6_time_correlation"
         if path is None:
@@ -260,6 +273,7 @@ def analyze(engine_path, k6_log):
             "max_rows_modified": stats(row["max_rows_modified"] for row in rows),
             "lock_wait_snapshots_total": sum(row["lock_wait_snapshots"] for row in rows),
             "sql_fingerprinted": sum(1 for row in rows if row["classification_basis"] == "sql_fingerprint"),
+            "voucher_prefix_correlated": sum(1 for row in rows if row["classification_basis"] == "k6_voucher_prefix"),
             "time_correlated": sum(1 for row in rows if row["classification_basis"] == "k6_time_correlation"),
             "endpoint_duration_ms": stats(row["correlation"]["duration_ms"] for row in correlated),
             "top_queries": summarize_queries(query_counter),
