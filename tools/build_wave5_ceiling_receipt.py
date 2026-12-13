@@ -319,6 +319,9 @@ def compare_arms(aggregated):
 
 def parity_summary(args):
     parity = {}
+    if args.gate_environment and Path(args.gate_environment).exists():
+        parity["gate_environment"] = artifact(args.gate_environment)
+        parity["gate_environment_values"] = read_json(args.gate_environment)
     if args.oracle_diff_json and Path(args.oracle_diff_json).exists():
         parity["rust_oracle_diff_json"] = artifact(args.oracle_diff_json)
         data = read_json(args.oracle_diff_json)
@@ -369,6 +372,7 @@ def main():
     parser.add_argument("--phase1-receipt", required=True)
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--harness-commit", default="")
+    parser.add_argument("--gate-environment", default="")
     parser.add_argument("--oracle-diff-json", default="")
     parser.add_argument("--oracle-diff-log", default="")
     parser.add_argument("--perf-parity-log", default="")
