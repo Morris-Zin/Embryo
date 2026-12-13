@@ -401,6 +401,10 @@
 
 		function addItem(item) {
 			if (state.pending) return;
+			if (els.customer && !els.customer.value) {
+				els.customer.reportValidity();
+				return;
+			}
 			const existingIndex = state.lines.findIndex(function (line) {
 				return line.item_code === item.item_code;
 			});

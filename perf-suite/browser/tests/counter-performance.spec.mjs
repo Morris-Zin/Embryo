@@ -499,6 +499,15 @@ test.describe("cashier counter performance regressions", () => {
     const rows = page.locator("#lines-body tr");
     const subtotal = page.locator("#subtotal");
     const resetHint = page.getByText("Clear the basket to change customers.");
+    const search = page.locator("#item-search");
+    await customer.selectOption("");
+    await search.fill("111");
+    await search.press("Enter");
+    await expect(customer).toBeFocused();
+    await expect(customer).toBeEnabled();
+    await expect(rows).toHaveCount(0);
+    await search.clear();
+
     for (const selected of [ann, bob, ann]) {
       await customer.selectOption(selected);
       await measureBarcodeScan(page, "111", 0);
