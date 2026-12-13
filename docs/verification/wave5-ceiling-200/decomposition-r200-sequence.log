@@ -1,0 +1,9 @@
+2026-12-13T13:10:24Z arm_start idx=1 arm=lock-only
+2026-12-13T13:21:48Z arm_done idx=1 arm=lock-only rc=99 runid=w5t-decomp1-lock-only-r200-20261213T131110Z
+2026-12-13T13:21:48Z arm_start idx=2 arm=admit1
+2026-12-13T13:33:20Z arm_done idx=2 arm=admit1 rc=99 runid=w5t-decomp2-admit1-r200-20261213T132238Z
+2026-12-13T13:33:20Z arm_start idx=3 arm=admit2
+2026-12-13T13:44:44Z arm_done idx=3 arm=admit2 rc=99 runid=w5t-decomp3-admit2-r200-20261213T133407Z
+2026-12-13T13:44:44Z arm_start idx=4 arm=both1
+2026-12-13T13:56:07Z arm_done idx=4 arm=both1 rc=99 runid=w5t-decomp4-both1-r200-20261213T134530Z
+2026-12-13T13:56:07Z sequence_done

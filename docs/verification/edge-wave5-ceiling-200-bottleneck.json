@@ -1,0 +1,1762 @@
+{
+  "arms": {
+    "admit1": {
+      "artifacts": {
+        "admission-final.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp2-admit1-r200-20261213T132238Z-admission-final.json",
+          "sha256": "547aed09e52e39106187f132fac7927004084adece5aec0da2f5ba38aed1d91d"
+        },
+        "analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp2-admit1-r200-20261213T132238Z-analysis.json",
+          "sha256": "df823bbd67ff3e37f4dfdc111d9eb9b964b9a9a46430dbd14329b3d282556a12"
+        },
+        "purchase-overlap-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp2-admit1-r200-20261213T132238Z-purchase-overlap-analysis.json",
+          "sha256": "a5ce3b2c553def353e94c88db764aa6b3c20fa0eb7201e55fc449d37b95ed7a5"
+        },
+        "python-lock-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp2-admit1-r200-20261213T132238Z-python-lock-analysis.json",
+          "sha256": "6d50e7fbc2eb7152cf49ddef30a1b459852fd98c6779bc0fa3f65f251aff9ab8"
+        }
+      },
+      "db": {
+        "deadlocks": 0.0,
+        "row_lock_ms_per_wall_second": 213.272,
+        "row_lock_waits_per_second": 0.704,
+        "top_weighted_lock_groups": [
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+            111
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00022'",
+            6
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00185'",
+            2
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B2D6301D444, '2d70c20bf2'",
+            2
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-02379'",
+            2
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B2D8902CC8A, 'd01c0eac62'",
+            2
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00536'",
+            2
+          ]
+        ]
+      },
+      "edge": {
+        "counters_delta": {
+          "direct_proxy_total": 200,
+          "errors_total": 0,
+          "fallback_proxy_total": 11,
+          "handled_fastpath_total": 3399,
+          "requests_total": 3610,
+          "scheduler_ticks_total": 0
+        },
+        "fallback_reasons_delta": {
+          "unknown_edge_case": 11
+        },
+        "final_avg_latency_ms": 163.945,
+        "final_in_flight": 0,
+        "handled_endpoints_delta": {
+          "purchase_recovery": 6,
+          "search_items": 1602,
+          "submit_sale": 1594,
+          "submit_transfer": 197
+        }
+      },
+      "k6": {
+        "dropped_iterations": 0,
+        "iterations": 3381,
+        "vus_max": 21
+      },
+      "latency_ms": {
+        "purchase_invoice50_p95": 2331.0,
+        "purchase_receipt50_p95": 2797.0,
+        "sale10_p95": 595.0,
+        "sale200_p95": 1085.0,
+        "sale50_p95": 851.0,
+        "search_p95": 244.0,
+        "transfer50_p95": 914.0
+      },
+      "primary_gates": {
+        "pass": true,
+        "sale10_p95_under_1500ms": true,
+        "search_p95_under_300ms": true,
+        "zero_dropped_iterations": true,
+        "zero_rejected_unknown_missing_duplicate": true
+      },
+      "python_stock_write_admission": {
+        "admitted_total": 211,
+        "avg_wait_ms": 253.51,
+        "max_waiters": 8,
+        "permits": 1,
+        "queue_full_total": 0,
+        "queue_timeout_ms": 30000,
+        "queue_timeout_total": 0,
+        "waiting": 0
+      },
+      "python_transaction_classification": {
+        "purchase_invoice_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 3813.0,
+            "mean": 1228.853,
+            "n": 34,
+            "p50": 929.0,
+            "p95": 2483.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 438.0,
+            "mean": 59.176,
+            "n": 34,
+            "p50": 1.0,
+            "p95": 219.0
+          },
+          "max_rows_modified": {
+            "max": 111.0,
+            "mean": 30.588,
+            "n": 34,
+            "p50": 1.0,
+            "p95": 106.0
+          },
+          "observed_age_seconds": {
+            "max": 1.689,
+            "mean": 0.83,
+            "n": 34,
+            "p50": 0.671,
+            "p95": 1.646
+          },
+          "transactions": 34
+        },
+        "purchase_receipt_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 3014.0,
+            "mean": 1892.367,
+            "n": 60,
+            "p50": 1646.0,
+            "p95": 2861.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 628.0,
+            "mean": 244.083,
+            "n": 60,
+            "p50": 213.0,
+            "p95": 577.0
+          },
+          "max_rows_modified": {
+            "max": 307.0,
+            "mean": 103.6,
+            "n": 60,
+            "p50": 69.0,
+            "p95": 281.0
+          },
+          "observed_age_seconds": {
+            "max": 3.223,
+            "mean": 1.383,
+            "n": 60,
+            "p50": 1.434,
+            "p95": 2.225
+          },
+          "transactions": 60
+        },
+        "python_fallback_sale": {
+          "endpoint_duration_ms": {
+            "max": 3631.0,
+            "mean": 2009.5,
+            "n": 4,
+            "p50": 1118.0,
+            "p95": 3631.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 607.0,
+            "mean": 281.25,
+            "n": 4,
+            "p50": 1.0,
+            "p95": 607.0
+          },
+          "max_rows_modified": {
+            "max": 307.0,
+            "mean": 142.75,
+            "n": 4,
+            "p50": 1.0,
+            "p95": 307.0
+          },
+          "observed_age_seconds": {
+            "max": 1.621,
+            "mean": 1.26,
+            "n": 4,
+            "p50": 1.274,
+            "p95": 1.621
+          },
+          "transactions": 4
+        },
+        "python_fallback_transfer": {
+          "endpoint_duration_ms": {
+            "max": 3127.0,
+            "mean": 2459.25,
+            "n": 4,
+            "p50": 2207.0,
+            "p95": 3127.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 859.0,
+            "mean": 632.0,
+            "n": 4,
+            "p50": 482.0,
+            "p95": 859.0
+          },
+          "max_rows_modified": {
+            "max": 392.0,
+            "mean": 262.5,
+            "n": 4,
+            "p50": 178.0,
+            "p95": 392.0
+          },
+          "observed_age_seconds": {
+            "max": 1.952,
+            "mean": 1.589,
+            "n": 4,
+            "p50": 1.473,
+            "p95": 1.952
+          },
+          "transactions": 4
+        }
+      },
+      "raw_wait_object_decomposition": {
+        "item_all": 45,
+        "item_edge_python": 34,
+        "item_edge_python_fraction": 0.4928,
+        "sampled_waits": 69,
+        "series_edge_python": 2,
+        "sle_edge_python": 19
+      },
+      "resources": {
+        "container_restarts": 0,
+        "oom_kills": 0,
+        "total_avg_cpu_cores": 0.5896
+      },
+      "run_id": "w5t-decomp2-admit1-r200-20261213T132238Z",
+      "verification": {
+        "duplicates": 0,
+        "missing": 0,
+        "passed": true,
+        "rejected": 0,
+        "unknown": 0
+      },
+      "vouchers": {
+        "completed": 2000,
+        "max_observed_backlog": 13,
+        "rejected": 0,
+        "started": 2000,
+        "unknown": 0
+      },
+      "wait_evidence": {
+        "edge_waiting_on_python_fraction": 0.811594,
+        "edge_waiting_on_python_rows": 56,
+        "python_involved_fraction": 0.811594,
+        "python_involved_rows": 56,
+        "requester_to_blocker_counts": {
+          "edge->edge": 13,
+          "edge->python": 56
+        },
+        "sampled_wait_rows": 69,
+        "top_blocking_statements": [
+          {
+            "count": 7,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 3,
+            "fingerprint": "UPDATE `tabStock Ledger Entry` SET `incoming_rate`=20.71,`outgoing_rate`=0.0,`valuation_rate`=20.71043076923077,`qty_after_transaction`=13.0,`stock_value`=269.24,`stock_value_difference`=124.26440000000002,`stock_queue`='[[7.0, 20.7108], [6"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `name` FROM `tabBin` WHERE `item_code`='KM-00646' AND `warehouse`='Dist Hub 2 - KMD' ORDER BY `creation` DESC LIMIT 1"
+          },
+          {
+            "count": 2,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_b"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT `name`,`posting_date`,`posting_time`,`creation`,`voucher_no`,`item_code`,`batch_no`,`serial_and_batch_bundle`,`actual_qty`,`has_batch_no` FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00559' AND `warehouse`='Dist Hub 2 - KMD' AN"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT * FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00028' AND `warehouse`='Dist Hub 1 - KMD' AND `is_cancelled`=0 AND (`posting_datetime`<'2026-12-13 18:55:09.687411' OR (`posting_datetime`='2026-12-13 18:55:09.687411' AND `creatio"
+          },
+          {
+            "count": 2,
+            "fingerprint": "UPDATE `tabBin` SET `modified`='2026-12-13 18:56:46.439809',`actual_qty`=1498.0,`stock_value`=22085.79,`valuation_rate`=14.743518024032044,`projected_qty`=0+1498.0+COALESCE(`ordered_qty`,0)+COALESCE(`indented_qty`,0)+COALESCE(`planned_qty`,"
+          },
+          {
+            "count": 2,
+            "fingerprint": "(SELECT 22 AS `__rs`, `item_code`, `warehouse`, `qty_after_transaction`, `valuation_rate`, `stock_value`, `stock_queue`, `posting_datetime`, `is_adjustment_entry` FROM `tabStock Ledger Entry` FORCE INDEX (`item_code_warehouse_posting_dateti"
+          }
+        ],
+        "top_lock_objects": [
+          {
+            "count": 40,
+            "data": "'KM-00001'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 4,
+            "data": "'ACC-SINV-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2D38033B99, 'c38c18e869'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2D4305C16A, 'be088bc2d9'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2D6301D444, '2d70c20bf2'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2D6E0095E4, 'b2049277f4'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2DAE00A323, 'cd1857d18f'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2DCA08C4A2, '6ce83c6b93'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2DEE009167, '9c9b7a3bae'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2EC305D31D, '074a92afb7'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 1,
+            "data": "0x99BB9B2D650705B7, 'c0d58f3aa7'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 1,
+            "data": "0x99BB9B2D6E05A18B, 'e8956a8b26'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          }
+        ],
+        "top_requesting_statements": [
+          {
+            "count": 45,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 20,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_"
+          },
+          {
+            "count": 4,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+          }
+        ]
+      }
+    },
+    "admit2": {
+      "artifacts": {
+        "admission-final.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp3-admit2-r200-20261213T133407Z-admission-final.json",
+          "sha256": "364d7330f729bf31f25340eb0f45b21b337be57906a0c527f10010926e280366"
+        },
+        "analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp3-admit2-r200-20261213T133407Z-analysis.json",
+          "sha256": "388490aee013a85e020444265001d8ee953f35dc31e58f733c0e2dddaa0b7234"
+        },
+        "purchase-overlap-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp3-admit2-r200-20261213T133407Z-purchase-overlap-analysis.json",
+          "sha256": "a6b9097ee1851d3b38458504b49cdf2afc1bc67e6d25b363001e3bc8548c75b7"
+        },
+        "python-lock-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp3-admit2-r200-20261213T133407Z-python-lock-analysis.json",
+          "sha256": "fc2965f02fe84ed38b351e21229e6ee27c5841ea911ad223232c553a2b724aa7"
+        }
+      },
+      "db": {
+        "deadlocks": 0.0,
+        "row_lock_ms_per_wall_second": 463.601,
+        "row_lock_waits_per_second": 1.084,
+        "top_weighted_lock_groups": [
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+            191
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'MAT-PRE-2026-'",
+            14
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+            10
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00002'",
+            6
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00022'",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00200'",
+            4
+          ]
+        ]
+      },
+      "edge": {
+        "counters_delta": {
+          "direct_proxy_total": 200,
+          "errors_total": 0,
+          "fallback_proxy_total": 47,
+          "handled_fastpath_total": 3362,
+          "requests_total": 3609,
+          "scheduler_ticks_total": 0
+        },
+        "fallback_reasons_delta": {
+          "unknown_edge_case": 47
+        },
+        "final_avg_latency_ms": 317.138,
+        "final_in_flight": 0,
+        "handled_endpoints_delta": {
+          "purchase_recovery": 9,
+          "search_items": 1597,
+          "submit_sale": 1579,
+          "submit_transfer": 177
+        }
+      },
+      "k6": {
+        "dropped_iterations": 5,
+        "iterations": 3377,
+        "vus_max": 26
+      },
+      "latency_ms": {
+        "purchase_invoice50_p95": 2615.0,
+        "purchase_receipt50_p95": 3332.0,
+        "sale10_p95": 1308.0,
+        "sale200_p95": 3987.0,
+        "sale50_p95": 1534.0,
+        "search_p95": 746.0,
+        "transfer50_p95": 2187.0
+      },
+      "primary_gates": {
+        "pass": false,
+        "sale10_p95_under_1500ms": true,
+        "search_p95_under_300ms": false,
+        "zero_dropped_iterations": false,
+        "zero_rejected_unknown_missing_duplicate": false
+      },
+      "python_stock_write_admission": {
+        "admitted_total": 247,
+        "avg_wait_ms": 59.66,
+        "max_waiters": 8,
+        "permits": 2,
+        "queue_full_total": 0,
+        "queue_timeout_ms": 30000,
+        "queue_timeout_total": 0,
+        "waiting": 0
+      },
+      "python_transaction_classification": {
+        "purchase_invoice_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 5572.0,
+            "mean": 1553.725,
+            "n": 51,
+            "p50": 1039.0,
+            "p95": 3247.0
+          },
+          "lock_wait_snapshots_total": 7,
+          "max_rows_locked": {
+            "max": 816.0,
+            "mean": 107.412,
+            "n": 51,
+            "p50": 3.0,
+            "p95": 798.0
+          },
+          "max_rows_modified": {
+            "max": 367.0,
+            "mean": 55.843,
+            "n": 51,
+            "p50": 1.0,
+            "p95": 354.0
+          },
+          "observed_age_seconds": {
+            "max": 2.54,
+            "mean": 1.148,
+            "n": 51,
+            "p50": 1.01,
+            "p95": 2.473
+          },
+          "transactions": 51
+        },
+        "purchase_receipt_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 5415.0,
+            "mean": 2294.284,
+            "n": 74,
+            "p50": 1669.0,
+            "p95": 4925.0
+          },
+          "lock_wait_snapshots_total": 6,
+          "max_rows_locked": {
+            "max": 1899.0,
+            "mean": 258.851,
+            "n": 74,
+            "p50": 211.0,
+            "p95": 626.0
+          },
+          "max_rows_modified": {
+            "max": 925.0,
+            "mean": 109.459,
+            "n": 74,
+            "p50": 72.0,
+            "p95": 292.0
+          },
+          "observed_age_seconds": {
+            "max": 3.999,
+            "mean": 1.607,
+            "n": 74,
+            "p50": 1.57,
+            "p95": 3.01
+          },
+          "transactions": 74
+        },
+        "python_fallback_sale": {
+          "endpoint_duration_ms": {
+            "max": 5868.0,
+            "mean": 3356.182,
+            "n": 11,
+            "p50": 3789.0,
+            "p95": 5868.0
+          },
+          "lock_wait_snapshots_total": 1,
+          "max_rows_locked": {
+            "max": 1663.0,
+            "mean": 643.455,
+            "n": 11,
+            "p50": 626.0,
+            "p95": 1663.0
+          },
+          "max_rows_modified": {
+            "max": 793.0,
+            "mean": 255.636,
+            "n": 11,
+            "p50": 204.0,
+            "p95": 793.0
+          },
+          "observed_age_seconds": {
+            "max": 3.513,
+            "mean": 2.044,
+            "n": 11,
+            "p50": 1.981,
+            "p95": 3.513
+          },
+          "transactions": 11
+        },
+        "python_fallback_transfer": {
+          "endpoint_duration_ms": {
+            "max": 4584.0,
+            "mean": 2630.692,
+            "n": 13,
+            "p50": 2265.0,
+            "p95": 4584.0
+          },
+          "lock_wait_snapshots_total": 1,
+          "max_rows_locked": {
+            "max": 891.0,
+            "mean": 472.308,
+            "n": 13,
+            "p50": 367.0,
+            "p95": 891.0
+          },
+          "max_rows_modified": {
+            "max": 410.0,
+            "mean": 172.462,
+            "n": 13,
+            "p50": 112.0,
+            "p95": 410.0
+          },
+          "observed_age_seconds": {
+            "max": 2.468,
+            "mean": 1.343,
+            "n": 13,
+            "p50": 1.286,
+            "p95": 2.468
+          },
+          "transactions": 13
+        }
+      },
+      "raw_wait_object_decomposition": {
+        "item_all": 121,
+        "item_edge_python": 94,
+        "item_edge_python_fraction": 0.6065,
+        "sampled_waits": 155,
+        "series_edge_python": 8,
+        "sle_edge_python": 21
+      },
+      "resources": {
+        "container_restarts": 0,
+        "oom_kills": 0,
+        "total_avg_cpu_cores": 0.6985
+      },
+      "run_id": "w5t-decomp3-admit2-r200-20261213T133407Z",
+      "verification": {
+        "duplicates": 0,
+        "missing": 1,
+        "passed": true,
+        "rejected": 0,
+        "unknown": 1
+      },
+      "vouchers": {
+        "completed": 2000,
+        "max_observed_backlog": 14,
+        "rejected": 0,
+        "started": 2001,
+        "unknown": 1
+      },
+      "wait_evidence": {
+        "edge_waiting_on_python_fraction": 0.793548,
+        "edge_waiting_on_python_rows": 123,
+        "python_involved_fraction": 0.890323,
+        "python_involved_rows": 138,
+        "requester_to_blocker_counts": {
+          "edge->edge": 17,
+          "edge->python": 123,
+          "python->edge": 4,
+          "python->python": 11
+        },
+        "sampled_wait_rows": 155,
+        "top_blocking_statements": [
+          {
+            "count": 13,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 3,
+            "fingerprint": "(SELECT 22 AS `__rs`, `item_code`, `warehouse`, `qty_after_transaction`, `valuation_rate`, `stock_value`, `stock_queue`, `posting_datetime`, `is_adjustment_entry` FROM `tabStock Ledger Entry` FORCE INDEX (`item_code_warehouse_posting_dateti"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `symbol_on_right` FROM `tabCurrency` WHERE `name`='USD' ORDER BY `creation` DESC LIMIT 1"
+          },
+          {
+            "count": 3,
+            "fingerprint": "UPDATE `tabBin` SET `actual_qty`=1328.0,`ordered_qty`=0.0,`reserved_qty`=0.0,`indented_qty`=0.0,`planned_qty`=0.0,`projected_qty`=1328.0,`modified`='2026-12-13 19:09:05.259005',`modified_by`='cashier@seasonal.invalid' WHERE `name`='45ae078f"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `item_code`,`warehouse` FROM `tabStock Ledger Entry` WHERE `voucher_type`='Purchase Receipt' AND `voucher_no`='MAT-PRE-2026-00063' ORDER BY `creation` ASC"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT COALESCE(SUM(`projected_qty`),0) `projected_qty`,COALESCE(SUM(`actual_qty`),0) `actual_qty`,COALESCE(SUM(`reserved_qty`),0) `reserved_qty` FROM `tabBin` WHERE `item_code`='KM-00783' AND `warehouse` IN ('Dist Hub 1 - KMD')"
+          },
+          {
+            "count": 2,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_b"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT SUM(`tabBin`.`actual_qty`) FROM `tabBin` JOIN `tabWarehouse` ON `tabBin`.`warehouse`=`tabWarehouse`.`name` WHERE `tabWarehouse`.`company`='Khit Me Distribution' AND `tabBin`.`item_code`='KM-01967'"
+          }
+        ],
+        "top_lock_objects": [
+          {
+            "count": 88,
+            "data": "'KM-00001'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 7,
+            "data": "'ACC-SINV-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 3,
+            "data": "'KM-00010'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B312004E20C, 'ef2488dbe1'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-01010'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-00002'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-00258'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B31CD040E45, '133db2b363'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "'MAT-PRE-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-00022'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "'ACC-PINV-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B32200F11A1, 'c5f9aea3d4'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          }
+        ],
+        "top_requesting_statements": [
+          {
+            "count": 110,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 21,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_"
+          },
+          {
+            "count": 7,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT name\\n\\t\\t\\tFROM `tabItem`\\n\\t\\t\\tWHERE name IN ('KM-00001', 'KM-00002', 'KM-00003', 'KM-00004', 'KM-00005', 'KM-00006', 'KM-00007', 'KM-00008', 'KM-00009', 'KM-00010', 'KM-00011', 'KM-00012', 'KM-00013', 'KM-00014', 'KM-00015', 'KM-"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT name\\n\\t\\t\\tFROM `tabItem`\\n\\t\\t\\tWHERE name IN ('KM-00001', 'KM-00002', 'KM-00003', 'KM-00004', 'KM-00104', 'KM-00105', 'KM-00106', 'KM-00107', 'KM-00108', 'KM-00109', 'KM-00110', 'KM-00111', 'KM-00112', 'KM-00113', 'KM-00114', 'KM-"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name`='MAT-PRE-2026-' FOR UPDATE"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name`='ACC-PINV-2026-' FOR UPDATE"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'MAT-STE-2026-' FOR UPDATE"
+          }
+        ]
+      }
+    },
+    "both1": {
+      "artifacts": {
+        "admission-final.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp4-both1-r200-20261213T134530Z-admission-final.json",
+          "sha256": "71e10dc0dbfc18296a557a64934ca8dcea8d7dd58989a3c20485213adfacc982"
+        },
+        "analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp4-both1-r200-20261213T134530Z-analysis.json",
+          "sha256": "3707fdf514fbe6b2c026b6920ba34a4a67bfc4de7157f0924241ed5614cfc368"
+        },
+        "purchase-overlap-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp4-both1-r200-20261213T134530Z-purchase-overlap-analysis.json",
+          "sha256": "2785bd46d35764d49c6923ca974d5b2db136bd379217a7a7c478689a1fcb06e4"
+        },
+        "python-lock-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp4-both1-r200-20261213T134530Z-python-lock-analysis.json",
+          "sha256": "682f62ba0b3c56e64a07e010128271e58e43cd4075810e10522e3be2261166ed"
+        }
+      },
+      "db": {
+        "deadlocks": 0.0,
+        "row_lock_ms_per_wall_second": 263.959,
+        "row_lock_waits_per_second": 0.739,
+        "top_weighted_lock_groups": [
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY S 'KM-00001'",
+            61
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+            57
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+            18
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-02102', 'Dist Hub 1 - KMD'",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-02379'",
+            2
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B343B0EE090, 'ea4f8bc4d4'",
+            2
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B347505B374, '366faf61e6'",
+            2
+          ]
+        ]
+      },
+      "edge": {
+        "counters_delta": {
+          "direct_proxy_total": 200,
+          "errors_total": 0,
+          "fallback_proxy_total": 21,
+          "handled_fastpath_total": 3390,
+          "requests_total": 3611,
+          "scheduler_ticks_total": 0
+        },
+        "fallback_reasons_delta": {
+          "future_sle_present": 1,
+          "unknown_edge_case": 20
+        },
+        "final_avg_latency_ms": 222.619,
+        "final_in_flight": 0,
+        "handled_endpoints_delta": {
+          "purchase_recovery": 6,
+          "search_items": 1596,
+          "submit_sale": 1593,
+          "submit_transfer": 195
+        }
+      },
+      "k6": {
+        "dropped_iterations": 5,
+        "iterations": 3376,
+        "vus_max": 26
+      },
+      "latency_ms": {
+        "purchase_invoice50_p95": 2652.0,
+        "purchase_receipt50_p95": 3461.0,
+        "sale10_p95": 862.0,
+        "sale200_p95": 1358.0,
+        "sale50_p95": 1035.0,
+        "search_p95": 381.0,
+        "transfer50_p95": 1572.0
+      },
+      "primary_gates": {
+        "pass": false,
+        "sale10_p95_under_1500ms": true,
+        "search_p95_under_300ms": false,
+        "zero_dropped_iterations": false,
+        "zero_rejected_unknown_missing_duplicate": true
+      },
+      "python_stock_write_admission": {
+        "admitted_total": 221,
+        "avg_wait_ms": 402.686,
+        "max_waiters": 8,
+        "permits": 1,
+        "queue_full_total": 0,
+        "queue_timeout_ms": 30000,
+        "queue_timeout_total": 0,
+        "waiting": 0
+      },
+      "python_transaction_classification": {
+        "purchase_invoice_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 3775.0,
+            "mean": 1277.636,
+            "n": 44,
+            "p50": 953.0,
+            "p95": 2968.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 430.0,
+            "mean": 60.023,
+            "n": 44,
+            "p50": 1.0,
+            "p95": 168.0
+          },
+          "max_rows_modified": {
+            "max": 203.0,
+            "mean": 35.705,
+            "n": 44,
+            "p50": 1.0,
+            "p95": 106.0
+          },
+          "observed_age_seconds": {
+            "max": 2.892,
+            "mean": 0.947,
+            "n": 44,
+            "p50": 0.959,
+            "p95": 1.607
+          },
+          "transactions": 44
+        },
+        "purchase_receipt_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 6352.0,
+            "mean": 2063.385,
+            "n": 65,
+            "p50": 1658.0,
+            "p95": 3569.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 677.0,
+            "mean": 157.292,
+            "n": 65,
+            "p50": 153.0,
+            "p95": 529.0
+          },
+          "max_rows_modified": {
+            "max": 297.0,
+            "mean": 61.277,
+            "n": 65,
+            "p50": 1.0,
+            "p95": 247.0
+          },
+          "observed_age_seconds": {
+            "max": 2.572,
+            "mean": 1.239,
+            "n": 65,
+            "p50": 1.198,
+            "p95": 2.123
+          },
+          "transactions": 65
+        },
+        "python_fallback_sale": {
+          "endpoint_duration_ms": {
+            "max": 6009.0,
+            "mean": 3238.625,
+            "n": 8,
+            "p50": 3208.0,
+            "p95": 6009.0
+          },
+          "lock_wait_snapshots_total": 1,
+          "max_rows_locked": {
+            "max": 1245.0,
+            "mean": 554.5,
+            "n": 8,
+            "p50": 166.0,
+            "p95": 1245.0
+          },
+          "max_rows_modified": {
+            "max": 556.0,
+            "mean": 233.125,
+            "n": 8,
+            "p50": 106.0,
+            "p95": 556.0
+          },
+          "observed_age_seconds": {
+            "max": 3.633,
+            "mean": 2.006,
+            "n": 8,
+            "p50": 1.495,
+            "p95": 3.633
+          },
+          "transactions": 8
+        },
+        "python_fallback_transfer": {
+          "endpoint_duration_ms": {
+            "max": 5386.0,
+            "mean": 3381.0,
+            "n": 6,
+            "p50": 2920.0,
+            "p95": 5386.0
+          },
+          "lock_wait_snapshots_total": 0,
+          "max_rows_locked": {
+            "max": 823.0,
+            "mean": 478.0,
+            "n": 6,
+            "p50": 357.0,
+            "p95": 823.0
+          },
+          "max_rows_modified": {
+            "max": 372.0,
+            "mean": 168.667,
+            "n": 6,
+            "p50": 110.0,
+            "p95": 372.0
+          },
+          "observed_age_seconds": {
+            "max": 1.94,
+            "mean": 1.16,
+            "n": 6,
+            "p50": 0.976,
+            "p95": 1.94
+          },
+          "transactions": 6
+        }
+      },
+      "raw_wait_object_decomposition": {
+        "item_all": 57,
+        "item_edge_python": 49,
+        "item_edge_python_fraction": 0.5326,
+        "sampled_waits": 92,
+        "series_edge_python": 14,
+        "sle_edge_python": 12
+      },
+      "resources": {
+        "container_restarts": 0,
+        "oom_kills": 0,
+        "total_avg_cpu_cores": 0.6309
+      },
+      "run_id": "w5t-decomp4-both1-r200-20261213T134530Z",
+      "verification": {
+        "duplicates": 0,
+        "missing": 0,
+        "passed": true,
+        "rejected": 0,
+        "unknown": 0
+      },
+      "vouchers": {
+        "completed": 2007,
+        "max_observed_backlog": 14,
+        "rejected": 0,
+        "started": 2007,
+        "unknown": 0
+      },
+      "wait_evidence": {
+        "edge_waiting_on_python_fraction": 0.836957,
+        "edge_waiting_on_python_rows": 77,
+        "python_involved_fraction": 0.847826,
+        "python_involved_rows": 78,
+        "requester_to_blocker_counts": {
+          "edge->edge": 14,
+          "edge->python": 77,
+          "python->edge": 1
+        },
+        "sampled_wait_rows": 92,
+        "top_blocking_statements": [
+          {
+            "count": 6,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+          },
+          {
+            "count": 5,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 4,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_b"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT * FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00322' AND `warehouse`='Dist Hub 1 - KMD' AND `is_cancelled`=0 AND (`posting_datetime`<'2026-12-13 19:19:41.964789' OR (`posting_datetime`='2026-12-13 19:19:41.964789' AND `creatio"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT * FROM `tabUOM Conversion Detail`\\n\\t\\t\\tWHERE `parent`= 'KM-00449'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'uoms'\\n\\t\\t\\tORDER BY `idx` ASC"
+          },
+          {
+            "count": 2,
+            "fingerprint": "SELECT `name`,`account`,`parent_warehouse`,`company`,`is_group` FROM `tabWarehouse` WHERE `company`='Khit Me Distribution' ORDER BY `lft` ASC,`rgt` ASC"
+          },
+          {
+            "count": 2,
+            "fingerprint": "UPDATE `tabStock Ledger Entry` SET `qty_after_transaction`=`qty_after_transaction`+-7.0 WHERE `item_code`='KM-00389' AND `warehouse`='Dist Hub 1 - KMD' AND `is_cancelled`=0 AND (`posting_datetime`>'2026-12-13 19:22:23.226601' OR (`posting_d"
+          },
+          {
+            "count": 1,
+            "fingerprint": "SELECT 2 AS `__rs`, `name`, `item_code`, `warehouse`, `actual_qty`, `ordered_qty`, `indented_qty`, `planned_qty`, `reserved_qty`, `reserved_qty_for_production`, `reserved_qty_for_sub_contract`, `reserved_qty_for_production_plan`, `valuation"
+          }
+        ],
+        "top_lock_objects": [
+          {
+            "count": 27,
+            "data": "'KM-00001'",
+            "index": "PRIMARY",
+            "mode": "S",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 23,
+            "data": "'KM-00001'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 21,
+            "data": "'ACC-SINV-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B346406CEFA, 'e31de5598e'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B34A3098A22, '442deacf4a'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B34EA0F33EC, '3491c84e38'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B35810BC542, 'b50bbfe47e'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B358E05C31B, '9ef528fa21'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B36340DB21B, '6adb2ad76d'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 1,
+            "data": "supremum pseudo-record",
+            "index": "creation",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 1,
+            "data": "'KM-00010'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 1,
+            "data": "'KM-00262'",
+            "index": "PRIMARY",
+            "mode": "S",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          }
+        ],
+        "top_requesting_statements": [
+          {
+            "count": 56,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 21,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+          },
+          {
+            "count": 13,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_"
+          },
+          {
+            "count": 1,
+            "fingerprint": "SELECT 2 AS `__rs`, `name`, `item_code`, `warehouse`, `actual_qty`, `ordered_qty`, `indented_qty`, `planned_qty`, `reserved_qty`, `reserved_qty_for_production`, `reserved_qty_for_sub_contract`, `reserved_qty_for_production_plan`, `valuation"
+          },
+          {
+            "count": 1,
+            "fingerprint": "SELECT item.name, item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method FROM `tabItem` AS item WHERE item.name = 'KM-00001' FOR UPDATE"
+          }
+        ]
+      }
+    },
+    "lock-only": {
+      "artifacts": {
+        "admission-final.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp1-lock-only-r200-20261213T131110Z-admission-final.json",
+          "sha256": "92d741087ce78b6781e171c7cf5a27afa99efaebea7b4f1ddeff8d3265105f23"
+        },
+        "analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp1-lock-only-r200-20261213T131110Z-analysis.json",
+          "sha256": "81a79940425707ba0c7f367112bd81ddff114eca911672e53efb71799fd80bb8"
+        },
+        "purchase-overlap-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp1-lock-only-r200-20261213T131110Z-purchase-overlap-analysis.json",
+          "sha256": "dfbe7a1d2bf67db80faebbb9282cf0dacd46d6f113e70c512eb2b59ce83f5156"
+        },
+        "python-lock-analysis.json": {
+          "path": "docs/verification/wave5-ceiling-200/w5t-decomp1-lock-only-r200-20261213T131110Z-python-lock-analysis.json",
+          "sha256": "8bb08c133e76ce3b988887dee692a526b1aefa8dfdfebaab736d9e486d4ebca2"
+        }
+      },
+      "db": {
+        "deadlocks": 0.0,
+        "row_lock_ms_per_wall_second": 474.102,
+        "row_lock_waits_per_second": 0.982,
+        "top_weighted_lock_groups": [
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+            93
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY S 'KM-00001'",
+            78
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+            37
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'MAT-PRE-2026-'",
+            14
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+            6
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+            4
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabItem` PRIMARY S 'KM-00010'",
+            3
+          ],
+          [
+            "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B2A620438A3, '652302b8db'",
+            2
+          ]
+        ]
+      },
+      "edge": {
+        "counters_delta": {
+          "direct_proxy_total": 200,
+          "errors_total": 0,
+          "fallback_proxy_total": 47,
+          "handled_fastpath_total": 3359,
+          "requests_total": 3606,
+          "scheduler_ticks_total": 0
+        },
+        "fallback_reasons_delta": {
+          "unknown_edge_case": 47
+        },
+        "final_avg_latency_ms": 287.043,
+        "final_in_flight": 0,
+        "handled_endpoints_delta": {
+          "purchase_recovery": 6,
+          "search_items": 1597,
+          "submit_sale": 1580,
+          "submit_transfer": 176
+        }
+      },
+      "k6": {
+        "dropped_iterations": 5,
+        "iterations": 3377,
+        "vus_max": 26
+      },
+      "latency_ms": {
+        "purchase_invoice50_p95": 2624.0,
+        "purchase_receipt50_p95": 3422.0,
+        "sale10_p95": 1121.0,
+        "sale200_p95": 1809.0,
+        "sale50_p95": 1526.0,
+        "search_p95": 647.0,
+        "transfer50_p95": 2261.0
+      },
+      "primary_gates": {
+        "pass": false,
+        "sale10_p95_under_1500ms": true,
+        "search_p95_under_300ms": false,
+        "zero_dropped_iterations": false,
+        "zero_rejected_unknown_missing_duplicate": true
+      },
+      "python_stock_write_admission": {
+        "admitted_total": 0,
+        "avg_wait_ms": 0.0,
+        "max_waiters": 8,
+        "permits": 0,
+        "queue_full_total": 0,
+        "queue_timeout_ms": 30000,
+        "queue_timeout_total": 0,
+        "waiting": 0
+      },
+      "python_transaction_classification": {
+        "purchase_invoice_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 4017.0,
+            "mean": 1493.686,
+            "n": 51,
+            "p50": 946.0,
+            "p95": 3513.0
+          },
+          "lock_wait_snapshots_total": 9,
+          "max_rows_locked": {
+            "max": 964.0,
+            "mean": 86.98,
+            "n": 51,
+            "p50": 3.0,
+            "p95": 253.0
+          },
+          "max_rows_modified": {
+            "max": 452.0,
+            "mean": 46.059,
+            "n": 51,
+            "p50": 1.0,
+            "p95": 111.0
+          },
+          "observed_age_seconds": {
+            "max": 3.136,
+            "mean": 1.351,
+            "n": 51,
+            "p50": 1.147,
+            "p95": 2.92
+          },
+          "transactions": 51
+        },
+        "purchase_receipt_savedocs": {
+          "endpoint_duration_ms": {
+            "max": 5211.0,
+            "mean": 2243.104,
+            "n": 77,
+            "p50": 1680.0,
+            "p95": 3438.0
+          },
+          "lock_wait_snapshots_total": 4,
+          "max_rows_locked": {
+            "max": 674.0,
+            "mean": 186.922,
+            "n": 77,
+            "p50": 153.0,
+            "p95": 624.0
+          },
+          "max_rows_modified": {
+            "max": 327.0,
+            "mean": 75.922,
+            "n": 77,
+            "p50": 52.0,
+            "p95": 279.0
+          },
+          "observed_age_seconds": {
+            "max": 4.305,
+            "mean": 1.501,
+            "n": 77,
+            "p50": 1.422,
+            "p95": 2.941
+          },
+          "transactions": 77
+        },
+        "python_fallback_sale": {
+          "endpoint_duration_ms": {
+            "max": 7204.0,
+            "mean": 3750.154,
+            "n": 13,
+            "p50": 4325.0,
+            "p95": 7204.0
+          },
+          "lock_wait_snapshots_total": 3,
+          "max_rows_locked": {
+            "max": 2049.0,
+            "mean": 546.231,
+            "n": 13,
+            "p50": 207.0,
+            "p95": 2049.0
+          },
+          "max_rows_modified": {
+            "max": 1004.0,
+            "mean": 216.462,
+            "n": 13,
+            "p50": 2.0,
+            "p95": 1004.0
+          },
+          "observed_age_seconds": {
+            "max": 5.498,
+            "mean": 2.111,
+            "n": 13,
+            "p50": 1.124,
+            "p95": 5.498
+          },
+          "transactions": 13
+        },
+        "python_fallback_transfer": {
+          "endpoint_duration_ms": {
+            "max": 3174.0,
+            "mean": 2230.533,
+            "n": 15,
+            "p50": 1956.0,
+            "p95": 3174.0
+          },
+          "lock_wait_snapshots_total": 2,
+          "max_rows_locked": {
+            "max": 851.0,
+            "mean": 298.6,
+            "n": 15,
+            "p50": 251.0,
+            "p95": 851.0
+          },
+          "max_rows_modified": {
+            "max": 386.0,
+            "mean": 92.4,
+            "n": 15,
+            "p50": 2.0,
+            "p95": 386.0
+          },
+          "observed_age_seconds": {
+            "max": 2.004,
+            "mean": 0.997,
+            "n": 15,
+            "p50": 0.939,
+            "p95": 2.004
+          },
+          "transactions": 15
+        }
+      },
+      "raw_wait_object_decomposition": {
+        "item_all": 106,
+        "item_edge_python": 75,
+        "item_edge_python_fraction": 0.4658,
+        "sampled_waits": 161,
+        "series_edge_python": 22,
+        "sle_edge_python": 13
+      },
+      "resources": {
+        "container_restarts": 0,
+        "oom_kills": 0,
+        "total_avg_cpu_cores": 0.6826
+      },
+      "run_id": "w5t-decomp1-lock-only-r200-20261213T131110Z",
+      "verification": {
+        "duplicates": 0,
+        "missing": 0,
+        "passed": true,
+        "rejected": 0,
+        "unknown": 0
+      },
+      "vouchers": {
+        "completed": 2001,
+        "max_observed_backlog": 16,
+        "rejected": 0,
+        "started": 2001,
+        "unknown": 0
+      },
+      "wait_evidence": {
+        "edge_waiting_on_python_fraction": 0.695652,
+        "edge_waiting_on_python_rows": 112,
+        "python_involved_fraction": 0.863354,
+        "python_involved_rows": 139,
+        "requester_to_blocker_counts": {
+          "edge->edge": 22,
+          "edge->python": 112,
+          "python->edge": 5,
+          "python->python": 22
+        },
+        "sampled_wait_rows": 161,
+        "top_blocking_statements": [
+          {
+            "count": 12,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+          },
+          {
+            "count": 10,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 5,
+            "fingerprint": "SELECT item.name, item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method FROM `tabItem` AS item WHERE item.name = 'KM-00001' FOR UPDATE"
+          },
+          {
+            "count": 5,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_created_serial_and_b"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `actual_qty`,`ordered_qty`,`reserved_qty`,`indented_qty`,`planned_qty`,`reserved_qty_for_production`,`reserved_qty_for_sub_contract`,`reserved_qty_for_production_plan` FROM `tabBin` WHERE `name`='8dbdabb9902c673a' ORDER BY `creation`"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `name` FROM `tabBin` WHERE `item_code`='KM-01471' AND `warehouse`='Shop 4 - KMD' ORDER BY `creation` DESC LIMIT 1"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `name`,`posting_date`,`posting_time`,`creation`,`voucher_no`,`item_code`,`batch_no`,`serial_and_batch_bundle`,`actual_qty`,`has_batch_no` FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00333' AND `warehouse`='Dist Hub 1 - KMD' AN"
+          },
+          {
+            "count": 3,
+            "fingerprint": "SELECT `item_code`,`warehouse`,COUNT(`name`) `total_row` FROM `tabStock Ledger Entry` WHERE `warehouse`='Dist Hub 1 - KMD' AND `item_code` IN ('KM-01591','KM-00853','KM-00001','KM-00144','KM-01542','KM-00142','KM-00128','KM-00274','KM-02017"
+          }
+        ],
+        "top_lock_objects": [
+          {
+            "count": 47,
+            "data": "'KM-00001'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 39,
+            "data": "'KM-00001'",
+            "index": "PRIMARY",
+            "mode": "S",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 33,
+            "data": "'ACC-SINV-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 5,
+            "data": "'MAT-PRE-2026-'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabSeries`"
+          },
+          {
+            "count": 2,
+            "data": "supremum pseudo-record",
+            "index": "creation",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-00010'",
+            "index": "PRIMARY",
+            "mode": "X",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-00020'",
+            "index": "PRIMARY",
+            "mode": "S",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2AA000EC10, 'a34d6ba850'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2B1000BB1C, '167641c62c'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2B630BDA54, 'd5b3f61fea'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          },
+          {
+            "count": 2,
+            "data": "'KM-00010'",
+            "index": "PRIMARY",
+            "mode": "S",
+            "table": "`_a540a3a0df36f60d`.`tabItem`"
+          },
+          {
+            "count": 2,
+            "data": "0x99BB9B2BD306DB6E, '603522fbf7'",
+            "index": "creation",
+            "mode": "X,GAP",
+            "table": "`_a540a3a0df36f60d`.`tabStock Ledger Entry`"
+          }
+        ],
+        "top_requesting_statements": [
+          {
+            "count": 86,
+            "fingerprint": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`"
+          },
+          {
+            "count": 33,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE"
+          },
+          {
+            "count": 15,
+            "fingerprint": "SELECT item.name, item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method FROM `tabItem` AS item WHERE item.name = 'KM-00001' FOR UPDATE"
+          },
+          {
+            "count": 15,
+            "fingerprint": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_"
+          },
+          {
+            "count": 5,
+            "fingerprint": "SELECT `current` FROM `tabSeries` WHERE `name`='MAT-PRE-2026-' FOR UPDATE"
+          },
+          {
+            "count": 1,
+            "fingerprint": "SELECT item.name, item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method FROM `tabItem` AS item WHERE item.name = 'KM-00001' LOCK IN SHARE MODE"
+          },
+          {
+            "count": 1,
+            "fingerprint": "SELECT item.name, item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method FROM `tabItem` AS item WHERE item.name = 'KM-00024' FOR UPDATE"
+          },
+          {
+            "count": 1,
+            "fingerprint": "SELECT item.name, item.is_stock_item, item.has_serial_no, item.has_batch_no, item.allow_negative_stock, item.valuation_method FROM `tabItem` AS item WHERE item.name = 'KM-00343' FOR UPDATE"
+          }
+        ]
+      }
+    }
+  },
+  "decomposition": {
+    "adr0003_locking_alone": "did not pass: five dropped iterations, 474.1 ms/s row-lock waiting, 47 fallbacks, and 75/161 sampled waits were Edge item-lock requests behind Python",
+    "adr0003_plus_one_permit": "also did not pass: five dropped iterations; 49/92 sampled waits were Edge item-lock requests behind Python and 14/92 were Edge sales-series requests behind Python",
+    "best_existing_arm": "admit1 (legacy Python hooks, one python-stock-write permit): zero drops/rejects/unknown/missing/duplicates, sale10 p95 595 ms, search p95 244 ms, but still 213.3 ms/s row-lock waiting",
+    "python_overlap_is_the_controlling_decomposition": "one python-stock-write permit was the only measured arm with zero dropped iterations and passing sale/search primary gates; two permits reintroduced five drops, one unknown voucher, 47 fallbacks and 463.6 ms/s row-lock waiting despite a shorter mean admission queue wait",
+    "python_write_paths": "purchase receipt and purchase invoice savedocs are the steady dominant Python writers (200 direct proxy writes per arm). Fallback sales/transfers are fewer but form the longest critical sections because out-of-order commits force chained future-SLE updates; observed fallback-sale maxima reached 5.498 s, 2049 rows locked and 1004 rows modified in lock-only. Purchase receipt/invoice critical sections are 50-line savedocs transactions with broad Item exclusivity, stock/GL/status writes, update_last_purchase_rate Item writes, series allocation and repost/future-SLE work."
+  },
+  "limitations": [
+    "ten-minute decomposition arms are diagnostic, not qualification proof",
+    "lock attribution samples every two seconds and undercounts short transactions",
+    "endpoint durations include admission queueing for Python writes; purchase latency thresholds are reported but are not primary cashier gates",
+    "k6 rc=99 can reflect non-primary purchase/search latency thresholds even when voucher reconciliation passes"
+  ],
+  "measurement": {
+    "base_commit": "39ce44f3",
+    "branch": "t3/w5-ceiling-200",
+    "duration_per_arm": "10m",
+    "edge_binary_sha256": "f4734b43aea33fe593820023d0d60951d578be6b074bf1ec386bdbf696c6d171",
+    "excluded_invalid_runs": [
+      "w5t-decomp1-lock-only-r200-20261213T123938Z",
+      "w5t-decomp2-admit1-r200-20261213T125837Z"
+    ],
+    "invalidation_reason": "pre-fix runs used a zero-permit direct-proxy admission defect and fixture credential mismatch; they are diagnostics only and were not used here",
+    "profile": "2 vCPU / 2 GiB radical, separate scheduler service, embedded scheduler disabled, DB pool max 2",
+    "sequence_artifact": {
+      "path": "docs/verification/wave5-ceiling-200/decomposition-r200-sequence.log",
+      "sha256": "7ed9acbd1cb535913abe7bd191a911be04f2f926d45ce0351d25a61ec05c6ffb"
+    }
+  },
+  "objective": {
+    "primary_gates": [
+      "zero dropped iterations",
+      "zero rejected, unknown, missing or duplicate vouchers",
+      "10-line sale p95 < 1500 ms",
+      "search p95 < 300 ms"
+    ],
+    "rate_vouchers_per_minute": 200,
+    "regular_voucher_rate_per_minute": 176
+  },
+  "schema_version": 1,
+  "selected_phase2_target": {
+    "evidence": "in the best existing admit1 arm, 34/69 sampled waits (49.3%) were Edge Item lock requests behind Python and 45/69 (65.2%) involved Edge Item locks at all; the dominant object was tabItem PRIMARY KM-00001. This exceeds the 15% minimum target.",
+    "projected_change": "make the Rust fast path acquire canonical existing Bin locks first, then perform nonlocking Item metadata reads after those locks. The fast path never writes Item rows and fail-closes instead of creating missing Bins, so upfront Item locks are not required for its correctness envelope. Python Oracle hooks and writes remain unmodified. The change is default-off and is measured on top of the evidence-selected one-permit Python stock-write admission lane.",
+    "series_limit_remainder": "sales-series waits are intentionally unchanged because independent numbering is explicitly not exact parity under ADR-0003/0002; residual series and SLE insertion contention bound the remaining ceiling",
+    "target": "Rust fast-path Item lock/read critical section behind Python Item writers"
+  },
+  "status": "phase1_complete_phase2_target_selected",
+  "updated_at_utc": "2026-12-13T14:05:00Z"
+}
