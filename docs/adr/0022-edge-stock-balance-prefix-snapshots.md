@@ -40,7 +40,7 @@ The following out-of-band threats cannot be closed without either full clustered
 
 ## Consequences
 
-- `ignore_closing_balance = 1` latency on Shop 1 drops from 17.95 s to 0.183 s on 1d (98.0x faster, -98.98%) and from 18.00 s to 0.865 s on 30d (20.8x faster, -95.19%) in paired ABBA (8 samples/arm), with 48.1 MiB Edge RSS inside the 128 MiB ceiling and 856 KiB total on-disk snapshot storage.
+- `ignore_closing_balance = 1` latency on Shop 1 drops from 18.40 s to 0.226 s on 1d (81.4x faster, -98.77%) and from 18.33 s to 0.916 s on 30d (20.0x faster, -95.00%) in paired ABBA (8 samples/arm) after KSB2 SHA-256 + LZ4 checksums + 128-bit multiset digests + `tabItem` digest, with 53.1 MiB Edge RSS inside the 128 MiB ceiling and 854 KiB total on-disk snapshot storage.
 - No MariaDB schema changes, triggers, or writes are added; shared read-only verification databases remain untouched (0 persisted writes).
 - Closing-entry Stock Balance, company-wide fallback budgets, and all voucher/transfer/GL/PLE/invoice-detail paths are unchanged.
 - Accepted on the paired ABBA, masked byte-identical HTTP parity vs the ERPNext oracle, rollback `rust_oracle_diff --sections gp sb permissions`, offline `fast-check`, and locked release Rust workspace test receipt in `docs/verification/n1-sb-ignore-closing.json`.
