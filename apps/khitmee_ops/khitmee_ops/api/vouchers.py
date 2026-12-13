@@ -1013,10 +1013,13 @@ def _prepare_receive_transfer(
 		frappe.throw(_("Items not available on {0}: {1}").format(outgoing_stock_entry, ", ".join(missing)))
 
 	new_rows = []
-	remaining = dict(requested)
 	qty_precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 	for item_code, rows in available_rows.items():
-		needed = flt(remaining.get(item_code, 0), qty_precision)
+		if item_code not in requested:
+			continue
+		needed = flt(requested[item_code], qty_precision)
+		if needed <= 0:
+			frappe.throw(_("Requested qty for {0} is below stock quantity precision").format(item_code))
 		for source_row in rows:
 			if needed <= 0:
 				break

@@ -513,6 +513,22 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 
 
 class TestReceiveTransferAllocation(unittest.TestCase):
+	def prepare_receipt(self, rows, requests, *, precision=3, request_factor=1):
+		outgoing = SimpleNamespace(
+			docstatus=1, purpose="Material Transfer", add_to_transit=1,
+			items=[SimpleNamespace(t_warehouse="Transit")],
+		)
+		mapped = SimpleNamespace(items=[SimpleNamespace(**row, as_dict=Mock(return_value=row)) for row in rows])
+		mapped.append = lambda field, row: getattr(mapped, field).append(row)
+		with (
+			patch.object(vouchers, "_validate_warehouse"),
+			patch.object(vouchers.frappe, "get_doc", return_value=outgoing),
+			patch.object(vouchers.frappe, "get_precision", return_value=precision, create=True),
+			patch.object(vouchers, "make_stock_in_entry", return_value=mapped),
+			patch.object(vouchers, "get_conversion_factor", return_value={"conversion_factor": request_factor}),
+		):
+			return vouchers._prepare_receive_transfer("Transit", "Target", "Dispatch", requests)
+
 	def test_fractional_stock_quantities_preserve_dispatch_rows_and_reject_over_receipt(self):
 		cases = (
 			(3, "Kg", 1, 0.8, 0.9, ((0.2, 1, 0.2), (0.6, 1, 0.6))),
@@ -526,25 +542,12 @@ class TestReceiveTransferAllocation(unittest.TestCase):
 						item_code="RICE", qty=qty, conversion_factor=factor, s_warehouse="Transit",
 						ste_detail=f"dispatch-row-{idx}", against_stock_entry="Dispatch",
 					)
-					rows.append(SimpleNamespace(**row, as_dict=Mock(return_value=row)))
-				outgoing = SimpleNamespace(
-					docstatus=1, purpose="Material Transfer", add_to_transit=1,
-					items=[SimpleNamespace(t_warehouse="Transit")],
-				)
-				mapped = SimpleNamespace(items=rows)
-				mapped.append = lambda field, row: getattr(mapped, field).append(row)
-				with (
-					patch.object(vouchers, "_validate_warehouse"),
-					patch.object(vouchers.frappe, "get_doc", return_value=outgoing),
-					patch.object(vouchers.frappe, "get_precision", return_value=precision, create=True),
-					patch.object(vouchers, "make_stock_in_entry", return_value=mapped),
-					patch.object(vouchers, "get_conversion_factor", return_value={"conversion_factor": request_factor}),
-				):
-					request = {"item_code": "RICE", "uom": request_uom, "qty": excess_qty}
-					with self.assertRaisesRegex(Exception, "Requested qty for RICE exceeds the remaining transfer qty"):
-						vouchers._prepare_receive_transfer("Transit", "Target", "Dispatch", [request])
-					request["qty"] = exact_qty
-					result = vouchers._prepare_receive_transfer("Transit", "Target", "Dispatch", [request])
+					rows.append(row)
+				request = {"item_code": "RICE", "uom": request_uom, "qty": excess_qty}
+				with self.assertRaisesRegex(Exception, "Requested qty for RICE exceeds the remaining transfer qty"):
+					self.prepare_receipt(rows, [request], precision=precision, request_factor=request_factor)
+				request["qty"] = exact_qty
+				result = self.prepare_receipt(rows, [request], precision=precision, request_factor=request_factor)
 
 				self.assertEqual(len(result.items), len(splits))
 				for idx, (row, (qty, factor, stock_qty)) in enumerate(zip(result.items, splits), start=1):
@@ -555,6 +558,13 @@ class TestReceiveTransferAllocation(unittest.TestCase):
 					self.assertEqual(row["conversion_factor"], factor)
 					self.assertEqual(row["transfer_qty"], stock_qty)
 					self.assertAlmostEqual(row["qty"], qty)
+
+	def test_rejects_a_requested_item_that_rounds_to_zero(self):
+		rows = [dict(item_code=item, qty=1, conversion_factor=1, s_warehouse="Transit") for item in ("RICE", "SPICE")]
+		requests = [{"item_code": "RICE", "uom": "Kg", "qty": 1}, {"item_code": "SPICE", "uom": "Kg", "qty": 0.0001}]
+
+		with self.assertRaisesRegex(Exception, "Requested qty for SPICE is below stock quantity precision"):
+			self.prepare_receipt(rows, requests)
 
 
 class TestIdempotencyLockCleanup(unittest.TestCase):
