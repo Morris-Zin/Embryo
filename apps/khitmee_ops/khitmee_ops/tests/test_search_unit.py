@@ -267,6 +267,49 @@ class TestItemCatalogCache(unittest.TestCase):
 		self.assertEqual(rate_calls[0][1:], ("W", "PL", None, None))
 		self.assertEqual(result["items"][0]["rate"], 12.5)
 
+	def test_sales_barcode_search_prices_and_returns_the_matched_uom(self):
+		catalog = search._build_item_catalog([
+			("PEN", "PEN", "Pen", "Piece", "Stationery", "", "111", "111 222 333"),
+		])
+		assigned_units = {"111": "Piece", "222": "Box", "333": None}
+		prices = [
+			AttrDict(row_kind="price", item_code="PEN", price_list_rate=450, uom="Piece", customer="VIP"),
+			AttrDict(row_kind="price", item_code="PEN", price_list_rate=500, uom="Piece", customer=""),
+			AttrDict(row_kind="price", item_code="PEN", price_list_rate=4500, uom="Box", customer=""),
+		]
+
+		def lookup_barcode(doctype, filters, fields, *, as_dict):
+			self.assertEqual(doctype, "Item Barcode")
+			self.assertEqual(filters["parent"], "PEN")
+			self.assertEqual(filters["parentfield"], "barcodes")
+			self.assertEqual(fields, ["barcode", "uom"])
+			self.assertTrue(as_dict)
+			barcode = filters["barcode"]
+			return AttrDict(barcode=barcode, uom=assigned_units[barcode])
+
+		with (
+			patch.object(search, "_get_item_catalog", return_value=catalog),
+			patch.object(search, "_validate_warehouse"),
+			patch.object(search, "_validate_price_list"),
+			patch.object(search, "_item_permission_restrictions_active", return_value=False),
+			patch.object(search.frappe.db, "get_value", side_effect=lookup_barcode, create=True) as get_barcode,
+			patch.object(search.frappe.db, "sql", return_value=prices[1:]) as fetch_prices,
+		):
+			for barcode, unit, rate in (("222", "Box", 4500), ("111", "Piece", 500), ("333", "Piece", 500)):
+				with self.subTest(barcode=barcode):
+					item, = search.search_items(barcode, "W", "PL", match_barcode_uom="1")["items"]
+					self.assertEqual((item["barcode"], item["stock_uom"], item["uom"], item["rate"]),
+						(barcode, "Piece", unit, rate))
+
+			fetch_prices.return_value = prices
+			item, = search.search_items("222", "W", "PL", customer="VIP", match_barcode_uom="1")["items"]
+			self.assertEqual(item["rate"], 4500)
+
+			get_barcode.reset_mock()
+			item, = search.search_items("22", "W", "PL", match_barcode_uom="1")["items"]
+			self.assertNotIn("uom", item)
+			get_barcode.assert_not_called()
+
 	def test_missing_price_list_is_rejected_for_default_sales_search(self):
 		with (
 			patch.object(search, "_require_counter_user", return_value=None),

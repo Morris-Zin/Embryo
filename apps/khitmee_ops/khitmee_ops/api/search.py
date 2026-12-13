@@ -678,7 +678,11 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 			price_candidates.setdefault(entry.item_code, []).append(entry)
 
 	for row in rows:
-		price = _pick_price(price_candidates.get(row.item_code) or [], uom, row.stock_uom, customer)
+		candidates = price_candidates.get(row.item_code) or []
+		barcode_uom = row.get("uom")
+		if barcode_uom:
+			candidates = [price for price in candidates if not price.uom or price.uom == barcode_uom]
+		price = _pick_price(candidates, barcode_uom or uom, barcode_uom or row.stock_uom, customer)
 		row.rate = price.price_list_rate if price else 0
 		row.actual_qty = quantities.get(row.item_code) or 0
 
@@ -760,14 +764,17 @@ def _rank_snapshot(catalog, folded_term, limit):
 
 
 @frappe.whitelist()
-def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=None, include_rates=True):
+def search_items(
+	q, warehouse, price_list=None, limit=15, customer=None, uom=None, include_rates=True, match_barcode_uom=False,
+):
 	"""Counter-safe item search.
 
 	The response is intentionally limited to public selling fields. Cost, valuation,
 	purchase-rate and supplier fields are never selected or returned.
 	"""
 	_require_counter_user()
-	if edge_bridge.edge_enabled_for("search"):
+	match_barcode_uom = bool(cint(match_barcode_uom))
+	if not match_barcode_uom and edge_bridge.edge_enabled_for("search"):
 		edge_payload = edge_bridge.dispatch_search_items(
 			frappe,
 			q=q,
@@ -801,6 +808,15 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 		if _catalog_item_matches_term(catalog, code, folded_term)
 	)
 	metadata = _catalog_item_metadata(catalog, islice(visible, limit))
+	if match_barcode_uom and metadata and metadata[0].item_code == catalog["exact_barcode_map"].get(folded_term):
+		row = metadata[0]
+		barcode = frappe.db.get_value(
+			"Item Barcode", {"parent": row.item_code, "parentfield": "barcodes", "barcode": term},
+			["barcode", "uom"], as_dict=True,
+		)
+		if barcode:
+			row.barcode = barcode.barcode
+			row.uom = barcode.uom or row.stock_uom
 	if include_rates:
 		_fetch_rates_and_quantities(metadata, warehouse, price_list, customer=customer, uom=uom)
 	else:

@@ -298,7 +298,8 @@
 				button.querySelector("strong").textContent = item.item_code;
 				button.querySelector(".search-item-main span").textContent = item.item_name || "";
 				button.querySelector(".qty").textContent = "Stock " + formatQty(item.actual_qty);
-				button.querySelector(".rate").textContent = config.showRates ? formatMoney(item.rate) : "—";
+				button.querySelector(".rate").textContent = config.showRates
+					? formatMoney(item.rate) + (item.uom ? " / " + item.uom : "") : "—";
 				li.appendChild(button);
 				fragment.appendChild(li);
 			});
@@ -355,6 +356,7 @@
 					customer: customer || null,
 					limit: 10,
 					include_rates: config.showRates ? 1 : 0,
+					match_barcode_uom: mode === "sales" ? 1 : null,
 				});
 				flight = { requestId: requestId, promise: requestPromise, render: shouldRender };
 				state.inflightSearches.set(searchKey, flight);
@@ -400,8 +402,9 @@
 
 		function addItem(item) {
 			if (state.pending) return;
+			const uom = item.uom || item.stock_uom;
 			const existingIndex = state.lines.findIndex(function (line) {
-				return line.item_code === item.item_code;
+				return line.item_code === item.item_code && line.uom === uom;
 			});
 			if (existingIndex >= 0) {
 				state.lines[existingIndex].qty += 1;
@@ -410,7 +413,7 @@
 				const line = {
 					item_code: item.item_code,
 					item_name: item.item_name,
-					uom: item.stock_uom,
+					uom,
 					qty: 1,
 					rate: Number(item.rate || 0),
 					actual_qty: Number(item.actual_qty || 0),
