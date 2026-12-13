@@ -299,6 +299,45 @@ test.describe("cashier counter performance regressions", () => {
     await expect(page.locator("#total-qty")).toHaveText("3");
   });
 
+  for (const [mode, endpoint] of [["sales", "submit_sale"], ["transfer", "submit_transfer"]]) {
+    test(`F9 validates and submits the focused ${mode} quantity`, async ({ page }) => {
+      test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+      const postings = [];
+      await page.route(`**/api/method/khitmee_ops.api.vouchers.${endpoint}`, async (route) => {
+        postings.push(route.request().postDataJSON());
+        await route.fulfill({
+          status: 422,
+          json: { exc_type: "ValidationError", message: { error: { message: "Captured by test" } } },
+        });
+      });
+      await openAuthenticatedCounter(page, `/khitmee_${mode}`);
+      if (mode === "transfer") await page.selectOption("#target-warehouse", { label: "Shop 2" });
+      await measureBarcodeScan(page, ean13ForIndex(0), 0);
+      await measureBarcodeScan(page, ean13ForIndex(1), 1);
+
+      const status = page.locator("#status");
+      const quantity = page.getByRole("textbox", { name: "Quantity" }).last();
+      await quantity.fill("3");
+      await expect(quantity).toBeFocused();
+      await page.keyboard.press("F9");
+      await expect(status).toHaveText("Captured by test");
+      expect(postings).toHaveLength(1);
+      expect(postings[0].items.map(({ item_code, qty }) => [item_code, qty])).toEqual([
+        [itemCode(0), 1],
+        [itemCode(1), 3],
+      ]);
+
+      for (const invalid of ["invalid", ""]) {
+        await quantity.fill(invalid);
+        await page.keyboard.press("F9");
+        await expect(status).toHaveText("Enter a quantity greater than zero.");
+        await expect(quantity).toBeFocused();
+        await expect(quantity).toHaveValue(invalid);
+        expect(postings).toHaveLength(1);
+      }
+    });
+  }
+
   test("large invoice edits preserve displayed amounts and the ordered posting payload", async ({ page }) => {
     test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
     await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {
