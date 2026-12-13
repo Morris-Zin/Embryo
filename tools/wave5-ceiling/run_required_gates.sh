@@ -14,6 +14,37 @@ if [[ -f "$ROOT/docker/.env" ]]; then
 fi
 SEQ="$OUT/gates-sequence.log"
 : > "$SEQ"
+ACTIVE_BINARY="$ROOT/bin/khitmee-edge-active"
+ACTIVE_SHA256=""
+if [[ -x "$ACTIVE_BINARY" ]]; then
+  ACTIVE_SHA256="$(sha256sum "$ACTIVE_BINARY" | awk '{print $1}')"
+fi
+ACTIVE_FASTPATH_BIN_FIRST=""
+if [[ -f "$ROOT/docker/.env" ]]; then
+  ACTIVE_FASTPATH_BIN_FIRST="$(sed -n 's/^KHITMEE_EDGE_FASTPATH_BIN_FIRST=//p' "$ROOT/docker/.env" | tail -n 1 | tr -d '\r')"
+fi
+python3 - "$OUT/gate-environment.json" "$ACTIVE_BINARY" "$ACTIVE_SHA256" "$ACTIVE_FASTPATH_BIN_FIRST" <<'PY_ENV'
+import json
+import sys
+
+out, binary, sha256, bin_first = sys.argv[1:5]
+with open(out, "w", newline="\n") as handle:
+    json.dump(
+        {
+            "active_binary": binary,
+            "active_binary_sha256": sha256,
+            "khitmee_edge_fastpath_bin_first": bin_first,
+        },
+        handle,
+        indent=2,
+        sort_keys=True,
+    )
+    handle.write("\n")
+PY_ENV
+if [[ -n "${W5_REQUIRED_EDGE_SHA256:-}" && "$ACTIVE_SHA256" != "$W5_REQUIRED_EDGE_SHA256" ]]; then
+  printf 'active edge binary sha256 mismatch expected=%s actual=%s\n' "$W5_REQUIRED_EDGE_SHA256" "$ACTIVE_SHA256" >&2
+  exit 2
+fi
 printf '%s rust_oracle_diff start\n' "$(date -u +%FT%TZ)" | tee -a "$SEQ"
 python3 tools/rust_oracle_diff.py --mode rollback --sections voucher --require-rust-handled --json-out "$OUT/rust-oracle-diff-rollback.json" > "$OUT/rust-oracle-diff-rollback.log" 2>&1
 rc1=$?
