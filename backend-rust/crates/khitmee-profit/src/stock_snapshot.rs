@@ -5,15 +5,15 @@ use std::path::{Path, PathBuf};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use khitmee_proto::EngineError;
-use lz4_flex::frame::{FrameDecoder, FrameEncoder};
+use lz4_flex::frame::{FrameDecoder, FrameEncoder, FrameInfo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ProfitConfig;
 
 pub const STOCK_SNAPSHOT_DIRECTORY: &str = "khitmee_stock_balance_snapshots";
-pub const STOCK_SNAPSHOT_MAGIC: &[u8; 8] = b"KSB1\0\0\0\0";
-pub const STOCK_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub const STOCK_SNAPSHOT_MAGIC: &[u8; 8] = b"KSB2\0\0\0\0";
+pub const STOCK_SNAPSHOT_SCHEMA_VERSION: u32 = 2;
 pub const MAX_SNAPSHOT_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_SNAPSHOT_UNCOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_SNAPSHOT_ROWS: u64 = 12_000;
@@ -47,6 +47,7 @@ pub struct StockSnapshotHeader {
     pub stamp: StockSnapshotStamp,
     pub row_count: u64,
     pub uncompressed_bytes: u64,
+    pub payload_sha256: String,
     pub max_posting_datetime: Option<String>,
     pub last_adjustment_voucher: Option<String>,
 }
@@ -308,6 +309,14 @@ fn decode_rows(payload: &[u8], row_count: usize) -> Option<Vec<StockSnapshotRow>
     Some(rows)
 }
 
+fn compute_header_sha256(magic: &[u8; 8], len_bytes: &[u8; 4], header_bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(magic);
+    hasher.update(len_bytes);
+    hasher.update(header_bytes);
+    hasher.finalize().into()
+}
+
 pub fn try_read_verified_snapshot(
     dir: &Path,
     expected_stamp: &StockSnapshotStamp,
@@ -337,9 +346,18 @@ pub fn try_read_verified_snapshot(
 
     let mut header_bytes = vec![0u8; header_len];
     reader.read_exact(&mut header_bytes).ok()?;
+
+    let mut stored_header_sha256 = [0u8; 32];
+    reader.read_exact(&mut stored_header_sha256).ok()?;
+    if compute_header_sha256(&magic, &len_bytes, &header_bytes) != stored_header_sha256 {
+        return None;
+    }
+
     let header: StockSnapshotHeader = serde_json::from_slice(&header_bytes).ok()?;
 
-    if &header.stamp != expected_stamp {
+    if header.stamp.schema_version != STOCK_SNAPSHOT_SCHEMA_VERSION
+        || &header.stamp != expected_stamp
+    {
         return None;
     }
     if header.row_count > MAX_SNAPSHOT_ROWS
@@ -360,6 +378,16 @@ pub fn try_read_verified_snapshot(
     match decoder.read(&mut extra) {
         Ok(0) => {}
         _ => return None,
+    }
+    let mut tail_reader = decoder.into_inner();
+    match tail_reader.read(&mut extra) {
+        Ok(0) => {}
+        _ => return None,
+    }
+
+    let actual_payload_sha256 = hex::encode(Sha256::digest(&payload));
+    if actual_payload_sha256 != header.payload_sha256 {
+        return None;
     }
 
     let rows = decode_rows(&payload, header.row_count as usize)?;
@@ -415,10 +443,12 @@ pub fn write_snapshot_atomic(
             .unwrap_or("ksb")
     ));
 
+    let payload_sha256 = hex::encode(Sha256::digest(&payload));
     let header = StockSnapshotHeader {
         stamp: stamp.clone(),
         row_count: rows.len() as u64,
         uncompressed_bytes: payload.len() as u64,
+        payload_sha256,
         max_posting_datetime: max_posting_datetime.map(format_timestamp),
         last_adjustment_voucher,
     };
@@ -427,6 +457,8 @@ pub fn write_snapshot_atomic(
     if header_json.len() > MAX_SNAPSHOT_HEADER_BYTES {
         return Err(EngineError::Internal("stock snapshot header exceeds 64 KiB".into()));
     }
+    let header_len_bytes = (header_json.len() as u32).to_le_bytes();
+    let header_sha256 = compute_header_sha256(STOCK_SNAPSHOT_MAGIC, &header_len_bytes, &header_json);
 
     let write_res: std::io::Result<()> = (|| {
         let mut opts = OpenOptions::new();
@@ -439,9 +471,14 @@ pub fn write_snapshot_atomic(
         let file = opts.open(&tmp_path)?;
         let mut writer = BufWriter::with_capacity(64 * 1024, file);
         writer.write_all(STOCK_SNAPSHOT_MAGIC)?;
-        writer.write_all(&(header_json.len() as u32).to_le_bytes())?;
+        writer.write_all(&header_len_bytes)?;
         writer.write_all(&header_json)?;
-        let mut encoder = FrameEncoder::new(writer);
+        writer.write_all(&header_sha256)?;
+        let frame_info = FrameInfo::new()
+            .content_size(Some(payload.len() as u64))
+            .content_checksum(true)
+            .block_checksums(true);
+        let mut encoder = FrameEncoder::with_frame_info(frame_info, writer);
         encoder.write_all(&payload)?;
         let mut inner = encoder
             .finish()
@@ -646,6 +683,61 @@ mod tests {
         );
         assert_eq!(remaining, vec![d1]);
         assert!(try_read_verified_snapshot(&dir, &other, d3).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_rejects_any_flipped_byte_in_header_digest_or_lz4_payload() {
+        let dir = temp_dir("tamper");
+        let day = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
+        let stamp = sample_stamp(day);
+        let rows = vec![StockSnapshotRow {
+            item_code: "KM-00001".into(),
+            warehouse: "Shop 1 - KMD".into(),
+            item_group: Some("Beverages".into()),
+            company: "Khit Me Distribution".into(),
+            stock_uom: Some("Nos".into()),
+            item_name: Some("Angkor Best Beverage 00001".into()),
+            opening_qty: 100.0,
+            opening_val: 1000.0,
+            bal_qty: 100.0,
+            bal_val: 1000.0,
+            val_rate: 10.0,
+        }];
+
+        let path = write_snapshot_atomic(&dir, &stamp, day, None, None, &rows).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let header_len = u32::from_le_bytes(original[8..12].try_into().unwrap()) as usize;
+        let header_digest_start = 12 + header_len;
+        let lz4_start = header_digest_start + 32;
+
+        for offset in [
+            0,
+            8,
+            12 + (header_len / 2),
+            header_digest_start,
+            header_digest_start + 31,
+            lz4_start,
+            lz4_start + 15,
+            lz4_start + 24,
+            original.len() - 1,
+        ] {
+            let mut mutated = original.clone();
+            mutated[offset] ^= 0x01;
+            std::fs::write(&path, &mutated).unwrap();
+            assert!(
+                try_read_verified_snapshot(&dir, &stamp, day).is_none(),
+                "tampered byte at offset {offset} must fail closed"
+            );
+        }
+
+        let mut trailing = original.clone();
+        trailing.push(0x00);
+        std::fs::write(&path, &trailing).unwrap();
+        assert!(try_read_verified_snapshot(&dir, &stamp, day).is_none());
+
+        std::fs::write(&path, &original).unwrap();
+        assert!(try_read_verified_snapshot(&dir, &stamp, day).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
