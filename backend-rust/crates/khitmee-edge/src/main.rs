@@ -94,10 +94,10 @@ async fn main() -> anyhow::Result<()> {
         .timeout(Duration::from_secs(125))
         .build()?;
 
-    let ledger: Arc<dyn LedgerEngine> = Arc::new(DirectLedgerEngine::new(
-        pool.clone(),
-        config.stock_lock_protocol,
-    ));
+    let ledger: Arc<dyn LedgerEngine> = Arc::new(
+        DirectLedgerEngine::new(pool.clone(), config.stock_lock_protocol)
+            .with_fastpath_bin_first(config.fastpath_bin_first),
+    );
     let mut read_cfg = CounterReadConfig::default();
     if let Ok(ep) = std::env::var("KHITMEE_PRINT_ENDPOINT") {
         read_cfg.print_endpoint = ep;
@@ -282,6 +282,7 @@ mod tests {
             oracle_url: "http://127.0.0.1:8000".to_string(),
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             scheduler_enabled: false,
             scheduler_only: false,
             scheduler_interval_secs: 60,
@@ -293,6 +294,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         };
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();

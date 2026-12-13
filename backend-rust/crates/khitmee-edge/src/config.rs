@@ -25,6 +25,7 @@ pub struct EdgeConfig {
     pub sites_dir: PathBuf,
     pub db_pool_max: u32,
     pub stock_lock_protocol: StockLockProtocol,
+    pub fastpath_bin_first: bool,
     pub ignore_csrf: bool,
     pub scheduler_enabled: bool,
     pub scheduler_only: bool,
@@ -36,6 +37,9 @@ pub struct EdgeConfig {
     pub oracle_report_permits: usize,
     pub oracle_report_queue: usize,
     pub oracle_report_queue_timeout_secs: u64,
+    pub oracle_stock_write_permits: usize,
+    pub oracle_stock_write_queue: usize,
+    pub oracle_stock_write_queue_timeout_secs: u64,
     pub oracle_admission_retry_after_secs: u64,
 }
 
@@ -102,6 +106,8 @@ impl EdgeConfig {
             .ok()
             .or_else(|| json_str(&site_cfg, "khitmee_stock_lock_protocol"));
         let stock_lock_protocol = StockLockProtocol::from_config_str(lock_proto_str.as_deref());
+        let fastpath_bin_first = env_bool("KHITMEE_EDGE_FASTPATH_BIN_FIRST")
+            .unwrap_or_else(|| json_truthy(&site_cfg, "khitmee_edge_fastpath_bin_first"));
 
         let ignore_csrf = env_bool("KHITMEE_IGNORE_CSRF")
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
@@ -143,6 +149,22 @@ impl EdgeConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30u64)
                 .clamp(1, 300);
+        let oracle_stock_write_permits = std::env::var("KHITMEE_ORACLE_STOCK_WRITE_PERMITS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0usize)
+            .min(8);
+        let oracle_stock_write_queue = std::env::var("KHITMEE_ORACLE_STOCK_WRITE_QUEUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8usize)
+            .min(64);
+        let oracle_stock_write_queue_timeout_secs =
+            std::env::var("KHITMEE_ORACLE_STOCK_WRITE_QUEUE_TIMEOUT_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30u64)
+                .clamp(1, 300);
         let oracle_admission_retry_after_secs =
             std::env::var("KHITMEE_ORACLE_ADMISSION_RETRY_AFTER_SECS")
                 .ok()
@@ -162,6 +184,7 @@ impl EdgeConfig {
             sites_dir,
             db_pool_max,
             stock_lock_protocol,
+            fastpath_bin_first,
             ignore_csrf,
             scheduler_enabled,
             scheduler_only,
@@ -173,6 +196,9 @@ impl EdgeConfig {
             oracle_report_permits,
             oracle_report_queue,
             oracle_report_queue_timeout_secs,
+            oracle_stock_write_permits,
+            oracle_stock_write_queue,
+            oracle_stock_write_queue_timeout_secs,
             oracle_admission_retry_after_secs,
         })
     }

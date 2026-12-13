@@ -215,6 +215,7 @@ fn bench_state(oracle_url: String) -> AppState {
         sites_dir: std::path::PathBuf::from("."),
         db_pool_max: 4,
         stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
         ignore_csrf: false,
         scheduler_enabled: false,
         scheduler_only: false,
@@ -226,6 +227,9 @@ fn bench_state(oracle_url: String) -> AppState {
         oracle_report_permits: 1,
         oracle_report_queue: 1,
         oracle_report_queue_timeout_secs: 30,
+        oracle_stock_write_permits: 1,
+        oracle_stock_write_queue: 8,
+        oracle_stock_write_queue_timeout_secs: 30,
         oracle_admission_retry_after_secs: 5,
     });
     AppState {

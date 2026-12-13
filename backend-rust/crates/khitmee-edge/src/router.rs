@@ -843,21 +843,45 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
     };
 
     let (resp, handled_by, fallback_reason) = if route == HotRoute::DirectProxy {
-        let r = forward_to_oracle(
-            &state.http_client,
-            &state.config.oracle_url,
-            &state.config.site_name,
-            method.clone(),
-            &uri,
-            &headers,
-            body_bytes,
-            None,
-        )
-        .await;
-        state
-            .metrics
-            .record_direct_proxy(started.elapsed().as_micros() as u64);
-        (r, "oracle-proxy", None)
+        let mut response_permit = None;
+        let mut admission_rejection = None;
+        if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
+            && state.oracle_admission.is_enabled(class)
+        {
+            match state.oracle_admission.acquire(class).await {
+                Ok(permit) => response_permit = Some(permit),
+                Err(rejection) => {
+                    admission_rejection = Some((class, rejection));
+                }
+            }
+        }
+        if let Some((class, rejection)) = admission_rejection {
+            let resp = oracle_admission_rejection_response(
+                class,
+                &rejection,
+                state.oracle_admission.retry_after_seconds(),
+            );
+            state
+                .metrics
+                .record_error(started.elapsed().as_micros() as u64);
+            (resp, "edge-admission", Some(rejection_as_static(&rejection)))
+        } else {
+            let r = forward_to_oracle(
+                &state.http_client,
+                &state.config.oracle_url,
+                &state.config.site_name,
+                method.clone(),
+                &uri,
+                &headers,
+                body_bytes,
+                response_permit,
+            )
+            .await;
+            state
+                .metrics
+                .record_direct_proxy(started.elapsed().as_micros() as u64);
+            (r, "oracle-proxy", None)
+        }
     } else {
         execute_hot_route(&state, route, &method, &uri, &headers, body_bytes, started).await
     };
@@ -1246,7 +1270,9 @@ async fn proxy_fallback(
         return (resp, "oracle-proxy", Some(code));
     }
     let mut response_permit = None;
-    if let Some(class) = fallback_admission_class(uri.path()) {
+    if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
+        && state.oracle_admission.is_enabled(class)
+    {
         match state.oracle_admission.acquire(class).await {
             Ok(permit) => response_permit = Some(permit),
             Err(rejection) => {
@@ -1301,9 +1327,13 @@ fn oracle_admission_rejection_response(
     retry_after_seconds: u64,
 ) -> Response {
     let retry_after = retry_after_seconds.to_string();
+    let exception = match class {
+        OracleAdmissionClass::PythonReport => "Python fallback report capacity is busy; retry later",
+        OracleAdmissionClass::PythonStockWrite => "Python stock-write capacity is busy; retry later",
+    };
     let body = serde_json::json!({
         "exc_type": "ServiceUnavailable",
-        "exception": "Python fallback report capacity is busy; retry later",
+        "exception": exception,
         "retry_after_seconds": retry_after_seconds,
         "admission_class": class.as_str(),
     });
@@ -1751,6 +1781,7 @@ mod tests {
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -1762,6 +1793,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -1878,6 +1912,7 @@ mod tests {
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -1889,6 +1924,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2033,6 +2071,7 @@ mod tests {
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -2044,6 +2083,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2106,6 +2148,7 @@ mod tests {
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -2117,6 +2160,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2229,6 +2275,7 @@ mod tests {
             sites_dir: std::path::PathBuf::from("."),
             db_pool_max: 4,
             stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
             ignore_csrf: false,
             scheduler_enabled: false,
             scheduler_only: false,
@@ -2240,6 +2287,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 2,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2325,5 +2375,249 @@ mod tests {
         assert_eq!(snapshot.errors_total, 1);
     }
 
+
+
+    #[tokio::test]
+    async fn direct_savedocs_stock_writes_are_serialized_bounded_and_byte_exact() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        use std::time::Duration;
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mock_oracle = Router::new().route(
+            "/api/method/frappe.desk.form.save.savedocs",
+            axum_post({
+                let active = Arc::clone(&active);
+                let max_active = Arc::clone(&max_active);
+                move |body: Bytes| {
+                    let active = Arc::clone(&active);
+                    let max_active = Arc::clone(&max_active);
+                    async move {
+                        let current = active.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                        max_active.fetch_max(current, AtomicOrdering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        active.fetch_sub(1, AtomicOrdering::SeqCst);
+                        (StatusCode::OK, body)
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock_oracle).await.unwrap();
+        });
+
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:3306/db")
+            .unwrap();
+        let cfg = Arc::new(EdgeConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
+            site_name: "bench-loadtest.localhost".to_string(),
+            db_name: "db".to_string(),
+            db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
+            redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
+            oracle_url: format!("http://{addr}"),
+            sites_dir: std::path::PathBuf::from("."),
+            db_pool_max: 4,
+            stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
+            ignore_csrf: false,
+            scheduler_enabled: false,
+            scheduler_only: false,
+            scheduler_interval_secs: 60,
+            parity_internal_enabled: false,
+            parity_token: None,
+            max_body_bytes: 1024 * 1024,
+            search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 2,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 1,
+            oracle_stock_write_queue_timeout_secs: 2,
+            oracle_admission_retry_after_secs: 5,
+        });
+        let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
+            config: cfg,
+            pool: pool.clone(),
+            ledger: Arc::new(DirectLedgerEngine::new(
+                pool.clone(),
+                StockLockProtocol::Legacy,
+            )),
+            read: Arc::new(DirectReadEngine::new(pool.clone())),
+            profit: Arc::new(DirectProfitEngine::new(pool)),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
+        };
+
+        let doc = serde_json::json!({"doctype":"Purchase Receipt","items":[]});
+        let body = serde_urlencoded::to_string([
+            ("doc", doc.to_string()),
+            ("action", "Submit".to_string()),
+        ])
+        .expect("form encoding");
+        let make_request = |body: String| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/method/frappe.desk.form.save.savedocs")
+                .header(http::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        async fn invoke_savedocs(
+            app: axum::Router,
+            request: Request,
+        ) -> (StatusCode, Option<String>, Bytes) {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let rejection = response
+                .headers()
+                .get("x-khitmee-admission-rejection")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let response_body = to_bytes(response.into_body(), 4096).await.unwrap();
+            (status, rejection, response_body)
+        }
+
+        let app = build_router(state.clone());
+        let (first, second, third) = tokio::join!(
+            invoke_savedocs(app.clone(), make_request(body.clone())),
+            invoke_savedocs(app.clone(), make_request(body.clone())),
+            invoke_savedocs(app, make_request(body.clone())),
+        );
+        let responses = vec![first, second, third];
+        let ok_count = responses
+            .iter()
+            .filter(|(status, _, _)| *status == StatusCode::OK)
+            .count();
+        assert_eq!(ok_count, 2, "responses={responses:?}");
+        let rejected = responses
+            .iter()
+            .find(|(status, _, _)| *status == StatusCode::SERVICE_UNAVAILABLE)
+            .expect("one bounded stock-write admission rejection");
+        assert_eq!(rejected.1.as_deref(), Some("queue_full"));
+        for (_status, _, response_body) in responses
+            .iter()
+            .filter(|(status, _, _)| *status == StatusCode::OK)
+        {
+            assert_eq!(&response_body[..], body.as_bytes());
+        }
+        assert_eq!(max_active.load(AtomicOrdering::SeqCst), 1);
+        let snapshot = state.metrics.snapshot();
+        assert_eq!(snapshot.direct_proxy_total, 2);
+        assert_eq!(snapshot.errors_total, 1);
+    }
+
+    #[tokio::test]
+    async fn direct_savedocs_stock_writes_bypass_disabled_admission_lane() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mock_oracle = Router::new().route(
+            "/api/method/frappe.desk.form.save.savedocs",
+            axum_post({
+                let calls = Arc::clone(&calls);
+                move |body: Bytes| {
+                    let calls = Arc::clone(&calls);
+                    async move {
+                        calls.fetch_add(1, AtomicOrdering::SeqCst);
+                        (StatusCode::OK, body)
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, mock_oracle).await.unwrap();
+        });
+
+        let pool = MySqlPoolOptions::new()
+            .connect_lazy("mysql://u:p@127.0.0.1:3306/db")
+            .unwrap();
+        let cfg = Arc::new(EdgeConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            edge_socket: None,
+            site_name: "bench-loadtest.localhost".to_string(),
+            db_name: "db".to_string(),
+            db_url: "mysql://u:p@127.0.0.1:3306/db".to_string(),
+            db_socket: None,
+            redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
+            oracle_url: format!("http://{addr}"),
+            sites_dir: std::path::PathBuf::from("."),
+            db_pool_max: 4,
+            stock_lock_protocol: StockLockProtocol::Legacy,
+            fastpath_bin_first: false,
+            ignore_csrf: false,
+            scheduler_enabled: false,
+            scheduler_only: false,
+            scheduler_interval_secs: 60,
+            parity_internal_enabled: false,
+            parity_token: None,
+            max_body_bytes: 1024 * 1024,
+            search_only: false,
+            oracle_report_permits: 1,
+            oracle_report_queue: 1,
+            oracle_report_queue_timeout_secs: 2,
+            oracle_stock_write_permits: 0,
+            oracle_stock_write_queue: 1,
+            oracle_stock_write_queue_timeout_secs: 1,
+            oracle_admission_retry_after_secs: 5,
+        });
+        let state = AppState {
+            oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),
+            config: cfg,
+            pool: pool.clone(),
+            ledger: Arc::new(DirectLedgerEngine::new(
+                pool.clone(),
+                StockLockProtocol::Legacy,
+            )),
+            read: Arc::new(DirectReadEngine::new(pool.clone())),
+            profit: Arc::new(DirectProfitEngine::new(pool)),
+            http_client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            metrics: Arc::new(EdgeMetrics::default()),
+            db_transport: "tcp",
+        };
+
+        let doc = serde_json::json!({"doctype":"Purchase Receipt","items":[]});
+        let body = serde_urlencoded::to_string([
+            ("doc", doc.to_string()),
+            ("action", "Submit".to_string()),
+        ])
+        .expect("form encoding");
+        let response = build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/method/frappe.desk.form.save.savedocs")
+                    .header(http::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(body.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(&response_body[..], body.as_bytes());
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
+        let admission = state.oracle_admission.snapshot();
+        let stock_lane = admission.get("python-stock-write").expect("stock lane metrics");
+        assert_eq!(stock_lane.admitted_total, 0);
+        assert_eq!(stock_lane.queue_timeout_total, 0);
+        let snapshot = state.metrics.snapshot();
+        assert_eq!(snapshot.direct_proxy_total, 1);
+        assert_eq!(snapshot.errors_total, 0);
+    }
 
 }

@@ -1,0 +1,1336 @@
+{
+  "abba": {
+    "aggregate_by_arm": {
+      "baseline": {
+        "completed_median": 2000.5,
+        "cpu_avg_cores_median": 0.76915,
+        "direct_proxy_total": 400,
+        "dropped_iterations_total": 26,
+        "duplicates_total": 0,
+        "edge_errors_total": 0,
+        "edge_python_lock_family_rows": {
+          "item": 207,
+          "series": 22,
+          "stock_ledger_entry": 48
+        },
+        "fallback_proxy_total": 99,
+        "foreground_scheduler_ticks_total": 0,
+        "lock_wait_family_pair_rows": {
+          "item|edge->edge": 70,
+          "item|edge->python": 207,
+          "series|edge->edge": 6,
+          "series|edge->python": 22,
+          "stock_ledger_entry|edge->python": 48
+        },
+        "max_observed_backlog_max": 26,
+        "missing_total": 0,
+        "primary_gate_failure_counts": {
+          "dropped_iterations": 2,
+          "sale10_p95": 1,
+          "search_p95": 2
+        },
+        "primary_passes": 0,
+        "purchase_invoice_p95_ms_median": 8302.0,
+        "purchase_receipt_p95_ms_median": 8294.5,
+        "python_stock_write_admitted_total": 499,
+        "python_stock_write_avg_wait_ms_median": 1771.9185,
+        "python_stock_write_queue_full_total": 0,
+        "python_stock_write_queue_timeout_total": 0,
+        "python_stock_write_waiting_final_max": 0,
+        "rejected_total": 0,
+        "row_lock_ms_per_wall_second_median": 494.285,
+        "runs": 2,
+        "sale10_mean_ms_median": 509.29449999999997,
+        "sale10_p95_ms_median": 2304.0,
+        "sale10_p95_ms_values": [
+          3232.0,
+          1376.0
+        ],
+        "sampled_wait_rows": 353,
+        "search_p95_ms_median": 1625.0,
+        "search_p95_ms_values": [
+          2527.0,
+          723.0
+        ],
+        "transfer_p95_ms_median": 4785.0,
+        "unknown_total": 0
+      },
+      "candidate": {
+        "completed_median": 2008.0,
+        "cpu_avg_cores_median": 0.61985,
+        "direct_proxy_total": 400,
+        "dropped_iterations_total": 4,
+        "duplicates_total": 0,
+        "edge_errors_total": 0,
+        "edge_python_lock_family_rows": {
+          "bin": 31,
+          "series": 11,
+          "stock_ledger_entry": 103
+        },
+        "fallback_proxy_total": 17,
+        "foreground_scheduler_ticks_total": 0,
+        "lock_wait_family_pair_rows": {
+          "bin|edge->edge": 8,
+          "bin|edge->python": 31,
+          "series|edge->edge": 21,
+          "series|edge->python": 11,
+          "stock_ledger_entry|edge->python": 103
+        },
+        "max_observed_backlog_max": 20,
+        "missing_total": 0,
+        "primary_gate_failure_counts": {
+          "dropped_iterations": 1
+        },
+        "primary_passes": 1,
+        "purchase_invoice_p95_ms_median": 2407.5,
+        "purchase_receipt_p95_ms_median": 2931.0,
+        "python_stock_write_admitted_total": 417,
+        "python_stock_write_avg_wait_ms_median": 261.8585,
+        "python_stock_write_queue_full_total": 0,
+        "python_stock_write_queue_timeout_total": 0,
+        "python_stock_write_waiting_final_max": 0,
+        "rejected_total": 0,
+        "row_lock_ms_per_wall_second_median": 159.923,
+        "runs": 2,
+        "sale10_mean_ms_median": 152.57049999999998,
+        "sale10_p95_ms_median": 529.0,
+        "sale10_p95_ms_values": [
+          617.0,
+          441.0
+        ],
+        "sampled_wait_rows": 174,
+        "search_p95_ms_median": 129.0,
+        "search_p95_ms_values": [
+          193.0,
+          65.0
+        ],
+        "transfer_p95_ms_median": 871.0,
+        "unknown_total": 0
+      }
+    },
+    "comparison_candidate_vs_baseline": {
+      "cpu_avg_cores_candidate_minus_baseline": -0.1493,
+      "edge_errors_candidate_minus_baseline": 0,
+      "fallback_proxy_percent_reduction": 82.83,
+      "purchase_invoice_p95_percent_reduction": 71.0,
+      "purchase_receipt_p95_percent_reduction": 64.66,
+      "row_lock_wait_percent_reduction": 67.65,
+      "sale10_mean_ms_candidate_minus_baseline": -356.724,
+      "sale10_p95_ms_candidate_minus_baseline": -1775.0,
+      "sale10_p95_percent_reduction": 77.04,
+      "search_p95_ms_candidate_minus_baseline": -1496.0,
+      "search_p95_percent_reduction": 92.06,
+      "transfer_p95_percent_reduction": 81.8
+    },
+    "order": [
+      "candidate",
+      "baseline",
+      "baseline",
+      "candidate"
+    ],
+    "rate_vouchers_per_minute": 200,
+    "runs": [
+      {
+        "arm": "candidate",
+        "idx": 1,
+        "rc": 99,
+        "run_id": "w5t-abba1candidate-r200-20261213T144211Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-admission-final.json",
+              "sha256": "2f6af3b78970a502f79005d1d7b5b3851ac2349e4ccf7194e2b1ae060f0522b0"
+            },
+            "analysis": {
+              "bytes": 26828,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-analysis.json",
+              "sha256": "ddb1c1ab269a927ba9f3d5f77b9ddfa0985796428c4984afdbcd81f0b0a85156"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1499541,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-edge.log",
+              "sha256": "ee16531bfefbc305d05143bc2ff686940805c274221366e9803739e5105e6a91"
+            },
+            "engine_attribution": {
+              "bytes": 1627325,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-engine-attribution.jsonl",
+              "sha256": "e092f9736c73bfc9436a6aab59f2e38f69c7a179fcaea6536c6cc4bb454dcdd3"
+            },
+            "k6_summary": {
+              "bytes": 16665,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-k6-summary.json",
+              "sha256": "f7501f677b368719e2595aa9cd5fb6f6dedaa9f62fe710ca704c587aa19c7aee"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2749,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-purchase-overlap-analysis.json",
+              "sha256": "90722eff30e516972fa739d98d64a3a79a2e3816d12f69c38e76e3042cf1da68"
+            },
+            "python_lock_analysis": {
+              "bytes": 21194,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-python-lock-analysis.json",
+              "sha256": "e9821b249bf200c833f72584071c16d39b6b7719de5b22fc9ae28ca4c074cc2e"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9138,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-scorecard.md",
+              "sha256": "739584a39803c53eb4d624134a28eaa29b018e4e819ed3318ac301ddbc31fdfd"
+            },
+            "seasonal_verification": {
+              "bytes": 1152,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba1candidate-r200-20261213T144211Z-seasonal-verification.json",
+              "sha256": "d0e8bd8c0059fcad8b74c44a63784f523240ba518402649d9ce8b13bb198b9dd"
+            }
+          },
+          "completed": 2008,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.638
+          },
+          "dropped_iterations": 4,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 11,
+            "handled_fastpath_total": 3403,
+            "requests_total": 3614,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "unknown_edge_case": 11
+          },
+          "innodb_row_lock_time_delta_ms": 114373.0,
+          "innodb_row_lock_time_ms_per_wall_second": 178.55,
+          "innodb_row_lock_waits_delta": 292.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              20
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 2 - KMD'",
+              7
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+              6
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 1 - KMD'",
+              5
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4328001397, 'e92fe01d98'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B43450B791C, '0481ab43cc'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B434D092B17, 'f161e5b44b'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B436A03565F, '519cb0011d'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B436B0E14D0, 'b6655cdf8b'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B438601442D, '7da27abe99'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B438D0EC9C6, '66533c12b8'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B43A407279E, 'b27f1c7758'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "bin|edge->edge": 2,
+            "bin|edge->python": 16,
+            "series|edge->edge": 10,
+            "series|edge->python": 10,
+            "stock_ledger_entry|edge->python": 47
+          },
+          "max_observed_backlog": 20,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 211,
+              "avg_wait_ms": 289.505,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "dropped_iterations"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 5833.0,
+            "mean": 1271.0,
+            "n": 100,
+            "p50": 979.5,
+            "p95": 2459.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 4525.0,
+            "mean": 1955.3,
+            "n": 100,
+            "p50": 1746.0,
+            "p95": 3000.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba1candidate-r200-20261213T144211Z",
+          "sale10_duration_ms": {
+            "max": 3960.0,
+            "mean": 178.718,
+            "n": 1207,
+            "p50": 76.0,
+            "p95": 617.0
+          },
+          "sale200_duration_ms": {
+            "max": 4302.0,
+            "mean": 374.325,
+            "n": 80,
+            "p50": 234.5,
+            "p95": 564.0
+          },
+          "sale50_duration_ms": {
+            "max": 5376.0,
+            "mean": 251.731,
+            "n": 320,
+            "p50": 112.0,
+            "p95": 924.0
+          },
+          "search_count": 1598,
+          "search_duration_ms": {
+            "max": 3637.0,
+            "mean": 89.738,
+            "n": 1598,
+            "p50": 55.0,
+            "p95": 193.0
+          },
+          "service_cpu": {
+            "backend": 0.2833,
+            "db": 0.3302,
+            "frontend": 0.0015,
+            "khitmee-edge": 0.0099,
+            "khitmee-scheduler": 0.0,
+            "redis-cache": 0.0115,
+            "redis-queue": 0.0017
+          },
+          "service_memory_peak_mib": {
+            "backend": 170.918,
+            "db": 300.172,
+            "frontend": 8.652,
+            "khitmee-edge": 23.117,
+            "khitmee-scheduler": 4.395,
+            "redis-cache": 26.09,
+            "redis-queue": 24.0
+          },
+          "started": 2008,
+          "transfer50_duration_ms": {
+            "max": 4525.0,
+            "mean": 358.308,
+            "n": 201,
+            "p50": 158.0,
+            "p95": 883.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 2008,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 2008,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      },
+      {
+        "arm": "baseline",
+        "idx": 2,
+        "rc": 99,
+        "run_id": "w5t-abba2baseline-r200-20261213T145349Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-admission-final.json",
+              "sha256": "30cf27beb949d2d931e3be7b4092aaa542cc112775275982853d47cff345e5eb"
+            },
+            "analysis": {
+              "bytes": 26442,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-analysis.json",
+              "sha256": "cbdf9518b0204b3b143a1cff566900faadffe31275f87103f86031b4991491ed"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 2242650,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-edge.log",
+              "sha256": "a7eb6f7974d7e1097a192e6bd16cb2aac8a2c8ec3da2fce026e4d11836cee3c4"
+            },
+            "engine_attribution": {
+              "bytes": 1782253,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-engine-attribution.jsonl",
+              "sha256": "c660f504f1e63726c70af31f4bf02b3f9ad5e48af527044f03be5c94fc99e1ed"
+            },
+            "k6_summary": {
+              "bytes": 16663,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-k6-summary.json",
+              "sha256": "fe7bc8309a67772b1ffe2b69d8fd281f7dbeca7a5e08359ced6dfd41ae9c820c"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2775,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-purchase-overlap-analysis.json",
+              "sha256": "5dcd2897be66fac771fa41c074369deef741d49fafee31de5846a03a93dd3e93"
+            },
+            "python_lock_analysis": {
+              "bytes": 25358,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-python-lock-analysis.json",
+              "sha256": "3007a6eb9291867ac4655d6d24f3d06f8ef9a2883e3edd098607c0193c1b2414"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9442,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-scorecard.md",
+              "sha256": "681f4fb741d262e478a643d9b5ee6edb23b670b897bb0965c6d47c288c75607f"
+            },
+            "seasonal_verification": {
+              "bytes": 1151,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba2baseline-r200-20261213T145349Z-seasonal-verification.json",
+              "sha256": "e714222f5dd9648a9a0a71458ccc658f2e1413ef0d02b63a095cb9b9f7ef6428"
+            }
+          },
+          "completed": 1996,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.8479
+          },
+          "dropped_iterations": 15,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 66,
+            "handled_fastpath_total": 3329,
+            "requests_total": 3595,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "unknown_edge_case": 66
+          },
+          "innodb_row_lock_time_delta_ms": 390398.0,
+          "innodb_row_lock_time_ms_per_wall_second": 614.874,
+          "innodb_row_lock_waits_delta": 805.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+              188
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              28
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+              8
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+              6
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00090'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00004'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00406'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00036'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00122'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00094'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B46150D1554, 'e3a3db05f8'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B462B0F3FF3, '40187bfb11'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "item|edge->edge": 39,
+            "item|edge->python": 126,
+            "series|edge->edge": 3,
+            "series|edge->python": 14,
+            "stock_ledger_entry|edge->python": 28
+          },
+          "max_observed_backlog": 26,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 266,
+              "avg_wait_ms": 2312.52,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "dropped_iterations",
+            "sale10_p95",
+            "search_p95"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 12331.0,
+            "mean": 3242.98,
+            "n": 100,
+            "p50": 2485.0,
+            "p95": 9358.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 12486.0,
+            "mean": 3699.08,
+            "n": 100,
+            "p50": 2798.0,
+            "p95": 9073.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba2baseline-r200-20261213T145349Z",
+          "sale10_duration_ms": {
+            "max": 9073.0,
+            "mean": 638.92,
+            "n": 1197,
+            "p50": 121.0,
+            "p95": 3232.0
+          },
+          "sale200_duration_ms": {
+            "max": 13233.0,
+            "mean": 2397.95,
+            "n": 80,
+            "p50": 701.5,
+            "p95": 10269.0
+          },
+          "sale50_duration_ms": {
+            "max": 12752.0,
+            "mean": 960.519,
+            "n": 320,
+            "p50": 185.0,
+            "p95": 4002.0
+          },
+          "search_count": 1591,
+          "search_duration_ms": {
+            "max": 5891.0,
+            "mean": 396.106,
+            "n": 1591,
+            "p50": 56.0,
+            "p95": 2527.0
+          },
+          "service_cpu": {
+            "backend": 0.4316,
+            "db": 0.3868,
+            "frontend": 0.0015,
+            "khitmee-edge": 0.0099,
+            "khitmee-scheduler": 0.0001,
+            "redis-cache": 0.0158,
+            "redis-queue": 0.0021
+          },
+          "service_memory_peak_mib": {
+            "backend": 207.73,
+            "db": 292.438,
+            "frontend": 10.188,
+            "khitmee-edge": 25.398,
+            "khitmee-scheduler": 4.391,
+            "redis-cache": 36.062,
+            "redis-queue": 16.727
+          },
+          "started": 1996,
+          "transfer50_duration_ms": {
+            "max": 12876.0,
+            "mean": 1379.432,
+            "n": 199,
+            "p50": 391.0,
+            "p95": 5990.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 1996,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 1996,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      },
+      {
+        "arm": "baseline",
+        "idx": 3,
+        "rc": 99,
+        "run_id": "w5t-abba3baseline-r200-20261213T150519Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 377,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-admission-final.json",
+              "sha256": "9133d6225ea9c2ec95df743cfc2de427677da917ff256033238c98f1cc498c2e"
+            },
+            "analysis": {
+              "bytes": 26187,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-analysis.json",
+              "sha256": "6986d249a7f7ea61de1a407a3b0b18dc40b977a2676636fb3b13f2d47013b564"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1687500,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-edge.log",
+              "sha256": "a75d2ec2e8861513acc8afaeea929b225447e8c42ede9063f8267fc89ecb90f7"
+            },
+            "engine_attribution": {
+              "bytes": 1705015,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-engine-attribution.jsonl",
+              "sha256": "be1133dc2d2e11f0855d5465ad419ac901218b4032abe6f852360e594445af90"
+            },
+            "k6_summary": {
+              "bytes": 16768,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-k6-summary.json",
+              "sha256": "eb24f77cfc2b1aab3a5a04c363a04426851e121d084341343eb509768681efda"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2771,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-purchase-overlap-analysis.json",
+              "sha256": "d046661d5e27503d8692b31cadeddd04a0eefa72d918d5574f34ee261b2f2e95"
+            },
+            "python_lock_analysis": {
+              "bytes": 26410,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-python-lock-analysis.json",
+              "sha256": "1dd4f10bb72f7880a852755c02cf0d50507299017626cf95e8135409249a2148"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9305,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-scorecard.md",
+              "sha256": "376a0d85452414a0509041d1900f9c607ea248dd0af534df88c9339698e810a2"
+            },
+            "seasonal_verification": {
+              "bytes": 1151,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba3baseline-r200-20261213T150519Z-seasonal-verification.json",
+              "sha256": "2db36c9072f3bd0457efad99f28ae62538a30c2bb617c80a2bf215633059892d"
+            }
+          },
+          "completed": 2005,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.6904
+          },
+          "dropped_iterations": 11,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 33,
+            "handled_fastpath_total": 3373,
+            "requests_total": 3606,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "unknown_edge_case": 33
+          },
+          "innodb_row_lock_time_delta_ms": 239166.0,
+          "innodb_row_lock_time_ms_per_wall_second": 373.696,
+          "innodb_row_lock_waits_delta": 613.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+              104
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              8
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00022'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00020'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00761'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00185'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00390'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B49B00B505C, 'a66fe0235e'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00104'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00290'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "item|edge->edge": 31,
+            "item|edge->python": 81,
+            "series|edge->edge": 3,
+            "series|edge->python": 8,
+            "stock_ledger_entry|edge->python": 20
+          },
+          "max_observed_backlog": 21,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 233,
+              "avg_wait_ms": 1231.317,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "dropped_iterations",
+            "search_p95"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 8930.0,
+            "mean": 1859.02,
+            "n": 100,
+            "p50": 1011.0,
+            "p95": 7246.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 15305.0,
+            "mean": 2625.14,
+            "n": 100,
+            "p50": 1736.0,
+            "p95": 7516.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba3baseline-r200-20261213T150519Z",
+          "sale10_duration_ms": {
+            "max": 17299.0,
+            "mean": 379.669,
+            "n": 1204,
+            "p50": 82.0,
+            "p95": 1376.0
+          },
+          "sale200_duration_ms": {
+            "max": 12606.0,
+            "mean": 1018.125,
+            "n": 80,
+            "p50": 302.5,
+            "p95": 4526.0
+          },
+          "sale50_duration_ms": {
+            "max": 13431.0,
+            "mean": 496.684,
+            "n": 320,
+            "p50": 129.5,
+            "p95": 2064.0
+          },
+          "search_count": 1593,
+          "search_duration_ms": {
+            "max": 4934.0,
+            "mean": 186.868,
+            "n": 1593,
+            "p50": 55.0,
+            "p95": 723.0
+          },
+          "service_cpu": {
+            "backend": 0.3164,
+            "db": 0.3479,
+            "frontend": 0.0015,
+            "khitmee-edge": 0.01,
+            "khitmee-scheduler": 0.0001,
+            "redis-cache": 0.0126,
+            "redis-queue": 0.0019
+          },
+          "service_memory_peak_mib": {
+            "backend": 169.766,
+            "db": 300.555,
+            "frontend": 8.66,
+            "khitmee-edge": 24.82,
+            "khitmee-scheduler": 4.66,
+            "redis-cache": 24.082,
+            "redis-queue": 24.0
+          },
+          "started": 2005,
+          "transfer50_duration_ms": {
+            "max": 15932.0,
+            "mean": 925.507,
+            "n": 201,
+            "p50": 272.0,
+            "p95": 3580.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 2005,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 2005,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      },
+      {
+        "arm": "candidate",
+        "idx": 4,
+        "rc": 99,
+        "run_id": "w5t-abba4candidate-r200-20261213T151703Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-admission-final.json",
+              "sha256": "c1afe99132ab19a2159a2e5c342913daaccb49f54e523168264a04ce01d495e5"
+            },
+            "analysis": {
+              "bytes": 27478,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-analysis.json",
+              "sha256": "484eb694b4b8a7557e263cb08c1d48a15de94e41412555dd8c97fc428da89ce5"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1425680,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-edge.log",
+              "sha256": "a0d7a1de62ca783c26e3dea1931eae8cf7b2c8e14521d68c596ae564e573b83e"
+            },
+            "engine_attribution": {
+              "bytes": 1689543,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-engine-attribution.jsonl",
+              "sha256": "8bea750bfe9ee9189278a1254d6e2996b2a3155d33995f28daaa542907a4af49"
+            },
+            "k6_summary": {
+              "bytes": 16414,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-k6-summary.json",
+              "sha256": "332b32cd8ce9cbfa92ac560d7b729ade7b2e319265626bc66e3d43e5af9ade1a"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2740,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-purchase-overlap-analysis.json",
+              "sha256": "f2e624d63610a91d0a1863b31c0fee7c522b3935d9dbd90cfaf62da3ab5f28ca"
+            },
+            "python_lock_analysis": {
+              "bytes": 24356,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-python-lock-analysis.json",
+              "sha256": "0376c44cd25d7dcb8df8683aad5cbbe100fad3e183a4cd14b4807b978ca4627f"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9068,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-scorecard.md",
+              "sha256": "e48bb43580d605a703c4d5bbc0c047b87dcf86d340a31d68b00ba263f543c929"
+            },
+            "seasonal_verification": {
+              "bytes": 1152,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba4candidate-r200-20261213T151703Z-seasonal-verification.json",
+              "sha256": "8be816aca77de107bfda40dd60a9828585c46d03f81247f6f9d171508b3ebc5f"
+            }
+          },
+          "completed": 2008,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.6017
+          },
+          "dropped_iterations": 0,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 6,
+            "handled_fastpath_total": 3412,
+            "requests_total": 3618,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "unknown_edge_case": 6
+          },
+          "innodb_row_lock_time_delta_ms": 90147.0,
+          "innodb_row_lock_time_ms_per_wall_second": 141.296,
+          "innodb_row_lock_waits_delta": 288.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              13
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 1 - KMD'",
+              9
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 2 - KMD'",
+              8
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4BD1025342, 'dbe732288d'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4BD508677B, '16345a6c43'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4C0102897C, 'e503c801dc'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4C13087563, '5a69b46fdd'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4C4B059B15, 'da500ca063'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4C53088B96, 'de37bc8978'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4C900237BB, '6419f31f0f'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4CC6035F28, 'b8ae4abffa'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B4D06032A5E, 'b8c5d5b5cb'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "bin|edge->edge": 6,
+            "bin|edge->python": 15,
+            "series|edge->edge": 11,
+            "series|edge->python": 1,
+            "stock_ledger_entry|edge->python": 56
+          },
+          "max_observed_backlog": 8,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 206,
+              "avg_wait_ms": 234.212,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [],
+          "primary_objective_pass": true,
+          "purchase_invoice50_duration_ms": {
+            "max": 3859.0,
+            "mean": 1161.34,
+            "n": 100,
+            "p50": 921.5,
+            "p95": 2356.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 3092.0,
+            "mean": 1808.19,
+            "n": 100,
+            "p50": 1672.0,
+            "p95": 2862.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba4candidate-r200-20261213T151703Z",
+          "sale10_duration_ms": {
+            "max": 2433.0,
+            "mean": 126.423,
+            "n": 1207,
+            "p50": 75.0,
+            "p95": 441.0
+          },
+          "sale200_duration_ms": {
+            "max": 723.0,
+            "mean": 237.488,
+            "n": 80,
+            "p50": 228.5,
+            "p95": 283.0
+          },
+          "sale50_duration_ms": {
+            "max": 3788.0,
+            "mean": 195.647,
+            "n": 320,
+            "p50": 111.0,
+            "p95": 681.0
+          },
+          "search_count": 1602,
+          "search_duration_ms": {
+            "max": 698.0,
+            "mean": 65.944,
+            "n": 1602,
+            "p50": 55.0,
+            "p95": 65.0
+          },
+          "service_cpu": {
+            "backend": 0.2582,
+            "db": 0.3207,
+            "frontend": 0.0014,
+            "khitmee-edge": 0.0096,
+            "khitmee-scheduler": 0.0001,
+            "redis-cache": 0.01,
+            "redis-queue": 0.0015
+          },
+          "service_memory_peak_mib": {
+            "backend": 210.387,
+            "db": 297.609,
+            "frontend": 10.223,
+            "khitmee-edge": 28.098,
+            "khitmee-scheduler": 4.668,
+            "redis-cache": 29.789,
+            "redis-queue": 13.766
+          },
+          "started": 2008,
+          "transfer50_duration_ms": {
+            "max": 3057.0,
+            "mean": 298.448,
+            "n": 201,
+            "p50": 153.0,
+            "p95": 859.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 2008,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 2008,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      }
+    ],
+    "sequence_log": {
+      "bytes": 645,
+      "path": "docs/verification/wave5-ceiling-200/abba-r200-sequence.log",
+      "sha256": "31cef6d2828a5367eaa91314bc6fc8bfbb6065c886e1a2c07145bddd0e70ff66"
+    }
+  },
+  "arms": {
+    "baseline": {
+      "edge_binary_sha256": "f4734b43aea33fe593820023d0d60951d578be6b074bf1ec386bdbf696c6d171",
+      "fastpath_bin_first": false,
+      "stock_lock_protocol": "legacy",
+      "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s"
+    },
+    "candidate": {
+      "edge_binary_sha256": "fdbcc71a93781e3636744c69bb3ce07f2db016813cb8e6d6adbe098013b12706",
+      "fastpath_bin_first": true,
+      "stock_lock_protocol": "bin_first_stock_rows_with_nonlocking_item_metadata",
+      "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s"
+    },
+    "constant_controls": [
+      "same inventory-valid pristine private fixture restored before every arm",
+      "same seasonal seed w2-cashier-throughput-v1 and baseline-only workload",
+      "foreground KHITMEE_DB_POOL_MAX=2",
+      "embedded foreground scheduler disabled; wave-3 isolated scheduler service active in both arms",
+      "same nginx savedocs routing through Edge in both arms",
+      "same private cgroup envelope on CPUs 9,11 with 2 GiB memory",
+      "innodb_flush_log_at_trx_commit=1"
+    ]
+  },
+  "change": {
+    "adr": "docs/adr/0023-fastpath-bin-first-stock-locks.md",
+    "measurement_harness_commit": "0ee31373759f5d66887296309fb63cd7076705a2",
+    "product_source_commit": "838df706784a9e299ad964dc820954e3e2dba67a",
+    "summary": "default-off Rust fast-path Bin-first locking with nonlocking Item metadata reads, measured on the evidence-selected one-permit Python stock-write admission lane"
+  },
+  "decision": {
+    "baseline_primary_passes": 0,
+    "candidate_primary_passes": 1,
+    "ceiling_200_candidate_proven": false,
+    "correctness_and_parity_qualification": "pass",
+    "enablement_recommendation": "inconclusive_partial_improvement",
+    "material_paired_improvement": true,
+    "rationale": "candidate passes more paired arms than baseline, but not every candidate arm passes or parity evidence is incomplete"
+  },
+  "environment_evidence": {
+    "edge_binary_sha256": {
+      "bytes": 442,
+      "path": "docs/verification/wave5-ceiling-200/edge-binary-sha256.json",
+      "sha256": "1403c2bf981d1e136f03d0cd77bc5bafb6bf2e4605637cb02764e21a7ebcc6b0"
+    },
+    "effective_cgroup_limits": {
+      "bytes": 3027,
+      "path": "docs/verification/wave5-ceiling-200/effective-cgroup-limits-phase2.json",
+      "sha256": "3769d710cb86732a2e87e80c2083fbf0f143fecde1ba90516f774666c7ad1197"
+    }
+  },
+  "git": {
+    "branch": "t3/w5-ceiling-200",
+    "head_at_receipt_build": "0ee31373759f5d66887296309fb63cd7076705a2"
+  },
+  "limitations": [
+    "two candidate and two baseline 10-minute repetitions bound run-to-run noise at 200 vouchers/min but do not prove unmeasured rates or longer endurance windows",
+    "the baseline is the evidence-selected one-permit Python stock-write admission lane with legacy hooks, not the lock-only or two-permit decomposition arms",
+    "latency gates use the workload's canonical duration_ms submit-to-committed-confirmation measure, which includes the configured simulated Singapore RTT; server_duration_ms and scheduled_to_confirmation_ms remain separate diagnostic fields",
+    "the candidate removes Rust fast-path Item lock waits only; sales-series serialization and Stock Ledger Entry insertion/repost contention are intentionally unchanged",
+    "concurrent Item-master mutations and nonparticipating writers remain outside the certified stable-master/cooperative-writer envelope",
+    "k6 nonzero exit status may include nonprimary seasonal purchase/search thresholds; the decision uses the explicit primary gates above"
+  ],
+  "objective": {
+    "primary_gates": [
+      "all scheduled vouchers complete exactly once; zero missing, duplicate, rejected or unresolved vouchers",
+      "zero dropped iterations, OOM kills or container restarts",
+      "10-line sale submit-to-committed-confirmation p95 < 1500 ms",
+      "search p95 < 300 ms"
+    ],
+    "rate_vouchers_per_minute": 200
+  },
+  "parity": {
+    "cargo_test_failed_markers": false,
+    "cargo_test_log": {
+      "bytes": 26598,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/cargo-test-release.log",
+      "sha256": "65f593c97dfb70f3272f399dedaa3a80d4361752dfbb023804641da7f02ba175"
+    },
+    "cargo_test_rc": 0,
+    "cargo_test_rc_file": {
+      "bytes": 2,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/cargo-test-release.rc",
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "fast_check_log": {
+      "bytes": 166,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/fast-check.log",
+      "sha256": "0af0aed2b936ce46d402ed0238723e73f5d18dcb645431b3f1ffa83dcbfed42e"
+    },
+    "fast_check_pass": true,
+    "fast_check_rc": 0,
+    "fast_check_rc_file": {
+      "bytes": 2,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/fast-check.rc",
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "gate_environment": {
+      "bytes": 209,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/gate-environment.json",
+      "sha256": "a9257d09b9f6ec70410abddd7084c4cd3cd616d8f2414c62702d7f154ef1f14a"
+    },
+    "gate_environment_values": {
+      "active_binary": "/srv/khitmee-w5-ceiling/bin/khitmee-edge-active",
+      "active_binary_sha256": "fdbcc71a93781e3636744c69bb3ce07f2db016813cb8e6d6adbe098013b12706",
+      "khitmee_edge_fastpath_bin_first": "1"
+    },
+    "perf_parity_log": {
+      "bytes": 2535,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/perf-parity-voucher.log",
+      "sha256": "963f492deb01f09a229216daff2943ff51e30eec66dfb962267ce2b650439fac"
+    },
+    "perf_parity_summary": {
+      "failed": false,
+      "full_pass": false,
+      "partial_pass": true,
+      "persisted_writes_zero": true
+    },
+    "rust_oracle_diff_json": {
+      "bytes": 3109,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/rust-oracle-diff-rollback.json",
+      "sha256": "b5d209d13d9c724440526fb7063ccf4884f5cbc30732885818e3c012e7c65cf3"
+    },
+    "rust_oracle_diff_log": {
+      "bytes": 688,
+      "path": "docs/verification/wave5-ceiling-200/required-gates/rust-oracle-diff-rollback.log",
+      "sha256": "537c911ce6dbb74148e4429d6bd3a1d15e61f8a891a88e5818a9dd50bfb3faff"
+    },
+    "rust_oracle_diff_summary": {
+      "case_count": 6,
+      "execution_claim_counts": {
+        "native_match": 6
+      },
+      "failed_cases": [],
+      "mode": "rollback",
+      "passed": true,
+      "persisted_write_check": {
+        "after": {
+          "tabGL Entry": 2974600,
+          "tabKhitmee Idempotency Log": 0,
+          "tabSales Invoice": 360035,
+          "tabStock Entry": 16559,
+          "tabStock Ledger Entry": 1214746,
+          "tabUser": 7,
+          "tabUser Permission": 0
+        },
+        "before": {
+          "tabGL Entry": 2974600,
+          "tabKhitmee Idempotency Log": 0,
+          "tabSales Invoice": 360035,
+          "tabStock Entry": 16559,
+          "tabStock Ledger Entry": 1214746,
+          "tabUser": 7,
+          "tabUser Permission": 0
+        },
+        "deltas": {
+          "tabGL Entry": 0,
+          "tabKhitmee Idempotency Log": 0,
+          "tabSales Invoice": 0,
+          "tabStock Entry": 0,
+          "tabStock Ledger Entry": 0,
+          "tabUser": 0,
+          "tabUser Permission": 0
+        },
+        "missing_tables": [],
+        "ok": true,
+        "persisted_writes": 0
+      }
+    }
+  },
+  "phase1_receipt": {
+    "bytes": 64826,
+    "path": "docs/verification/edge-wave5-ceiling-200-bottleneck.json",
+    "sha256": "064b13e60de4091a3cfef172f1ffd74a08576773824a2b03bcab015d1bf3e133"
+  },
+  "schema_version": 1,
+  "source_commit": "838df706784a9e299ad964dc820954e3e2dba67a",
+  "status": "phase2_complete",
+  "teardown_log": {
+    "bytes": 2731,
+    "path": "docs/verification/wave5-ceiling-200/teardown/final-teardown.log",
+    "sha256": "c26d531677a33dd8dc47e8a3b9f0d7e7e80f7b0c43d95ecc423c726c415f26a9"
+  },
+  "updated_at_utc": "2026-12-13T16:07:11.546780Z"
+}
