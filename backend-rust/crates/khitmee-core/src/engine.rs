@@ -77,6 +77,7 @@ const MAX_DEADLOCK_RETRIES: u32 = 3;
 pub struct DirectLedgerEngine {
     pub pool: MySqlPool,
     pub lock_protocol: StockLockProtocol,
+    pub fastpath_bin_first: bool,
 }
 
 impl DirectLedgerEngine {
@@ -84,7 +85,13 @@ impl DirectLedgerEngine {
         Self {
             pool,
             lock_protocol,
+            fastpath_bin_first: false,
         }
+    }
+
+    pub fn with_fastpath_bin_first(mut self, fastpath_bin_first: bool) -> Self {
+        self.fastpath_bin_first = fastpath_bin_first;
+        self
     }
 }
 
@@ -316,6 +323,7 @@ impl DirectLedgerEngine {
             &[warehouse_name],
             self.lock_protocol,
             true,
+            self.fastpath_bin_first,
         );
 
         let mut conn = self.pool.acquire().await?;
@@ -969,6 +977,7 @@ impl DirectLedgerEngine {
             &[src_wh_name, dst_wh_name],
             self.lock_protocol,
             false,
+            self.fastpath_bin_first,
         );
 
         let mut conn = self.pool.acquire().await?;
@@ -2081,15 +2090,20 @@ fn build_rtt1_sql(
     warehouses: &[&str],
     protocol: StockLockProtocol,
     ordinary_sale: bool,
+    fastpath_bin_first: bool,
 ) -> String {
     let mut sql = String::with_capacity(2048 + item_codes.len() * 64 + bin_pairs.len() * 64);
 
     // 1. Atomic Idempotency Reservation FIRST (#22 §2)
     append_reserve_idempotency(&mut sql, &generate_frappe_hash(), user, idem_key, fingerprint);
 
-    // 2. Canonical Item-before-Bin Locks (ASC order, zero Bin filesort!)
-    append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale);
-    append_lock_and_load_bins(&mut sql, bin_pairs);
+    if fastpath_bin_first {
+        append_lock_and_load_bins(&mut sql, bin_pairs);
+        append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale, true);
+    } else {
+        append_lock_and_load_items(&mut sql, item_codes, protocol, ordinary_sale, false);
+        append_lock_and_load_bins(&mut sql, bin_pairs);
+    }
 
     // 3. Timestamp + Isolation + optional Background Request check STRICTLY AFTER stock locks!
     sql.push_str(
@@ -3950,6 +3964,7 @@ mod tests {
             &["Shop '1' - KMD"],
             StockLockProtocol::Adr0003,
             true,
+            false,
         );
 
         let pos_idem = sql.find("INSERT INTO `tabKhitmee Idempotency Log`").unwrap();
@@ -3974,6 +3989,42 @@ mod tests {
         assert!(sql.contains(r"'Shop \'1\' - KMD'"));
         assert!(sql.contains("w.`parent_warehouse`"));
         assert!(sql.contains("w.`lft` <= sel.`lft` AND w.`rgt` >= sel.`rgt`"));
+    }
+
+    #[test]
+    fn rtt1_fastpath_bin_first_locks_bins_before_nonlocking_item_read() {
+        let items = vec!["ITEM-A".to_string(), "ITEM-B".to_string()];
+        let bins = vec![
+            ("ITEM-A".to_string(), "Shop 1 - KMD".to_string()),
+            ("ITEM-B".to_string(), "Shop 1 - KMD".to_string()),
+        ];
+        let sql = build_rtt1_sql(
+            "cashier@example.com",
+            "sale:abc:cashier@example.com",
+            "deadbeef",
+            &items,
+            &bins,
+            &["Shop 1 - KMD"],
+            StockLockProtocol::Adr0003,
+            true,
+            true,
+        );
+
+        let pos_idem = sql.find("INSERT INTO `tabKhitmee Idempotency Log`").unwrap();
+        let pos_bin = sql.find("SELECT 2 AS `__rs`").unwrap();
+        let pos_item = sql.find("SELECT 1 AS `__rs`").unwrap();
+        let pos_clock = sql.find("SELECT 3 AS `__rs`").unwrap();
+        assert!(pos_idem < pos_bin);
+        assert!(pos_bin < pos_item);
+        assert!(pos_item < pos_clock);
+
+        let item_start = sql.find("SELECT 1 AS `__rs`").unwrap();
+        let item_end = item_start + sql[item_start..].find(';').unwrap();
+        let item_statement = &sql[item_start..=item_end];
+        assert!(item_statement.contains("ORDER BY `name`;"));
+        assert!(!item_statement.contains("FOR UPDATE"));
+        assert!(!item_statement.contains("LOCK IN SHARE MODE"));
+        assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
     }
 
     #[test]

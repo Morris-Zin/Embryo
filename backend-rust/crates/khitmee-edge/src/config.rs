@@ -25,6 +25,7 @@ pub struct EdgeConfig {
     pub sites_dir: PathBuf,
     pub db_pool_max: u32,
     pub stock_lock_protocol: StockLockProtocol,
+    pub fastpath_bin_first: bool,
     pub ignore_csrf: bool,
     pub scheduler_enabled: bool,
     pub scheduler_only: bool,
@@ -105,6 +106,8 @@ impl EdgeConfig {
             .ok()
             .or_else(|| json_str(&site_cfg, "khitmee_stock_lock_protocol"));
         let stock_lock_protocol = StockLockProtocol::from_config_str(lock_proto_str.as_deref());
+        let fastpath_bin_first = env_bool("KHITMEE_EDGE_FASTPATH_BIN_FIRST")
+            .unwrap_or_else(|| json_truthy(&site_cfg, "khitmee_edge_fastpath_bin_first"));
 
         let ignore_csrf = env_bool("KHITMEE_IGNORE_CSRF")
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
@@ -181,6 +184,7 @@ impl EdgeConfig {
             sites_dir,
             db_pool_max,
             stock_lock_protocol,
+            fastpath_bin_first,
             ignore_csrf,
             scheduler_enabled,
             scheduler_only,

@@ -359,14 +359,17 @@ pub fn append_lock_and_load_items(
     ordered_codes: &[String],
     protocol: StockLockProtocol,
     ordinary_sale: bool,
+    nonlocking: bool,
 ) {
     if ordered_codes.is_empty() {
         return;
     }
-    let lock_clause = if protocol == StockLockProtocol::Adr0003 && ordinary_sale {
-        "LOCK IN SHARE MODE"
+    let lock_clause = if nonlocking {
+        ""
+    } else if protocol == StockLockProtocol::Adr0003 && ordinary_sale {
+        " LOCK IN SHARE MODE"
     } else {
-        "FOR UPDATE"
+        " FOR UPDATE"
     };
     for chunk in ordered_codes.chunks(LOCK_BATCH_SIZE) {
         let _ = write!(
@@ -379,7 +382,7 @@ pub fn append_lock_and_load_items(
              FROM `{TAB_ITEM}` WHERE `name` IN ("
         );
         push_sql_str_list(sql, chunk.iter().map(String::as_str));
-        let _ = writeln!(sql, ") ORDER BY `name` {lock_clause};");
+        let _ = writeln!(sql, ") ORDER BY `name`{lock_clause};");
     }
 }
 
