@@ -1,13 +1,16 @@
 {
   "integration_branch": "perf/edge-wave3",
-  "head": "5895bb8d",
+  "head": "740ffdbc",
   "base": "perf/edge-wave2@7966264e",
   "merged": {
     "W3-1 native invoice-grouped GP + streamed unpaginated JSON": "t3/w3-invoice-gp@3f19f115, 1194a70d",
     "W3-2 native Stock Balance + streamed rows, bounded reserved stock, preflight fallback": "t3/w3-stock-balance@48a95ab3, t3/w3-sb-robust@16422674",
     "W3-3 native large transfers (ADR-0018 option B) + inherited warehouse accounts": "t3/w3-transfer-native@98c91556",
     "W3-5 report-tail evidence (negative result)": "t3/w3-report-tail@81e7ed8c",
-    "W3-4 isolated scheduler database pool (ADR-0021)": "t3/w3-cashier-throughput@62a79da8"
+    "W3-4 isolated scheduler database pool (ADR-0021)": "t3/w3-cashier-throughput@62a79da8",
+    "N1 Stock Balance prefix snapshots (ADR-0022) + red-team fixes": "t3/n1-sb-ignore-closing@0ce40ce6",
+    "W4-1 rust_oracle_diff oracle cache": "t3/w4-diff-oracle-cache@5595b825",
+    "W4-2 throughput ceiling evidence + harness (code not adopted)": "t3/w4-throughput-ceiling@d86bb27a"
   },
   "integrator_fixes": [
     "oracle cache schema v2 preserves Python value types (67c76e26)",
@@ -16,7 +19,7 @@
   ],
   "verification": {
     "cargo_test_release_workspace": {
-      "passed": 181,
+      "passed": 191,
       "failed": 0
     },
     "fast_check": "PASS",
@@ -37,7 +40,7 @@
       "gp_cases": 39,
       "mismatches": 0,
       "persisted_writes": 0,
-      "seconds": 348,
+      "seconds": 373,
       "oracle_cache": {
         "schema": "perf-parity-oracle-cache-v2",
         "manifest_sha256": "a7635ba4f4c59b88455dba4f6bbb68f67c6a546bd9a2bec9b2cc7bd3e17bd964",
@@ -45,7 +48,7 @@
         "populate_seconds": 8419
       },
       "uncached_baseline_seconds": 7805,
-      "head": "5895bb8d"
+      "head": "aad416b1"
     }
   },
   "open": [
@@ -57,5 +60,21 @@
     "baseline_search_p95_ms": 7060.5,
     "candidate_search_p95_ms": 60,
     "vouchers_exactly_once": "854/854 x2"
+  },
+  "stock_balance_ignore_closing": {
+    "1d_ms": [
+      18398.3,
+      226.0
+    ],
+    "30d_ms": [
+      18329.6,
+      916.4
+    ],
+    "redteam": "R1 2xP0+6xP1 fixed; R2 23/23 + 4 new attacks clean"
+  },
+  "cashier_ceiling_vouchers_per_min": {
+    "proven": 150,
+    "failing": 200,
+    "limit_at_200": "overlapping Python stock-write lock sections"
   }
 }
