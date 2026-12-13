@@ -149,8 +149,8 @@ impl EdgeConfig {
         let oracle_stock_write_permits = std::env::var("KHITMEE_ORACLE_STOCK_WRITE_PERMITS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(1usize)
-            .clamp(1, 8);
+            .unwrap_or(0usize)
+            .min(8);
         let oracle_stock_write_queue = std::env::var("KHITMEE_ORACLE_STOCK_WRITE_QUEUE")
             .ok()
             .and_then(|v| v.parse().ok())

@@ -1268,7 +1268,9 @@ async fn proxy_fallback(
         return (resp, "oracle-proxy", Some(code));
     }
     let mut response_permit = None;
-    if let Some(class) = fallback_admission_class(uri.path(), &body_bytes) {
+    if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
+        && state.oracle_admission.is_enabled(class)
+    {
         match state.oracle_admission.acquire(class).await {
             Ok(permit) => response_permit = Some(permit),
             Err(rejection) => {

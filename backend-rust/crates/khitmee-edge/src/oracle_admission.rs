@@ -115,6 +115,10 @@ impl AdmissionLane {
         }
     }
 
+    fn enabled(&self) -> bool {
+        self.permits > 0
+    }
+
     fn snapshot(&self) -> AdmissionLaneSnapshot {
         let admitted = self.admitted_total.load(Ordering::Relaxed);
         let wait_us = self.wait_micros_total.load(Ordering::Relaxed);
@@ -161,6 +165,13 @@ impl OracleAdmission {
 
     pub fn retry_after_seconds(&self) -> u64 {
         self.retry_after_seconds
+    }
+
+    pub fn is_enabled(&self, class: OracleAdmissionClass) -> bool {
+        match class {
+            OracleAdmissionClass::PythonReport => self.python_report.enabled(),
+            OracleAdmissionClass::PythonStockWrite => self.python_stock_write.enabled(),
+        }
     }
 
     pub async fn acquire(
@@ -309,6 +320,17 @@ mod tests {
             fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", customer.as_bytes()),
             None
         );
+    }
+
+    #[test]
+    fn zero_permit_stock_write_lane_is_disabled() {
+        let admission = OracleAdmission {
+            python_report: AdmissionLane::new(1, 1, Duration::from_millis(20)),
+            python_stock_write: AdmissionLane::new(0, 8, Duration::from_millis(20)),
+            retry_after_seconds: 5,
+        };
+        assert!(admission.is_enabled(OracleAdmissionClass::PythonReport));
+        assert!(!admission.is_enabled(OracleAdmissionClass::PythonStockWrite));
     }
 
     #[tokio::test]
