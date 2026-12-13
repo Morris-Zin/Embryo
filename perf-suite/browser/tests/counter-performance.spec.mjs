@@ -224,6 +224,55 @@ test.describe("cashier counter performance regressions", () => {
     await expect(page.locator("#status")).toContainText(/no longer available/i);
   });
 
+  for (const [action, outcome] of [
+    ["Enter", "failed"],
+    ["click", "failed"],
+    ["click", "missing"],
+    ["click", "reordered"],
+  ]) {
+    test(`expired suggestion selected by ${action} handles a ${outcome} refresh`, async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      let requests = 0;
+      const item = (code, rate) => ({ item_code: code, item_name: code + " name", stock_uom: "Nos", rate, actual_qty: 8 });
+      await page.route("**/api/method/khitmee_ops.api.search.search_items*", async (route) => {
+        requests += 1;
+        if (requests > 1 && outcome === "failed") {
+          await route.fulfill({ status: 503, json: { message: "Item search failed." } });
+          return;
+        }
+        const items = requests === 1 ? [item("TEST-A", 10), item("TEST-B", 10)] : [item("TEST-A", 20)];
+        if (requests > 1 && outcome === "reordered") items.unshift(item("TEST-B", 20));
+        await route.fulfill({ json: { message: { items } } });
+      });
+
+      const search = page.locator("#item-search");
+      const suggestion = page.locator("#search-results li button").filter({ hasText: "TEST-B" });
+      await search.fill("A");
+      await expect(suggestion).toBeVisible();
+      await page.evaluate(() => {
+        const realNow = Date.now.bind(Date);
+        Date.now = () => realNow() + 30001;
+      });
+      if (action === "Enter") {
+        await search.press("ArrowDown");
+        await search.press("Enter");
+      } else {
+        await suggestion.click();
+      }
+
+      const lines = page.locator("#lines-body tr");
+      if (outcome === "reordered") {
+        await expect(lines.locator("strong")).toHaveText("TEST-B");
+        await expect(lines.locator(".line-rate")).toHaveText("20.00");
+      } else {
+        const reason = outcome === "failed" ? "Item search failed." : /TEST-B is no longer available/;
+        await expect(page.locator("#status")).toHaveText(reason);
+        await expect(lines).toHaveCount(0);
+      }
+      expect(requests).toBe(2);
+    });
+  }
+
   for (const releaseOrder of ["oldest-first", "newest-first"]) {
     test("A-B-A pending search interleaving does not reuse an obsolete generation (" + releaseOrder + ")", async ({ page }) => {
       await openAuthenticatedCounter(page);
