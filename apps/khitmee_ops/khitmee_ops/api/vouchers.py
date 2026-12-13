@@ -1014,12 +1014,14 @@ def _prepare_receive_transfer(
 
 	new_rows = []
 	remaining = dict(requested)
+	qty_precision = frappe.get_precision("Stock Entry Detail", "transfer_qty")
 	for item_code, rows in available_rows.items():
-		needed = remaining.get(item_code, 0)
+		needed = flt(remaining.get(item_code, 0), qty_precision)
 		for source_row in rows:
 			if needed <= 0:
 				break
-			row_stock_capacity = flt(source_row.qty) * flt(source_row.conversion_factor or 1)
+			conversion_factor = flt(source_row.conversion_factor or 1)
+			row_stock_capacity = flt(flt(source_row.qty) * conversion_factor, qty_precision)
 			allocated_stock_qty = min(row_stock_capacity, needed)
 			if allocated_stock_qty <= 0:
 				continue
@@ -1044,11 +1046,11 @@ def _prepare_receive_transfer(
 						"serial/batch allocations, which the counter does not capture."
 					).format(item_code)
 				)
-			row_data["qty"] = allocated_stock_qty / flt(source_row.conversion_factor or 1)
+			row_data["qty"] = allocated_stock_qty / conversion_factor
 			row_data["transfer_qty"] = allocated_stock_qty
 			row_data["t_warehouse"] = target_warehouse
 			new_rows.append(row_data)
-			needed -= allocated_stock_qty
+			needed = flt(needed - allocated_stock_qty, qty_precision)
 		if needed > 0:
 			frappe.throw(_("Requested qty for {0} exceeds the remaining transfer qty").format(item_code))
 

@@ -512,6 +512,51 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 		self.assertEqual(doc.submit_calls, 0)
 
 
+class TestReceiveTransferAllocation(unittest.TestCase):
+	def test_fractional_stock_quantities_preserve_dispatch_rows_and_reject_over_receipt(self):
+		cases = (
+			(3, "Kg", 1, 0.8, 0.9, ((0.2, 1, 0.2), (0.6, 1, 0.6))),
+			(4, "Bag", 5, 0.160124, 0.16014, ((0.1, 2, 0.2), (0.2002, 3, 0.6006))),
+		)
+		for precision, request_uom, request_factor, exact_qty, excess_qty, splits in cases:
+			with self.subTest(precision=precision, request_uom=request_uom):
+				rows = []
+				for idx, (qty, factor, _) in enumerate(splits, start=1):
+					row = dict(
+						item_code="RICE", qty=qty, conversion_factor=factor, s_warehouse="Transit",
+						ste_detail=f"dispatch-row-{idx}", against_stock_entry="Dispatch",
+					)
+					rows.append(SimpleNamespace(**row, as_dict=Mock(return_value=row)))
+				outgoing = SimpleNamespace(
+					docstatus=1, purpose="Material Transfer", add_to_transit=1,
+					items=[SimpleNamespace(t_warehouse="Transit")],
+				)
+				mapped = SimpleNamespace(items=rows)
+				mapped.append = lambda field, row: getattr(mapped, field).append(row)
+				with (
+					patch.object(vouchers, "_validate_warehouse"),
+					patch.object(vouchers.frappe, "get_doc", return_value=outgoing),
+					patch.object(vouchers.frappe, "get_precision", return_value=precision, create=True),
+					patch.object(vouchers, "make_stock_in_entry", return_value=mapped),
+					patch.object(vouchers, "get_conversion_factor", return_value={"conversion_factor": request_factor}),
+				):
+					request = {"item_code": "RICE", "uom": request_uom, "qty": excess_qty}
+					with self.assertRaisesRegex(Exception, "Requested qty for RICE exceeds the remaining transfer qty"):
+						vouchers._prepare_receive_transfer("Transit", "Target", "Dispatch", [request])
+					request["qty"] = exact_qty
+					result = vouchers._prepare_receive_transfer("Transit", "Target", "Dispatch", [request])
+
+				self.assertEqual(len(result.items), len(splits))
+				for idx, (row, (qty, factor, stock_qty)) in enumerate(zip(result.items, splits), start=1):
+					self.assertEqual(row["ste_detail"], f"dispatch-row-{idx}")
+					self.assertEqual(row["against_stock_entry"], "Dispatch")
+					self.assertEqual(row["s_warehouse"], "Transit")
+					self.assertEqual(row["t_warehouse"], "Target")
+					self.assertEqual(row["conversion_factor"], factor)
+					self.assertEqual(row["transfer_qty"], stock_qty)
+					self.assertAlmostEqual(row["qty"], qty)
+
+
 class TestIdempotencyLockCleanup(unittest.TestCase):
 	def setUp(self):
 		if not hasattr(vouchers.frappe.db, "rollback"):
