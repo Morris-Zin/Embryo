@@ -348,6 +348,21 @@ test.describe("cashier counter performance regressions", () => {
       expect(pending).toHaveLength(1);
     });
 
+    test("holding Enter during a pending lookup adds one unit", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const pending = await holdSearches(page);
+      await page.locator("#item-search").fill("111");
+      await page.keyboard.down("Enter");
+      await expect.poll(() => pending.length).toBe(1);
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await releaseSearch(pending[0]);
+
+      await expect(page.locator("#lines-body tr strong")).toHaveText("PEN");
+      await expect(page.locator('#lines-body input[data-action="qty"]')).toHaveValue("1");
+    });
+
     test("a scan confirmed for a previous warehouse does not carry over", async ({ page }) => {
       await openAuthenticatedCounter(page);
       const pending = await holdSearches(page);

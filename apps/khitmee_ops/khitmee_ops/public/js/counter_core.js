@@ -760,6 +760,7 @@
 				updateResultSelection();
 			} else if (event.key === "Enter") {
 				event.preventDefault();
+				if (event.repeat) return;
 				// Hardware scanners type and hit Enter faster than the debounce; cancel
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
 				searchDebouncer.cancel();
