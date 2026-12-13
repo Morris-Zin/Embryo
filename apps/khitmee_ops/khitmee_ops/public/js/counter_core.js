@@ -133,6 +133,7 @@
 			pending: null,
 			correctsClientVoucherId: null,
 			customerQuery: "",
+			customerRequestId: 0,
 			customerNextStart: 0,
 			customersHaveMore: false,
 		};
@@ -171,37 +172,39 @@
 
 		function refillCustomers(rows, append) {
 			if (!els.customer) return;
-			const selected = els.customer.value;
-			if (!append) els.customer.innerHTML = "";
+			const selected = els.customer.selectedOptions[0];
+			if (!append) els.customer.replaceChildren(option("Choose customer", ""));
+			const values = new Set(Array.from(els.customer.options, (choice) => choice.value));
 			rows.forEach(function (row) {
+				if (values.has(row.name)) return;
 				els.customer.appendChild(option(row.customer_name || row.name, row.name));
+				values.add(row.name);
 			});
-			if (selected) {
-				if (!els.customer.querySelector('option[value="' + selected + '"]')) {
-					els.customer.insertBefore(option(selected, selected), els.customer.firstChild);
-				}
-				els.customer.value = selected;
+			if (selected?.value && !values.has(selected.value)) {
+				els.customer.insertBefore(selected, els.customer.options[1] || null);
 			}
+			els.customer.value = selected?.value || "";
 			if (els.customerMore) els.customerMore.hidden = !state.customersHaveMore;
 		}
 
-		async function loadCustomers(query, start, append) {
-			const result = await apiGet("khitmee_ops.api.search.search_customers", {
-				query: query || null,
-				start: start,
-			});
-			state.customerQuery = query || "";
-			state.customerNextStart = result.next_start || 0;
-			state.customersHaveMore = !!result.has_more;
-			refillCustomers(result.customers || [], append);
+		async function loadCustomers(start, append) {
+			const requestId = ++state.customerRequestId;
+			try {
+				const result = await apiGet("khitmee_ops.api.search.search_customers", {
+					query: state.customerQuery || null,
+					start: start,
+				});
+				if (requestId !== state.customerRequestId) return;
+				state.customerNextStart = result.next_start || 0;
+				state.customersHaveMore = !!result.has_more;
+				refillCustomers(result.customers || [], append);
+			} catch (error) {
+				if (requestId === state.customerRequestId) setStatus(error.message, "error");
+			}
 		}
 
 		const customerDebouncer = createDebouncer(function () {
-			loadCustomers(els.customerSearch ? els.customerSearch.value.trim() : "", 0, false).catch(
-				function (error) {
-					setStatus(error.message, "error");
-				}
-			);
+			loadCustomers(0, false);
 		}, 250);
 
 		async function loadContext() {
@@ -226,14 +229,11 @@
 			prependBlank(els.targetWarehouse, "Choose target warehouse");
 
 			if (mode !== "transfer") {
-				fillSelect(
-					els.customer,
-					state.context.customers,
-					function (row) {
-						return row.customer_name || row.name;
-					},
-					""
-				);
+				if (state.customerRequestId === 0) {
+					state.customerNextStart = state.context.customers_next_start || 0;
+					state.customersHaveMore = !!state.context.customers_have_more;
+					refillCustomers(state.context.customers || [], false);
+				}
 				fillSelect(
 					els.paymentMode,
 					state.context.modes_of_payment,
@@ -242,11 +242,7 @@
 					},
 					""
 				);
-				prependBlank(els.customer, "Choose customer");
 				prependBlank(els.paymentMode, "No payment / credit");
-				state.customerNextStart = state.context.customers_next_start || 0;
-				state.customersHaveMore = !!state.context.customers_have_more;
-				if (els.customerMore) els.customerMore.hidden = !state.customersHaveMore;
 			}
 		}
 
@@ -755,14 +751,16 @@
 
 		if (els.customerSearch) {
 			els.customerSearch.addEventListener("input", function () {
+				state.customerRequestId += 1;
+				state.customerQuery = els.customerSearch.value.trim();
+				state.customersHaveMore = false;
+				if (els.customerMore) els.customerMore.hidden = true;
 				customerDebouncer.schedule();
 			});
 		}
 		if (els.customerMore) {
 			els.customerMore.addEventListener("click", function () {
-				loadCustomers(state.customerQuery, state.customerNextStart, true).catch(function (error) {
-					setStatus(error.message, "error");
-				});
+				if (state.customersHaveMore) loadCustomers(state.customerNextStart, true);
 			});
 		}
 
