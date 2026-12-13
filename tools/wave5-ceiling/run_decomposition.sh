@@ -23,6 +23,7 @@ run_arm() {
     curl -fsS --max-time 3 http://127.0.0.1:39288/metrics 2>/dev/null | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin).get("oracle_admission"),sort_keys=True))' > "$ROOT/runs/${runid}-admission-final.json" 2>/dev/null || true
     if [[ -f "$REPO/perf-suite/results/${runid}-k6.log" ]]; then
       python3 "$ROOT/analyze_purchase_overlap.py" "$REPO/perf-suite/results/${runid}-k6.log" "$ROOT/runs/${runid}-purchase-overlap-analysis.json" >/dev/null 2>&1 || true
+      python3 "$ROOT/analyze_python_locks.py" "$ROOT/runs/${runid}-engine-attribution.jsonl" "$REPO/perf-suite/results/${runid}-k6.log" "$ROOT/runs/${runid}-python-lock-analysis.json" >/dev/null 2>&1 || true
     fi
   fi
   echo "$(date -u +%FT%TZ) arm_done idx=$idx arm=$arm rc=$rc runid=$runid" | tee -a "$SEQLOG"
