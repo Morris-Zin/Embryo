@@ -2817,7 +2817,7 @@ mod tests {
         let wh = vec!["Shop 1 - KMD".into(), "Shop's 2".into()];
         let d1 = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
         let d2 = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
-        let prefix = covering_prefix_digest_raw_sql("Khit Me Distribution", &wh, d1);
+        let prefix = covering_prefix_digest_raw_sql("Khit Me Distribution", &wh, d1, false);
         assert!(prefix.contains("BIT_XOR(CRC32"));
         assert!(prefix.contains("'Khit Me Distribution'"));
         assert!(prefix.contains("'Shop\\'s 2'"));
