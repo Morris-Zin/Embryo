@@ -1640,6 +1640,68 @@ def _capture_oracle_transfer_tables(
 	}
 
 
+class DiffOracleReportCache:
+	"""Hash-pinned in-process report oracle access backed by perf_parity.ParityOracleCache."""
+
+	def __init__(
+		self,
+		parity_module,
+		frappe_mod,
+		*,
+		cache_dir,
+		manifest_path=None,
+		manifest_sha256=None,
+		site=None,
+		user="Administrator",
+	):
+		self.parity = parity_module
+		self.cache = parity_module.ParityOracleCache(
+			cache_dir,
+			manifest_path=manifest_path,
+			manifest_sha256=manifest_sha256,
+		)
+		self.db_fingerprint = parity_module.capture_db_fingerprint(frappe_mod, site)
+		self.precision_settings = parity_module.capture_precision_settings(frappe_mod)
+		self.user = str(user or "Administrator")
+		self._source_sha256 = {}
+
+	def source_sha256(self, report):
+		if report not in ("Gross Profit", "Stock Balance"):
+			raise self.parity.OracleCacheDriftError(f"oracle caching is not allowed for report {report!r}")
+		if report not in self._source_sha256:
+			if report == "Gross Profit":
+				self._source_sha256[report] = self.parity.capture_erpnext_gp_source_sha256()
+			else:
+				self._source_sha256[report] = self.parity.capture_erpnext_stock_balance_source_sha256()
+		return self._source_sha256[report]
+
+	def key(self, report, filters):
+		return self.parity.build_oracle_cache_key(
+			db_fingerprint=self.db_fingerprint,
+			erpnext_source_sha256=self.source_sha256(report),
+			report=report,
+			filters=dict(filters or {}),
+			user=self.user,
+			precision_settings=self.precision_settings,
+		)
+
+	def get_or_run(self, report, filters, run_live):
+		key = self.key(report, filters)
+		cached = self.cache.get(
+			key,
+			expected_db_fingerprint=self.db_fingerprint,
+			expected_source_sha256=key["erpnext_source_sha256"],
+			expected_precision=self.precision_settings,
+		)
+		if cached is not None:
+			columns, rows = cached
+			return columns, rows, True
+		columns, rows = run_live()
+		if self.cache.manifest_sha256 is None:
+			self.cache.put(key, columns, rows)
+		return columns, rows, False
+
+
 def run_inside_container(args: argparse.Namespace) -> int:
 	"""Execute paired differential verification inside the khitmee-perf sidecar."""
 	import perf_parity
@@ -1679,6 +1741,36 @@ def run_inside_container(args: argparse.Namespace) -> int:
 
 	before_counts = perf_parity.persisted_table_counts(frappe)
 	t_all = time.monotonic()
+	oracle_report_cache = None
+	if args.oracle_cache_dir:
+		oracle_report_cache = DiffOracleReportCache(
+			perf_parity,
+			frappe,
+			cache_dir=args.oracle_cache_dir,
+			manifest_path=args.oracle_manifest,
+			manifest_sha256=args.oracle_manifest_sha256,
+			site=site,
+			user=args.user,
+		)
+
+	def oracle_report_wire(report_name, filters):
+		def run_live():
+			with _disable_edge_bridge():
+				raw = frappe.get_attr("frappe.desk.query_report.run")(
+					report_name,
+					filters=filters,
+					ignore_prepared_report=True,
+					are_default_filters=False,
+				)
+			return raw.get("columns") or [], raw.get("result") or []
+
+		oracle_cache_hit = False
+		if oracle_report_cache is not None:
+			columns_raw, rows_raw, oracle_cache_hit = oracle_report_cache.get_or_run(report_name, filters, run_live)
+		else:
+			columns_raw, rows_raw = run_live()
+		wire = json.loads(frappe.as_json({"columns": columns_raw, "result": rows_raw}))
+		return wire.get("columns") or [], wire.get("result") or [], oracle_cache_hit
 
 	try:
 		shop1 = perf_parity.resolve_warehouse(frappe, "Shop 1")
@@ -2134,18 +2226,8 @@ def run_inside_container(args: argparse.Namespace) -> int:
 				t0 = time.monotonic()
 				is_paginated = filters.get("invoice_page") is not None
 				oracle_filters = {k: v for k, v in filters.items() if k != "invoice_page"} if is_paginated else filters
-				# Run upstream Oracle through Frappe's exact query_report.run + JSON serialization
-				# so wire types (ISO date strings, normalized column dicts) match HTTP apples-to-apples.
-				with _disable_edge_bridge():
-					upstream_raw = frappe.get_attr("frappe.desk.query_report.run")(
-						"Gross Profit",
-						filters=oracle_filters,
-						ignore_prepared_report=True,
-						are_default_filters=False,
-					)
-				upstream_wire = json.loads(frappe.as_json(upstream_raw))
-				upstream_cols = upstream_wire.get("columns") or []
-				upstream_data = upstream_wire.get("result") or []
+				# Compare Oracle values in the same Frappe JSON wire form as the HTTP report response.
+				upstream_cols, upstream_data, oracle_cache_hit = oracle_report_wire("Gross Profit", oracle_filters)
 				rust_http = report_client().post_json(
 					"/api/method/frappe.desk.query_report.run",
 					{
@@ -2190,6 +2272,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 						"case": label,
 						"handled_by": handled_by,
 						"fallback_reason": fallback_reason,
+						"oracle_cache_hit": oracle_cache_hit,
 						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
 						"passed": ok,
 						"diff_count": len(diffs),
@@ -2234,17 +2317,9 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					sb_client.timeout = saved_timeout
 				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
 				diffs = []
+				oracle_cache_hit = False
 				if not (company_wide and handled_by == "fallback" and fallback_reason):
-					with _disable_edge_bridge():
-						oracle_sb_raw = frappe.get_attr("frappe.desk.query_report.run")(
-							"Stock Balance",
-							filters=sb_filters,
-							ignore_prepared_report=True,
-							are_default_filters=False,
-						)
-					oracle_sb_wire = json.loads(frappe.as_json(oracle_sb_raw))
-					oracle_sb_cols = oracle_sb_wire.get("columns") or []
-					oracle_sb_rows = oracle_sb_wire.get("result") or []
+					oracle_sb_cols, oracle_sb_rows, oracle_cache_hit = oracle_report_wire("Stock Balance", sb_filters)
 					if rust_http["status_code"] != 200:
 						diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
 					else:
@@ -2266,6 +2341,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 						"case": sb_case_name,
 						"handled_by": handled_by,
 						"fallback_reason": fallback_reason,
+						"oracle_cache_hit": oracle_cache_hit,
 						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
 						"passed": ok,
 						"diff_count": len(diffs),
@@ -2351,6 +2427,7 @@ def run_inside_container(args: argparse.Namespace) -> int:
 		frappe.destroy()
 
 	for case in report["cases"]:
+		case.setdefault("oracle_cache_hit", False)
 		case["execution_claim"] = execution_claim(case)
 		errors = handler_diffs(case, require_rust=args.require_rust_handled)
 		if errors:
@@ -2412,6 +2489,9 @@ def _read_perf_env() -> dict[str, str]:
 
 
 def _to_wsl_path(path: Path) -> str:
+	raw = str(path)
+	if raw.startswith("/mnt/"):
+		return raw
 	text = str(path.resolve()).replace("\\", "/")
 	if re.match(r"^[A-Za-z]:/", text):
 		return f"/mnt/{text[0].lower()}/{text[3:]}"
@@ -2464,6 +2544,27 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 		out_path.parent.mkdir(parents=True, exist_ok=True)
 		extra_mounts.extend(["-v", f"{_to_wsl_path(out_path.parent)}:/opt/khitmee-out:rw"])
 		inner_args.extend(["--json-out", f"/opt/khitmee-out/{out_path.name}"])
+
+	if args.oracle_cache_dir:
+		import perf_parity
+
+		try:
+			host_cache = perf_parity.prepare_sidecar_oracle_cache_dir(args.oracle_cache_dir)
+			container_cache = "/tmp/khitmee-oracle-cache"
+			extra_mounts.extend(["-v", f"{_to_wsl_path(Path(host_cache))}:{container_cache}"])
+			inner_args.extend(["--oracle-cache-dir", container_cache])
+			if args.oracle_manifest:
+				manifest_dir, manifest_name = perf_parity.prepare_sidecar_oracle_manifest_dir(
+					args.oracle_manifest,
+					args.oracle_cache_dir,
+				)
+				container_manifest_dir = "/tmp/khitmee-oracle-manifest"
+				extra_mounts.extend(["-v", f"{_to_wsl_path(Path(manifest_dir))}:{container_manifest_dir}"])
+				inner_args.extend(["--oracle-manifest", f"{container_manifest_dir}/{manifest_name}"])
+			if args.oracle_manifest_sha256:
+				inner_args.extend(["--oracle-manifest-sha256", args.oracle_manifest_sha256])
+		except perf_parity.OracleCacheDriftError as exc:
+			raise SystemExit(str(exc)) from exc
 
 	backend_container = f"{PROJECT}-backend-1"
 
@@ -2531,10 +2632,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 	parser.add_argument("--timeout", type=float, default=60.0)
 	parser.add_argument("--require-rust-handled", action="store_true", help="Require native handling on every requested data case, including reports; permission-denial probes are not native parity claims")
 	parser.add_argument("--json-out", default="")
+	parser.add_argument(
+		"--oracle-cache-dir",
+		default=None,
+		help="optional hash-pinned in-process GP/Stock Balance oracle cache directory (fails closed on DB/source/precision/manifest drift)",
+	)
+	parser.add_argument(
+		"--oracle-manifest",
+		default=None,
+		help="optional external trust-root manifest path rooted outside --oracle-cache-dir",
+	)
+	parser.add_argument("--oracle-manifest-sha256", default=None, help="independently retained SHA-256 of the exact manifest bytes; enables pinned replay")
 	parser.add_argument("--inside-container", action="store_true", help=argparse.SUPPRESS)
 	args = parser.parse_args(argv)
 	if not 1 <= args.transfer_lines <= 200:
 		parser.error("--transfer-lines must be between 1 and 200")
+	if args.oracle_manifest_sha256 and not args.oracle_manifest:
+		parser.error("--oracle-manifest-sha256 requires --oracle-manifest")
+	if args.oracle_manifest and not args.oracle_cache_dir:
+		parser.error("--oracle-manifest requires --oracle-cache-dir")
 	return args
 
 
