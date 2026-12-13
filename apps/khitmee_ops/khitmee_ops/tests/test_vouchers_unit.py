@@ -566,6 +566,15 @@ class TestReceiveTransferAllocation(unittest.TestCase):
 		with self.assertRaisesRegex(Exception, "Requested qty for SPICE is below stock quantity precision"):
 			self.prepare_receipt(rows, requests)
 
+	def test_preserves_the_quantity_of_a_fully_allocated_whole_pack(self):
+		rows = [dict(item_code="RICE", qty=1, uom="Box", conversion_factor=0.3333, s_warehouse="Transit")]
+		requests = [{"item_code": "RICE", "uom": "Box", "qty": 1}]
+
+		result = self.prepare_receipt(rows, requests, request_factor=0.3333)
+
+		self.assertEqual(result.items[0]["qty"], 1)
+		self.assertEqual(result.items[0]["transfer_qty"], 0.333)
+
 
 class TestIdempotencyLockCleanup(unittest.TestCase):
 	def setUp(self):

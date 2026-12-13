@@ -1042,14 +1042,15 @@ def _prepare_receive_transfer(
 				"owner",
 			):
 				row_data.pop(transient_field, None)
-			if _is_tracked_row(row_data) and allocated_stock_qty < row_stock_capacity:
-				frappe.throw(
-					_(
-						"Item {0} is serial/batch tracked; partial receipt requires exact "
-						"serial/batch allocations, which the counter does not capture."
-					).format(item_code)
-				)
-			row_data["qty"] = allocated_stock_qty / conversion_factor
+			if allocated_stock_qty < row_stock_capacity:
+				if _is_tracked_row(row_data):
+					frappe.throw(
+						_(
+							"Item {0} is serial/batch tracked; partial receipt requires exact "
+							"serial/batch allocations, which the counter does not capture."
+						).format(item_code)
+					)
+				row_data["qty"] = allocated_stock_qty / conversion_factor
 			row_data["transfer_qty"] = allocated_stock_qty
 			row_data["t_warehouse"] = target_warehouse
 			new_rows.append(row_data)
