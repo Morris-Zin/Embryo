@@ -126,6 +126,7 @@
 			searchKey: "",
 			searchAt: 0,
 			searchRequestId: 0,
+			searchInputRevision: 0,
 			searchCache: new Map(),
 			inflightSearches: new Map(),
 			clientVoucherId: null,
@@ -309,20 +310,35 @@
 			}
 		}
 
+		function itemSearchContext(term) {
+			const warehouse = searchWarehouse();
+			const customer = els.customer?.value || "";
+			const priceList = els.priceList?.value || state.context?.default_price_list;
+			const key = [term, warehouse, priceList, customer, config.showRates ? "rates" : "no-rates"].join("\u001f");
+			return { warehouse, customer, priceList, key };
+		}
+
 		async function searchItems(options) {
 			const term = els.search.value.trim();
-			if (!term || !searchWarehouse()) {
+			const inputRevision = state.searchInputRevision;
+			const { warehouse, customer, priceList, key: searchKey } = itemSearchContext(term);
+			if (!term || !warehouse) {
 				hideResults();
 				return;
 			}
-			const customer = els.customer && els.customer.value ? els.customer.value : "";
-			const priceList = els.priceList && els.priceList.value ? els.priceList.value : state.context.default_price_list;
-			const searchKey = [term, searchWarehouse(), priceList, customer, config.showRates ? "rates" : "no-rates"].join("\u001f");
 			const selectedItemCode =
 				state.searchKey === searchKey && state.searchItems[state.activeIndex]
 					? state.searchItems[state.activeIndex].item_code
 					: "";
-			if (state.searchKey === searchKey && state.searchItems.length && Date.now() - state.searchAt < SEARCH_RESULT_TTL_MS) return;
+			const selectionIndex = function (items) {
+				if (!selectedItemCode) return items.length ? 0 : -1;
+				return items.findIndex(function (item) {
+					return item.item_code === selectedItemCode;
+				});
+			};
+			if (state.searchKey === searchKey && state.searchItems.length && Date.now() - state.searchAt < SEARCH_RESULT_TTL_MS) {
+				return state.searchItems[state.activeIndex];
+			}
 			const useCache = !!(options && options.cache);
 			const shouldRender = !options || options.render !== false;
 			if (useCache) {
@@ -333,9 +349,9 @@
 					state.searchKey = searchKey;
 					state.searchAt = cached.at;
 					state.searchItems = cached.items;
-					state.activeIndex = state.searchItems.length ? 0 : -1;
+					state.activeIndex = selectionIndex(cached.items);
 					if (shouldRender) renderResults();
-					return;
+					return cached.items[state.activeIndex];
 				}
 			}
 			let requestId;
@@ -350,7 +366,7 @@
 				requestId = ++state.searchRequestId;
 				requestPromise = apiGet("khitmee_ops.api.search.search_items", {
 					q: term,
-					warehouse: searchWarehouse(),
+					warehouse: warehouse,
 					price_list: priceList,
 					customer: customer || null,
 					limit: 10,
@@ -361,25 +377,24 @@
 			}
 			try {
 				const result = await requestPromise;
-				if (requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
+				if (itemSearchContext(term).key !== searchKey) {
+					if (!shouldRender) setStatus("Search context changed. Confirm the item again.", "error");
+					return;
+				}
+				const isCurrent = requestId === state.searchRequestId &&
+					inputRevision === state.searchInputRevision && els.search.value.trim() === term;
+				if (!isCurrent && shouldRender) return;
+				const items = result.items || [];
+				const selectedIndex = selectionIndex(items);
+				if (selectedItemCode && selectedIndex < 0) {
+					setStatus(selectedItemCode + " is no longer available in the current search results.", "error");
+				}
+				if (!isCurrent) return items[selectedIndex];
 				const now = Date.now();
 				state.searchKey = searchKey;
 				state.searchAt = now;
-				state.searchItems = result.items || [];
-				let selectedIndex = -1;
-				if (selectedItemCode) {
-					selectedIndex = state.searchItems.findIndex(function (item) {
-						return item.item_code === selectedItemCode;
-					});
-				}
-				if (selectedIndex >= 0) {
-					state.activeIndex = selectedIndex;
-				} else if (selectedItemCode) {
-					state.activeIndex = -1;
-					setStatus(selectedItemCode + " is no longer available in the current search results.", "error");
-				} else {
-					state.activeIndex = state.searchItems.length ? 0 : -1;
-				}
+				state.searchItems = items;
+				state.activeIndex = selectedIndex;
 				if (useCache && state.searchItems.length) {
 					state.searchCache.delete(searchKey);
 					state.searchCache.set(searchKey, { at: now, items: state.searchItems });
@@ -388,6 +403,7 @@
 					}
 				}
 				if (shouldRender && flight.render) renderResults();
+				return items[selectedIndex];
 			} catch (error) {
 				setStatus(error.message, "error");
 			} finally {
@@ -398,7 +414,7 @@
 
 		const searchDebouncer = createDebouncer(searchItems, 100);
 
-		function addItem(item) {
+		function addItem(item, resetSearch = true) {
 			if (state.pending) return;
 			const existingIndex = state.lines.findIndex(function (line) {
 				return line.item_code === item.item_code;
@@ -418,10 +434,12 @@
 				state.lines.push(line);
 				els.linesBody.appendChild(createLineRow(line, state.lines.length - 1));
 			}
-			els.search.value = "";
-			hideResults();
+			if (resetSearch) {
+				els.search.value = "";
+				hideResults();
+				els.search.focus();
+			}
 			renderTotals();
-			els.search.focus();
 		}
 
 		function removeLine(index) {
@@ -722,6 +740,7 @@
 			if (item) addItem(item);
 		});
 		els.search.addEventListener("input", function () {
+			state.searchInputRevision += 1;
 			// Any typed change invalidates the currently displayed results immediately;
 			// a fresh debounced search repopulates them.
 			state.searchKey = "";
@@ -744,9 +763,9 @@
 				// Hardware scanners type and hit Enter faster than the debounce; cancel
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
 				searchDebouncer.cancel();
-				searchItems({ cache: true, render: false }).then(function () {
-					const item = state.activeIndex >= 0 ? state.searchItems[state.activeIndex] : null;
-					if (item) addItem(item);
+				const inputRevision = state.searchInputRevision;
+				searchItems({ cache: true, render: false }).then(function (item) {
+					if (item) addItem(item, inputRevision === state.searchInputRevision);
 				});
 			} else if (event.key === "Escape") {
 				hideResults();
