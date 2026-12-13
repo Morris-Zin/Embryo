@@ -23,6 +23,6 @@ cp /srv/khitmee-w5-ceiling/runs/abba-r*-sequence.log "$out/" 2>/dev/null || true
 cp /srv/khitmee-w5-ceiling/runs/edge-binary-sha256.json "$out/" 2>/dev/null || true
 cp /srv/khitmee-w5-ceiling/runs/effective-cgroup-limits*.json "$out/" 2>/dev/null || true
 cp /srv/khitmee-w5-ceiling/runs/required-gates/* "$out/required-gates/" 2>/dev/null || true
-cp /srv/khitmee-w5-ceiling/runs/final-gates-driver.log "$out/required-gates/" 2>/dev/null || true
+cp /srv/khitmee-w5-ceiling/runs/final-gates*.log "$out/required-gates/" 2>/dev/null || true
 cp /srv/khitmee-w5-ceiling/runs/teardown/* "$out/teardown/" 2>/dev/null || true
 printf 'copied wave5 artifacts\n'

@@ -436,7 +436,6 @@ def main():
         "environment_evidence": {
             "effective_cgroup_limits": artifact(Path(args.artifact_dir) / "effective-cgroup-limits-phase2.json"),
             "edge_binary_sha256": artifact(Path(args.artifact_dir) / "edge-binary-sha256.json"),
-            "abba_driver_log": artifact(Path(args.artifact_dir) / f"abba-r{args.rate}-driver.log"),
         },
         "objective": {
             "rate_vouchers_per_minute": args.rate,
@@ -455,7 +454,7 @@ def main():
         },
         "arms": {
             "baseline": {"edge_binary_sha256": args.baseline_sha256, "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s", "fastpath_bin_first": False, "stock_lock_protocol": "legacy"},
-            "candidate": {"edge_binary_sha256": args.candidate_sha256, "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s", "fastpath_bin_first": True, "stock_lock_protocol": "legacy"},
+            "candidate": {"edge_binary_sha256": args.candidate_sha256, "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s", "fastpath_bin_first": True, "stock_lock_protocol": "bin_first_stock_rows_with_nonlocking_item_metadata"},
             "constant_controls": [
                 "same inventory-valid pristine private fixture restored before every arm",
                 "same seasonal seed w2-cashier-throughput-v1 and baseline-only workload",
