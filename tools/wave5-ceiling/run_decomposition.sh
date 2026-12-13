@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -u
+
+ROOT="${W5_ROOT:-/srv/khitmee-w5-ceiling}"
+REPO="${W5_REPO:-/mnt/c/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-47aac85e-7e8f8d29f420f07e}"
+RATE="${1:-200}"
+DURATION="${2:-10m}"
+SEQLOG="$ROOT/runs/decomposition-r${RATE}-sequence.log"
+: > "$SEQLOG"
+
+run_arm() {
+  local idx="$1" arm="$2"
+  local label="decomp${idx}-${arm}"
+  echo "$(date -u +%FT%TZ) arm_start idx=$idx arm=$arm" | tee -a "$SEQLOG"
+  "$ROOT/run_timed.sh" "$RATE" "$label" "$DURATION" "$arm"
+  local rc=$?
+  local done_file="$ROOT/runs/probe-${label}-r${RATE}.done"
+  local runid=""
+  if [[ -f "$done_file" ]]; then
+    runid=$(sed -n 's/^runid=//p' "$done_file" | head -n1 | awk '{print $1}')
+  fi
+  if [[ -n "$runid" ]]; then
+    curl -fsS --max-time 3 http://127.0.0.1:39288/metrics 2>/dev/null | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin).get("oracle_admission"),sort_keys=True))' > "$ROOT/runs/${runid}-admission-final.json" 2>/dev/null || true
+    if [[ -f "$REPO/perf-suite/results/${runid}-k6.log" ]]; then
+      python3 "$ROOT/analyze_purchase_overlap.py" "$REPO/perf-suite/results/${runid}-k6.log" "$ROOT/runs/${runid}-purchase-overlap-analysis.json" >/dev/null 2>&1 || true
+    fi
+  fi
+  echo "$(date -u +%FT%TZ) arm_done idx=$idx arm=$arm rc=$rc runid=$runid" | tee -a "$SEQLOG"
+  return 0
+}
+
+run_arm 1 lock-only
+run_arm 2 admit1
+run_arm 3 admit2
+run_arm 4 both1
+echo "$(date -u +%FT%TZ) sequence_done" | tee -a "$SEQLOG"
