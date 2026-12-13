@@ -44,6 +44,30 @@ if [[ ! -f "$ROOT/docker/.env" ]]; then
   cp "$REPO/perf-suite/docker/.env" "$ROOT/docker/.env"
   chmod 600 "$ROOT/docker/.env" 2>/dev/null || true
 fi
+python3 - "$ROOT/docker/.env" /srv/khitmee-w3-cashier/docker/.env <<'PY_ENV'
+import pathlib
+import sys
+
+target = pathlib.Path(sys.argv[1])
+fixture_env = pathlib.Path(sys.argv[2])
+if target.exists() and fixture_env.exists():
+    def db_password(path):
+        for line in path.read_text().splitlines():
+            if line.startswith("DB_PASSWORD="):
+                return line.split("=", 1)[1]
+        return ""
+    fixture_password = db_password(fixture_env)
+    if fixture_password:
+        lines = target.read_text().splitlines()
+        replaced = False
+        for index, line in enumerate(lines):
+            if line.startswith("DB_PASSWORD="):
+                lines[index] = "DB_PASSWORD=" + fixture_password
+                replaced = True
+        if not replaced:
+            lines.append("DB_PASSWORD=" + fixture_password)
+        target.write_text("\n".join(lines) + "\n")
+PY_ENV
 ln -sfn /srv/khitmee-w3-cashier/pristine-inventory "$ROOT/pristine-inventory"
 
 "$ROOT/ensure_slice.sh"
