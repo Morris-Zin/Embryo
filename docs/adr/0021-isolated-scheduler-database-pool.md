@@ -1,6 +1,6 @@
 # ADR 0021 — Isolated dirty-range scheduler database pool
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
