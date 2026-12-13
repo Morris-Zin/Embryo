@@ -2,127 +2,145 @@
   "abba": {
     "aggregate_by_arm": {
       "baseline": {
-        "completed_median": 2000.5,
-        "cpu_avg_cores_median": 0.76915,
-        "direct_proxy_total": 400,
-        "dropped_iterations_total": 26,
+        "completed_median": 2001.0,
+        "cpu_avg_cores_median": 0.68295,
+        "direct_proxy_total": 800,
+        "dropped_iterations_total": 35,
         "duplicates_total": 0,
         "edge_errors_total": 0,
         "edge_python_lock_family_rows": {
-          "item": 207,
-          "series": 22,
-          "stock_ledger_entry": 48
+          "item": 341,
+          "series": 32,
+          "stock_ledger_entry": 94
         },
-        "fallback_proxy_total": 99,
+        "fallback_proxy_total": 155,
         "foreground_scheduler_ticks_total": 0,
         "lock_wait_family_pair_rows": {
-          "item|edge->edge": 70,
-          "item|edge->python": 207,
-          "series|edge->edge": 6,
-          "series|edge->python": 22,
-          "stock_ledger_entry|edge->python": 48
+          "item|edge->edge": 115,
+          "item|edge->python": 341,
+          "item|python->edge": 1,
+          "series|edge->edge": 10,
+          "series|edge->python": 32,
+          "stock_ledger_entry|edge->python": 94
         },
         "max_observed_backlog_max": 26,
         "missing_total": 0,
         "primary_gate_failure_counts": {
-          "dropped_iterations": 2,
+          "dropped_iterations": 4,
           "sale10_p95": 1,
-          "search_p95": 2
+          "search_p95": 4
         },
         "primary_passes": 0,
-        "purchase_invoice_p95_ms_median": 8302.0,
-        "purchase_receipt_p95_ms_median": 8294.5,
-        "python_stock_write_admitted_total": 499,
-        "python_stock_write_avg_wait_ms_median": 1771.9185,
+        "purchase_invoice_p95_ms_median": 5115.0,
+        "purchase_receipt_p95_ms_median": 5553.0,
+        "python_stock_write_admitted_total": 955,
+        "python_stock_write_avg_wait_ms_median": 863.298,
         "python_stock_write_queue_full_total": 0,
         "python_stock_write_queue_timeout_total": 0,
         "python_stock_write_waiting_final_max": 0,
         "rejected_total": 0,
-        "row_lock_ms_per_wall_second_median": 494.285,
-        "runs": 2,
-        "sale10_mean_ms_median": 509.29449999999997,
-        "sale10_p95_ms_median": 2304.0,
+        "row_lock_ms_per_wall_second_median": 356.3005,
+        "runs": 4,
+        "sale10_mean_ms_median": 323.83050000000003,
+        "sale10_p95_ms_median": 1250.5,
         "sale10_p95_ms_values": [
           3232.0,
-          1376.0
+          1376.0,
+          825.0,
+          1125.0
         ],
-        "sampled_wait_rows": 353,
-        "search_p95_ms_median": 1625.0,
+        "sampled_wait_rows": 593,
+        "search_p95_ms_median": 658.0,
         "search_p95_ms_values": [
           2527.0,
-          723.0
+          723.0,
+          413.0,
+          593.0
         ],
-        "transfer_p95_ms_median": 4785.0,
+        "transfer_p95_ms_median": 2762.0,
         "unknown_total": 0
       },
       "candidate": {
         "completed_median": 2008.0,
-        "cpu_avg_cores_median": 0.61985,
-        "direct_proxy_total": 400,
-        "dropped_iterations_total": 4,
+        "cpu_avg_cores_median": 0.5938,
+        "direct_proxy_total": 800,
+        "dropped_iterations_total": 24,
         "duplicates_total": 0,
-        "edge_errors_total": 0,
+        "edge_errors_total": 1,
         "edge_python_lock_family_rows": {
-          "bin": 31,
-          "series": 11,
-          "stock_ledger_entry": 103
+          "bin": 61,
+          "series": 29,
+          "stock_ledger_entry": 218
         },
-        "fallback_proxy_total": 17,
+        "fallback_proxy_total": 47,
         "foreground_scheduler_ticks_total": 0,
         "lock_wait_family_pair_rows": {
-          "bin|edge->edge": 8,
-          "bin|edge->python": 31,
-          "series|edge->edge": 21,
-          "series|edge->python": 11,
-          "stock_ledger_entry|edge->python": 103
+          "bin|edge->edge": 16,
+          "bin|edge->python": 61,
+          "series|edge->edge": 35,
+          "series|edge->python": 29,
+          "stock_ledger_entry|edge->python": 218
         },
-        "max_observed_backlog_max": 20,
-        "missing_total": 0,
+        "max_observed_backlog_max": 24,
+        "missing_total": 2,
         "primary_gate_failure_counts": {
-          "dropped_iterations": 1
+          "container_restarts": 1,
+          "dropped_iterations": 3,
+          "independent_exact_once_verification": 1,
+          "search_p95": 1,
+          "started_completed_mismatch": 1,
+          "unknown_vouchers": 1
         },
         "primary_passes": 1,
         "purchase_invoice_p95_ms_median": 2407.5,
         "purchase_receipt_p95_ms_median": 2931.0,
-        "python_stock_write_admitted_total": 417,
+        "python_stock_write_admitted_total": 847,
         "python_stock_write_avg_wait_ms_median": 261.8585,
         "python_stock_write_queue_full_total": 0,
         "python_stock_write_queue_timeout_total": 0,
         "python_stock_write_waiting_final_max": 0,
         "rejected_total": 0,
-        "row_lock_ms_per_wall_second_median": 159.923,
-        "runs": 2,
-        "sale10_mean_ms_median": 152.57049999999998,
+        "row_lock_ms_per_wall_second_median": 141.0745,
+        "runs": 4,
+        "sale10_mean_ms_median": 155.8835,
         "sale10_p95_ms_median": 529.0,
         "sale10_p95_ms_values": [
           617.0,
-          441.0
+          441.0,
+          415.0,
+          1061.0
         ],
-        "sampled_wait_rows": 174,
-        "search_p95_ms_median": 129.0,
+        "sampled_wait_rows": 359,
+        "search_p95_ms_median": 130.0,
         "search_p95_ms_values": [
           193.0,
-          65.0
+          65.0,
+          67.0,
+          434.0
         ],
         "transfer_p95_ms_median": 871.0,
-        "unknown_total": 0
+        "unknown_total": 2
       }
     },
     "comparison_candidate_vs_baseline": {
-      "cpu_avg_cores_candidate_minus_baseline": -0.1493,
-      "edge_errors_candidate_minus_baseline": 0,
-      "fallback_proxy_percent_reduction": 82.83,
-      "purchase_invoice_p95_percent_reduction": 71.0,
-      "purchase_receipt_p95_percent_reduction": 64.66,
-      "row_lock_wait_percent_reduction": 67.65,
-      "sale10_mean_ms_candidate_minus_baseline": -356.724,
-      "sale10_p95_ms_candidate_minus_baseline": -1775.0,
-      "sale10_p95_percent_reduction": 77.04,
-      "search_p95_ms_candidate_minus_baseline": -1496.0,
-      "search_p95_percent_reduction": 92.06,
-      "transfer_p95_percent_reduction": 81.8
+      "cpu_avg_cores_candidate_minus_baseline": -0.0891,
+      "edge_errors_candidate_minus_baseline": 1,
+      "fallback_proxy_percent_reduction": 69.68,
+      "purchase_invoice_p95_percent_reduction": 52.93,
+      "purchase_receipt_p95_percent_reduction": 47.22,
+      "row_lock_wait_percent_reduction": 60.41,
+      "sale10_mean_ms_candidate_minus_baseline": -167.947,
+      "sale10_p95_ms_candidate_minus_baseline": -721.5,
+      "sale10_p95_percent_reduction": 57.7,
+      "search_p95_ms_candidate_minus_baseline": -528.0,
+      "search_p95_percent_reduction": 80.24,
+      "transfer_p95_percent_reduction": 68.46
     },
     "order": [
+      "candidate",
+      "baseline",
+      "baseline",
+      "candidate",
       "candidate",
       "baseline",
       "baseline",
@@ -1142,17 +1160,1039 @@
             "warnings": []
           }
         }
+      },
+      {
+        "arm": "candidate",
+        "idx": 1,
+        "rc": 99,
+        "run_id": "w5t-abba-b1-1-candidate-r200-20261213T162623Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-admission-final.json",
+              "sha256": "04e8c9b494be626d9933a8e7bca5ee04559f603fc375a40e270c1ab231f78fbf"
+            },
+            "analysis": {
+              "bytes": 28317,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-analysis.json",
+              "sha256": "fe40a0780c929ed39d634530ba11e3fae066954df8bccd9e215ed4886f0ccf6b"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1497496,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-edge.log",
+              "sha256": "1852772b04cebb993e1351f337a76e66ab2a3b432523b3411f8265b677e6a647"
+            },
+            "engine_attribution": {
+              "bytes": 1600270,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-engine-attribution.jsonl",
+              "sha256": "052fe8f9e272d950b1501ce357217ea5719121f1e855366511db5ad0b4e676ea"
+            },
+            "k6_summary": {
+              "bytes": 16648,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-k6-summary.json",
+              "sha256": "76617d9bbfea1ccd4b8d40c21465769e5350b91493391110f0aaad56332d8265"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2739,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-purchase-overlap-analysis.json",
+              "sha256": "9efa3d11c9122b0d6951b86fbf08a55872a5966059d05850c4b5a74fe488defb"
+            },
+            "python_lock_analysis": {
+              "bytes": 21179,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-python-lock-analysis.json",
+              "sha256": "c29038c6337a746dd5ce3b619d0745de89b012f1ebb7a866cf6e257cbe4704a3"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9135,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-scorecard.md",
+              "sha256": "f38101b6f6cf491149790700b38db0ff0b12b4423364d9cde502274ab2ff1755"
+            },
+            "seasonal_verification": {
+              "bytes": 1157,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-1-candidate-r200-20261213T162623Z-seasonal-verification.json",
+              "sha256": "6b57dc4fb13d074dd3bd6534240d12734fcd8593a1d18cc8309c34980b479bca"
+            }
+          },
+          "completed": 2008,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.5859
+          },
+          "dropped_iterations": 3,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 8,
+            "handled_fastpath_total": 3406,
+            "requests_total": 3614,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "unknown_edge_case": 8
+          },
+          "innodb_row_lock_time_delta_ms": 89590.0,
+          "innodb_row_lock_time_ms_per_wall_second": 140.853,
+          "innodb_row_lock_waits_delta": 284.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              14
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 2 - KMD'",
+              12
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5E280BB347, 'a223908e4a'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5E530F170A, '5f89f89392'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5E590B8903, '4558ac8944'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5E630A8499, 'dea079edba'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5E990B771F, '6d630700f3'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5EA30A6F06, '9b0f50e79f'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B5EB600A73D, '3075a42919'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B6016007307, '84084007d4'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B60190B7596, '4a1f47a597'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B60230A99F5, '841faf8f87'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "bin|edge->edge": 2,
+            "bin|edge->python": 10,
+            "series|edge->edge": 3,
+            "series|edge->python": 4,
+            "stock_ledger_entry|edge->python": 29
+          },
+          "max_observed_backlog": 13,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 208,
+              "avg_wait_ms": 212.946,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "dropped_iterations"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 3712.0,
+            "mean": 1110.55,
+            "n": 100,
+            "p50": 887.5,
+            "p95": 2186.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 3176.0,
+            "mean": 1723.11,
+            "n": 100,
+            "p50": 1606.5,
+            "p95": 2681.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba-b1-1-candidate-r200-20261213T162623Z",
+          "sale10_duration_ms": {
+            "max": 3757.0,
+            "mean": 133.049,
+            "n": 1207,
+            "p50": 74.0,
+            "p95": 415.0
+          },
+          "sale200_duration_ms": {
+            "max": 4412.0,
+            "mean": 316.575,
+            "n": 80,
+            "p50": 222.5,
+            "p95": 780.0
+          },
+          "sale50_duration_ms": {
+            "max": 4042.0,
+            "mean": 210.875,
+            "n": 320,
+            "p50": 108.0,
+            "p95": 648.0
+          },
+          "search_count": 1598,
+          "search_duration_ms": {
+            "max": 3538.0,
+            "mean": 72.747,
+            "n": 1598,
+            "p50": 54.0,
+            "p95": 67.0
+          },
+          "service_cpu": {
+            "backend": 0.2522,
+            "db": 0.3115,
+            "frontend": 0.0015,
+            "khitmee-edge": 0.0095,
+            "khitmee-scheduler": 0.0001,
+            "redis-cache": 0.0097,
+            "redis-queue": 0.0015
+          },
+          "service_memory_peak_mib": {
+            "backend": 174.094,
+            "db": 301.141,
+            "frontend": 9.695,
+            "khitmee-edge": 22.625,
+            "khitmee-scheduler": 4.637,
+            "redis-cache": 36.379,
+            "redis-queue": 22.68
+          },
+          "started": 2008,
+          "transfer50_duration_ms": {
+            "max": 2897.0,
+            "mean": 290.562,
+            "n": 201,
+            "p50": 148.0,
+            "p95": 738.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 2008,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 2008,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      },
+      {
+        "arm": "baseline",
+        "idx": 2,
+        "rc": 99,
+        "run_id": "w5t-abba-b1-2-baseline-r200-20261213T163757Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-admission-final.json",
+              "sha256": "7d112328779c8c9f8ad45dc2ac478d9cb16418412845b2a613fa53c4cc5e9b74"
+            },
+            "analysis": {
+              "bytes": 26750,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-analysis.json",
+              "sha256": "101f9fe458f0f1da826ede5e53476ec6fd0f9cafbf179b9e8190b126f89c1646"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1539144,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-edge.log",
+              "sha256": "797394dea09232efa830f6d4b182b3309210c38adaad12039e7d03b29d256e37"
+            },
+            "engine_attribution": {
+              "bytes": 1736209,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-engine-attribution.jsonl",
+              "sha256": "ae209d706a49b783fe345e59759eaf957caa064b433d9f486786a26f96acb454"
+            },
+            "k6_summary": {
+              "bytes": 16661,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-k6-summary.json",
+              "sha256": "d6c4a19cc81a003847695246a673ad9c5d9ba84d072e172544dff45c42e5e0ac"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2765,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-purchase-overlap-analysis.json",
+              "sha256": "0b54ef281636907623f5ecbf2b79226154cf2eb697769c3b7e3325fb73c8d77e"
+            },
+            "python_lock_analysis": {
+              "bytes": 22072,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-python-lock-analysis.json",
+              "sha256": "3b2b2ddb3b8cf7e9d46b1a28b854453a11b1050fc07964399cda47d406e170f9"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9151,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-scorecard.md",
+              "sha256": "b4b39fa19ea0dcc94142a3a5e766652919fb2b9d100060d3774ebad47ef5fe88"
+            },
+            "seasonal_verification": {
+              "bytes": 1156,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-2-baseline-r200-20261213T163757Z-seasonal-verification.json",
+              "sha256": "3e05640e89224cb7223fc5c21cbe179acd87804c2e07a87aed815a1ec5f60279"
+            }
+          },
+          "completed": 2001,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.6405
+          },
+          "dropped_iterations": 4,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 23,
+            "handled_fastpath_total": 3384,
+            "requests_total": 3607,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "future_sle_present": 1,
+            "unknown_edge_case": 22
+          },
+          "innodb_row_lock_time_delta_ms": 177615.0,
+          "innodb_row_lock_time_ms_per_wall_second": 279.574,
+          "innodb_row_lock_waits_delta": 531.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+              123
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00248'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00310'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B620F0A85A8, '39d2cb30da'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00185'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B625E00AC8C, 'e1f98f7e28'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00536'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00662'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00500'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B631A0CE241, '8295b92c42'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B6334057E76, '7c012378db'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00469'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "item|edge->edge": 20,
+            "item|edge->python": 54,
+            "item|python->edge": 1,
+            "series|edge->edge": 3,
+            "series|edge->python": 3,
+            "stock_ledger_entry|edge->python": 24
+          },
+          "max_observed_backlog": 13,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 223,
+              "avg_wait_ms": 368.934,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "dropped_iterations",
+            "search_p95"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 3918.0,
+            "mean": 1271.29,
+            "n": 100,
+            "p50": 939.5,
+            "p95": 2535.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 5443.0,
+            "mean": 1889.21,
+            "n": 100,
+            "p50": 1643.0,
+            "p95": 3049.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba-b1-2-baseline-r200-20261213T163757Z",
+          "sale10_duration_ms": {
+            "max": 4506.0,
+            "mean": 211.334,
+            "n": 1201,
+            "p50": 76.0,
+            "p95": 825.0
+          },
+          "sale200_duration_ms": {
+            "max": 3998.0,
+            "mean": 536.475,
+            "n": 80,
+            "p50": 239.0,
+            "p95": 1432.0
+          },
+          "sale50_duration_ms": {
+            "max": 3696.0,
+            "mean": 323.306,
+            "n": 320,
+            "p50": 116.0,
+            "p95": 1037.0
+          },
+          "search_count": 1598,
+          "search_duration_ms": {
+            "max": 3083.0,
+            "mean": 108.755,
+            "n": 1598,
+            "p50": 55.0,
+            "p95": 413.0
+          },
+          "service_cpu": {
+            "backend": 0.2894,
+            "db": 0.3274,
+            "frontend": 0.0014,
+            "khitmee-edge": 0.0096,
+            "khitmee-scheduler": 0.0,
+            "redis-cache": 0.0109,
+            "redis-queue": 0.0017
+          },
+          "service_memory_peak_mib": {
+            "backend": 168.746,
+            "db": 291.941,
+            "frontend": 9.832,
+            "khitmee-edge": 23.246,
+            "khitmee-scheduler": 4.41,
+            "redis-cache": 22.164,
+            "redis-queue": 24.0
+          },
+          "started": 2001,
+          "transfer50_duration_ms": {
+            "max": 4773.0,
+            "mean": 431.235,
+            "n": 200,
+            "p50": 169.0,
+            "p95": 1177.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 2001,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 2001,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      },
+      {
+        "arm": "baseline",
+        "idx": 3,
+        "rc": 99,
+        "run_id": "w5t-abba-b1-3-baseline-r200-20261213T164921Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-admission-final.json",
+              "sha256": "957e2cd8b0c13310868a5a59a054740851d4cfb2ff9d3b0dbc9e56493e869f22"
+            },
+            "analysis": {
+              "bytes": 26440,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-analysis.json",
+              "sha256": "f356c89fbf15745526ad215a1eca43fae07569924715867731ae854b20e284e0"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1671715,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-edge.log",
+              "sha256": "86f39f6cf2128c38e072ba53770fc12e150e73f40ecfdea2defbe4ef4b8e1c9f"
+            },
+            "engine_attribution": {
+              "bytes": 1788176,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-engine-attribution.jsonl",
+              "sha256": "2ba47ebd7f9a6facc87cb06358dbb423044543b3d95b41378a0d3e7b12b9bdab"
+            },
+            "k6_summary": {
+              "bytes": 16628,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-k6-summary.json",
+              "sha256": "21bb0a38dc3490ede69737439241a47ad7bb552da83610e489b760e47d7116ca"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2768,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-purchase-overlap-analysis.json",
+              "sha256": "4fbb40654606d1c6280a649328ae526f68143ed3cf49dabdfa21ef5acb5f3459"
+            },
+            "python_lock_analysis": {
+              "bytes": 25731,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-python-lock-analysis.json",
+              "sha256": "b3236ebbb47fe0b274374475f277099db36956a6ff0f561e9b4186ab0e7d535d"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9196,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-scorecard.md",
+              "sha256": "8f6c6cad9789700800f163a6253546ab247a6398d8ff039a6bec780908df9c06"
+            },
+            "seasonal_verification": {
+              "bytes": 1156,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-3-baseline-r200-20261213T164921Z-seasonal-verification.json",
+              "sha256": "b4ca09d20e4b3e6c2ade7ec7e6e4f9c1c4789ff4fe0033c069938f2e6c3ff8b2"
+            }
+          },
+          "completed": 2001,
+          "container_restarts": 0,
+          "cpu": {
+            "avg_cpu_cores": 0.6755
+          },
+          "dropped_iterations": 5,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 0,
+            "fallback_proxy_total": 33,
+            "handled_fastpath_total": 3373,
+            "requests_total": 3606,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "future_sle_present": 2,
+            "unknown_edge_case": 31
+          },
+          "innodb_row_lock_time_delta_ms": 213510.0,
+          "innodb_row_lock_time_ms_per_wall_second": 338.905,
+          "innodb_row_lock_waits_delta": 563.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+              131
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              17
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00022'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00310'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00248'",
+              4
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00408'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B64ED038A8D, '7eb70169d9'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00185'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00010'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B651208F82F, 'df6259187e'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00538'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B6532029D23, 'ddb020a70a'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "item|edge->edge": 25,
+            "item|edge->python": 80,
+            "series|edge->edge": 1,
+            "series|edge->python": 7,
+            "stock_ledger_entry|edge->python": 22
+          },
+          "max_observed_backlog": 13,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 233,
+              "avg_wait_ms": 495.279,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "dropped_iterations",
+            "search_p95"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 7087.0,
+            "mean": 1373.72,
+            "n": 100,
+            "p50": 956.0,
+            "p95": 2984.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 5528.0,
+            "mean": 1988.18,
+            "n": 100,
+            "p50": 1642.0,
+            "p95": 3590.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba-b1-3-baseline-r200-20261213T164921Z",
+          "sale10_duration_ms": {
+            "max": 4391.0,
+            "mean": 267.992,
+            "n": 1201,
+            "p50": 77.0,
+            "p95": 1125.0
+          },
+          "sale200_duration_ms": {
+            "max": 7429.0,
+            "mean": 745.263,
+            "n": 80,
+            "p50": 245.5,
+            "p95": 3688.0
+          },
+          "sale50_duration_ms": {
+            "max": 3883.0,
+            "mean": 381.444,
+            "n": 320,
+            "p50": 117.0,
+            "p95": 1339.0
+          },
+          "search_count": 1597,
+          "search_duration_ms": {
+            "max": 3296.0,
+            "mean": 142.689,
+            "n": 1597,
+            "p50": 55.0,
+            "p95": 593.0
+          },
+          "service_cpu": {
+            "backend": 0.3113,
+            "db": 0.3395,
+            "frontend": 0.0014,
+            "khitmee-edge": 0.0096,
+            "khitmee-scheduler": 0.0002,
+            "redis-cache": 0.0116,
+            "redis-queue": 0.0018
+          },
+          "service_memory_peak_mib": {
+            "backend": 172.012,
+            "db": 297.977,
+            "frontend": 10.07,
+            "khitmee-edge": 24.191,
+            "khitmee-scheduler": 4.648,
+            "redis-cache": 28.594,
+            "redis-queue": 19.594
+          },
+          "started": 2001,
+          "transfer50_duration_ms": {
+            "max": 4656.0,
+            "mean": 561.51,
+            "n": 200,
+            "p50": 189.0,
+            "p95": 1944.0
+          },
+          "unknown": 0,
+          "verification": {
+            "confirmed": 2001,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 2001,
+            "missing": 0,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 4,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
+      },
+      {
+        "arm": "candidate",
+        "idx": 4,
+        "rc": 99,
+        "run_id": "w5t-abba-b1-4-candidate-r200-20261213T170043Z",
+        "summary": {
+          "artifacts": {
+            "admission_final": {
+              "bytes": 376,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-admission-final.json",
+              "sha256": "609e05607e6443182f66a4cd372ef456f0c47a590214da0f47a844b5f3e68ee9"
+            },
+            "analysis": {
+              "bytes": 30830,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-analysis.json",
+              "sha256": "4de246040174b81d4997ce552ccc9c601464fea69e7de2e9a7e315b4b13bd88e"
+            },
+            "early_abort_proof": null,
+            "edge_inspect": null,
+            "edge_log": {
+              "bytes": 1630544,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-edge.log",
+              "sha256": "f0b5c0c31d95d1fd24d2c812e60f3b74b224fc8bce35630d639da0bcf80d773c"
+            },
+            "engine_attribution": {
+              "bytes": 1851224,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-engine-attribution.jsonl",
+              "sha256": "9fd3602262247936faebda3bf906a9c4be3605e4d1a87dcec1e7c3c36ef49b65"
+            },
+            "k6_summary": {
+              "bytes": 16946,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-k6-summary.json",
+              "sha256": "4039c286b06b28b1257fcf609b7fff4779b5593152ebeae54ff3a63c89d43843"
+            },
+            "purchase_overlap_analysis": {
+              "bytes": 2773,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-purchase-overlap-analysis.json",
+              "sha256": "3e0ccc852fdf29432c1e51cb66ec30d9748e2325a9ea86d75ea7924be79ce1f8"
+            },
+            "python_lock_analysis": {
+              "bytes": 25470,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-python-lock-analysis.json",
+              "sha256": "97ae75829e583da2196a45a9344daac6f618e4a40e0a194e0cc556bc7f62cf04"
+            },
+            "scheduler_inspect": null,
+            "scheduler_log": null,
+            "scheduler_service_state": null,
+            "scorecard": {
+              "bytes": 9469,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-scorecard.md",
+              "sha256": "d6e4c421bf281465ef23f625427ad2370902e1ba899a5c902b1f6751ac17ed0c"
+            },
+            "seasonal_verification": {
+              "bytes": 1155,
+              "path": "docs/verification/wave5-ceiling-200/w5t-abba-b1-4-candidate-r200-20261213T170043Z-seasonal-verification.json",
+              "sha256": "6c4e2ab4fad1edabcf31f241b7327fce1df7961abfadcf0cb9129c36c34fa11e"
+            }
+          },
+          "completed": 1999,
+          "container_restarts": 1,
+          "cpu": {
+            "avg_cpu_cores": 0.4945
+          },
+          "dropped_iterations": 17,
+          "edge_counters_delta": {
+            "direct_proxy_total": 200,
+            "errors_total": 1,
+            "fallback_proxy_total": 22,
+            "handled_fastpath_total": 3385,
+            "requests_total": 3608,
+            "scheduler_ticks_total": 0
+          },
+          "edge_log_evidence": {
+            "pool_timeout_lines": 0,
+            "scheduler_tick_failure_lines": 0
+          },
+          "fallback_reasons_delta": {
+            "unknown_edge_case": 22
+          },
+          "innodb_row_lock_time_delta_ms": 61968.0,
+          "innodb_row_lock_time_ms_per_wall_second": 95.134,
+          "innodb_row_lock_waits_delta": 168.0,
+          "lock_groups_weighted": [
+            [
+              "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'ACC-SINV-2026-'",
+              27
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 1 - KMD'",
+              18
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Dist Hub 2 - KMD'",
+              14
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B67B907867E, '7236796fcc'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X supremum pseudo-record",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00001', 'Shop 3 - KMD'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B67CE0CD85B, '93e6501965'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B67D0085107, '98b7051d6f'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B680B0C7D83, 'bf8dc25baa'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabBin` unique_item_warehouse X 'KM-00354', 'Dist Hub 2 - KMD'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B6873097194, '2a143b52a7'",
+              2
+            ],
+            [
+              "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9B688F0117CA, '6988b2db1e'",
+              2
+            ]
+          ],
+          "lock_wait_family_pair_rows": {
+            "bin|edge->edge": 6,
+            "bin|edge->python": 20,
+            "series|edge->edge": 11,
+            "series|edge->python": 14,
+            "stock_ledger_entry|edge->python": 86
+          },
+          "max_observed_backlog": 24,
+          "oom_kills": 0,
+          "oracle_admission_final": {
+            "python-report": {
+              "admitted_total": 0,
+              "avg_wait_ms": 0.0,
+              "max_waiters": 1,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            },
+            "python-stock-write": {
+              "admitted_total": 222,
+              "avg_wait_ms": 704.313,
+              "max_waiters": 8,
+              "permits": 1,
+              "queue_full_total": 0,
+              "queue_timeout_ms": 30000,
+              "queue_timeout_total": 0,
+              "waiting": 0
+            }
+          },
+          "primary_gate_failures": [
+            "started_completed_mismatch",
+            "unknown_vouchers",
+            "dropped_iterations",
+            "search_p95",
+            "independent_exact_once_verification",
+            "container_restarts"
+          ],
+          "primary_objective_pass": false,
+          "purchase_invoice50_duration_ms": {
+            "max": 6984.0,
+            "mean": 1490.0,
+            "n": 98,
+            "p50": 1079.0,
+            "p95": 3962.0
+          },
+          "purchase_receipt50_duration_ms": {
+            "max": 11967.0,
+            "mean": 2423.1,
+            "n": 100,
+            "p50": 1856.0,
+            "p95": 5214.0
+          },
+          "rejected": 0,
+          "run_id": "w5t-abba-b1-4-candidate-r200-20261213T170043Z",
+          "sale10_duration_ms": {
+            "max": 11692.0,
+            "mean": 331.682,
+            "n": 1203,
+            "p50": 84.0,
+            "p95": 1061.0
+          },
+          "sale200_duration_ms": {
+            "max": 9980.0,
+            "mean": 745.888,
+            "n": 80,
+            "p50": 291.0,
+            "p95": 3460.0
+          },
+          "sale50_duration_ms": {
+            "max": 12567.0,
+            "mean": 437.622,
+            "n": 320,
+            "p50": 134.0,
+            "p95": 1526.0
+          },
+          "search_count": 1591,
+          "search_duration_ms": {
+            "max": 7041.0,
+            "mean": 166.223,
+            "n": 1591,
+            "p50": 55.0,
+            "p95": 434.0
+          },
+          "service_cpu": {
+            "backend": 0.2963,
+            "db": 0.1739,
+            "frontend": 0.0014,
+            "khitmee-edge": 0.0098,
+            "khitmee-scheduler": 0.0,
+            "redis-cache": 0.0113,
+            "redis-queue": 0.0018
+          },
+          "service_memory_peak_mib": {
+            "backend": 174.285,
+            "db": 244.621,
+            "frontend": 9.176,
+            "khitmee-edge": 26.516,
+            "khitmee-scheduler": 4.41,
+            "redis-cache": 40.0,
+            "redis-queue": 12.742
+          },
+          "started": 2001,
+          "transfer50_duration_ms": {
+            "max": 11978.0,
+            "mean": 593.162,
+            "n": 198,
+            "p50": 196.5,
+            "p95": 2841.0
+          },
+          "unknown": 2,
+          "verification": {
+            "confirmed": 1999,
+            "defects": 0,
+            "duplicates": 0,
+            "found": 1999,
+            "missing": 2,
+            "passed": true,
+            "reconciled_completed": 2,
+            "retried_completed": 6,
+            "verifier": "independent-direct-mariadb-readonly",
+            "warnings": []
+          }
+        }
       }
     ],
     "sequence_log": {
-      "bytes": 645,
-      "path": "docs/verification/wave5-ceiling-200/abba-r200-sequence.log",
-      "sha256": "31cef6d2828a5367eaa91314bc6fc8bfbb6065c886e1a2c07145bddd0e70ff66"
+      "bytes": 836,
+      "path": "docs/verification/wave5-ceiling-200/abba-r200-combined-sequence.log",
+      "sha256": "fc844e769c48be4a220309928605d4a2ca743e18ad2b3d9227d2b6c216bc3871"
     }
   },
   "arms": {
     "baseline": {
-      "edge_binary_sha256": "f4734b43aea33fe593820023d0d60951d578be6b074bf1ec386bdbf696c6d171",
+      "edge_binary_sha256": "fdbcc71a93781e3636744c69bb3ce07f2db016813cb8e6d6adbe098013b12706",
       "fastpath_bin_first": false,
       "stock_lock_protocol": "legacy",
       "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s"
@@ -1175,18 +2215,79 @@
   },
   "change": {
     "adr": "docs/adr/0023-fastpath-bin-first-stock-locks.md",
-    "measurement_harness_commit": "0ee31373759f5d66887296309fb63cd7076705a2",
+    "measurement_harness_commit": "",
     "product_source_commit": "838df706784a9e299ad964dc820954e3e2dba67a",
     "summary": "default-off Rust fast-path Bin-first locking with nonlocking Item metadata reads, measured on the evidence-selected one-permit Python stock-write admission lane"
   },
   "decision": {
+    "adr_status_update": "Deferred: adoption leg of the pre-stated rule failed decisively (1 of 4 candidate repetitions pass; 3 of 4 required); profile defaults unchanged; FASTPATH_BIN_FIRST remains default-off",
+    "baseline_primary_failures": 4,
     "baseline_primary_passes": 0,
+    "baseline_repetitions": 4,
     "candidate_primary_passes": 1,
+    "candidate_repetitions": 4,
     "ceiling_200_candidate_proven": false,
     "correctness_and_parity_qualification": "pass",
-    "enablement_recommendation": "inconclusive_partial_improvement",
+    "enablement_recommendation": "defer_bin_first_mode_pending_reliability_or_necessity_evidence",
     "material_paired_improvement": true,
-    "rationale": "candidate passes more paired arms than baseline, but not every candidate arm passes or parity evidence is incomplete"
+    "pre_stated_repetition_rule": "adopt only if at least 3 of 4 candidate repetitions pass every primary gate and at least 3 of 4 baseline repetitions fail",
+    "pre_stated_repetition_rule_baseline_fails": true,
+    "pre_stated_repetition_rule_candidate_pass": false,
+    "pre_stated_repetition_rule_complete": true,
+    "rationale": "the candidate materially improves the measured bottleneck but does not satisfy the pre-stated 3-of-4 candidate-pass and 3-of-4 baseline-failure adoption rule"
+  },
+  "diagnostic_arms": {
+    "fixcand1_binfirst_plus_drift_retry": {
+      "artifacts": {
+        "analysis": {
+          "bytes": 27834,
+          "path": "docs/verification/wave5-ceiling-200/w5t-fixcand1-r200-20261213T172559Z-analysis.json",
+          "sha256": "ac64a70dfc9d94cca5fe3104c2bcbe80f8cf2d9cee73919ba2bb006012238fe5"
+        },
+        "edge_log": {
+          "bytes": 1420727,
+          "path": "docs/verification/wave5-ceiling-200/w5t-fixcand1-r200-20261213T172559Z-edge.log",
+          "sha256": "d430ba5942752b0e4d9b08e2b2041fd2253f2318b2701d12e5d8a7f45419dead"
+        },
+        "engine_attribution": {
+          "bytes": 1656969,
+          "path": "docs/verification/wave5-ceiling-200/w5t-fixcand1-r200-20261213T172559Z-engine-attribution.jsonl",
+          "sha256": "774359f04796445e139bdbad83e411f9b80a388cedd53a3956df1d8edf9c719b"
+        },
+        "scorecard": {
+          "bytes": 9055,
+          "path": "docs/verification/wave5-ceiling-200/w5t-fixcand1-r200-20261213T172559Z-scorecard.md",
+          "sha256": "ae71a6de89a606a89bac2f1c149589067a83576738e20303d946a737a8200f31"
+        },
+        "seasonal_verification": {
+          "bytes": 1146,
+          "path": "docs/verification/wave5-ceiling-200/w5t-fixcand1-r200-20261213T172559Z-seasonal-verification.json",
+          "sha256": "4d838f7315b4974f82c2e97b3ad2826bf29f0ec6683401b9727f6e63164a5a65"
+        }
+      },
+      "change": "bin-first plus retry of exact bin_sle_qty_drift fallbacks with existing deadlock backoff, plus fallback_detail reason logging; diagnostic only",
+      "counted_in_pre_stated_decision_set": false,
+      "edge_binary_sha256": "cd3fb6f028ee0309fc9cf6ff4b191251a3ced5bd0c0cf2e33f3321ec37743fb6",
+      "edge_binary_source_commit": "f6b5d8c62cb093f469134537a39b1543429e6858",
+      "interpretation": "the arm passes every primary gate, but all five residual fallbacks are bin_sle_qty_drift that persisted through up to four retry attempts, and Com_rollback (91) is statistically indistinguishable from the plain bin-first candidate (82); the pass is consistent with a mild-congestion run (compare candidate repetition 1: 3 drops) rather than retry efficacy. Persistent real chain disorder exists and immediate retry cannot repair it because only Python fallback processing heals a drifted pair.",
+      "results": {
+        "com_rollback_delta": 91.0,
+        "completed": 2008,
+        "dropped_iterations": 0,
+        "fallback_detail_bin_sle_qty_drift_lines": 5,
+        "fallback_reasons_delta": {
+          "unknown_edge_case": 5
+        },
+        "innodb_row_lock_time_delta_ms": 86184.0,
+        "primary_objective_pass": true,
+        "rejected": 0,
+        "sale10_p95_ms": 374.0,
+        "search_p95_ms": 65.0,
+        "started": 2008,
+        "unknown": 0
+      },
+      "run_id": "w5t-fixcand1-r200-20261213T172559Z"
+    }
   },
   "environment_evidence": {
     "edge_binary_sha256": {
@@ -1201,8 +2302,8 @@
     }
   },
   "git": {
-    "branch": "t3/w5-ceiling-200",
-    "head_at_receipt_build": "0ee31373759f5d66887296309fb63cd7076705a2"
+    "branch": "t3/w5-ceiling-200-reps",
+    "head_at_receipt_build": "f6b5d8c62cb093f469134537a39b1543429e6858"
   },
   "limitations": [
     "two candidate and two baseline 10-minute repetitions bound run-to-run noise at 200 vouchers/min but do not prove unmeasured rates or longer endurance windows",
@@ -1210,7 +2311,9 @@
     "latency gates use the workload's canonical duration_ms submit-to-committed-confirmation measure, which includes the configured simulated Singapore RTT; server_duration_ms and scheduled_to_confirmation_ms remain separate diagnostic fields",
     "the candidate removes Rust fast-path Item lock waits only; sales-series serialization and Stock Ledger Entry insertion/repost contention are intentionally unchanged",
     "concurrent Item-master mutations and nonparticipating writers remain outside the certified stable-master/cooperative-writer envelope",
-    "k6 nonzero exit status may include nonprimary seasonal purchase/search thresholds; the decision uses the explicit primary gates above"
+    "k6 nonzero exit status may include nonprimary seasonal purchase/search thresholds; the decision uses the explicit primary gates above",
+    "the second additional C,B,B,C block was not run: after block b1 the adoption leg was mathematically impossible (at most 2 of 4 candidate passes), so remaining budget was spent on the mandated root-cause analysis and the targeted-fix diagnostic arm",
+    "the diagnostic drift-retry arm used binary sha256 cd3fb6f028ee0309fc9cf6ff4b191251a3ced5bd0c0cf2e33f3321ec37743fb6 built from commit f6b5d8c6; SHA-pinned parity gates were run only for the decision-set binary fdbcc71a, not for the diagnostic binary"
   ],
   "objective": {
     "primary_gates": [
@@ -1324,13 +2427,30 @@
     "path": "docs/verification/edge-wave5-ceiling-200-bottleneck.json",
     "sha256": "064b13e60de4091a3cfef172f1ffd74a08576773824a2b03bcab015d1bf3e133"
   },
+  "root_cause_analysis": {
+    "bin_first_effect": "bin-first removes all sampled Edge->Python Item waits (207->0 in the original pair) and cuts row-lock wait time ~60% and fallback volume ~70%, but it cannot prevent the ordering interleaving and its variance; the worst candidate repetition (b1-4: 17 drops, 2 unknown vouchers) coincided with the heaviest purchase overlap",
+    "ceiling_mechanism": "dropped_iterations are offered constant-arrival-rate iterations that never start because VUs are occupied; the backlog is concentrated in Python purchase/stock-write critical sections whose backdated posting datetimes force future-SLE repost scans locking hundreds-to-thousands of rows (observed rows_locked 1463-1968, rows_modified 679-969, ages up to 9.5 s), convoying the sales-series and Bin rows behind them",
+    "chain_audit_evidence": {
+      "abba_b1_4_candidate_end": {
+        "bytes": 140,
+        "path": "docs/verification/wave5-ceiling-200/chain-audit-abba-b1-4-candidate-end.json",
+        "sha256": "e562db09b95613666c5e259804d836651e371558eaec12abc4d84f443c2a7c16"
+      },
+      "fixcand1_end": null,
+      "result": "server-side window-function audit of 1,283,576+ SLE rows and 88,368+ Bin rows at candidate-arm end state found zero chain breaks and zero Bin mismatches: fallback-driven Python reposting heals committed state, so no persistent corruption was observed, but transient in-run drift is proven by fallback_detail logs"
+    },
+    "drift_mechanism": "Python purchase/fallback vouchers capture posting_datetime at document creation and process for 1.5-9.5 s; interleaved fast Rust sales commit in that window. Rows missed between Python's per-item future-SLE scan and its Bin overwrite leave stale qty_after_transaction rows and a Bin value that excludes the missed sale - real, persistent disorder - until the next Python write for that pair reposts and heals it.",
+    "fallback_detail_identification": "fallback_detail logging in the diagnostic arm proves every unknown_edge_case fallback is bin_sle_qty_drift: Bin actual_qty disagrees with the latest committed SLE chain qty for the pair",
+    "python_serialization_finding": "Python serializes same-pair chain computation through a FOR UPDATE current read of the previous Stock Ledger Entry row (get_previous_sle_of_current_voucher, stock_ledger.py), not through the Bin row; Python acquires Bin locks incrementally per item and late in its multi-second transaction, while the Rust fast path never participates in the previous-SLE row lock. The ADR-0023 premise that same-pair writers still serialize on the Bin row is therefore falsified: there is no single mutual-exclusion object shared by Python and Rust during the chain-state critical section.",
+    "snapshot_theory_disproven": "the read-view probe (docs/verification/wave5-ceiling-200/readview_probe.py) shows inserts, idle time and locking reads do not fix an established REPEATABLE-READ snapshot, so accidental early snapshots are not the mechanism; drift is a real cross-engine ordering interleaving"
+  },
   "schema_version": 1,
   "source_commit": "838df706784a9e299ad964dc820954e3e2dba67a",
-  "status": "phase2_complete",
+  "status": "repetition_complete",
   "teardown_log": {
     "bytes": 2731,
     "path": "docs/verification/wave5-ceiling-200/teardown/final-teardown.log",
     "sha256": "c26d531677a33dd8dc47e8a3b9f0d7e7e80f7b0c43d95ecc423c726c415f26a9"
   },
-  "updated_at_utc": "2026-12-13T16:07:11.546780Z"
+  "updated_at_utc": "2026-12-13T17:42:30.505975Z"
 }

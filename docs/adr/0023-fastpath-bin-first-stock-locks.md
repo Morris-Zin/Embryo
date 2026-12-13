@@ -1,6 +1,6 @@
 # ADR 0023 — Fast-path Bin-first stock locking
 
-Status: Proposed
+Status: Deferred
 
 ## Context
 
@@ -35,7 +35,7 @@ Item metadata is read as one consistent snapshot. Concurrent Item-master edits r
 
 ## Consequences and limits
 
-- Same-pair stock writers still serialize on the Bin row. Hot-pair correctness and exact quantity/valuation ordering are unchanged.
+- FALSIFIED PREMISE: this ADR originally claimed same-pair stock writers still serialize on the Bin row. Wave-5 repetition evidence disproves it: Python serializes same-pair chain computation through a `FOR UPDATE` current read of the previous Stock Ledger Entry row (`get_previous_sle_of_current_voucher`), acquires Bin locks incrementally per item late in multi-second transactions, and the Rust fast path never participates in the previous-SLE row lock. There is no single mutual-exclusion object shared by Python and Rust during the chain-state critical section, so `bin_sle_qty_drift` disorder is a real cross-engine interleaving, not a transient artifact.
 - Sales-series allocation is unchanged. Independent invoice numbering remains outside exact parity for this decision.
 - Concurrent inserts into Stock Ledger Entry indexes can still wait. This mode targets the measured Item-lock family, not every residual lock.
 - Nonparticipating writers remain outside the certified envelope. Any missing Bin, tracked/exceptional stock case, unsupported master state or visibility doubt must continue to fail closed before any committed fast-path voucher write.
@@ -50,3 +50,14 @@ Before acceptance:
 3. rollback voucher parity and live voucher parity must pass with zero persisted writes to shared databases;
 4. paired ABBA measurement at 200 vouchers/min must compare the best existing one-permit admission arm against the same arm plus Bin-first mode, with zero dropped, rejected, duplicate or unresolved vouchers in candidate repetitions;
 5. the receipt must report lock waits, fallback counts, sale/search latency, admission queue behavior, CPU, memory, restarts and the residual series/SLE limit.
+
+## Wave-5 repetition outcome (2026-12-13)
+
+The pre-stated adoption rule required at least 3 of 4 candidate repetitions to pass every primary gate at 200 vouchers/min and at least 3 of 4 baseline repetitions to fail. Measured across two paired C,B,B,C blocks (`docs/verification/edge-wave5-ceiling-200.json`):
+
+- candidate: 1 of 4 pass (drops 4/0/3/17; one repetition also produced 2 unresolved vouchers); baseline: 0 of 4 pass. The adoption leg fails decisively.
+- material improvement is real: row-lock wait time -60.4%, sale10 p95 -57.7%, search p95 -80.2%, fallback proxy volume -69.7% against the paired baseline.
+- a diagnostic extra arm (bin-first plus retry of exact `bin_sle_qty_drift` fallbacks, commit f6b5d8c6) passed once, but all five residual fallbacks were drift that survived up to four retries, and rollback counters are indistinguishable from the non-retry candidate; the pass is consistent with mild-run variance, not retry efficacy. Only Python fallback processing heals a drifted pair, so immediate Rust retry cannot repair persistent disorder.
+- end-state chain audits (1.28M SLE rows, 88k Bin rows, server-side window functions in `(posting_datetime, creation)` order) found zero chain breaks and zero Bin mismatches: transient in-run drift is healed by subsequent Python writes, but the certified-envelope premise is falsified regardless.
+
+Decision: **Deferred**. The mode remains default-off and profile defaults are unchanged. Adoption is blocked on (a) a correctness-envelope redesign that participates in Python's actual serialization primitive (the previous-SLE row lock) or otherwise proves cross-engine chain-state exclusion, and (b) a fresh 4x4 repetition rule after that redesign. The measured bottleneck reduction means the direction retains value only as part of such a corrected design, not as proposed.

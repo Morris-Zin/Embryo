@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
 set -u
-if (($# != 2)); then
-  echo "usage: $0 RATE DURATION" >&2
+if (($# < 2 || $# > 3)); then
+  echo "usage: $0 RATE DURATION [BLOCK_ID]" >&2
   exit 2
 fi
-RATE="$1"; DURATION="$2"
+RATE="$1"; DURATION="$2"; BLOCK_ID="${3:-}"
 ROOT="${W5_ROOT:-/srv/khitmee-w5-ceiling}"
 REPO="${W5_REPO:-/mnt/c/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-47aac85e-7e8f8d29f420f07e}"
-SEQLOG="$ROOT/runs/abba-r${RATE}-sequence.log"
+if [[ -n "$BLOCK_ID" ]]; then
+  SEQLOG="$ROOT/runs/abba-r${RATE}-${BLOCK_ID}-sequence.log"
+else
+  SEQLOG="$ROOT/runs/abba-r${RATE}-sequence.log"
+fi
 : > "$SEQLOG"
 
 run_arm() {
   local idx="$1" arm="$2"
   local label="abba${idx}${arm}"
+  if [[ -n "$BLOCK_ID" ]]; then
+    label="abba-${BLOCK_ID}-${idx}-${arm}"
+  fi
   echo "$(date -u +%FT%TZ) arm_start idx=$idx arm=$arm" | tee -a "$SEQLOG"
   "$ROOT/run_timed.sh" "$RATE" "$label" "$DURATION" "$arm"
   local rc=$?

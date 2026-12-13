@@ -1,13 +1,13 @@
-teardown_start 2026-12-13T15:46:31Z
+teardown_start 2026-12-13T17:45:23Z
 containers_before
-khitmee-w5-ceiling-backend-1 Up 4 minutes
-khitmee-w5-ceiling-configurator-1 Exited (0) 4 minutes ago
-khitmee-w5-ceiling-frontend-1 Up 4 minutes
-khitmee-w5-ceiling-redis-queue-1 Up 5 minutes
-khitmee-w5-ceiling-redis-cache-1 Up 5 minutes
-khitmee-w5-ceiling-db-1 Up 5 minutes (healthy)
-khitmee-w5-ceiling-khitmee-edge-1 Up 4 minutes
-khitmee-w5-ceiling-khitmee-scheduler-1 Up 4 minutes
+khitmee-w5-ceiling-frontend-1 Up 19 minutes
+khitmee-w5-ceiling-khitmee-edge-1 Up 19 minutes
+khitmee-w5-ceiling-khitmee-scheduler-1 Up 19 minutes
+khitmee-w5-ceiling-backend-1 Up 19 minutes
+khitmee-w5-ceiling-configurator-1 Exited (0) 19 minutes ago
+khitmee-w5-ceiling-redis-cache-1 Up 19 minutes
+khitmee-w5-ceiling-redis-queue-1 Up 19 minutes
+khitmee-w5-ceiling-db-1 Up 19 minutes (healthy)
 volumes_before
 edge-w5-ceiling-rust-target
 khitmee-w5-ceiling_w5t-db-sock
@@ -38,12 +38,12 @@ w5t-sites
  Container khitmee-w5-ceiling-redis-queue-1  Stopping
  Container khitmee-w5-ceiling-db-1  Stopping
  Container khitmee-w5-ceiling-redis-cache-1  Stopping
- Container khitmee-w5-ceiling-redis-cache-1  Stopped
- Container khitmee-w5-ceiling-redis-cache-1  Removing
- Container khitmee-w5-ceiling-redis-cache-1  Removed
  Container khitmee-w5-ceiling-redis-queue-1  Stopped
  Container khitmee-w5-ceiling-redis-queue-1  Removing
  Container khitmee-w5-ceiling-redis-queue-1  Removed
+ Container khitmee-w5-ceiling-redis-cache-1  Stopped
+ Container khitmee-w5-ceiling-redis-cache-1  Removing
+ Container khitmee-w5-ceiling-redis-cache-1  Removed
  Container khitmee-w5-ceiling-db-1  Stopped
  Container khitmee-w5-ceiling-db-1  Removing
  Container khitmee-w5-ceiling-db-1  Removed
@@ -57,6 +57,5 @@ slice_after
      Active: inactive (dead)
 
 Dec 13 12:26:28 DESKTOP-AD0DNFS systemd[1]: Created slice khitmeew5ceiling.slice - Khitmee wave4 cashier-throughput private 2 vCPU / 2 GiB boundary.
-teardown_end 2026-12-13T15:46:45Z
+teardown_end 2026-12-13T17:45:37Z
 wave5 private stack and volumes removed
-rc=0

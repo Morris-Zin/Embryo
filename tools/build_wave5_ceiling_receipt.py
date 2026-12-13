@@ -401,7 +401,11 @@ def main():
     candidate_passes = candidate.get("primary_passes") or 0
     baseline_passes = baseline.get("primary_passes") or 0
     candidate_runs = candidate.get("runs") or 0
-    candidate_all_pass = bool(candidate_runs >= 2 and candidate_passes == candidate_runs)
+    baseline_runs = baseline.get("runs") or 0
+    baseline_failures = baseline_runs - baseline_passes
+    repetition_rule_complete = candidate_runs == 4 and baseline_runs == 4
+    repetition_rule_candidate_pass = candidate_passes >= 3
+    repetition_rule_baseline_fails = baseline_failures >= 3
     parity_ok = bool(
         (parity.get("rust_oracle_diff_summary") or {}).get("passed")
         and ((parity.get("rust_oracle_diff_summary") or {}).get("persisted_write_check") or {}).get("persisted_writes") == 0
@@ -414,18 +418,25 @@ def main():
     sale_reduction = (comparison.get("sale10_p95_percent_reduction") or 0) if comparison else 0
     search_reduction = (comparison.get("search_p95_percent_reduction") or 0) if comparison else 0
     material_improvement = row_lock_reduction >= 15 or sale_reduction >= 15 or search_reduction >= 15
-    if candidate_all_pass and parity_ok and material_improvement:
-        recommendation = "support_default_off_opt_in_bin_first_mode_at_200_vouchers_per_minute"
-        rationale = "both paired candidate repetitions pass the primary inventory-valid 200-voucher/min gates, exact rollback/live parity passes with zero persisted writes, and the candidate materially reduces the measured bottleneck family"
-    elif candidate_all_pass and parity_ok:
-        recommendation = "candidate_validated_at_200_but_no_material_paired_advantage"
-        rationale = "both paired candidate repetitions and parity pass, but the paired latency/lock comparison does not show a material advantage over the one-permit baseline"
-    elif candidate_passes > baseline_passes:
-        recommendation = "inconclusive_partial_improvement"
-        rationale = "candidate passes more paired arms than baseline, but not every candidate arm passes or parity evidence is incomplete"
+    repetition_rule_adopt = bool(
+        repetition_rule_complete
+        and repetition_rule_candidate_pass
+        and repetition_rule_baseline_fails
+        and parity_ok
+        and material_improvement
+    )
+    if repetition_rule_adopt:
+        recommendation = "adopt_default_off_opt_in_bin_first_mode_at_200_vouchers_per_minute"
+        rationale = "the pre-stated repetition rule passes: at least 3 of 4 candidate repetitions pass every primary gate, at least 3 of 4 baseline repetitions fail, exact rollback/live parity passes with zero persisted writes, and the candidate materially reduces the measured bottleneck family"
+    elif repetition_rule_complete and material_improvement and candidate_passes > baseline_passes:
+        recommendation = "defer_bin_first_mode_pending_reliability_or_necessity_evidence"
+        rationale = "the candidate materially improves the measured bottleneck but does not satisfy the pre-stated 3-of-4 candidate-pass and 3-of-4 baseline-failure adoption rule"
+    elif repetition_rule_complete:
+        recommendation = "reject_bin_first_mode_as_a_200_vouchers_per_minute_throughput_fix"
+        rationale = "the completed four-repetition comparison does not satisfy the pre-stated adoption rule and does not show sufficient paired benefit"
     else:
-        recommendation = "do_not_enable_as_a_throughput_fix_on_current_evidence"
-        rationale = "the candidate does not consistently pass the paired 200-voucher/min primary gates with complete parity evidence"
+        recommendation = "defer_bin_first_mode_repetition_evidence_incomplete"
+        rationale = "the four-candidate/four-baseline repetition set required by the pre-stated decision rule is incomplete"
 
     receipt = {
         "schema_version": 1,
@@ -469,7 +480,14 @@ def main():
             "correctness_and_parity_qualification": "pass" if parity_ok else "fail_or_incomplete",
             "candidate_primary_passes": candidate_passes,
             "baseline_primary_passes": baseline_passes,
-            "ceiling_200_candidate_proven": candidate_all_pass,
+            "candidate_repetitions": candidate_runs,
+            "baseline_repetitions": baseline_runs,
+            "baseline_primary_failures": baseline_failures,
+            "pre_stated_repetition_rule": "adopt only if at least 3 of 4 candidate repetitions pass every primary gate and at least 3 of 4 baseline repetitions fail",
+            "pre_stated_repetition_rule_complete": repetition_rule_complete,
+            "pre_stated_repetition_rule_candidate_pass": repetition_rule_candidate_pass,
+            "pre_stated_repetition_rule_baseline_fails": repetition_rule_baseline_fails,
+            "ceiling_200_candidate_proven": repetition_rule_adopt,
             "material_paired_improvement": material_improvement,
             "enablement_recommendation": recommendation,
             "rationale": rationale,

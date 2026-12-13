@@ -36,7 +36,10 @@ for path in root.iterdir():
 PY
 
 cp "$REPO/tools/wave5-ceiling/start_stack.sh" "$ROOT/start_stack.sh"
+cp "$REPO/tools/wave5-ceiling/run_abba.sh" "$ROOT/run_abba.sh"
 cp "$REPO/tools/wave5-ceiling/run_decomposition.sh" "$ROOT/run_decomposition.sh"
+cp "$REPO/tools/wave5-ceiling/run_required_gates.sh" "$ROOT/run_required_gates.sh"
+cp "$REPO/tools/wave5-ceiling/copy_phase2_artifacts.sh" "$ROOT/copy_phase2_artifacts.sh"
 cp "$REPO/tools/wave5-ceiling/engine_attribution.py" "$ROOT/engine_attribution.py"
 cp "$REPO/tools/wave5-ceiling/analyze_python_locks.py" "$ROOT/analyze_python_locks.py"
 chmod +x "$ROOT"/*.sh

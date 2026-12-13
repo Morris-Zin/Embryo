@@ -52,6 +52,30 @@ case "$ARM" in
     ;;
 esac
 FASTPATH_BIN_FIRST="${FASTPATH_BIN_FIRST:-0}"
+SAVEDOCS_ROUTE=direct-oracle
+if (( STOCK_WRITE_PERMITS > 0 )); then
+  python3 - "$DOCKER_DIR/nginx-radical.conf.template" <<'PY_NGINX'
+import sys
+
+path = sys.argv[1]
+text = open(path).read()
+marker = "\tlocation = /api/method/frappe.desk.form.save.savedocs {\n"
+start = text.find(marker)
+if start < 0 or text.find(marker, start + 1) >= 0:
+    raise SystemExit(f"expected exactly one savedocs location in {path}")
+end = text.find("\n\t}\n", start)
+if end < 0:
+    raise SystemExit("savedocs location is not terminated")
+block = text[start:end]
+block = block.replace("\t\tlimit_conn rad_oracle_savedocs 3;\n", "")
+if "proxy_pass http://$oracle_backend;" in block:
+    block = block.replace("proxy_pass http://$oracle_backend;", "proxy_pass http://edge-server;", 1)
+elif "proxy_pass http://edge-server;" not in block:
+    raise SystemExit("savedocs location has no recognized proxy_pass target")
+open(path, "w", newline="\n").write(text[:start] + block + text[end:])
+PY_NGINX
+  SAVEDOCS_ROUTE=edge-admission
+fi
 EMBEDDED_SCHEDULER=0
 SCHEDULER_SERVICE=1
 test -x "$ROOT/bin/$EDGE_BINARY"
@@ -73,7 +97,7 @@ KHITMEE_EDGE_FASTPATH_BIN_FIRST=%s
 KHITMEE_SCHEDULER_ENABLED=%s
 KHITMEE_SCHEDULER_SERVICE_ENABLED=%s
 ' "$HTTP_PORT" "$EDGE_PORT" "$PROJECT" "$LOCK_PROTOCOL" "$STOCK_WRITE_PERMITS" "$FASTPATH_BIN_FIRST" "$EMBEDDED_SCHEDULER" "$SCHEDULER_SERVICE" >> "$DOCKER_DIR/.env"
-echo "arm=$ARM edge_binary=$EDGE_BINARY lock_protocol=$LOCK_PROTOCOL stock_write_permits=$STOCK_WRITE_PERMITS fastpath_bin_first=$FASTPATH_BIN_FIRST embedded_scheduler=$EMBEDDED_SCHEDULER scheduler_service=$SCHEDULER_SERVICE"
+echo "arm=$ARM edge_binary=$EDGE_BINARY lock_protocol=$LOCK_PROTOCOL stock_write_permits=$STOCK_WRITE_PERMITS fastpath_bin_first=$FASTPATH_BIN_FIRST savedocs_route=$SAVEDOCS_ROUTE embedded_scheduler=$EMBEDDED_SCHEDULER scheduler_service=$SCHEDULER_SERVICE"
 compose() {
   docker compose \
     --project-name "$PROJECT" \
