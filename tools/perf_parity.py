@@ -1730,13 +1730,23 @@ def capture_db_fingerprint(frappe, site=None):
     })
 
 
+def capture_erpnext_module_source_sha256(module, source_name):
+    source_file = inspect.getsourcefile(module) or getattr(module, "__file__", None)
+    if not source_file or not Path(source_file).is_file():
+        raise OracleCacheDriftError(f"cannot locate upstream ERPNext {source_name} source for hash pinning")
+    return compute_file_sha256(source_file)
+
+
 def capture_erpnext_gp_source_sha256():
     import erpnext.accounts.report.gross_profit.gross_profit as gp_mod
 
-    source_file = inspect.getsourcefile(gp_mod) or getattr(gp_mod, "__file__", None)
-    if not source_file or not Path(source_file).is_file():
-        raise OracleCacheDriftError("cannot locate upstream ERPNext gross_profit.py source for hash pinning")
-    return compute_file_sha256(source_file)
+    return capture_erpnext_module_source_sha256(gp_mod, "gross_profit.py")
+
+
+def capture_erpnext_stock_balance_source_sha256():
+    import erpnext.stock.report.stock_balance.stock_balance as sb_mod
+
+    return capture_erpnext_module_source_sha256(sb_mod, "stock_balance.py")
 
 
 def capture_precision_settings(frappe):
