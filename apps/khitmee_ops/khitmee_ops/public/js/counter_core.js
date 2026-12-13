@@ -765,8 +765,9 @@
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
 				searchDebouncer.cancel();
 				const inputRevision = state.searchInputRevision;
+				const lines = state.lines;
 				searchItems({ cache: true, render: false }).then(function (item) {
-					if (item) addItem(item, inputRevision === state.searchInputRevision);
+					if (item && lines === state.lines) addItem(item, inputRevision === state.searchInputRevision);
 				});
 			} else if (event.key === "Escape") {
 				hideResults();

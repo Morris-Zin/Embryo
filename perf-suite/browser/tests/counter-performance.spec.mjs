@@ -363,6 +363,26 @@ test.describe("cashier counter performance regressions", () => {
       await expect(page.locator('#lines-body input[data-action="qty"]')).toHaveValue("1");
     });
 
+    test("a scan pending when the basket is cleared does not join the next basket", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const pending = await holdSearches(page);
+      const input = page.locator("#item-search");
+      await input.fill("333");
+      await input.press("Enter");
+      await expect.poll(() => pending.length).toBe(1);
+      await input.fill("111");
+      await input.press("Enter");
+      await expect.poll(() => pending.length).toBe(2);
+      await releaseSearch(pending[1]);
+      await expect(page.locator("#lines-body tr strong")).toHaveText("PEN");
+      await page.locator("#clear-lines").click();
+      await expect(page.locator("#lines-body tr")).toHaveCount(0);
+      await releaseSearch(pending[0]);
+      await page.waitForTimeout(200);
+
+      await expect(page.locator("#lines-body tr")).toHaveCount(0);
+    });
+
     test("a scan confirmed for a previous warehouse does not carry over", async ({ page }) => {
       await openAuthenticatedCounter(page);
       const pending = await holdSearches(page);
