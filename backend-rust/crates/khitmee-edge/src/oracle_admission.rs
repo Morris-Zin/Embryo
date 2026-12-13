@@ -11,12 +11,14 @@ use crate::config::EdgeConfig;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OracleAdmissionClass {
     PythonReport,
+    PythonStockWrite,
 }
 
 impl OracleAdmissionClass {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::PythonReport => "python-report",
+            Self::PythonStockWrite => "python-stock-write",
         }
     }
 }
@@ -136,6 +138,7 @@ impl AdmissionLane {
 #[derive(Debug)]
 pub struct OracleAdmission {
     python_report: AdmissionLane,
+    python_stock_write: AdmissionLane,
     retry_after_seconds: u64,
 }
 
@@ -146,6 +149,11 @@ impl OracleAdmission {
                 config.oracle_report_permits,
                 config.oracle_report_queue,
                 Duration::from_secs(config.oracle_report_queue_timeout_secs),
+            ),
+            python_stock_write: AdmissionLane::new(
+                config.oracle_stock_write_permits,
+                config.oracle_stock_write_queue,
+                Duration::from_secs(config.oracle_stock_write_queue_timeout_secs),
             ),
             retry_after_seconds: config.oracle_admission_retry_after_secs,
         }
@@ -161,20 +169,89 @@ impl OracleAdmission {
     ) -> Result<OwnedSemaphorePermit, AdmissionRejection> {
         match class {
             OracleAdmissionClass::PythonReport => self.python_report.acquire().await,
+            OracleAdmissionClass::PythonStockWrite => self.python_stock_write.acquire().await,
         }
     }
 
     pub fn snapshot(&self) -> BTreeMap<String, AdmissionLaneSnapshot> {
-        BTreeMap::from([(
-            OracleAdmissionClass::PythonReport.as_str().to_string(),
-            self.python_report.snapshot(),
-        )])
+        BTreeMap::from([
+            (
+                OracleAdmissionClass::PythonReport.as_str().to_string(),
+                self.python_report.snapshot(),
+            ),
+            (
+                OracleAdmissionClass::PythonStockWrite.as_str().to_string(),
+                self.python_stock_write.snapshot(),
+            ),
+        ])
     }
 }
 
-pub fn fallback_admission_class(path: &str) -> Option<OracleAdmissionClass> {
+const STOCK_WRITE_DOCTYPES: &[&str] = &[
+    "Delivery Note",
+    "Purchase Invoice",
+    "Purchase Receipt",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Reconciliation",
+];
+
+fn stock_submit_doc_type(value: &serde_json::Value) -> Option<bool> {
+    let action = value.get("action").and_then(|v| v.as_str());
+    if let Some(action) = action
+        && !action.eq_ignore_ascii_case("submit")
+    {
+        return Some(false);
+    }
+    let doc = value.get("doc")?;
+    let doc = if let Some(text) = doc.as_str() {
+        serde_json::from_str::<serde_json::Value>(text).ok()?
+    } else {
+        doc.clone()
+    };
+    let doctype = doc.get("doctype").and_then(|v| v.as_str())?;
+    Some(STOCK_WRITE_DOCTYPES.contains(&doctype))
+}
+
+fn savedocs_stock_write_submit(body: &[u8]) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body)
+        && let Some(result) = stock_submit_doc_type(&value)
+    {
+        return result;
+    }
+    let Ok(fields) = serde_urlencoded::from_bytes::<BTreeMap<String, String>>(body) else {
+        return false;
+    };
+    if let Some(action) = fields.get("action")
+        && !action.eq_ignore_ascii_case("submit")
+    {
+        return false;
+    }
+    let Some(doc) = fields.get("doc") else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(doc) else {
+        return true;
+    };
+    doc.get("doctype")
+        .and_then(|value| value.as_str())
+        .is_some_and(|doctype| STOCK_WRITE_DOCTYPES.contains(&doctype))
+}
+
+pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissionClass> {
     if path == "/api/method/frappe.desk.query_report.run" {
         Some(OracleAdmissionClass::PythonReport)
+    } else if matches!(
+        path,
+        "/api/method/khitmee_ops.api.vouchers.submit_sale"
+            | "/api/method/khitmee_ops.api.vouchers.submit_transfer"
+    ) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.desk.form.save.savedocs" && savedocs_stock_write_submit(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
     } else {
         None
     }
@@ -185,12 +262,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn query_report_fallbacks_are_python_report_admission_class() {
+    fn admission_classifier_separates_report_and_stock_write_lanes() {
         assert_eq!(
-            fallback_admission_class("/api/method/frappe.desk.query_report.run"),
+            fallback_admission_class("/api/method/frappe.desk.query_report.run", b""),
             Some(OracleAdmissionClass::PythonReport)
         );
-        assert_eq!(fallback_admission_class("/api/method/khitmee_ops.api.vouchers.submit_sale"), None);
+        assert_eq!(
+            fallback_admission_class("/api/method/khitmee_ops.api.vouchers.submit_sale", b"{}"),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+        assert_eq!(
+            fallback_admission_class("/api/method/khitmee_ops.api.vouchers.submit_transfer", b"{}"),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+    }
+
+    #[test]
+    fn savedocs_stock_submit_classifier_reads_form_and_json_bodies() {
+        let doc = serde_json::json!({"doctype":"Purchase Receipt","items":[]});
+        let form = serde_urlencoded::to_string([
+            ("doc", doc.to_string()),
+            ("action", "Submit".to_string()),
+        ])
+        .expect("form encoding");
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", form.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let json = serde_json::json!({"doc":{"doctype":"Stock Entry"},"action":"Submit"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", json.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+    }
+
+    #[test]
+    fn savedocs_classifier_excludes_saves_and_non_stock_doctypes() {
+        let save = serde_json::json!({"doc":{"doctype":"Purchase Receipt"},"action":"Save"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", save.as_bytes()),
+            None
+        );
+        let customer = serde_json::json!({"doc":{"doctype":"Customer"},"action":"Submit"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", customer.as_bytes()),
+            None
+        );
     }
 
     #[tokio::test]

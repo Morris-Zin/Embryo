@@ -293,6 +293,9 @@ mod tests {
             oracle_report_permits: 1,
             oracle_report_queue: 1,
             oracle_report_queue_timeout_secs: 30,
+            oracle_stock_write_permits: 1,
+            oracle_stock_write_queue: 8,
+            oracle_stock_write_queue_timeout_secs: 30,
             oracle_admission_retry_after_secs: 5,
         };
         let (_opts, transport) = build_mysql_connect_options(&cfg).await.unwrap();
