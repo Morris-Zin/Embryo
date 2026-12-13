@@ -4,7 +4,7 @@ use chrono::{FixedOffset, NaiveDate, NaiveDateTime};
 use khitmee_proto::{EngineError, RoundingMethod, schema_catalog};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
-use sqlx::{MySql, Pool, Row};
+use sqlx::{MySql, MySqlConnection, Pool, Row};
 use std::cmp::Ordering;
 
 /// Scale of `DECIMAL(18, 6)` summary columns in `tabDaily Profit by Shop`.
@@ -689,8 +689,11 @@ fn parse_nonzero_i32(raw: &str) -> Option<i32> {
     if parsed == 0 { None } else { Some(parsed) }
 }
 
-/// Resolve current site local `(NaiveDateTime, NaiveDate)` respecting `System Settings.time_zone`.
-pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), EngineError> {
+/// Resolve current site local `(NaiveDateTime, NaiveDate)` respecting `System Settings.time_zone`
+/// on an existing connection or consistent-snapshot transaction.
+pub async fn site_now_on_conn(
+    conn: &mut MySqlConnection,
+) -> Result<(NaiveDateTime, NaiveDate), EngineError> {
     let sql = format!(
         "SELECT \
            (SELECT `value` FROM `{}` WHERE `doctype` = 'System Settings' AND `field` = 'time_zone' LIMIT 1) AS `tz`, \
@@ -698,7 +701,10 @@ pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), 
            CAST(NOW(6) AS DATETIME(6)) AS `db_now`",
         schema_catalog::TAB_SINGLES
     );
-    let row = crate::sql_batch::raw_fetch_one_pool(pool, &sql).await?;
+    let rows = crate::sql_batch::raw_fetch_all_conn(&mut *conn, &sql).await?;
+    let row = rows
+        .first()
+        .ok_or_else(|| EngineError::Internal("site_now query returned no row".into()))?;
 
     let tz_name: Option<String> = row
         .try_get::<Option<String>, _>("tz")
@@ -718,7 +724,7 @@ pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), 
             "SELECT CAST(CONVERT_TZ(UTC_TIMESTAMP(6), '+00:00', ?) AS DATETIME(6)) AS `local_now`",
         )
         .bind(tz)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await
         && let Ok(Some(dt)) = row.try_get::<Option<NaiveDateTime>, _>("local_now")
     {
@@ -728,6 +734,12 @@ pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), 
     Err(EngineError::Internal(
         "cannot resolve configured site timezone".into(),
     ))
+}
+
+/// Resolve current site local `(NaiveDateTime, NaiveDate)` respecting `System Settings.time_zone`.
+pub async fn site_now(pool: &Pool<MySql>) -> Result<(NaiveDateTime, NaiveDate), EngineError> {
+    let mut conn = pool.acquire().await?;
+    site_now_on_conn(&mut conn).await
 }
 
 fn fixed_offset_for_iana(tz: &str) -> Option<FixedOffset> {

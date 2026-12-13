@@ -20,6 +20,14 @@ pub const MAX_SNAPSHOT_ROWS: u64 = 12_000;
 pub const MAX_SNAPSHOTS_PER_SCOPE: usize = 12;
 const MAX_FIELD_BYTES: usize = 4096;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MultisetDigest {
+    pub xor_crc32: u64,
+    pub xor_crc32c: u64,
+    pub sum_crc32: u64,
+    pub sum_crc32c: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StockSnapshotStamp {
     pub schema_version: u32,
@@ -28,16 +36,18 @@ pub struct StockSnapshotStamp {
     pub descendants: Vec<String>,
     pub rounding_method: String,
     pub sle_count: i64,
-    pub sle_pk_digest: u64,
+    pub sle_pk_digest: MultisetDigest,
+    pub sle_docstatus_covered: bool,
     pub day_state_first_date: Option<String>,
     pub day_state_count: i64,
     pub day_state_dirty_gen_sum: i64,
-    pub day_state_digest: u64,
+    pub day_state_digest: MultisetDigest,
     pub completed_repost_count: i32,
     pub completed_repost_watermark: Option<String>,
-    pub completed_repost_digest: u64,
+    pub completed_repost_digest: MultisetDigest,
     pub item_catalog_count: i64,
     pub item_catalog_max_modified: Option<String>,
+    pub item_catalog_digest: MultisetDigest,
     pub adjustment_vouchers_digest: String,
     pub reco_counts_digest: String,
 }
@@ -560,16 +570,33 @@ mod tests {
             descendants: vec!["Shop 1 - KMD".into()],
             rounding_method: "Banker's Rounding (legacy)".into(),
             sle_count: 223_415,
-            sle_pk_digest: 3_450_688_185,
+            sle_pk_digest: MultisetDigest {
+                xor_crc32: 3_450_688_185,
+                xor_crc32c: 1_195_862_304,
+                sum_crc32: 518_278_846_659_007,
+                sum_crc32c: 518_301_676_268_010,
+            },
+            sle_docstatus_covered: false,
             day_state_first_date: Some("2025-11-26".into()),
             day_state_count: 335,
             day_state_dirty_gen_sum: 335,
-            day_state_digest: 1_483_058_351,
+            day_state_digest: MultisetDigest {
+                xor_crc32: 1_483_058_351,
+                xor_crc32c: 2_314_159_265,
+                sum_crc32: 719_884_231_912,
+                sum_crc32c: 721_104_555_001,
+            },
             completed_repost_count: 0,
             completed_repost_watermark: None,
-            completed_repost_digest: 0,
+            completed_repost_digest: MultisetDigest::default(),
             item_catalog_count: 14_828,
             item_catalog_max_modified: Some("2025-11-26 00:00:00.014827".into()),
+            item_catalog_digest: MultisetDigest {
+                xor_crc32: 2_814_395_000,
+                xor_crc32c: 1_352_795_682,
+                sum_crc32: 32_003_577_742_030,
+                sum_crc32c: 31_752_100_331_688,
+            },
             adjustment_vouchers_digest: hash_adjustment_vouchers(&HashSet::new()),
             reco_counts_digest: hash_reco_counts(&HashMap::new()),
         }
@@ -637,8 +664,12 @@ mod tests {
         write_snapshot_atomic(&dir, &stamp, day, None, None, &[]).unwrap();
 
         let mut bad_sle = stamp.clone();
-        bad_sle.sle_pk_digest ^= 1;
+        bad_sle.sle_pk_digest.xor_crc32c ^= 1;
         assert!(try_read_verified_snapshot(&dir, &bad_sle, day).is_none());
+
+        let mut bad_sle_sum = stamp.clone();
+        bad_sle_sum.sle_pk_digest.sum_crc32 += 1;
+        assert!(try_read_verified_snapshot(&dir, &bad_sle_sum, day).is_none());
 
         let mut bad_day = stamp.clone();
         bad_day.day_state_dirty_gen_sum += 1;
@@ -649,7 +680,7 @@ mod tests {
         assert!(try_read_verified_snapshot(&dir, &bad_repost, day).is_none());
 
         let mut bad_item = stamp.clone();
-        bad_item.item_catalog_count += 1;
+        bad_item.item_catalog_digest.sum_crc32c += 1;
         assert!(try_read_verified_snapshot(&dir, &bad_item, day).is_none());
 
         let mut bad_rounding = stamp.clone();
