@@ -27,6 +27,7 @@ pub struct EdgeConfig {
     pub stock_lock_protocol: StockLockProtocol,
     pub ignore_csrf: bool,
     pub scheduler_enabled: bool,
+    pub scheduler_only: bool,
     pub scheduler_interval_secs: u64,
     pub parity_internal_enabled: bool,
     pub parity_token: Option<String>,
@@ -35,9 +36,6 @@ pub struct EdgeConfig {
     pub oracle_report_permits: usize,
     pub oracle_report_queue: usize,
     pub oracle_report_queue_timeout_secs: u64,
-    pub native_stock_write_permits: usize,
-    pub native_stock_write_queue: usize,
-    pub native_stock_write_queue_timeout_secs: u64,
     pub oracle_admission_retry_after_secs: u64,
 }
 
@@ -109,7 +107,9 @@ impl EdgeConfig {
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
 
         let search_only = env_bool("KHITMEE_SEARCH_ONLY").unwrap_or(false);
-        let scheduler_enabled = env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true) && !search_only;
+        let scheduler_only = env_bool("KHITMEE_SCHEDULER_ONLY").unwrap_or(false) && !search_only;
+        let scheduler_enabled =
+            (scheduler_only || env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true)) && !search_only;
         let scheduler_interval_secs = std::env::var("KHITMEE_SCHEDULER_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -149,22 +149,6 @@ impl EdgeConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5u64)
                 .clamp(1, 60);
-        let native_stock_write_permits = std::env::var("KHITMEE_NATIVE_STOCK_WRITE_PERMITS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1usize)
-            .clamp(1, 8);
-        let native_stock_write_queue = std::env::var("KHITMEE_NATIVE_STOCK_WRITE_QUEUE")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(128usize)
-            .min(512);
-        let native_stock_write_queue_timeout_secs =
-            std::env::var("KHITMEE_NATIVE_STOCK_WRITE_QUEUE_TIMEOUT_SECS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(300u64)
-                .clamp(1, 600);
 
         Ok(Self {
             bind_addr,
@@ -180,6 +164,7 @@ impl EdgeConfig {
             stock_lock_protocol,
             ignore_csrf,
             scheduler_enabled,
+            scheduler_only,
             scheduler_interval_secs,
             parity_internal_enabled,
             parity_token,
@@ -188,9 +173,6 @@ impl EdgeConfig {
             oracle_report_permits,
             oracle_report_queue,
             oracle_report_queue_timeout_secs,
-            native_stock_write_permits,
-            native_stock_write_queue,
-            native_stock_write_queue_timeout_secs,
             oracle_admission_retry_after_secs,
         })
     }

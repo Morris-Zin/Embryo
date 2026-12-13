@@ -1,10 +1,10 @@
 # ADR 0019 — Native stock-write admission
 
-Status: Proposed
+Status: Rejected
 
 ## Context
 
-The wave-3 cashier-throughput attribution in `docs/verification/edge-wave3-cashier-throughput-bottleneck.json` found that the inventory-valid baseline fails even 35 seasonal vouchers/min on the isolated 2 vCPU / 2 GiB topology. CPU, memory, Python fallback, container restarts and InnoDB row-lock time do not explain the failure. Native transfers are already fast in the median and fallback proxying is zero.
+The wave-3 cashier-throughput attribution in `docs/verification/edge-wave3-cashier-throughput-bottleneck.json` originally found that the inventory-valid baseline fails even 35 seasonal vouchers/min on the isolated 2 vCPU / 2 GiB topology. CPU, memory, Python fallback, container restarts and InnoDB row-lock time do not explain the failure. Native transfers are already fast in the median and fallback proxying is zero.
 
 The failing tail forms in convoys. Slow item searches complete immediately after native sale or transfer write vouchers complete, and almost all slow searches spend most of their interval while at least two native writes overlap. Edge uses at most two MariaDB connections. When two writes occupy those connections, otherwise cheap reads wait for pool admission even though the database and CPUs are mostly idle. The same overlap inflates small-sale submit-to-confirmation latency.
 
@@ -26,3 +26,7 @@ Python purchase savedocs are not part of this lane because they do not consume t
 ## Validation required
 
 Run offline fast-check and Rust workspace tests, then paired baseline/candidate seasonal measurements on a private inventory-valid stack. Report native-write admission counts, queue waits/rejections, per-class latency, backlog, missing/duplicate vouchers, CPU, memory, row-lock time, OOMs and restarts. Acceptance requires a material throughput improvement at the measured baseline failure rate without search starvation, voucher errors, fallback regressions or parity failures.
+
+## Rejection evidence
+
+The pre-authentication one-permit candidate still failed 35 vouchers/min with 10-line sale/search p95 values of 7382/7529 ms while scheduler lanes reported pool-acquisition timeouts. Scheduler-disabled controls completed the same diagnostic shape with sale/search p95 values near 170-205/60 ms. The write-overlap correlation was therefore confounded by embedded scheduler work sharing the foreground pool. ADR-0021 supersedes this proposal for the measured bottleneck.

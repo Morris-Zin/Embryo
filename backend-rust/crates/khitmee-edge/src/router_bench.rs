@@ -217,6 +217,7 @@ fn bench_state(oracle_url: String) -> AppState {
         stock_lock_protocol: StockLockProtocol::Legacy,
         ignore_csrf: false,
         scheduler_enabled: false,
+        scheduler_only: false,
         scheduler_interval_secs: 60,
         parity_internal_enabled: false,
         parity_token: None,
@@ -226,9 +227,6 @@ fn bench_state(oracle_url: String) -> AppState {
         oracle_report_queue: 1,
         oracle_report_queue_timeout_secs: 30,
         oracle_admission_retry_after_secs: 5,
-        native_stock_write_permits: 1,
-        native_stock_write_queue: 128,
-        native_stock_write_queue_timeout_secs: 300,
     });
     AppState {
         oracle_admission: Arc::new(crate::oracle_admission::OracleAdmission::from_config(&cfg)),

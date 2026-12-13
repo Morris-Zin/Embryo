@@ -1,20 +1,22 @@
 {
   "bottleneck_attribution": {
-    "causal_interpretation": "the failing searches are not slow independent reads and are not a strict-p95 sampling artifact. They queue behind concurrent write vouchers on a two-connection Edge database pool and complete in convoys when those write transactions finish. The same write convoys inflate sale submit-to-confirmation tails. Native transfers have removed the former Python fallback convoy, so the remaining limiting resource is application-level admission/write serialization rather than Python worker capacity or InnoDB row-lock time.",
+    "causal_interpretation": "the failing searches are not slow independent reads and are not a strict-p95 sampling artifact. They queue on the two-connection Edge database pool and complete in convoys when pool occupants finish or time out. The original write-overlap interpretation was incomplete: the one-permit native-write admission candidate still failed, while disabling only the embedded scheduler removed the convoys in both baseline and candidate binaries. The necessary confounder is embedded dirty-range scheduler work sharing the foreground pool. That scheduler holds its single-flight lock connection and then performs nested pool acquisitions, so under a two-connection foreground pool it can occupy all foreground database admission capacity and retry minute-periodically.",
     "cpu_memory_and_admission_evidence": {
       "cpu": "total service CPU averaged 0.2698 of 2 cgroup cores; Edge itself averaged 0.0024 cores and MariaDB 0.1952 cores",
       "memory": "no container OOM or restart occurred",
       "native_transfer_control": "native transfer p50/p95 in the same run were 151.0/554.0 ms with zero fallback, confirming the old Python transfer convoy is no longer the attribution target",
-      "pool": "KHITMEE_DB_POOL_MAX is 2; when two write vouchers overlap, read searches cannot acquire a pooled connection and complete only as write transactions finish",
+      "negative_native_write_control": "pre-auth one-permit native-write admission still failed 35/min with sale10/search p95 7382/7529 ms while scheduler lanes logged pool-acquisition timeouts",
+      "pool": "KHITMEE_DB_POOL_MAX is 2 for the foreground Edge process. Embedded dirty-range scheduler lanes share that pool; the scheduler can hold its GET_LOCK connection while nested expansion work acquires additional connections, starving searches and native writes even when MariaDB CPU and row-lock time are low.",
       "python_backend": "backend CPU averaged 0.0665 cores and Edge fallback_proxy_total was 0",
-      "row_locks": "InnoDB row-lock time was only 0.011091 of wall in the updated native-transfer baseline, so row locks are not the primary limiter"
+      "row_locks": "InnoDB row-lock time was only 0.011091 of wall in the updated native-transfer baseline, so row locks are not the primary limiter",
+      "scheduler_disabled_control": "with only the embedded scheduler disabled, otherwise identical 35/min controls completed 145/145 vouchers with sale10 p95 170-205 ms and search p95 60 ms"
     },
-    "first_saturating_resource": "Edge database-pool admission starvation caused by overlapping multi-second stock-write transactions",
+    "first_saturating_resource": "Edge foreground database-pool admission starvation caused by embedded dirty-range scheduler work sharing the same two-connection pool",
     "materiality": {
       "budget_breaking_slow_searches": 15,
       "multi_native_write_full_pool_saturation_fraction_upper_bound": 0.099925,
       "multi_write_full_pool_saturation_fraction_upper_bound": 0.111954,
-      "rationale": "15 of 97 observed searches were already slow when the proof stopped, and every one completed within 500 ms of a write-voucher completion; the mechanism therefore accounts for all of the strict-p95-breaking search tail, not merely a marginal component. Because no positive tested baseline step passes, removing that tail and proving even 35/min would be a material ceiling increase.",
+      "rationale": "15 of 97 observed searches were already slow when the proof stopped, and every one completed within 500 ms of a write-voucher completion. The later negative admission control shows that overlapping native writes were a correlate rather than the independent cause. Embedded scheduler pool starvation explains the same convoys, accounts for all of the strict-p95-breaking search tail, and its removal converts the failing 35/min shape into a passing diagnostic shape. Because no positive tested baseline step passes, removing that tail and proving even 35/min would be a material ceiling increase.",
       "slow_search_fraction_when_stopped": 0.154639,
       "slow_searches_correlated_with_native_write_completion_fraction": 1.0,
       "slow_searches_correlated_with_write_completion_fraction": 1.0,
@@ -613,6 +615,11 @@
       "bytes": 14506,
       "path": "docs/verification/wave3-cashier-throughput/w3t-p1v3-r35-20261212T223240Z-pool-starvation.json",
       "sha256": "76d07402cb9fc6cb4feafb3747993e42aa0d819a68b366ac527b81404915cae1"
+    },
+    "scheduler_reattribution_artifact": {
+      "bytes": 3657,
+      "path": "docs/verification/wave3-cashier-throughput/scheduler-isolation-reattribution.json",
+      "sha256": "58cf3061a7410247265d27d51e3d721570402ecdef3bd3ce63b031c616cc5f3b"
     }
   },
   "ceiling": {
@@ -1859,5 +1866,5 @@
   },
   "schema_version": 1,
   "status": "phase1_complete",
-  "updated_at_utc": "2026-12-12T22:46:12.338888Z"
+  "updated_at_utc": "2026-12-13T00:15:00.002193Z"
 }
