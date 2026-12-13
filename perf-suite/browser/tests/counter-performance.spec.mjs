@@ -299,6 +299,47 @@ test.describe("cashier counter performance regressions", () => {
     await expect(page.locator("#total-qty")).toHaveText("3");
   });
 
+  test("packing prices update after quantity edits, steppers, and repeat scans", async ({ page }) => {
+    test.skip(!fixtureMode, "The pricing replay requires the read-only browser fixture");
+    await openAuthenticatedCounter(page);
+    const priceRequests = [];
+    await page.route("**/api/method/khitmee_ops.api.search.search_items?*", async (route) => {
+      priceRequests.push(new URL(route.request().url()).searchParams.get("include_packing_rates"));
+      await route.fulfill({ json: { message: { items: [{
+        item_code: "BAG", item_name: "Bag", stock_uom: "Piece", barcode: "666", actual_qty: 100, rate: 900,
+        packing_rates: [{ packing_unit: 10, rate: 750 }, { packing_unit: 0, rate: 900 }],
+      }] } } });
+    });
+    const scan = () => page.locator("#item-search").evaluate((input) => {
+      input.value = "666";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+
+    const row = page.locator("#lines-body tr").first();
+    const qty = row.locator('[data-action="qty"]');
+    const rate = row.locator(".line-rate");
+    const amount = row.locator(".line-amount");
+    await scan();
+    await expect(rate).toHaveText("900.00");
+
+    await qty.fill("10");
+    await qty.blur();
+    await expect(rate).toHaveText("750.00");
+    await expect(amount).toHaveText("7,500.00");
+    await qty.fill("9");
+    await qty.blur();
+    await expect(rate).toHaveText("900.00");
+    await row.locator('[data-action="inc"]').click();
+    await expect(rate).toHaveText("750.00");
+    await row.locator('[data-action="dec"]').click();
+    await expect(rate).toHaveText("900.00");
+    await scan();
+    await expect(qty).toHaveValue("10");
+    await expect(rate).toHaveText("750.00");
+    expect(priceRequests).toEqual(["1"]);
+  });
+
   test("large invoice edits preserve displayed amounts and the ordered posting payload", async ({ page }) => {
     test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
     await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {

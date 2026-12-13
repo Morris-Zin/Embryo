@@ -843,6 +843,21 @@ async fn execute_hot_route(
     }
 
     let params = extract_frappe_params(uri, headers, &body_bytes);
+    if route == HotRoute::SearchItems
+        && param_include_rates(&params)
+        && param_str(&params, "include_packing_rates").as_deref() == Some("1")
+    {
+        return proxy_fallback(
+            state,
+            FallbackReason::UnsupportedEndpoint,
+            method,
+            uri,
+            headers,
+            body_bytes,
+            started,
+        )
+        .await;
+    }
     let site = state.config.site_name.as_str();
 
     let param_sid = param_nonempty_str(&params, "sid");
@@ -1632,7 +1647,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn site_isolation_and_multipart_fail_closed() {
+    async fn site_isolation_multipart_and_packing_rates_fall_back() {
         let mock_oracle = Router::new().fallback(any(|| async {
             (StatusCode::OK, Json(json!({"message": "oracle-handled"})))
         }));
@@ -1726,7 +1741,7 @@ mod tests {
             )
             .body(Body::from("------abc--"))
             .unwrap();
-        let resp_mp = build_router(state).oneshot(req_mp).await.unwrap();
+        let resp_mp = build_router(state.clone()).oneshot(req_mp).await.unwrap();
         assert_eq!(resp_mp.status(), StatusCode::OK);
         assert_eq!(
             resp_mp
@@ -1734,6 +1749,21 @@ mod tests {
                 .get("x-khitmee-edge-handler")
                 .and_then(|v| v.to_str().ok()),
             Some("fallback")
+        );
+
+        let req_packing_rates = Request::builder()
+            .method(Method::GET)
+            .uri("/api/method/khitmee_ops.api.search.search_items?q=666&include_packing_rates=1")
+            .body(Body::empty())
+            .unwrap();
+        let resp_packing_rates = build_router(state).oneshot(req_packing_rates).await.unwrap();
+        assert_eq!(resp_packing_rates.status(), StatusCode::OK);
+        assert_eq!(
+            resp_packing_rates
+                .headers()
+                .get("x-khitmee-fallback-reason")
+                .and_then(|v| v.to_str().ok()),
+            Some(FallbackReason::UnsupportedEndpoint.code())
         );
     }
 
