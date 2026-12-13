@@ -368,6 +368,7 @@ def main():
     parser.add_argument("--candidate-sha256", required=True)
     parser.add_argument("--phase1-receipt", required=True)
     parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--harness-commit", default="")
     parser.add_argument("--oracle-diff-json", default="")
     parser.add_argument("--oracle-diff-log", default="")
     parser.add_argument("--perf-parity-log", default="")
@@ -445,6 +446,8 @@ def main():
         "change": {
             "adr": "docs/adr/0023-fastpath-bin-first-stock-locks.md",
             "summary": "default-off Rust fast-path Bin-first locking with nonlocking Item metadata reads, measured on the evidence-selected one-permit Python stock-write admission lane",
+            "product_source_commit": args.source_commit,
+            "measurement_harness_commit": args.harness_commit,
         },
         "arms": {
             "baseline": {"edge_binary_sha256": args.baseline_sha256, "stock_write_admission": "one executing permit, queue 8, queue timeout 30 s", "fastpath_bin_first": False, "stock_lock_protocol": "legacy"},

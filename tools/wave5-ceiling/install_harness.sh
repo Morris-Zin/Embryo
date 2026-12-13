@@ -21,6 +21,7 @@ replacements = [
     ("khitmee-w4-throughput", "khitmee-w5-ceiling"),
     ("khitmee-w4", "khitmee-w5"),
     ("w4t", "w5t"),
+    ("wave4 private", "wave5 private"),
     ("39186", "39286"),
     ("39188", "39288"),
     ("/mnt/c/Users/User/.t3/worktrees/Khitmee-ERPNext/t3-a77c299b-68e30c530b8bf360", repo),
