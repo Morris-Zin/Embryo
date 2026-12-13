@@ -17,6 +17,7 @@ pub mod scheduler;
 pub mod segment_store;
 pub mod sql_batch;
 pub mod stock_balance;
+pub mod stock_snapshot;
 pub mod summary;
 
 use std::path::PathBuf;
@@ -50,6 +51,7 @@ pub struct ProfitConfig {
     pub sale_posting_hook_url: Option<String>,
     pub export_dir_override: Option<PathBuf>,
     pub segment_dir_override: Option<PathBuf>,
+    pub stock_snapshot_dir_override: Option<PathBuf>,
 }
 
 impl Default for ProfitConfig {
@@ -84,6 +86,10 @@ impl ProfitConfig {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
+        let stock_snapshot_dir_override = std::env::var("KHITMEE_STOCK_SNAPSHOT_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
         Self {
             sites_dir,
             site_name,
@@ -93,6 +99,7 @@ impl ProfitConfig {
             sale_posting_hook_url,
             export_dir_override,
             segment_dir_override,
+            stock_snapshot_dir_override,
         }
     }
 }
@@ -139,7 +146,7 @@ impl ProfitEngine for DirectProfitEngine {
         req: &QueryReportRequest,
     ) -> EngineResult<QueryReportResponse> {
         if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
-            return stock_balance::run_stock_balance_report(&self.pool, auth, req).await;
+            return stock_balance::run_stock_balance_report(&self.pool, &self.config, auth, req).await;
         }
         if req.report_name != authz::PROFIT_REPORT_NAME {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
@@ -171,7 +178,7 @@ impl ProfitEngine for DirectProfitEngine {
         req: &QueryReportRequest,
     ) -> EngineResult<Option<QueryReportSpool>> {
         if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
-            return stock_balance::run_stock_balance_report_spooled(&self.pool, auth, req)
+            return stock_balance::run_stock_balance_report_spooled(&self.pool, &self.config, auth, req)
                 .await
                 .map(|outcome| match outcome {
                     EngineOutcome::Handled(spool) => EngineOutcome::handled(Some(spool)),

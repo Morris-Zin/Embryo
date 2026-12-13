@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration as StdDuration, Instant};
 
-use chrono::{Days, NaiveDate};
+use chrono::{Days, NaiveDate, NaiveDateTime};
 use futures_util::TryStreamExt;
+use khitmee_proto::schema_catalog;
 use khitmee_proto::wire::{QueryReportRequest, QueryReportResponse, QueryReportSpool};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, RoundingMethod,
@@ -11,11 +12,18 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value};
 use sqlx::mysql::MySqlRow;
-use sqlx::{MySql, Pool, Row};
+use sqlx::{MySql, MySqlConnection, Pool, Row};
 
+use crate::ProfitConfig;
 use crate::report_spool::QueryReportJsonSpoolWriter;
-use crate::rounding::flt;
-use crate::sql_batch::row_i64;
+use crate::rounding::{flt, site_now};
+use crate::sql_batch::{row_i64, row_u64};
+use crate::stock_snapshot::{
+    STOCK_SNAPSHOT_SCHEMA_VERSION, StockSnapshotRow, StockSnapshotStamp, format_timestamp,
+    hash_adjustment_vouchers, hash_reco_counts, list_candidate_dates, resolve_snapshot_dir,
+    try_read_verified_snapshot, write_snapshot_atomic,
+};
+use crate::summary::REQUIRED_RIV_TRIGGERS;
 
 pub const STOCK_BALANCE_REPORT_NAME: &str = "Stock Balance";
 
@@ -88,6 +96,7 @@ struct SleEntry {
     item_code: String,
     warehouse: String,
     posting_date: NaiveDate,
+    posting_datetime: Option<NaiveDateTime>,
     actual_qty: f64,
     valuation_rate: f64,
     company: String,
@@ -186,6 +195,44 @@ impl BalanceRow {
             reserved_stock: 0.0,
         }
     }
+
+    fn from_snapshot_row(row: StockSnapshotRow, currency: &str) -> Self {
+        Self {
+            item_code: row.item_code,
+            warehouse: row.warehouse,
+            item_group: row.item_group,
+            company: row.company,
+            currency: string_flt(currency),
+            stock_uom: row.stock_uom,
+            item_name: row.item_name,
+            opening_qty: row.opening_qty,
+            opening_val: row.opening_val,
+            in_qty: 0.0,
+            in_val: 0.0,
+            out_qty: 0.0,
+            out_val: 0.0,
+            bal_qty: row.bal_qty,
+            bal_val: row.bal_val,
+            val_rate: row.val_rate,
+            reserved_stock: 0.0,
+        }
+    }
+
+    fn to_snapshot_row(&self) -> StockSnapshotRow {
+        StockSnapshotRow {
+            item_code: self.item_code.clone(),
+            warehouse: self.warehouse.clone(),
+            item_group: self.item_group.clone(),
+            company: self.company.clone(),
+            stock_uom: self.stock_uom.clone(),
+            item_name: self.item_name.clone(),
+            opening_qty: self.opening_qty,
+            opening_val: self.opening_val,
+            bal_qty: self.bal_qty,
+            bal_val: self.bal_val,
+            val_rate: self.val_rate,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +242,23 @@ struct BalanceMap {
 }
 
 impl BalanceMap {
+    fn from_snapshot_rows(rows: Vec<StockSnapshotRow>, currency: &str) -> Self {
+        let mut map = Self {
+            rows: Vec::with_capacity(rows.len()),
+            index: HashMap::with_capacity(rows.len()),
+        };
+        for row in rows {
+            let key = (row.item_code.clone(), row.warehouse.clone());
+            let idx = map.rows.len();
+            map.rows.push(BalanceRow::from_snapshot_row(row, currency));
+            map.index.insert(key, idx);
+        }
+        map
+    }
+
+    fn to_snapshot_rows(&self) -> Vec<StockSnapshotRow> {
+        self.rows.iter().map(BalanceRow::to_snapshot_row).collect()
+    }
     fn upsert_closing(&mut self, row: BalanceRow) {
         let key = (row.item_code.clone(), row.warehouse.clone());
         if let Some(idx) = self.index.get(&key).copied() {
@@ -632,8 +696,8 @@ async fn closing_entry(
     }))
 }
 
-async fn load_opening_vouchers(
-    pool: &Pool<MySql>,
+async fn load_opening_vouchers_on_conn(
+    conn: &mut MySqlConnection,
     to_date: NaiveDate,
 ) -> Result<HashMap<String, HashSet<String>>, EngineError> {
     let rows = sqlx::query(
@@ -651,7 +715,7 @@ async fn load_opening_vouchers(
     .bind("Stock Reconciliation")
     .bind(to_date)
     .bind("Opening Stock")
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     let mut out = HashMap::new();
     for row in rows {
@@ -662,18 +726,20 @@ async fn load_opening_vouchers(
     Ok(out)
 }
 
-async fn load_adjustment_vouchers(pool: &Pool<MySql>) -> Result<HashSet<String>, EngineError> {
+async fn load_adjustment_vouchers_on_conn(
+    conn: &mut MySqlConnection,
+) -> Result<HashSet<String>, EngineError> {
     Ok(sqlx::query_scalar(
         "SELECT `name` FROM `tabStock Reconciliation` WHERE `purpose` = 'Adjustment Entry' AND `docstatus` != 0",
     )
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?
     .into_iter()
     .collect())
 }
 
-async fn load_stock_reco_counts(
-    pool: &Pool<MySql>,
+async fn load_stock_reco_counts_on_conn(
+    conn: &mut MySqlConnection,
     descendants: &[String],
 ) -> Result<HashMap<String, f64>, EngineError> {
     let mut sql = String::from(
@@ -699,7 +765,7 @@ async fn load_stock_reco_counts(
     for warehouse in descendants {
         query = query.bind(warehouse);
     }
-    let rows = query.fetch_all(pool).await?;
+    let rows = query.fetch_all(&mut *conn).await?;
     let mut detail_names = Vec::new();
     for row in rows {
         if row_i64(&row, "count") == 1 {
@@ -726,7 +792,7 @@ async fn load_stock_reco_counts(
     for detail in &detail_names {
         detail_query = detail_query.bind(detail);
     }
-    let detail_rows = detail_query.fetch_all(pool).await?;
+    let detail_rows = detail_query.fetch_all(&mut *conn).await?;
     let mut out = HashMap::new();
     for row in detail_rows {
         let qty = decimal_val(&row, "qty");
@@ -756,8 +822,8 @@ fn reserved_stock_sql(has_warehouse: bool) -> String {
     sql
 }
 
-async fn load_reserved_stock(
-    pool: &Pool<MySql>,
+async fn load_reserved_stock_on_conn(
+    conn: &mut MySqlConnection,
     range: Option<(i64, i64)>,
 ) -> Result<HashMap<(String, String), f64>, EngineError> {
     let sql = reserved_stock_sql(range.is_some());
@@ -765,7 +831,7 @@ async fn load_reserved_stock(
     if let Some((lft, rgt)) = range {
         query = query.bind(lft).bind(rgt);
     }
-    let rows_out = query.fetch_all(pool).await?;
+    let rows_out = query.fetch_all(conn).await?;
     let mut out = HashMap::new();
     for row in rows_out {
         out.insert(
@@ -774,6 +840,241 @@ async fn load_reserved_stock(
         );
     }
     Ok(out)
+}
+
+const SB_SNAPSHOT_MAX_DESCENDANTS: usize = 64;
+
+async fn verify_repost_triggers_on_conn(conn: &mut MySqlConnection) -> Result<bool, EngineError> {
+    let rows = sqlx::query(
+        "SELECT `TRIGGER_NAME` \
+         FROM `information_schema`.`TRIGGERS` \
+         WHERE `TRIGGER_SCHEMA` = DATABASE() \
+           AND `EVENT_OBJECT_TABLE` = 'tabRepost Item Valuation' \
+           AND `TRIGGER_NAME` IN (?, ?, ?)",
+    )
+    .bind(REQUIRED_RIV_TRIGGERS[0])
+    .bind(REQUIRED_RIV_TRIGGERS[1])
+    .bind(REQUIRED_RIV_TRIGGERS[2])
+    .fetch_all(conn)
+    .await?;
+
+    let mut found = 0usize;
+    for row in rows {
+        let name: String = row.try_get("TRIGGER_NAME").unwrap_or_default();
+        if REQUIRED_RIV_TRIGGERS.contains(&name.as_str()) {
+            found += 1;
+        }
+    }
+    Ok(found == REQUIRED_RIV_TRIGGERS.len())
+}
+
+fn covering_prefix_digest_sql(warehouse_count: usize) -> String {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `sle_count`, \
+         MIN(`posting_date`) AS `min_posting_date`, \
+         COALESCE(BIT_XOR(CRC32(CONCAT(`warehouse`, '|', `posting_date`, '|', `name`))), 0) AS `sle_pk_digest` \
+         FROM `tabStock Ledger Entry` \
+         WHERE `company` = ? AND `is_cancelled` = 0 AND `warehouse` IN (",
+    );
+    for idx in 0..warehouse_count {
+        if idx > 0 {
+            sql.push(',');
+        }
+        sql.push('?');
+    }
+    sql.push_str(") AND `posting_date` <= ?");
+    sql
+}
+
+fn covering_tail_count_sql(warehouse_count: usize) -> String {
+    let mut sql = String::from(
+        "SELECT COUNT(*) AS `tail_rows` \
+         FROM `tabStock Ledger Entry` \
+         WHERE `company` = ? AND `is_cancelled` = 0 AND `warehouse` IN (",
+    );
+    for idx in 0..warehouse_count {
+        if idx > 0 {
+            sql.push(',');
+        }
+        sql.push('?');
+    }
+    sql.push_str(") AND `posting_date` >= ? AND `posting_date` <= ?");
+    sql
+}
+
+async fn covering_tail_row_count(
+    conn: &mut MySqlConnection,
+    company: &str,
+    sorted_descendants: &[String],
+    start_from: NaiveDate,
+    to_date: NaiveDate,
+) -> Result<i64, EngineError> {
+    if sorted_descendants.is_empty() || start_from > to_date {
+        return Ok(0);
+    }
+    let sql = covering_tail_count_sql(sorted_descendants.len());
+    let mut query = sqlx::query(&sql).bind(company);
+    for warehouse in sorted_descendants {
+        query = query.bind(warehouse);
+    }
+    let row = query
+        .bind(start_from)
+        .bind(to_date)
+        .fetch_one(conn)
+        .await?;
+    Ok(row_i64(&row, "tail_rows"))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn compute_live_snapshot_stamp(
+    conn: &mut MySqlConnection,
+    company: &str,
+    sorted_descendants: &[String],
+    snapshot_date: NaiveDate,
+    rounding_method: RoundingMethod,
+    adjustment_vouchers: &HashSet<String>,
+    reco_counts: &HashMap<String, f64>,
+) -> Result<Option<StockSnapshotStamp>, EngineError> {
+    if sorted_descendants.is_empty() || sorted_descendants.len() > SB_SNAPSHOT_MAX_DESCENDANTS {
+        return Ok(None);
+    }
+    if !verify_repost_triggers_on_conn(conn).await? {
+        return Ok(None);
+    }
+
+    let riv_row = sqlx::query(&format!(
+        "SELECT \
+           CAST(COALESCE(SUM(CASE WHEN `status` IN ('Queued', 'In Progress', 'Failed') THEN 1 ELSE 0 END), 0) AS SIGNED) AS `blocking_count`, \
+           CAST(COALESCE(SUM(CASE WHEN `status` = 'Completed' THEN 1 ELSE 0 END), 0) AS SIGNED) AS `completed_count`, \
+           MAX(CASE WHEN `status` = 'Completed' THEN `modified` ELSE NULL END) AS `watermark`, \
+           COALESCE(BIT_XOR(CASE WHEN `status` = 'Completed' THEN CRC32(CONCAT(`name`, '|', UNIX_TIMESTAMP(`modified`))) ELSE 0 END), 0) AS `set_digest` \
+         FROM `{}` \
+         WHERE `company` = ? AND `docstatus` = 1 AND `posting_date` <= ?",
+        schema_catalog::TAB_REPOST_ITEM_VALUATION
+    ))
+    .bind(company)
+    .bind(snapshot_date)
+    .fetch_one(&mut *conn)
+    .await?;
+    if row_i64(&riv_row, "blocking_count") > 0 {
+        return Ok(None);
+    }
+    let completed_repost_count = row_i64(&riv_row, "completed_count") as i32;
+    let completed_repost_watermark = riv_row
+        .try_get::<Option<NaiveDateTime>, _>("watermark")
+        .ok()
+        .flatten()
+        .map(format_timestamp);
+    let completed_repost_digest = row_u64(&riv_row, "set_digest");
+
+    let has_dirty_range: i64 = sqlx::query_scalar(&format!(
+        "SELECT EXISTS( \
+           SELECT 1 FROM `{}` \
+           WHERE `company` = ? AND `processed` = 0 \
+             AND COALESCE(DATE_ADD(`cursor_date`, INTERVAL 1 DAY), `from_date`) <= ? \
+         )",
+        schema_catalog::TAB_KHITMEE_PROFIT_DIRTY_RANGE
+    ))
+    .bind(company)
+    .bind(snapshot_date)
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_dirty_range != 0 {
+        return Ok(None);
+    }
+
+    let sle_sql = covering_prefix_digest_sql(sorted_descendants.len());
+    let mut sle_query = sqlx::query(&sle_sql).bind(company);
+    for warehouse in sorted_descendants {
+        sle_query = sle_query.bind(warehouse);
+    }
+    let sle_row = sle_query.bind(snapshot_date).fetch_one(&mut *conn).await?;
+    let sle_count = row_i64(&sle_row, "sle_count");
+    let min_posting_date: Option<NaiveDate> = sle_row
+        .try_get::<Option<NaiveDate>, _>("min_posting_date")
+        .ok()
+        .flatten();
+    let sle_pk_digest = row_u64(&sle_row, "sle_pk_digest");
+
+    let (day_state_first_date, day_state_count, day_state_dirty_gen_sum, day_state_digest) =
+        if sle_count == 0 {
+            (None, 0, 0, 0)
+        } else {
+            let Some(first_date) = min_posting_date else {
+                return Ok(None);
+            };
+            if first_date > snapshot_date {
+                return Ok(None);
+            }
+            let expected_days = (snapshot_date - first_date).num_days() + 1;
+            let ds_row = sqlx::query(&format!(
+                "SELECT \
+                   COUNT(*) AS `day_count`, \
+                   MIN(`posting_date`) AS `min_date`, \
+                   MAX(`posting_date`) AS `max_date`, \
+                   CAST(COALESCE(SUM(`dirty_generation`), 0) AS SIGNED) AS `dirty_gen_sum`, \
+                   COALESCE(BIT_XOR(CRC32(CONCAT(`posting_date`, '|', `dirty_generation`, '|', `built_generation`))), 0) AS `state_digest`, \
+                   CAST(COALESCE(SUM(CASE WHEN `status` = 'clean' AND `built_generation` = `dirty_generation` THEN 0 ELSE 1 END), 0) AS SIGNED) AS `unclean_count` \
+                 FROM `{}` \
+                 WHERE `company` = ? AND `posting_date` BETWEEN ? AND ?",
+                schema_catalog::TAB_KHITMEE_PROFIT_DAY_STATE
+            ))
+            .bind(company)
+            .bind(first_date)
+            .bind(snapshot_date)
+            .fetch_one(&mut *conn)
+            .await?;
+            let day_count = row_i64(&ds_row, "day_count");
+            let unclean_count = row_i64(&ds_row, "unclean_count");
+            let min_date: Option<NaiveDate> = ds_row.try_get("min_date").ok().flatten();
+            let max_date: Option<NaiveDate> = ds_row.try_get("max_date").ok().flatten();
+            if unclean_count != 0
+                || day_count != expected_days
+                || min_date != Some(first_date)
+                || max_date != Some(snapshot_date)
+            {
+                return Ok(None);
+            }
+            (
+                Some(first_date.format("%Y-%m-%d").to_string()),
+                day_count,
+                row_i64(&ds_row, "dirty_gen_sum"),
+                row_u64(&ds_row, "state_digest"),
+            )
+        };
+
+    let item_row = sqlx::query(
+        "SELECT COUNT(*) AS `item_count`, MAX(`modified`) AS `max_modified` FROM `tabItem`",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    let item_catalog_count = row_i64(&item_row, "item_count");
+    let item_catalog_max_modified = item_row
+        .try_get::<Option<NaiveDateTime>, _>("max_modified")
+        .ok()
+        .flatten()
+        .map(format_timestamp);
+
+    Ok(Some(StockSnapshotStamp {
+        schema_version: STOCK_SNAPSHOT_SCHEMA_VERSION,
+        company: company.to_string(),
+        snapshot_date: snapshot_date.format("%Y-%m-%d").to_string(),
+        descendants: sorted_descendants.to_vec(),
+        rounding_method: rounding_method.as_erpnext_str().to_string(),
+        sle_count,
+        sle_pk_digest,
+        day_state_first_date,
+        day_state_count,
+        day_state_dirty_gen_sum,
+        day_state_digest,
+        completed_repost_count,
+        completed_repost_watermark,
+        completed_repost_digest,
+        item_catalog_count,
+        item_catalog_max_modified,
+        adjustment_vouchers_digest: hash_adjustment_vouchers(adjustment_vouchers),
+        reco_counts_digest: hash_reco_counts(reco_counts),
+    }))
 }
 
 const SB_NATIVE_MAX_BALANCE_KEYS: i64 = 12_000;
@@ -925,6 +1226,10 @@ fn decode_sle(row: &MySqlRow) -> Result<SleEntry, EngineError> {
         item_code: string_val(row, "item_code"),
         warehouse: string_val(row, "warehouse"),
         posting_date: row.try_get("posting_date")?,
+        posting_datetime: row
+            .try_get::<Option<NaiveDateTime>, _>("posting_datetime")
+            .ok()
+            .flatten(),
         actual_qty: decimal_val(row, "actual_qty"),
         valuation_rate: decimal_val(row, "valuation_rate"),
         company: string_val(row, "company"),
@@ -1341,7 +1646,8 @@ impl TotalAccumulator {
 fn sle_query_sql(has_warehouse: bool, has_start: bool, has_company: bool) -> String {
     let mut sql = String::from(
         "SELECT `tabStock Ledger Entry`.`item_code`, `tabStock Ledger Entry`.`warehouse`, \
-         `tabStock Ledger Entry`.`posting_date`, `tabStock Ledger Entry`.`actual_qty`, \
+         `tabStock Ledger Entry`.`posting_date`, `tabStock Ledger Entry`.`posting_datetime`, \
+         `tabStock Ledger Entry`.`actual_qty`, \
          `tabStock Ledger Entry`.`valuation_rate`, `tabStock Ledger Entry`.`company`, \
          `tabStock Ledger Entry`.`voucher_type`, `tabStock Ledger Entry`.`qty_after_transaction`, \
          `tabStock Ledger Entry`.`stock_value_difference`, `tabStock Ledger Entry`.`voucher_no`, \
@@ -1370,6 +1676,649 @@ fn sle_query_sql(has_warehouse: bool, has_start: bool, has_company: bool) -> Str
     sql
 }
 
+struct CapturedPrefix {
+    rows: Vec<StockSnapshotRow>,
+    max_posting_datetime: Option<NaiveDateTime>,
+    last_adjustment_voucher: Option<String>,
+    scanned_rows: i64,
+}
+
+enum ReplayOutcome {
+    Completed {
+        captured: Option<CapturedPrefix>,
+    },
+    BudgetExceeded,
+    BoundaryViolation,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn replay_sle_window_on_conn(
+    conn: &mut MySqlConnection,
+    balances: &mut BalanceMap,
+    range: Option<(i64, i64)>,
+    start_from: Option<NaiveDate>,
+    to_date: NaiveDate,
+    company: &str,
+    currency: &str,
+    opening_vouchers: &HashMap<String, HashSet<String>>,
+    reco_counts: &HashMap<String, f64>,
+    adjustment_vouchers: &HashSet<String>,
+    settings: &NumericSettings,
+    from_date: NaiveDate,
+    boundary_prev_max_dt: Option<NaiveDateTime>,
+    boundary_prev_adj_voucher: Option<&str>,
+    max_balance_keys: Option<usize>,
+    capture_date: Option<NaiveDate>,
+) -> Result<ReplayOutcome, EngineError> {
+    let sql = sle_query_sql(range.is_some(), start_from.is_some(), true);
+    let mut query = sqlx::query(&sql);
+    if let Some((lft, rgt)) = range {
+        query = query.bind(lft).bind(rgt);
+    }
+    if let Some(start) = start_from {
+        query = query.bind(start);
+    }
+    query = query.bind(to_date).bind(company);
+
+    let mut stream = query.fetch(conn);
+    let mut pending: Option<((String, String, String), SleEntry)> = None;
+    let mut first_row = true;
+    let mut prefix_captured = false;
+    let mut prefix_monotone_ok = true;
+    let mut prefix_rows_scanned: i64 = 0;
+    let mut prefix_max_dt: Option<NaiveDateTime> = boundary_prev_max_dt;
+    let mut captured: Option<CapturedPrefix> = None;
+
+    while let Some(row) = stream.try_next().await? {
+        let entry = decode_sle(&row)?;
+
+        if let Some(prev_dt) = boundary_prev_max_dt {
+            let Some(dt) = entry.posting_datetime else {
+                return Ok(ReplayOutcome::BoundaryViolation);
+            };
+            if dt.date() != entry.posting_date || dt <= prev_dt {
+                return Ok(ReplayOutcome::BoundaryViolation);
+            }
+        }
+        if first_row {
+            first_row = false;
+            if let Some(prev_voucher) = boundary_prev_adj_voucher
+                && is_adjustment(&entry, adjustment_vouchers)
+                && entry.voucher_no == prev_voucher
+            {
+                return Ok(ReplayOutcome::BoundaryViolation);
+            }
+        }
+
+        let adjustment_key = if is_adjustment(&entry, adjustment_vouchers) {
+            Some((
+                entry.voucher_no.clone(),
+                entry.item_code.clone(),
+                entry.warehouse.clone(),
+            ))
+        } else {
+            None
+        };
+
+        if let Some(cap_date) = capture_date {
+            if !prefix_captured && entry.posting_date > cap_date {
+                let mut last_adj = None;
+                if let Some((pending_key, merged)) = pending.take() {
+                    if adjustment_key.as_ref() == Some(&pending_key) {
+                        prefix_monotone_ok = false;
+                        pending = Some((pending_key, merged));
+                    } else {
+                        last_adj = Some(pending_key.0);
+                        process_entry(
+                            balances,
+                            &merged,
+                            currency,
+                            opening_vouchers,
+                            reco_counts,
+                            adjustment_vouchers,
+                            settings,
+                            from_date,
+                            to_date,
+                        );
+                    }
+                }
+                match entry.posting_datetime {
+                    Some(dt)
+                        if dt.date() == entry.posting_date
+                            && prefix_max_dt.is_none_or(|prev| dt > prev) => {}
+                    _ => prefix_monotone_ok = false,
+                }
+                if prefix_monotone_ok && balances.rows.len() <= SB_NATIVE_MAX_BALANCE_KEYS as usize {
+                    captured = Some(CapturedPrefix {
+                        rows: balances.to_snapshot_rows(),
+                        max_posting_datetime: prefix_max_dt,
+                        last_adjustment_voucher: last_adj,
+                        scanned_rows: prefix_rows_scanned,
+                    });
+                }
+                prefix_captured = true;
+            } else if !prefix_captured {
+                prefix_rows_scanned += 1;
+                match entry.posting_datetime {
+                    Some(dt) if dt.date() == entry.posting_date => {
+                        prefix_max_dt = Some(prefix_max_dt.map_or(dt, |prev| prev.max(dt)));
+                    }
+                    _ => prefix_monotone_ok = false,
+                }
+            } else if entry.posting_date <= cap_date
+                || entry.posting_datetime.is_none_or(|dt| {
+                    dt.date() != entry.posting_date || prefix_max_dt.is_some_and(|prev| dt <= prev)
+                })
+            {
+                prefix_monotone_ok = false;
+            }
+        }
+
+        if let Some((pending_key, mut merged)) = pending.take() {
+            if adjustment_key.as_ref() == Some(&pending_key) {
+                merge_adjustment(&mut merged, &entry);
+                pending = Some((pending_key, merged));
+                continue;
+            }
+            process_entry(
+                balances,
+                &merged,
+                currency,
+                opening_vouchers,
+                reco_counts,
+                adjustment_vouchers,
+                settings,
+                from_date,
+                to_date,
+            );
+            if let Some(cap) = max_balance_keys
+                && balances.rows.len() > cap
+            {
+                return Ok(ReplayOutcome::BudgetExceeded);
+            }
+        }
+
+        if let Some(key) = adjustment_key {
+            pending = Some((key, entry));
+        } else {
+            process_entry(
+                balances,
+                &entry,
+                currency,
+                opening_vouchers,
+                reco_counts,
+                adjustment_vouchers,
+                settings,
+                from_date,
+                to_date,
+            );
+            if let Some(cap) = max_balance_keys
+                && balances.rows.len() > cap
+            {
+                return Ok(ReplayOutcome::BudgetExceeded);
+            }
+        }
+    }
+
+    let mut eof_last_adj = None;
+    if let Some((pending_key, merged)) = pending {
+        eof_last_adj = Some(pending_key.0);
+        process_entry(
+            balances,
+            &merged,
+            currency,
+            opening_vouchers,
+            reco_counts,
+            adjustment_vouchers,
+            settings,
+            from_date,
+            to_date,
+        );
+        if let Some(cap) = max_balance_keys
+            && balances.rows.len() > cap
+        {
+            return Ok(ReplayOutcome::BudgetExceeded);
+        }
+    }
+
+    if capture_date.is_some() && !prefix_captured && prefix_monotone_ok {
+        if balances.rows.len() <= SB_NATIVE_MAX_BALANCE_KEYS as usize {
+            captured = Some(CapturedPrefix {
+                rows: balances.to_snapshot_rows(),
+                max_posting_datetime: prefix_max_dt,
+                last_adjustment_voucher: eof_last_adj,
+                scanned_rows: prefix_rows_scanned,
+            });
+        }
+    }
+    if !prefix_monotone_ok {
+        captured = None;
+    }
+
+    Ok(ReplayOutcome::Completed { captured })
+}
+
+fn emit_balances(
+    mut balances: BalanceMap,
+    reserved: &HashMap<(String, String), f64>,
+    filters: &StockFilters,
+    settings: &NumericSettings,
+    meta: &ReportMeta,
+    started: Instant,
+    sink: &mut RowSink<'_>,
+) -> EngineResult<StockBalanceMeta> {
+    round_and_filter_rows(&mut balances, settings);
+    let columns = stock_columns(filters);
+    let mut totals = TotalAccumulator::new(&columns);
+    let mut emitted = 0usize;
+    for mut row in balances.rows {
+        row.reserved_stock = reserved
+            .get(&(row.item_code.clone(), row.warehouse.clone()))
+            .copied()
+            .unwrap_or(0.0);
+        if !filters.include_zero_stock_items && row.bal_qty == 0.0 && row.bal_val == 0.0 {
+            continue;
+        }
+        let json = balance_json(&row);
+        totals.fold(&json);
+        sink(json)?;
+        emitted += 1;
+    }
+
+    if emitted > 0 && meta.add_total_row != 0 {
+        sink(Value::Array(totals.total_row()))?;
+    }
+
+    Ok(EngineOutcome::handled(StockBalanceMeta {
+        columns,
+        add_total_row: meta.add_total_row,
+        execution_time: started.elapsed().as_secs_f64(),
+    }))
+}
+
+enum SnapshotAttempt {
+    Hit {
+        balances: BalanceMap,
+        reserved: HashMap<(String, String), f64>,
+    },
+    BudgetExceeded,
+    Miss,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_snapshot_accelerated_ignore_closing(
+    pool: &Pool<MySql>,
+    snapshot_dir: &std::path::Path,
+    filters: &StockFilters,
+    range: Option<(i64, i64)>,
+    sorted_descendants: &[String],
+    currency: &str,
+    settings: &NumericSettings,
+    site_today: NaiveDate,
+) -> Result<SnapshotAttempt, EngineError> {
+    let cutoff = filters.from_date.min(site_today);
+    let candidates = list_candidate_dates(snapshot_dir, &filters.company, sorted_descendants, cutoff);
+    if candidates.is_empty() {
+        return Ok(SnapshotAttempt::Miss);
+    }
+
+    let desired_capture = filters
+        .from_date
+        .checked_sub_days(Days::new(1))
+        .filter(|d| *d < site_today);
+
+    for snap_date in candidates.into_iter().take(2) {
+        let Some(tail_start) = snap_date.checked_add_days(Days::new(1)) else {
+            continue;
+        };
+        let mut conn = pool.acquire().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            .execute(&mut *conn)
+            .await?;
+
+        let attempt_res: Result<SnapshotAttempt, EngineError> = async {
+            let adjustment_vouchers = load_adjustment_vouchers_on_conn(&mut conn).await?;
+            let reco_counts = load_stock_reco_counts_on_conn(&mut conn, sorted_descendants).await?;
+            let Some(live_stamp) = compute_live_snapshot_stamp(
+                &mut conn,
+                &filters.company,
+                sorted_descendants,
+                snap_date,
+                settings.rounding_method,
+                &adjustment_vouchers,
+                &reco_counts,
+            )
+            .await?
+            else {
+                return Ok(SnapshotAttempt::Miss);
+            };
+            let Some(loaded) = try_read_verified_snapshot(snapshot_dir, &live_stamp, snap_date)
+            else {
+                return Ok(SnapshotAttempt::Miss);
+            };
+            let tail_rows = covering_tail_row_count(
+                &mut conn,
+                &filters.company,
+                sorted_descendants,
+                tail_start,
+                filters.to_date,
+            )
+            .await?;
+            if tail_rows > SB_NATIVE_MAX_SCAN_ROWS {
+                return Ok(SnapshotAttempt::BudgetExceeded);
+            }
+
+            let opening_vouchers = load_opening_vouchers_on_conn(&mut conn, filters.to_date).await?;
+            let mut balances = BalanceMap::from_snapshot_rows(loaded.rows, currency);
+            let capture_newer = desired_capture.filter(|d| *d > snap_date);
+            let replay = replay_sle_window_on_conn(
+                &mut conn,
+                &mut balances,
+                range,
+                Some(tail_start),
+                filters.to_date,
+                &filters.company,
+                currency,
+                &opening_vouchers,
+                &reco_counts,
+                &adjustment_vouchers,
+                settings,
+                filters.from_date,
+                loaded.max_posting_datetime,
+                loaded.header.last_adjustment_voucher.as_deref(),
+                Some(SB_NATIVE_MAX_BALANCE_KEYS as usize),
+                capture_newer,
+            )
+            .await?;
+
+            match replay {
+                ReplayOutcome::BudgetExceeded => Ok(SnapshotAttempt::BudgetExceeded),
+                ReplayOutcome::BoundaryViolation => Ok(SnapshotAttempt::Miss),
+                ReplayOutcome::Completed { captured } => {
+                    if let (Some(new_date), Some(cap)) = (capture_newer, captured)
+                        && let Some(new_stamp) = compute_live_snapshot_stamp(
+                            &mut conn,
+                            &filters.company,
+                            sorted_descendants,
+                            new_date,
+                            settings.rounding_method,
+                            &adjustment_vouchers,
+                            &reco_counts,
+                        )
+                        .await?
+                        && new_stamp.sle_count == live_stamp.sle_count + cap.scanned_rows
+                    {
+                        if let Err(err) = write_snapshot_atomic(
+                            snapshot_dir,
+                            &new_stamp,
+                            new_date,
+                            cap.max_posting_datetime,
+                            cap.last_adjustment_voucher,
+                            &cap.rows,
+                        ) {
+                            tracing::debug!(error = %err, "stock balance snapshot advance write skipped");
+                        }
+                    }
+                    let reserved = load_reserved_stock_on_conn(&mut conn, range).await?;
+                    Ok(SnapshotAttempt::Hit { balances, reserved })
+                }
+            }
+        }
+        .await;
+
+        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        drop(conn);
+
+        match attempt_res? {
+            SnapshotAttempt::Miss => continue,
+            other => return Ok(other),
+        }
+    }
+
+    Ok(SnapshotAttempt::Miss)
+}
+
+pub fn snapshot_target_dates(
+    site_today: NaiveDate,
+    min_sle_date: NaiveDate,
+    max_sle_date: NaiveDate,
+) -> Vec<NaiveDate> {
+    let mut dates = Vec::new();
+    for anchor in [site_today, max_sle_date] {
+        for offset in [1_u64, 31_u64] {
+            if let Some(d) = anchor.checked_sub_days(Days::new(offset))
+                && d >= min_sle_date
+                && d < site_today
+            {
+                dates.push(d);
+            }
+        }
+    }
+    dates.sort_unstable();
+    dates.dedup();
+    dates
+}
+
+pub async fn maintain_stock_balance_snapshots(
+    pool: &Pool<MySql>,
+    config: &ProfitConfig,
+    site_today: NaiveDate,
+    time_budget: StdDuration,
+) -> Result<u64, EngineError> {
+    let snapshot_dir = resolve_snapshot_dir(config, &config.site_name);
+    let Some(settings) = load_numeric_settings(pool).await? else {
+        return Ok(0);
+    };
+    let companies: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT `name` FROM `{}` ORDER BY `name` ASC",
+        schema_catalog::TAB_COMPANY
+    ))
+    .fetch_all(pool)
+    .await?;
+
+    let deadline = Instant::now() + time_budget;
+    let mut built_count: u64 = 0;
+
+    for company in companies {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let Some(currency) = company_currency(pool, &company).await? else {
+            continue;
+        };
+        let warehouses = sqlx::query(
+            "SELECT `name`, `lft`, `rgt` FROM `tabWarehouse` \
+             WHERE `company` = ? AND `is_group` = 0 ORDER BY `name` ASC",
+        )
+        .bind(&company)
+        .fetch_all(pool)
+        .await?;
+
+        for wh_row in warehouses {
+            if Instant::now() >= deadline {
+                break;
+            }
+            let warehouse = string_val(&wh_row, "name");
+            if warehouse.is_empty() {
+                continue;
+            }
+            let lft = row_i64(&wh_row, "lft");
+            let rgt = row_i64(&wh_row, "rgt");
+            let descendants = vec![warehouse.clone()];
+
+            let bounds = sqlx::query(
+                "SELECT MIN(`posting_date`) AS `min_d`, MAX(`posting_date`) AS `max_d` \
+                 FROM `tabStock Ledger Entry` \
+                 WHERE `company` = ? AND `is_cancelled` = 0 AND `warehouse` = ?",
+            )
+            .bind(&company)
+            .bind(&warehouse)
+            .fetch_one(pool)
+            .await?;
+            let min_d: Option<NaiveDate> = bounds.try_get("min_d").ok().flatten();
+            let max_d: Option<NaiveDate> = bounds.try_get("max_d").ok().flatten();
+            let (Some(min_sle_date), Some(max_sle_date)) = (min_d, max_d) else {
+                continue;
+            };
+
+            let targets = snapshot_target_dates(site_today, min_sle_date, max_sle_date);
+            for target_date in targets {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let Some(virtual_from) = target_date.checked_add_days(Days::new(1)) else {
+                    continue;
+                };
+                let mut conn = pool.acquire().await?;
+                sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                    .execute(&mut *conn)
+                    .await?;
+                sqlx::query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+                    .execute(&mut *conn)
+                    .await?;
+
+                let build_res: Result<bool, EngineError> = async {
+                    let adjustment_vouchers = load_adjustment_vouchers_on_conn(&mut conn).await?;
+                    let reco_counts =
+                        load_stock_reco_counts_on_conn(&mut conn, &descendants).await?;
+                    let Some(target_stamp) = compute_live_snapshot_stamp(
+                        &mut conn,
+                        &company,
+                        &descendants,
+                        target_date,
+                        settings.rounding_method,
+                        &adjustment_vouchers,
+                        &reco_counts,
+                    )
+                    .await?
+                    else {
+                        return Ok(false);
+                    };
+                    if try_read_verified_snapshot(&snapshot_dir, &target_stamp, target_date)
+                        .is_some()
+                    {
+                        return Ok(false);
+                    }
+
+                    let mut base_loaded = None;
+                    let mut base_sle_count = 0_i64;
+                    let mut base_start = None;
+                    for prev_date in
+                        list_candidate_dates(&snapshot_dir, &company, &descendants, target_date)
+                            .into_iter()
+                            .take(2)
+                    {
+                        if let Some(prev_stamp) = compute_live_snapshot_stamp(
+                            &mut conn,
+                            &company,
+                            &descendants,
+                            prev_date,
+                            settings.rounding_method,
+                            &adjustment_vouchers,
+                            &reco_counts,
+                        )
+                        .await?
+                            && let Some(prev) =
+                                try_read_verified_snapshot(&snapshot_dir, &prev_stamp, prev_date)
+                            && let Some(next_day) = prev_date.checked_add_days(Days::new(1))
+                        {
+                            base_sle_count = prev_stamp.sle_count;
+                            base_start = Some(next_day);
+                            base_loaded = Some(prev);
+                            break;
+                        }
+                    }
+
+                    let expected_scan_rows = match base_start {
+                        Some(start) => {
+                            covering_tail_row_count(
+                                &mut conn,
+                                &company,
+                                &descendants,
+                                start,
+                                target_date,
+                            )
+                            .await?
+                        }
+                        None => target_stamp.sle_count,
+                    };
+                    if expected_scan_rows > SB_NATIVE_MAX_SCAN_ROWS {
+                        return Ok(false);
+                    }
+
+                    let (mut balances, prev_max_dt, prev_adj) = match base_loaded {
+                        Some(prev) => (
+                            BalanceMap::from_snapshot_rows(prev.rows, &currency),
+                            prev.max_posting_datetime,
+                            prev.header.last_adjustment_voucher,
+                        ),
+                        None => (BalanceMap::default(), None, None),
+                    };
+
+                    let empty_opening = HashMap::new();
+                    let replay = replay_sle_window_on_conn(
+                        &mut conn,
+                        &mut balances,
+                        Some((lft, rgt)),
+                        base_start,
+                        target_date,
+                        &company,
+                        &currency,
+                        &empty_opening,
+                        &reco_counts,
+                        &adjustment_vouchers,
+                        &settings,
+                        virtual_from,
+                        prev_max_dt,
+                        prev_adj.as_deref(),
+                        Some(SB_NATIVE_MAX_BALANCE_KEYS as usize),
+                        Some(target_date),
+                    )
+                    .await?;
+
+                    let ReplayOutcome::Completed {
+                        captured: Some(cap),
+                    } = replay
+                    else {
+                        return Ok(false);
+                    };
+                    if base_sle_count + cap.scanned_rows != target_stamp.sle_count {
+                        return Ok(false);
+                    }
+
+                    match write_snapshot_atomic(
+                        &snapshot_dir,
+                        &target_stamp,
+                        target_date,
+                        cap.max_posting_datetime,
+                        cap.last_adjustment_voucher,
+                        &cap.rows,
+                    ) {
+                        Ok(_) => Ok(true),
+                        Err(err) => {
+                            tracing::debug!(error = %err, "scheduler stock snapshot write skipped");
+                            Ok(false)
+                        }
+                    }
+                }
+                .await;
+
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                drop(conn);
+
+                if build_res? {
+                    built_count += 1;
+                }
+            }
+        }
+    }
+
+    Ok(built_count)
+}
+
 pub struct StockBalanceMeta {
     pub columns: Vec<Value>,
     pub add_total_row: i64,
@@ -1380,6 +2329,7 @@ type RowSink<'a> = dyn FnMut(Value) -> Result<(), EngineError> + Send + 'a;
 
 pub async fn run_stock_balance_report(
     pool: &Pool<MySql>,
+    config: &ProfitConfig,
     auth: &AuthContext,
     req: &QueryReportRequest,
 ) -> EngineResult<QueryReportResponse> {
@@ -1388,7 +2338,7 @@ pub async fn run_stock_balance_report(
         rows.push(row);
         Ok(())
     };
-    let outcome = execute_stock_balance(pool, auth, req, &mut sink).await?;
+    let outcome = execute_stock_balance(pool, config, auth, req, &mut sink).await?;
     Ok(match outcome {
         EngineOutcome::Fallback(reason) => EngineOutcome::Fallback(reason),
         EngineOutcome::Handled(meta) => EngineOutcome::handled(QueryReportResponse {
@@ -1407,6 +2357,7 @@ pub async fn run_stock_balance_report(
 
 pub async fn run_stock_balance_report_spooled(
     pool: &Pool<MySql>,
+    config: &ProfitConfig,
     auth: &AuthContext,
     req: &QueryReportRequest,
 ) -> EngineResult<QueryReportSpool> {
@@ -1420,11 +2371,15 @@ pub async fn run_stock_balance_report_spooled(
         }
     };
     let mut sink = |row: Value| -> Result<(), EngineError> { writer.write_result_row(&row) };
-    let outcome = execute_stock_balance(pool, auth, req, &mut sink).await?;
+    let outcome = execute_stock_balance(pool, config, auth, req, &mut sink).await?;
     match outcome {
         EngineOutcome::Fallback(reason) => Ok(EngineOutcome::Fallback(reason)),
         EngineOutcome::Handled(meta) => {
-            let path = writer.finish(&meta.columns, meta.execution_time, if meta.add_total_row != 0 { 1 } else { 0 })?;
+            let path = writer.finish(
+                &meta.columns,
+                meta.execution_time,
+                if meta.add_total_row != 0 { 1 } else { 0 },
+            )?;
             Ok(EngineOutcome::handled(QueryReportSpool {
                 file_path: path.to_string_lossy().into_owned(),
             }))
@@ -1434,6 +2389,7 @@ pub async fn run_stock_balance_report_spooled(
 
 async fn execute_stock_balance(
     pool: &Pool<MySql>,
+    config: &ProfitConfig,
     auth: &AuthContext,
     req: &QueryReportRequest,
     sink: &mut RowSink<'_>,
@@ -1473,6 +2429,43 @@ async fn execute_stock_balance(
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
     let descendants = warehouse_descendants(pool, range).await?;
+
+    let mut sorted_descendants = descendants.clone();
+    sorted_descendants.sort_unstable();
+    let snapshot_dir = resolve_snapshot_dir(config, &config.site_name);
+    let snapshot_eligible = filters.ignore_closing_balance
+        && !sorted_descendants.is_empty()
+        && sorted_descendants.len() <= SB_SNAPSHOT_MAX_DESCENDANTS;
+    let site_today = if snapshot_eligible {
+        Some(site_now(pool).await?.1)
+    } else {
+        None
+    };
+
+    if let Some(today) = site_today {
+        match try_snapshot_accelerated_ignore_closing(
+            pool,
+            &snapshot_dir,
+            &filters,
+            range,
+            &sorted_descendants,
+            &currency,
+            &settings,
+            today,
+        )
+        .await?
+        {
+            SnapshotAttempt::Hit { balances, reserved } => {
+                return emit_balances(balances, &reserved, &filters, &settings, &meta, started, sink);
+            }
+            SnapshotAttempt::BudgetExceeded => {
+                return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+                    "stock balance shape exceeds native resource budget".into(),
+                )));
+            }
+            SnapshotAttempt::Miss => {}
+        }
+    }
 
     let mut start_from = None;
     let mut closing = None;
@@ -1521,150 +2514,122 @@ async fn execute_stock_balance(
         )));
     }
 
-    let mut balances = BalanceMap::default();
-    if let Some((closing_name, _)) = &closing {
-        let mut sql = String::from(
-            "SELECT `tabStock Closing Balance`.* FROM `tabStock Closing Balance` \
-             JOIN `tabItem` ON `tabStock Closing Balance`.`item_code` = `tabItem`.`name` \
-             WHERE `tabStock Closing Balance`.`stock_closing_entry` = ? \
-               AND (`tabStock Closing Balance`.`inventory_dimension_key` IS NULL OR `tabStock Closing Balance`.`inventory_dimension_key` = '')",
-        );
-        if range.is_some() {
-            sql.push_str(
-                " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
-                 WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
-                 AND `tabWarehouse`.`name` = `tabStock Closing Balance`.`warehouse`)",
+    let capture_date = site_today.and_then(|today| {
+        filters
+            .from_date
+            .checked_sub_days(Days::new(1))
+            .filter(|d| *d < today)
+    });
+
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        .execute(&mut *conn)
+        .await?;
+
+    let scan_res: Result<(BalanceMap, HashMap<(String, String), f64>), EngineError> = async {
+        let mut balances = BalanceMap::default();
+        if let Some((closing_name, _)) = &closing {
+            let mut sql = String::from(
+                "SELECT `tabStock Closing Balance`.* FROM `tabStock Closing Balance` \
+                 JOIN `tabItem` ON `tabStock Closing Balance`.`item_code` = `tabItem`.`name` \
+                 WHERE `tabStock Closing Balance`.`stock_closing_entry` = ? \
+                   AND (`tabStock Closing Balance`.`inventory_dimension_key` IS NULL OR `tabStock Closing Balance`.`inventory_dimension_key` = '')",
             );
-        }
-        let mut query = sqlx::query(&sql).bind(closing_name);
-        if let Some((lft, rgt)) = range {
-            query = query.bind(lft).bind(rgt);
-        }
-        let mut stream = query.fetch(pool);
-        while let Some(row) = stream.try_next().await? {
-            if !string_val(&row, "batch_no").is_empty() {
-                continue;
+            if range.is_some() {
+                sql.push_str(
+                    " AND EXISTS (SELECT `tabWarehouse`.`name` FROM `tabWarehouse` \
+                     WHERE `tabWarehouse`.`lft` >= ? AND `tabWarehouse`.`rgt` <= ? \
+                     AND `tabWarehouse`.`name` = `tabStock Closing Balance`.`warehouse`)",
+                );
             }
-            let actual_qty = decimal_val(&row, "actual_qty");
-            let stock_value_difference = decimal_val(&row, "stock_value_difference");
-            balances.upsert_closing(BalanceRow::from_closing(
-                string_val(&row, "item_code"),
-                string_val(&row, "warehouse"),
-                string_opt(&row, "item_group"),
-                string_val(&row, "company"),
-                string_opt(&row, "stock_uom"),
-                string_opt(&row, "item_name"),
-                actual_qty,
-                stock_value_difference,
-                &currency,
-            ));
-        }
-    }
-
-    let opening_vouchers = load_opening_vouchers(pool, filters.to_date).await?;
-    let reco_counts = load_stock_reco_counts(pool, &descendants).await?;
-    let adjustment_vouchers = load_adjustment_vouchers(pool).await?;
-
-    let sql = sle_query_sql(range.is_some(), start_from.is_some(), true);
-    let mut query = sqlx::query(&sql);
-    if let Some((lft, rgt)) = range {
-        query = query.bind(lft).bind(rgt);
-    }
-    if let Some(start) = start_from {
-        query = query.bind(start);
-    }
-    query = query.bind(filters.to_date).bind(&filters.company);
-    let mut stream = query.fetch(pool);
-    let mut pending: Option<((String, String, String), SleEntry)> = None;
-    while let Some(row) = stream.try_next().await? {
-        let entry = decode_sle(&row)?;
-        let adjustment_key = if is_adjustment(&entry, &adjustment_vouchers) {
-            Some((
-                entry.voucher_no.clone(),
-                entry.item_code.clone(),
-                entry.warehouse.clone(),
-            ))
-        } else {
-            None
-        };
-
-        if let Some((pending_key, mut merged)) = pending.take() {
-            if adjustment_key.as_ref() == Some(&pending_key) {
-                merge_adjustment(&mut merged, &entry);
-                pending = Some((pending_key, merged));
-                continue;
+            let mut query = sqlx::query(&sql).bind(closing_name);
+            if let Some((lft, rgt)) = range {
+                query = query.bind(lft).bind(rgt);
             }
-            process_entry(
-                &mut balances,
-                &merged,
-                &currency,
-                &opening_vouchers,
-                &reco_counts,
-                &adjustment_vouchers,
-                &settings,
-                filters.from_date,
-                filters.to_date,
-            );
+            let mut stream = query.fetch(&mut *conn);
+            while let Some(row) = stream.try_next().await? {
+                if !string_val(&row, "batch_no").is_empty() {
+                    continue;
+                }
+                let actual_qty = decimal_val(&row, "actual_qty");
+                let stock_value_difference = decimal_val(&row, "stock_value_difference");
+                balances.upsert_closing(BalanceRow::from_closing(
+                    string_val(&row, "item_code"),
+                    string_val(&row, "warehouse"),
+                    string_opt(&row, "item_group"),
+                    string_val(&row, "company"),
+                    string_opt(&row, "stock_uom"),
+                    string_opt(&row, "item_name"),
+                    actual_qty,
+                    stock_value_difference,
+                    &currency,
+                ));
+            }
         }
 
-        if let Some(key) = adjustment_key {
-            pending = Some((key, entry));
-        } else {
-            process_entry(
-                &mut balances,
-                &entry,
-                &currency,
-                &opening_vouchers,
-                &reco_counts,
-                &adjustment_vouchers,
-                &settings,
-                filters.from_date,
-                filters.to_date,
-            );
-        }
-    }
-    if let Some((_, merged)) = pending {
-        process_entry(
+        let opening_vouchers = load_opening_vouchers_on_conn(&mut conn, filters.to_date).await?;
+        let reco_counts = load_stock_reco_counts_on_conn(&mut conn, &descendants).await?;
+        let adjustment_vouchers = load_adjustment_vouchers_on_conn(&mut conn).await?;
+
+        let replay = replay_sle_window_on_conn(
+            &mut conn,
             &mut balances,
-            &merged,
+            range,
+            start_from,
+            filters.to_date,
+            &filters.company,
             &currency,
             &opening_vouchers,
             &reco_counts,
             &adjustment_vouchers,
             &settings,
             filters.from_date,
-            filters.to_date,
-        );
-    }
+            None,
+            None,
+            None,
+            capture_date,
+        )
+        .await?;
 
-    round_and_filter_rows(&mut balances, &settings);
-    let reserved = load_reserved_stock(pool, range).await?;
-    let columns = stock_columns(&filters);
-    let mut totals = TotalAccumulator::new(&columns);
-    let mut emitted = 0usize;
-    for mut row in balances.rows {
-        row.reserved_stock = reserved
-            .get(&(row.item_code.clone(), row.warehouse.clone()))
-            .copied()
-            .unwrap_or(0.0);
-        if !filters.include_zero_stock_items && row.bal_qty == 0.0 && row.bal_val == 0.0 {
-            continue;
+        if let (Some(cap_date), ReplayOutcome::Completed { captured: Some(cap) }) =
+            (capture_date, replay)
+            && let Some(live_stamp) = compute_live_snapshot_stamp(
+                &mut conn,
+                &filters.company,
+                &sorted_descendants,
+                cap_date,
+                settings.rounding_method,
+                &adjustment_vouchers,
+                &reco_counts,
+            )
+            .await?
+            && live_stamp.sle_count == cap.scanned_rows
+        {
+            if let Err(err) = write_snapshot_atomic(
+                &snapshot_dir,
+                &live_stamp,
+                cap_date,
+                cap.max_posting_datetime,
+                cap.last_adjustment_voucher,
+                &cap.rows,
+            ) {
+                tracing::debug!(error = %err, "stock balance read-through snapshot write skipped");
+            }
         }
-        let json = balance_json(&row);
-        totals.fold(&json);
-        sink(json)?;
-        emitted += 1;
-    }
 
-    if emitted > 0 && meta.add_total_row != 0 {
-        sink(Value::Array(totals.total_row()))?;
+        let reserved = load_reserved_stock_on_conn(&mut conn, range).await?;
+        Ok((balances, reserved))
     }
+    .await;
 
-    Ok(EngineOutcome::handled(StockBalanceMeta {
-        columns,
-        add_total_row: meta.add_total_row,
-        execution_time: started.elapsed().as_secs_f64(),
-    }))
+    let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+    drop(conn);
+
+    let (balances, reserved) = scan_res?;
+    emit_balances(balances, &reserved, &filters, &settings, &meta, started, sink)
 }
 
 #[cfg(test)]
@@ -1788,5 +2753,143 @@ mod tests {
         assert_eq!(sql.matches('?').count(), 8);
         let plain = union_key_count_sql(false, false);
         assert_eq!(plain.matches('?').count(), 3);
+    }
+
+    #[test]
+    fn covering_snapshot_sql_shapes_match_bind_arity() {
+        let prefix = covering_prefix_digest_sql(3);
+        assert_eq!(prefix.matches('?').count(), 5);
+        assert!(prefix.contains("BIT_XOR(CRC32"));
+        let tail = covering_tail_count_sql(2);
+        assert_eq!(tail.matches('?').count(), 5);
+        assert!(tail.contains("posting_date` >="));
+    }
+
+    #[test]
+    fn snapshot_target_dates_cover_live_and_latest_ledger_windows() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+        let min_d = NaiveDate::from_ymd_opt(2025, 11, 26).unwrap();
+        let max_d = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let targets = snapshot_target_dates(today, min_d, max_d);
+        assert_eq!(
+            targets,
+            vec![
+                NaiveDate::from_ymd_opt(2026, 10, 26).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 11, 25).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn prefix_snapshot_plus_tail_matches_full_replay_bit_for_bit() {
+        let settings = NumericSettings {
+            float_precision: 3,
+            rounding_method: RoundingMethod::BankersLegacy,
+        };
+        let from_date = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let to_date = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let day1 = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+        let day2 = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap();
+        let entries = vec![
+            SleEntry {
+                item_code: "ITEM-B".into(),
+                warehouse: "Shop 1 - KMD".into(),
+                posting_date: day1,
+                posting_datetime: NaiveDateTime::parse_from_str("2026-10-01 09:00:00", "%Y-%m-%d %H:%M:%S").ok(),
+                actual_qty: 10.0,
+                valuation_rate: 12.345,
+                company: "C".into(),
+                voucher_type: "Stock Entry".into(),
+                qty_after_transaction: 10.0,
+                stock_value_difference: 123.45,
+                voucher_no: "STE-1".into(),
+                stock_value: 123.45,
+                batch_no: String::new(),
+                serial_no: String::new(),
+                serial_and_batch_bundle: String::new(),
+                voucher_detail_no: String::new(),
+                is_adjustment_entry: false,
+                item_group: Some("G".into()),
+                stock_uom: Some("Nos".into()),
+                item_name: Some("B".into()),
+            },
+            SleEntry {
+                item_code: "ITEM-A".into(),
+                warehouse: "Shop 1 - KMD".into(),
+                posting_date: day2,
+                posting_datetime: NaiveDateTime::parse_from_str("2026-11-25 18:00:00", "%Y-%m-%d %H:%M:%S").ok(),
+                actual_qty: 3.3,
+                valuation_rate: 7.77,
+                company: "C".into(),
+                voucher_type: "Stock Entry".into(),
+                qty_after_transaction: 3.3,
+                stock_value_difference: 25.641,
+                voucher_no: "STE-2".into(),
+                stock_value: 25.641,
+                batch_no: String::new(),
+                serial_no: String::new(),
+                serial_and_batch_bundle: String::new(),
+                voucher_detail_no: String::new(),
+                is_adjustment_entry: false,
+                item_group: Some("G".into()),
+                stock_uom: Some("Nos".into()),
+                item_name: Some("A".into()),
+            },
+            SleEntry {
+                item_code: "ITEM-B".into(),
+                warehouse: "Shop 1 - KMD".into(),
+                posting_date: from_date,
+                posting_datetime: NaiveDateTime::parse_from_str("2026-11-26 10:00:00", "%Y-%m-%d %H:%M:%S").ok(),
+                actual_qty: -2.5,
+                valuation_rate: 12.345,
+                company: "C".into(),
+                voucher_type: "Sales Invoice".into(),
+                qty_after_transaction: 7.5,
+                stock_value_difference: -30.8625,
+                voucher_no: "SINV-1".into(),
+                stock_value: 92.5875,
+                batch_no: String::new(),
+                serial_no: String::new(),
+                serial_and_batch_bundle: String::new(),
+                voucher_detail_no: String::new(),
+                is_adjustment_entry: false,
+                item_group: Some("G".into()),
+                stock_uom: Some("Nos".into()),
+                item_name: Some("B".into()),
+            },
+        ];
+        let opening = HashMap::new();
+        let reco = HashMap::new();
+        let adj = HashSet::new();
+
+        let mut full = BalanceMap::default();
+        for entry in &entries {
+            process_entry(&mut full, entry, "MMK", &opening, &reco, &adj, &settings, from_date, to_date);
+        }
+
+        let mut prefix = BalanceMap::default();
+        for entry in &entries[..2] {
+            process_entry(&mut prefix, entry, "MMK", &opening, &reco, &adj, &settings, from_date, to_date);
+        }
+        let mut split = BalanceMap::from_snapshot_rows(prefix.to_snapshot_rows(), "MMK");
+        for entry in &entries[2..] {
+            process_entry(&mut split, entry, "MMK", &opening, &reco, &adj, &settings, from_date, to_date);
+        }
+
+        assert_eq!(full.rows.len(), split.rows.len());
+        for (a, b) in full.rows.iter().zip(split.rows.iter()) {
+            assert_eq!(a.item_code, b.item_code);
+            assert_eq!(a.opening_qty.to_bits(), b.opening_qty.to_bits());
+            assert_eq!(a.opening_val.to_bits(), b.opening_val.to_bits());
+            assert_eq!(a.in_qty.to_bits(), b.in_qty.to_bits());
+            assert_eq!(a.in_val.to_bits(), b.in_val.to_bits());
+            assert_eq!(a.out_qty.to_bits(), b.out_qty.to_bits());
+            assert_eq!(a.out_val.to_bits(), b.out_val.to_bits());
+            assert_eq!(a.bal_qty.to_bits(), b.bal_qty.to_bits());
+            assert_eq!(a.bal_val.to_bits(), b.bal_val.to_bits());
+            assert_eq!(a.val_rate.to_bits(), b.val_rate.to_bits());
+        }
     }
 }
