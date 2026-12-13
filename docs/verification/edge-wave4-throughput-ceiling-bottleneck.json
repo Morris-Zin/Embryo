@@ -1,0 +1,469 @@
+{
+  "artifacts": {
+    "effective-cgroup-limits-phase1.json": {
+      "bytes": 3069,
+      "path": "docs/verification/wave4-throughput-ceiling/effective-cgroup-limits-phase1.json",
+      "sha256": "68fc9b7ca574a5dcde8156b2ab2b11e2d7bb7f1a730890252caa916a9a695750"
+    },
+    "phase1-lock-sequence.log": {
+      "bytes": 498,
+      "path": "docs/verification/wave4-throughput-ceiling/phase1-lock-sequence.log",
+      "sha256": "8ad4714b2e76df5d77d8a6b598e85d45c14803f40b9bc0df5f7def0b63db5a54"
+    },
+    "replenish-screen4-r200.json": {
+      "bytes": 448,
+      "path": "docs/verification/wave4-throughput-ceiling/replenish-screen4-r200.json",
+      "sha256": "7c433f174b3977c17867f4a7bb84367cbf6c377eba8ccf6188e7fe9af8eac828"
+    },
+    "w4t-abba2baseline-r150-20261213T052938Z-analysis.json": {
+      "bytes": 23320,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba2baseline-r150-20261213T052938Z-analysis.json",
+      "sha256": "f84236cf875f0cc370f0f01237ca8c313df21bb3b4e054424d7fdefe2d619967"
+    },
+    "w4t-abba2baseline-r150-20261213T052938Z-k6-summary.json": {
+      "bytes": 16558,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba2baseline-r150-20261213T052938Z-k6-summary.json",
+      "sha256": "4d43140a5d83a06fbf060711fba52f1bb013b40acdc2135b607c99687d0d6820"
+    },
+    "w4t-abba2baseline-r150-20261213T052938Z-scorecard.md": {
+      "bytes": 9070,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba2baseline-r150-20261213T052938Z-scorecard.md",
+      "sha256": "665490e48dff292243ac21124ab504a589665c84d89f59cd1e881399d0009c9e"
+    },
+    "w4t-abba2baseline-r150-20261213T052938Z-seasonal-verification.json": {
+      "bytes": 1145,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba2baseline-r150-20261213T052938Z-seasonal-verification.json",
+      "sha256": "5370706a2ba460178cbd505ab5074b4cf92d4499f326e156417a030edfc91965"
+    },
+    "w4t-abba3baseline-r150-20261213T054056Z-analysis.json": {
+      "bytes": 23522,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba3baseline-r150-20261213T054056Z-analysis.json",
+      "sha256": "8339f999924d82f611b79b5d776eb95b111a3d1dd4f14b2cf96321c6cb12b72c"
+    },
+    "w4t-abba3baseline-r150-20261213T054056Z-k6-summary.json": {
+      "bytes": 16464,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba3baseline-r150-20261213T054056Z-k6-summary.json",
+      "sha256": "63e38a813e50c533229416e0cda3387ae1dabd725926cc67aa53f51c8c4de397"
+    },
+    "w4t-abba3baseline-r150-20261213T054056Z-scorecard.md": {
+      "bytes": 9071,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba3baseline-r150-20261213T054056Z-scorecard.md",
+      "sha256": "ab36cde041e8e03fb679579aff6d3ac0cc52a3937095fa34a720433e297fe5fe"
+    },
+    "w4t-abba3baseline-r150-20261213T054056Z-seasonal-verification.json": {
+      "bytes": 1145,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-abba3baseline-r150-20261213T054056Z-seasonal-verification.json",
+      "sha256": "b2282c9e3e95b805749170d43c22b6e6ef4d7a5ca966dc364842ef0f532e2661"
+    },
+    "w4t-admission-only-r150-summary.json": {
+      "bytes": 3239,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-admission-only-r150-summary.json",
+      "sha256": "027b66dddca710f9006ef6c83026f787d9816f6f94b60b5c27cd258e79786e78"
+    },
+    "w4t-phase1-purchase-overlap-analysis.json": {
+      "bytes": 8460,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-phase1-purchase-overlap-analysis.json",
+      "sha256": "76097816103d71a9fe0342cbf7ed038e43738b107ec351da3972fdc1737baaab"
+    },
+    "w4t-screen1-r100-20261213T041308Z-analysis.json": {
+      "bytes": 15064,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen1-r100-20261213T041308Z-analysis.json",
+      "sha256": "8db527eb64cc22a14d9d68821788e9bf5c9a63e2b36c82523a60e9aaf202f095"
+    },
+    "w4t-screen1-r100-20261213T041308Z-container-stats.csv": {
+      "bytes": 232461,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen1-r100-20261213T041308Z-container-stats.csv",
+      "sha256": "ba696439f3e59227097d544fc56b2f9a754dbbb24af1bb3f3773bc3f835c5a97"
+    },
+    "w4t-screen1-r100-20261213T041308Z-engine-attribution.jsonl": {
+      "bytes": 1838849,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen1-r100-20261213T041308Z-engine-attribution.jsonl",
+      "sha256": "f020ab966c9254aa2cb8dc6a35dd89359c6951043e66ee13f5eb2591a92b0641"
+    },
+    "w4t-screen1-r100-20261213T041308Z-k6-summary.json": {
+      "bytes": 16448,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen1-r100-20261213T041308Z-k6-summary.json",
+      "sha256": "f3609b8da25ee1ba69a46ca39a192d45e4dab22abab2e1f94eae748ec132fb21"
+    },
+    "w4t-screen1-r100-20261213T041308Z-scorecard.md": {
+      "bytes": 9084,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen1-r100-20261213T041308Z-scorecard.md",
+      "sha256": "22d4f47b9bd1c501f9c2226b1e18e850ac2a7c348e7aa1f4cd87ce0afd7093a6"
+    },
+    "w4t-screen1-r100-20261213T041308Z-seasonal-verification.json": {
+      "bytes": 1136,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen1-r100-20261213T041308Z-seasonal-verification.json",
+      "sha256": "ee53c0197137de4e56d00f3885cc7d931fa6da847a6989cb041a909fdb153281"
+    },
+    "w4t-screen2-r120-20261213T043148Z-analysis.json": {
+      "bytes": 23678,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen2-r120-20261213T043148Z-analysis.json",
+      "sha256": "0264baf2332b779725255c3d37be886af4664b8c9e777520b3885f5eea36d26c"
+    },
+    "w4t-screen2-r120-20261213T043148Z-container-stats.csv": {
+      "bytes": 236807,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen2-r120-20261213T043148Z-container-stats.csv",
+      "sha256": "64bc20ad726ff51279abb093dd6362177fd30911a9e5481a25b24482ed77501b"
+    },
+    "w4t-screen2-r120-20261213T043148Z-engine-attribution.jsonl": {
+      "bytes": 1359366,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen2-r120-20261213T043148Z-engine-attribution.jsonl",
+      "sha256": "fdd9234f2557d457e673837e8138fb2078a83fc535fac8229cf6cc17cc684451"
+    },
+    "w4t-screen2-r120-20261213T043148Z-k6-summary.json": {
+      "bytes": 16477,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen2-r120-20261213T043148Z-k6-summary.json",
+      "sha256": "85194b73eca8eb0e9db8d76efe05a60a3b52b0b485a80637ccf406620abc2b76"
+    },
+    "w4t-screen2-r120-20261213T043148Z-scorecard.md": {
+      "bytes": 9059,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen2-r120-20261213T043148Z-scorecard.md",
+      "sha256": "3a8b397bc40155a9f49ab74fe9bc7ce6b13c3cf3efcaaada4642426bdcdc630a"
+    },
+    "w4t-screen2-r120-20261213T043148Z-seasonal-verification.json": {
+      "bytes": 1136,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen2-r120-20261213T043148Z-seasonal-verification.json",
+      "sha256": "03ca436194696336361e6fdfd6f102a3f4a803dde52b901be1585064fdeaeb06"
+    },
+    "w4t-screen3-r150-20261213T044325Z-analysis.json": {
+      "bytes": 24209,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-analysis.json",
+      "sha256": "52354fc66f721b6fd064b420a6643b4efa85a9f7f27234ff3f64da5f1d0768dd"
+    },
+    "w4t-screen3-r150-20261213T044325Z-container-stats.csv": {
+      "bytes": 234128,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-container-stats.csv",
+      "sha256": "0e5bbd0a67ba22790ff169f93e8f75fc08cdd192e97e6614f9fcc0b41a8c3adf"
+    },
+    "w4t-screen3-r150-20261213T044325Z-engine-attribution.jsonl": {
+      "bytes": 1427279,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-engine-attribution.jsonl",
+      "sha256": "99a5aef309eb2710a9a1653206330e11f7714907d3b05ca2148684f9a018ffd8"
+    },
+    "w4t-screen3-r150-20261213T044325Z-k6-summary.json": {
+      "bytes": 16690,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-k6-summary.json",
+      "sha256": "de6a83ce0a1ea794b50c5072d0e142a61a7069fb86a0563655d75013dcba84d0"
+    },
+    "w4t-screen3-r150-20261213T044325Z-lockprobe-analysis.json": {
+      "bytes": 14458,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-lockprobe-analysis.json",
+      "sha256": "5e2911be4d09c86b640c52e2b2a1c698c94c710ac65fface5205335ecffad2ba"
+    },
+    "w4t-screen3-r150-20261213T044325Z-lockprobe.jsonl": {
+      "bytes": 727357,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-lockprobe.jsonl",
+      "sha256": "a0230b3a4e624c5ec6fc8f4cd1af7f49f96feec0f3475a33acb8486dd1e2e0df"
+    },
+    "w4t-screen3-r150-20261213T044325Z-scorecard.md": {
+      "bytes": 9151,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-scorecard.md",
+      "sha256": "c502e4efcee831cdf005bc7c641882071a50f8d86a35319a0e9737b63d1ac67a"
+    },
+    "w4t-screen3-r150-20261213T044325Z-seasonal-verification.json": {
+      "bytes": 1139,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen3-r150-20261213T044325Z-seasonal-verification.json",
+      "sha256": "ffc484507ce81a037a4b9b9c955eaebb9241aba0e8d48ba5814e9a61635be1ac"
+    },
+    "w4t-screen4-r200-20261213T060841Z-analysis.json": {
+      "bytes": 23574,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-analysis.json",
+      "sha256": "c5911f8753347bebf1d879c9ec5217c5cbcd55bdcdea88e1d905901f6be02a60"
+    },
+    "w4t-screen4-r200-20261213T060841Z-container-stats.csv": {
+      "bytes": 230612,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-container-stats.csv",
+      "sha256": "05c0f6e8fad1727e004a73cc4bff08f65d3bd8ee12db95b815f712207fede836"
+    },
+    "w4t-screen4-r200-20261213T060841Z-engine-attribution.jsonl": {
+      "bytes": 1513848,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-engine-attribution.jsonl",
+      "sha256": "82e9906ebe13e61610484329f603579239d3570eff76688eec1c8c8d10e87f0b"
+    },
+    "w4t-screen4-r200-20261213T060841Z-k6-summary.json": {
+      "bytes": 16615,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-k6-summary.json",
+      "sha256": "7a644779f160b21302e03ce5e9fc522b4689a6b490b6d7a2de7e5242653cf54f"
+    },
+    "w4t-screen4-r200-20261213T060841Z-pool-starvation-analysis.json": {
+      "bytes": 16680,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-pool-starvation-analysis.json",
+      "sha256": "441e1caaeab30a6855d231e62d0144ec0926711f52caef07d09e664df8f4ee07"
+    },
+    "w4t-screen4-r200-20261213T060841Z-purchase-overlap-analysis.json": {
+      "bytes": 2676,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-purchase-overlap-analysis.json",
+      "sha256": "b8d9d91fab1276cd4b96417d630708c854e59c84bb36c3e52981a90aa1fcadaa"
+    },
+    "w4t-screen4-r200-20261213T060841Z-scorecard.md": {
+      "bytes": 9181,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-scorecard.md",
+      "sha256": "5b666b0981aa5d09a28e318f38a97ce184515080b3f554bfeb819991b81fae27"
+    },
+    "w4t-screen4-r200-20261213T060841Z-seasonal-verification.json": {
+      "bytes": 1145,
+      "path": "docs/verification/wave4-throughput-ceiling/w4t-screen4-r200-20261213T060841Z-seasonal-verification.json",
+      "sha256": "200544ba8b3dbc68c30f2c0191335e08e9a538e317c8de6b5c9cc6beb0e63ce2"
+    }
+  },
+  "bottleneck_attribution": {
+    "causal_interpretation": "CPU, commit I/O, memory, nginx admission, Edge CPU and scheduler work do not explain the failing shape. Python writes are the dominant blocking class, but Edge->Edge exclusive hot-Item serialization is also material. The immediate user-visible failure is a cascade: long stock-write lock critical sections lengthen Rust write occupancy of the two foreground Edge database connections, starving searches and eventually dropping offered load. This evidence supports the ADR-0017 combined candidate: move Python-on-Python waiting outside database transactions with bounded Python stock-write admission and remove avoidable Rust-on-Rust exclusive Item serialization with ADR-0003 ordinary-sale locking.",
+    "exact_once_control": "even in the failing 200/min screen, independent direct-MariaDB verification found all 2008 started vouchers exactly once with zero missing, duplicate, rejected or unresolved outcomes; correctness failure is not the limiter",
+    "first_saturating_resource": "hot-Item transactional lock serialization cascading into foreground Edge pool occupancy: Python Oracle stock writers hold exclusive Item locks through long purchase/fallback posting transactions, legacy Rust sales and transfers also serialize on the same exclusive Item locks, and the waiting Rust writes occupy the two foreground database connections long enough to starve searches",
+    "lock_evidence": {
+      "dominant_object": "the 200/min sparse lock groups are dominated by tabItem PRIMARY X KM-00001 with 191 weighted samples; the next group is a purchase series lock with only 20",
+      "scaling": "InnoDB row-lock time rose from 94.293 ms/wall-second at 120/min, to 122.538-136.098 ms/wall-second in clean unprobed 150/min baseline runs, to 443.442 ms/wall-second at 200/min (670 waits, 281.142 lock-wait seconds over 634 seconds)",
+      "statement_evidence": "waiting statements include the Rust batched Item/Bin lock SELECT (SELECT 1 AS __rs) and the Python hook/ERP batch Item lock SELECT on the same hot Item; blockers include long Python purchase posting transactions",
+      "wait_pair_classification": "in 147 engine-attribution wait-row observations at 200/min, requester->blocker classes were Edge->Python 94, Edge->Edge 27, Python->Python 16, and Python->Edge 10; thus 120/147 (81.6%) involved a Python participant and 94/147 (63.9%) were Rust requests waiting behind Python"
+    },
+    "python_write_correlation": {
+      "activity": "at 200/min purchase receipt/invoice writes were active for 44.81% of wall time; 63 of 200 Python writes overlapped another Python write",
+      "pool_cascade": "write intervals were busy for 63.66% of the event window and multi-write intervals for 35.13%; every slow search (163/163) had at least two writes overlapping for the majority of its interval and completed within 500 ms of a write completion",
+      "sale10": "200/min sale10 duration was mean 410.530 ms/p95 1497 ms when a Python purchase write was active at submit start versus mean 158.267 ms/p95 432 ms without one; 79.29% of sale10 completions at or above 500 ms started during a Python write",
+      "sale50": "200/min sale50 duration was mean 668.728 ms/p95 1943 ms with a Python write active versus mean 266.286 ms/p95 1251 ms without one; 72.73% of sale50 completions at or above 500 ms started during a Python write",
+      "search": "200/min search duration was mean 203.575 ms/p95 852 ms with a Python write active versus mean 101.330 ms/p95 161 ms without one; 77.91% of searches at or above 300 ms started during a Python write",
+      "transfer": "200/min transfer duration was mean 666.074 ms/p95 2107 ms with a Python write active versus mean 324.087 ms/p95 1562 ms without one; 85.51% of transfer completions at or above 500 ms started during a Python write"
+    },
+    "resource_negative_controls": {
+      "admission": "no nginx or Edge admission rejection occurred in the baseline screen; the five dropped iterations are downstream of service-time/lock convoys, not configured admission rejection",
+      "cpu": "200/min total service CPU averaged 0.6584 of 2 cgroup cores; Edge 0.0091, backend 0.3071, MariaDB 0.3274, scheduler 0.0001; no container CPU throttling was observed",
+      "database_io": "InnoDB log waits remained zero; data fsyncs averaged 28.73/s at 200/min, so redo/fsync admission is not the first limiter",
+      "edge_and_scheduler": "Edge CPU stayed below 0.01 core, foreground scheduler ticks were zero because the wave-3 isolated scheduler topology was active, and the scheduler service averaged 0.0001 core",
+      "memory": "no OOM kill or restart occurred; backend peak was 172.453 of 256 MiB and MariaDB peak 297.047 of 384 MiB"
+    }
+  },
+  "ceiling_interpretation": {
+    "first_tested_failing_rate_vouchers_per_minute": 200,
+    "measured_passing_rate_vouchers_per_minute": 150,
+    "minimum_gain_if_candidate_passes_first_failing_rate": "33.3% over the measured passing rate",
+    "r150_instrumentation_correction": "the first r150 screen is retained only as diagnostic evidence; its 0.2 s lock probe materially contaminated timing, so it is not counted as a failing-rate measurement",
+    "untested_interval": "(150,200) vouchers/min"
+  },
+  "limitations": [
+    "rates between 150/min and 200/min were not tested; the measured ceiling is therefore the interval (150,200), with 150/min the highest measured passing rate and 200/min the first tested failing rate",
+    "the first r150 screen with the 0.2 s lock probe is instrumented diagnostic evidence only and is not used for the rate decision",
+    "the r200 baseline screen used the transparent savedocs-through-Edge routing control rather than the original nginx direct route; this control is held constant in the paired ABBA and the direct proxy adds no admission or Oracle behavior in the baseline",
+    "purchase-write overlap correlations use request start-to-completion intervals and therefore include queueing/network time as well as database lock hold time",
+    "the preliminary admission-only r150 sequence is not a phase-2 validation because it was not at the failing rate and the candidate mistakenly still used the legacy lock protocol",
+    "two clean r150 repetitions bound noise sufficiently to reject the invalid instrumented failure but do not prove every untested rate below 200/min"
+  ],
+  "materiality": {
+    "evidence": "Python stock writes are active for 44.81% of wall time at the failing rate, 81.6% of sampled lock-wait rows involve a Python participant, and 73-86% of slow sale/transfer tails begin while one is active. Passing the first failing 200/min rate would be a 33.3% gain over the measured 150/min passing rate.",
+    "threshold": "the target must account for at least 15% of the limit or project at least a 10% ceiling gain",
+    "threshold_met": true
+  },
+  "objective": {
+    "gate_interpretation": "The seasonal evaluator is retained as evidence, but baseline-only cashier screens intentionally omit margin/recovery phases and therefore always fail nonprimary seasonal gates. k6 exit 99 can also reflect stricter transfer/purchase thresholds. Consistent with the wave-3 receipt, the rate decision uses only the explicit primary gates above; purchase and transfer latencies are recorded as nonprimary evidence.",
+    "metric": "highest steady scheduled-arrival seasonal voucher rate sustained for ten measured minutes on the private cgroup-limited 2 vCPU / 2 GiB radical topology",
+    "primary_gates": [
+      "all scheduled vouchers complete exactly once; zero missing, duplicate, rejected or unresolved vouchers",
+      "zero dropped iterations, OOM kills or container restarts",
+      "10-line sale submit-to-committed-confirmation p95 < 1500 ms",
+      "search p95 < 300 ms"
+    ],
+    "slug": "edge-wave4-throughput-ceiling",
+    "starting_qualified_rate_vouchers_per_minute": 85
+  },
+  "rate_screening": [
+    {
+      "completed": 1007,
+      "container_restarts": 0,
+      "dropped_iterations": 0,
+      "duplicates": 0,
+      "max_observed_backlog": 7,
+      "missing": 0,
+      "note": "the initial evaluator had a transient verifier root-access error; the independent direct-MariaDB verifier was rerun and the regenerated scorecard now records PASS",
+      "oom_kills": 0,
+      "primary_result": "pass",
+      "purchase_invoice_p95_ms": 1089,
+      "purchase_receipt_p95_ms": 2121,
+      "rate_vouchers_per_minute": 100,
+      "rejected": 0,
+      "run_id": "w4t-screen1-r100-20261213T041308Z",
+      "sale10_p95_ms": 268,
+      "search_p95_ms": 59,
+      "started": 1007,
+      "total_cpu_avg_cores": 0.3523,
+      "transfer_p95_ms": 969,
+      "unknown": 0
+    },
+    {
+      "completed": 1201,
+      "container_restarts": 0,
+      "dropped_iterations": 0,
+      "duplicates": 0,
+      "innodb_row_lock_ms_per_wall_second": 94.293,
+      "innodb_row_lock_waits": 190,
+      "max_observed_backlog": 10,
+      "missing": 0,
+      "oom_kills": 0,
+      "primary_result": "pass",
+      "purchase_invoice_p95_ms": 2259,
+      "purchase_receipt_p95_ms": 2849,
+      "rate_vouchers_per_minute": 120,
+      "rejected": 0,
+      "run_id": "w4t-screen2-r120-20261213T043148Z",
+      "sale10_p95_ms": 433,
+      "search_p95_ms": 61,
+      "started": 1201,
+      "total_cpu_avg_cores": 0.4013,
+      "transfer_p95_ms": 728,
+      "unknown": 0
+    },
+    {
+      "completed": 1508,
+      "container_restarts": 0,
+      "dropped_iterations": 2,
+      "duplicates": 0,
+      "innodb_row_lock_ms_per_wall_second": 219.4795,
+      "innodb_row_lock_waits": 331,
+      "instrumentation_correction": "W4_LOCKPROBE=1 ran a docker exec information_schema probe every 0.2 s only in this run. The two dropped iterations and elevated CPU/memory/search tail are not accepted as a rate decision because two subsequent unprobed legacy-baseline r150 runs passed all primary gates with zero drops.",
+      "max_observed_backlog": 11,
+      "missing": 0,
+      "nonprimary_note": "sale10 and search still passed aggregate primary latency gates; transfer/purchase p95 exceeded the stricter nonprimary seasonal thresholds",
+      "oom_kills": 0,
+      "primary_result": "invalid_instrumented_no_rate_decision",
+      "purchase_invoice_p95_ms": 2523,
+      "purchase_receipt_p95_ms": 2823,
+      "rate_vouchers_per_minute": 150,
+      "rejected": 0,
+      "run_id": "w4t-screen3-r150-20261213T044325Z",
+      "sale10_p95_ms": 636,
+      "search_p95_ms": 208,
+      "started": 1508,
+      "total_cpu_avg_cores": 0.6823,
+      "transfer_p95_ms": 1737,
+      "unknown": 0
+    },
+    {
+      "completed": 3008,
+      "dropped_iterations": 0,
+      "duplicates": 0,
+      "evidence_runs": [
+        {
+          "completed": 1500,
+          "dropped_iterations": 0,
+          "innodb_row_lock_ms_per_wall_second": 122.5383,
+          "max_observed_backlog": 8,
+          "rejected": 0,
+          "run_id": "w4t-abba2baseline-r150-20261213T052938Z",
+          "sale10_p95_ms": 441.0,
+          "search_p95_ms": 61.0,
+          "started": 1500,
+          "total_cpu_avg_cores": 0.4706,
+          "unknown": 0,
+          "verification_passed": true
+        },
+        {
+          "completed": 1508,
+          "dropped_iterations": 0,
+          "innodb_row_lock_ms_per_wall_second": 136.0984,
+          "max_observed_backlog": 8,
+          "rejected": 0,
+          "run_id": "w4t-abba3baseline-r150-20261213T054056Z",
+          "sale10_p95_ms": 414.0,
+          "search_p95_ms": 63.0,
+          "started": 1508,
+          "total_cpu_avg_cores": 0.474,
+          "unknown": 0,
+          "verification_passed": true
+        }
+      ],
+      "missing": 0,
+      "note": "clean legacy-baseline repetitions from the preliminary ABBA sequence; each used the same pristine fixture, baseline Edge binary, legacy lock protocol, isolated scheduler topology, and transparent savedocs-through-Edge routing control",
+      "primary_result": "pass",
+      "rate_vouchers_per_minute": 150,
+      "rejected": 0,
+      "sale10_p95_ms_values": [
+        441.0,
+        414.0
+      ],
+      "search_p95_ms_values": [
+        61.0,
+        63.0
+      ],
+      "started": 3008,
+      "unknown": 0
+    },
+    {
+      "completed": 2008,
+      "container_restarts": 0,
+      "dropped_iterations": 5,
+      "duplicates": 0,
+      "innodb_row_lock_ms_per_wall_second": 443.4416,
+      "innodb_row_lock_waits": 670.0,
+      "max_observed_backlog": 14,
+      "missing": 0,
+      "nonprimary_note": "sale10 still passed the aggregate primary latency gate; transfer/purchase p95 exceeded stricter nonprimary seasonal thresholds",
+      "oom_kills": 0,
+      "primary_failures": [
+        "k6 reported 5 dropped iterations, so offered load was not sustained without loss",
+        "search p95 was 646 ms, exceeding the 300 ms primary gate"
+      ],
+      "primary_result": "fail",
+      "purchase_invoice_p95_ms": 2398.0,
+      "purchase_receipt_p95_ms": 3312.0,
+      "rate_vouchers_per_minute": 200,
+      "rejected": 0,
+      "run_id": "w4t-screen4-r200-20261213T060841Z",
+      "sale10_p95_ms": 1038.0,
+      "search_p95_ms": 646.0,
+      "started": 2008,
+      "total_cpu_avg_cores": 0.6584,
+      "transfer_p95_ms": 1911.0,
+      "unknown": 0,
+      "verification_passed": true
+    }
+  ],
+  "schema_version": 1,
+  "selected_phase2_change": {
+    "admission_only_control": "a preliminary r150 admission-only/legacy-lock sequence, run before the ADR-0003 configuration wiring was corrected, did not improve sale10 p95 (candidate 512/779 ms versus baseline 441/414 ms) and produced four drops in the second candidate arm. It is not a valid failing-rate validation, but it is retained as evidence that admission alone is not the claimed fix",
+    "change": "ADR-0017 combined stock-write concurrency architecture: enable ADR-0003 shared-Item/exclusive-Bin locking for eligible ordinary sales and route stock-posting savedocs plus fallback counter writes through a separate bounded one-permit python-stock-write Edge admission lane",
+    "configuration": "one executing Python stock-write permit, bounded queue of eight, finite 30 s queue timeout; baseline keeps the legacy lock protocol and no admission",
+    "explicit_limit": "shared ordinary-sale Item locks still conflict with exclusive Python purchase/fallback writers, and a one-permit lane cannot remove conflict with a single Python writer. The experiment may therefore legitimately fail at 200/min; a null result must be reported rather than hidden",
+    "prior_null_context": "wave 2 tested this combined architecture at 85/min, but both arms already passed there and the experiment correctly found no throughput separation. Wave 4 retests it at a measured saturating rate where lock waiting is 443 ms/wall-second rather than a below-knee rate",
+    "rejected_alternatives": [
+      "increasing CPU/memory or worker counts: forbidden by the fixed 2 vCPU / 2 GiB radical profile and not supported as the first limiter",
+      "widening the foreground Edge database pool: treats the symptom of long lock waits, risks additional write concurrency inside the same envelope, and is unnecessary if lock critical sections shorten",
+      "native-write admission: already rejected/superseded by ADR-0019 and the wave-3 scheduler evidence",
+      "changing asynchronous posting semantics: violates the synchronous exact-parity contract"
+    ],
+    "why_this_change": "the Python writer is the dominant blocker, so admission moves Python-on-Python waiting outside database transactions and bounds backend concurrency; Edge->Edge hot-Item serialization is also material, so ADR-0003 removes avoidable Rust-on-Rust ordinary-sale serialization and shortens foreground pool occupancy while preserving exact Oracle execution"
+  },
+  "status": "complete_phase1_bottleneck_attribution",
+  "topology": {
+    "compose_project": "khitmee-w4-throughput",
+    "edge": "wave-3 isolated-scheduler topology; foreground Edge pool max 2; embedded scheduler disabled; separate 32 MiB scheduler service",
+    "edge_binary_sha256": "cf537b23679f0e8def7240d3b6aaca05bf8312279d8d611cff27fa40641d5f4d",
+    "measurement_instrumentation": "engine attribution sampled every 2 s in all rate decisions; the high-frequency 0.2 s lock probe was used only for the invalidated diagnostic r150 screen and was disabled for rate-decision and ABBA runs",
+    "memory_limits_mib": {
+      "backend": 256,
+      "db": 384,
+      "edge": 128,
+      "frontend": 16,
+      "redis_cache": 40,
+      "redis_queue": 24,
+      "scheduler": 32
+    },
+    "python_backend": "one unmodified ERPNext Gunicorn worker, two gthreads, 256 MiB container limit",
+    "savedocs_routing_during_screen": "r100-r150 initial screens used the original nginx direct-to-Python savedocs route with connection cap 3; the clean r150 baseline evidence and the r200 failing-rate screen used the paired transparent savedocs-through-Edge routing control with no admission in the baseline binary",
+    "slice": "khitmeew4throughput.slice; cpu.max 200000/100000; memory.max 2147483648; cpus 9,11; no swap",
+    "stock_lock_protocol": "legacy"
+  },
+  "updated_at_utc": "2026-12-13T06:24:45.578837Z",
+  "workload": {
+    "contention": "each logical minute includes a six-shop hot-item sale burst and a transfer sharing hot stock",
+    "duration_seconds_per_rate": 600,
+    "generator": "perf-suite/k6 seasonal constant-arrival-rate open model; SEASONAL_BASELINE_ONLY=1; SEASONAL_PREAUTHENTICATE_ACTORS=1; managers/export disabled",
+    "seed": "w2-cashier-throughput-v1",
+    "seed_manifest_sha256": "1811b91867d80e5afe8d44f43d5816efa9f171940cc368a97a9c9fab393d9334",
+    "target_rate_composition_per_100_vouchers": {
+      "purchase_invoice_50_lines": 5,
+      "purchase_receipt_50_lines": 5,
+      "sale_10_lines": 60,
+      "sale_200_lines": 4,
+      "sale_50_lines": 16,
+      "transfer_50_lines": 10
+    }
+  }
+}
