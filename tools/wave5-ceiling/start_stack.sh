@@ -180,14 +180,18 @@ d=json.load(open(p))
 print(json.dumps([d[k] for k in ('SEASONAL_MANAGER_WAREHOUSE_USER','SEASONAL_MANAGER_MONTHLY_USER','SEASONAL_MANAGER_DETAIL_USER','SEASONAL_MANAGER_EXPORT_USER')]))
 PY
 )"
-compose exec -T -e MANAGER_EMAILS="$MANAGERS" -w /home/frappe/frappe-bench/sites backend /home/frappe/frappe-bench/env/bin/python - "$SITE" <<"PY" >/dev/null
+ADMIN_PASSWORD_VALUE="$(sed -n 's/^ADMIN_PASSWORD=//p' "$DOCKER_DIR/.env" | tail -n 1 | tr -d '\r')"
+compose exec -T -e MANAGER_EMAILS="$MANAGERS" -e PEAKRAM_ADMIN_PASSWORD="$ADMIN_PASSWORD_VALUE" -w /home/frappe/frappe-bench/sites backend /home/frappe/frappe-bench/env/bin/python - "$SITE" <<"PY" >/dev/null
 import json, os, sys
 import frappe
+from frappe.utils.password import update_password
 frappe.init(site=sys.argv[1], sites_path="/home/frappe/frappe-bench/sites")
 frappe.connect()
 try:
     for email in json.loads(os.environ["MANAGER_EMAILS"]):
         frappe.get_doc("User", email).add_roles("Accounts User", "Accounts Manager")
+    if os.environ.get("PEAKRAM_ADMIN_PASSWORD"):
+        update_password("Administrator", os.environ["PEAKRAM_ADMIN_PASSWORD"], logout_all_sessions=True)
     frappe.db.commit()
 finally:
     frappe.destroy()
