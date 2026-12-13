@@ -389,20 +389,25 @@ fn frappe_condition_value_with_parent(
     if path.contains('(') || path.contains(')') || path.contains('[') || path.contains(']') {
         return serde_json::Value::Null;
     }
-    let mut value = root.clone();
+    let mut value = std::borrow::Cow::Borrowed(root);
     for part in path.replace("?.", ".").split('.') {
-        if part == "length" {
-            let length = match &value {
+        value = if part == "length" {
+            let length = match value.as_ref() {
                 serde_json::Value::Array(items) => items.len(),
                 serde_json::Value::String(text) => text.chars().count(),
                 _ => 0,
             };
-            value = serde_json::json!(length);
+            std::borrow::Cow::Owned(serde_json::json!(length))
         } else {
-            value = value.get(part).cloned().unwrap_or(serde_json::Value::Null);
-        }
+            match value {
+                std::borrow::Cow::Borrowed(current) => current.get(part)
+                    .map_or(std::borrow::Cow::Owned(serde_json::Value::Null), std::borrow::Cow::Borrowed),
+                std::borrow::Cow::Owned(current) => std::borrow::Cow::Owned(
+                    current.get(part).cloned().unwrap_or(serde_json::Value::Null)),
+            }
+        };
     }
-    value
+    value.into_owned()
 }
 
 pub(crate) fn frappe_condition_value(expression: &str, doc: &serde_json::Value) -> serde_json::Value {
@@ -455,7 +460,9 @@ pub(crate) fn frappe_eval_condition_expression_with_parent(
     parent: &serde_json::Value,
 ) -> bool {
     let mut evaluation_locals = std::collections::HashMap::new();
-    evaluation_locals.insert("parent".to_owned(), parent.clone());
+    if expression.contains("includes") {
+        evaluation_locals.insert("parent".to_owned(), parent.clone());
+    }
     let normalized_source = frappe_normalize_js_idioms(expression, doc, &evaluation_locals);
     let expression = frappe_strip_outer_parens(&normalized_source).trim().trim_end_matches(';').trim();
     if expression.is_empty() {

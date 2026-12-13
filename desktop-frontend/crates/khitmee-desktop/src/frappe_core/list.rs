@@ -361,7 +361,13 @@ pub(crate) fn frappe_normalize_js_idioms(expression: &str, doc: &serde_json::Val
     if normalized.contains("frappe.session.user") {
         normalized = normalized.replace("frappe.session.user", &format!("\"{session_user}\""));
     }
-    if let Ok(includes_re) = regex::Regex::new(r#"\[([^\]]*)\]\s*\.\s*includes\(([^()]+)\)"#) {
+    static INCLUDES_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"\[([^\]]*)\]\s*\.\s*includes\(([^()]+)\)"#).unwrap()
+    });
+    static QUOTED_RE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#"["']([^"']*)["']"#).unwrap());
+    if normalized.contains("includes") {
+        let includes_re = &*INCLUDES_RE;
         loop {
             let Some(found) = includes_re.find(&normalized) else { break };
             let range = found.range();
@@ -372,9 +378,8 @@ pub(crate) fn frappe_normalize_js_idioms(expression: &str, doc: &serde_json::Val
             let matched = if let Some(value) = inner_value {
                 let needle = frappe_compare_text(Some(&value));
                 let array_body = captures.get(1).map(|v| v.as_str()).unwrap_or_default().to_owned();
-                let quoted_re = regex::Regex::new(r#"["']([^"']*)["']"#).unwrap();
                 let mut found_match = false;
-                for capture in quoted_re.captures_iter(&array_body) {
+                for capture in QUOTED_RE.captures_iter(&array_body) {
                     if capture.get(1).map(|v| v.as_str()).unwrap_or_default() == needle {
                         found_match = true;
                         break;
