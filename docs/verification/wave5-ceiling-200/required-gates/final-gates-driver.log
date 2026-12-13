@@ -1,0 +1,97 @@
+ Container khitmee-w5-ceiling-frontend-1  Stopping
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Stopping
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Stopped
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Removing
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Removed
+ Container khitmee-w5-ceiling-frontend-1  Stopped
+ Container khitmee-w5-ceiling-frontend-1  Removing
+ Container khitmee-w5-ceiling-frontend-1  Removed
+ Container khitmee-w5-ceiling-khitmee-edge-1  Stopping
+ Container khitmee-w5-ceiling-khitmee-edge-1  Stopped
+ Container khitmee-w5-ceiling-khitmee-edge-1  Removing
+ Container khitmee-w5-ceiling-khitmee-edge-1  Removed
+ Container khitmee-w5-ceiling-backend-1  Stopping
+ Container khitmee-w5-ceiling-backend-1  Stopped
+ Container khitmee-w5-ceiling-backend-1  Removing
+ Container khitmee-w5-ceiling-backend-1  Removed
+ Container khitmee-w5-ceiling-configurator-1  Stopping
+ Container khitmee-w5-ceiling-configurator-1  Stopped
+ Container khitmee-w5-ceiling-configurator-1  Removing
+ Container khitmee-w5-ceiling-configurator-1  Removed
+ Container khitmee-w5-ceiling-redis-queue-1  Stopping
+ Container khitmee-w5-ceiling-db-1  Stopping
+ Container khitmee-w5-ceiling-redis-cache-1  Stopping
+ Container khitmee-w5-ceiling-redis-queue-1  Stopped
+ Container khitmee-w5-ceiling-redis-queue-1  Removing
+ Container khitmee-w5-ceiling-redis-queue-1  Removed
+ Container khitmee-w5-ceiling-redis-cache-1  Stopped
+ Container khitmee-w5-ceiling-redis-cache-1  Removing
+ Container khitmee-w5-ceiling-redis-cache-1  Removed
+ Container khitmee-w5-ceiling-db-1  Stopped
+ Container khitmee-w5-ceiling-db-1  Removing
+ Container khitmee-w5-ceiling-db-1  Removed
+ Network khitmee-w5-ceiling_default  Removing
+ Network khitmee-w5-ceiling_default  Removed
+arm=candidate edge_binary=khitmee-edge-w5-binfirst-838df706 lock_protocol=legacy stock_write_permits=1 fastpath_bin_first=1 embedded_scheduler=0 scheduler_service=1
+Starting private khitmee-w5-ceiling
+ Network khitmee-w5-ceiling_default  Creating
+ Network khitmee-w5-ceiling_default  Created
+time="2026-12-13T15:41:28Z" level=warning msg="volume \"w5t-sites\" already exists but was created for project \"khitmee-w5-throughput\" (expected \"khitmee-w5-ceiling\"). Use `external: true` to use an existing volume"
+time="2026-12-13T15:41:28Z" level=warning msg="volume \"w5t-redis-queue-data\" already exists but was created for project \"khitmee-w5-throughput\" (expected \"khitmee-w5-ceiling\"). Use `external: true` to use an existing volume"
+time="2026-12-13T15:41:28Z" level=warning msg="volume \"w5t-db-data\" already exists but was created for project \"khitmee-w5-throughput\" (expected \"khitmee-w5-ceiling\"). Use `external: true` to use an existing volume"
+ Container khitmee-w5-ceiling-redis-queue-1  Creating
+ Container khitmee-w5-ceiling-db-1  Creating
+ Container khitmee-w5-ceiling-redis-cache-1  Creating
+ Container khitmee-w5-ceiling-redis-cache-1  Created
+ Container khitmee-w5-ceiling-redis-queue-1  Created
+ Container khitmee-w5-ceiling-db-1  Created
+ Container khitmee-w5-ceiling-configurator-1  Creating
+ Container khitmee-w5-ceiling-configurator-1  Created
+ Container khitmee-w5-ceiling-backend-1  Creating
+ Container khitmee-w5-ceiling-backend-1  Created
+ Container khitmee-w5-ceiling-khitmee-edge-1  Creating
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Creating
+ Container khitmee-w5-ceiling-khitmee-edge-1  Created
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Created
+ Container khitmee-w5-ceiling-frontend-1  Creating
+ Container khitmee-w5-ceiling-frontend-1  Created
+ Container khitmee-w5-ceiling-db-1  Starting
+ Container khitmee-w5-ceiling-redis-cache-1  Starting
+ Container khitmee-w5-ceiling-redis-queue-1  Starting
+ Container khitmee-w5-ceiling-db-1  Started
+ Container khitmee-w5-ceiling-redis-queue-1  Started
+ Container khitmee-w5-ceiling-redis-cache-1  Started
+ Container khitmee-w5-ceiling-db-1  Waiting
+ Container khitmee-w5-ceiling-db-1  Healthy
+ Container khitmee-w5-ceiling-configurator-1  Starting
+ Container khitmee-w5-ceiling-configurator-1  Started
+ Container khitmee-w5-ceiling-configurator-1  Waiting
+ Container khitmee-w5-ceiling-configurator-1  Exited
+ Container khitmee-w5-ceiling-backend-1  Starting
+ Container khitmee-w5-ceiling-backend-1  Started
+ Container khitmee-w5-ceiling-configurator-1  Waiting
+ Container khitmee-w5-ceiling-configurator-1  Waiting
+ Container khitmee-w5-ceiling-configurator-1  Exited
+ Container khitmee-w5-ceiling-khitmee-edge-1  Starting
+ Container khitmee-w5-ceiling-configurator-1  Exited
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Starting
+ Container khitmee-w5-ceiling-khitmee-edge-1  Started
+ Container khitmee-w5-ceiling-frontend-1  Starting
+ Container khitmee-w5-ceiling-khitmee-scheduler-1  Started
+ Container khitmee-w5-ceiling-frontend-1  Started
+Ensuring khitmee_ops indexes/settings
+Granting seasonal manager roles
+Ensuring inventory-valid opening stock
+inventory_replenishment applied=False deficits=0 vouchers=0
+ Container khitmee-w5-ceiling-backend-1  Restarting
+ Container khitmee-w5-ceiling-khitmee-edge-1  Restarting
+ Container khitmee-w5-ceiling-khitmee-edge-1  Started
+ Container khitmee-w5-ceiling-backend-1  Started
+PRIVATE_STACK_READY http=http://127.0.0.1:39286 edge=http://127.0.0.1:39288
+2026-12-13T15:41:48Z rust_oracle_diff start
+2026-12-13T15:42:01Z rust_oracle_diff rc=0 perf_parity start
+2026-12-13T15:42:08Z perf_parity rc=0 fastcheck start
+2026-12-13T15:43:06Z fastcheck rc=1 cargo_test start
+2026-12-13T15:43:23Z cargo_test rc=0 done
+diff_rc=0 parity_rc=0 fastcheck_rc=1 cargo_rc=0
+rc=0
