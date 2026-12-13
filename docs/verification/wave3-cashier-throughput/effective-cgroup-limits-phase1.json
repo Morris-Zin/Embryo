@@ -1,0 +1,62 @@
+{
+  "containers": {
+    "khitmee-w3-cashier-backend-1": {
+      "cgroup": "/khitmeew3cashier.slice/docker-f7d3274520dff33b19615bbbcc3a828e7abc93cda3cde1d8599a1716c886349c.scope",
+      "cpu.max": "max 100000",
+      "id": "f7d3274520dff33b19615bbbcc3a828e7abc93cda3cde1d8599a1716c886349c",
+      "memory.current": "160202752",
+      "memory.max": "268435456",
+      "memory_limit_bytes": "268435456"
+    },
+    "khitmee-w3-cashier-db-1": {
+      "cgroup": "/khitmeew3cashier.slice/docker-6c2f7f435aa9be09c925c07adc95094e8fa91adb22afb7ae7e70da3b116602a0.scope",
+      "cpu.max": "max 100000",
+      "id": "6c2f7f435aa9be09c925c07adc95094e8fa91adb22afb7ae7e70da3b116602a0",
+      "memory.current": "258797568",
+      "memory.max": "402653184",
+      "memory_limit_bytes": "402653184"
+    },
+    "khitmee-w3-cashier-frontend-1": {
+      "cgroup": "/khitmeew3cashier.slice/docker-e5eaa4241628c6e3a2eff29ff69b04865da736b840856212c95ac55201a465d7.scope",
+      "cpu.max": "max 100000",
+      "id": "e5eaa4241628c6e3a2eff29ff69b04865da736b840856212c95ac55201a465d7",
+      "memory.current": "6057984",
+      "memory.max": "16777216",
+      "memory_limit_bytes": "16777216"
+    },
+    "khitmee-w3-cashier-khitmee-edge-1": {
+      "cgroup": "/khitmeew3cashier.slice/docker-7c936da257f1d6cd189e4a9199414d1b2377587b16dd6b16d64ef05ea75d4c63.scope",
+      "cpu.max": "max 100000",
+      "id": "7c936da257f1d6cd189e4a9199414d1b2377587b16dd6b16d64ef05ea75d4c63",
+      "memory.current": "30777344",
+      "memory.max": "134217728",
+      "memory_limit_bytes": "134217728"
+    },
+    "khitmee-w3-cashier-redis-cache-1": {
+      "cgroup": "/khitmeew3cashier.slice/docker-a5224b11b23b9d3dad77426cb40851112f789a5a2ab0875cb154fd0cc1f79f09.scope",
+      "cpu.max": "max 100000",
+      "id": "a5224b11b23b9d3dad77426cb40851112f789a5a2ab0875cb154fd0cc1f79f09",
+      "memory.current": "23109632",
+      "memory.max": "41943040",
+      "memory_limit_bytes": "41943040"
+    },
+    "khitmee-w3-cashier-redis-queue-1": {
+      "cgroup": "/khitmeew3cashier.slice/docker-8ced3b83bf57bb525353bc3d8d19998c9123825bf6e83d831a6acfc1832af576.scope",
+      "cpu.max": "max 100000",
+      "id": "8ced3b83bf57bb525353bc3d8d19998c9123825bf6e83d831a6acfc1832af576",
+      "memory.current": "13058048",
+      "memory.max": "25165824",
+      "memory_limit_bytes": "25165824"
+    }
+  },
+  "slice": {
+    "cpu.max": "200000 100000",
+    "cpuset.cpus.effective": "9,11",
+    "memory.current": "522252288",
+    "memory.max": "2147483648",
+    "memory.swap.max": "0",
+    "systemd_AllowedCPUs": "9 11",
+    "systemd_MemoryMax": "2147483648",
+    "systemd_MemorySwapMax": "0"
+  }
+}

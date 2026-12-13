@@ -72,7 +72,7 @@ async fn main() -> anyhow::Result<()> {
 
     let pool = MySqlPoolOptions::new()
         .max_connections(config.db_pool_max)
-        .min_connections(4)
+        .min_connections(config.db_pool_max.min(4))
         .acquire_timeout(Duration::from_secs(10))
         .idle_timeout(Duration::from_secs(300))
         .after_connect(move |conn, _meta| {
@@ -113,6 +113,26 @@ async fn main() -> anyhow::Result<()> {
     let read: Arc<dyn ReadEngine> = Arc::new(DirectReadEngine::with_config(pool.clone(), read_cfg));
     let profit: Arc<dyn ProfitEngine> = Arc::new(DirectProfitEngine::new(pool.clone()));
     let metrics = Arc::new(EdgeMetrics::default());
+
+    if config.scheduler_only {
+        let mut ticker = tokio::time::interval(Duration::from_secs(config.scheduler_interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tracing::info!(
+            interval_secs = config.scheduler_interval_secs,
+            "khitmee-edge scheduler-only loop listening"
+        );
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    metrics.scheduler_ticks_total.fetch_add(1, Ordering::Relaxed);
+                    if let Err(err) = profit.tick_dirty_rebuilder().await {
+                        tracing::warn!(error = %err, "scheduler dirty-rebuilder tick failed");
+                    }
+                }
+                _ = shutdown_signal() => return Ok(()),
+            }
+        }
+    }
 
     // Lightweight Tokio background scheduler replacing the 96 MiB Python `scheduler` container.
     if config.scheduler_enabled {
@@ -263,6 +283,7 @@ mod tests {
             redis_cache_url: "redis://127.0.0.1:6379/0".to_string(),
             stock_lock_protocol: StockLockProtocol::Legacy,
             scheduler_enabled: false,
+            scheduler_only: false,
             scheduler_interval_secs: 60,
             ignore_csrf: false,
             parity_internal_enabled: false,

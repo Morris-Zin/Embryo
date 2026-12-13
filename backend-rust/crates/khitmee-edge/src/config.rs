@@ -27,6 +27,7 @@ pub struct EdgeConfig {
     pub stock_lock_protocol: StockLockProtocol,
     pub ignore_csrf: bool,
     pub scheduler_enabled: bool,
+    pub scheduler_only: bool,
     pub scheduler_interval_secs: u64,
     pub parity_internal_enabled: bool,
     pub parity_token: Option<String>,
@@ -106,7 +107,9 @@ impl EdgeConfig {
             .unwrap_or_else(|| json_truthy(&site_cfg, "ignore_csrf") || json_truthy(&common_cfg, "ignore_csrf"));
 
         let search_only = env_bool("KHITMEE_SEARCH_ONLY").unwrap_or(false);
-        let scheduler_enabled = env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true) && !search_only;
+        let scheduler_only = env_bool("KHITMEE_SCHEDULER_ONLY").unwrap_or(false) && !search_only;
+        let scheduler_enabled =
+            (scheduler_only || env_bool("KHITMEE_SCHEDULER_ENABLED").unwrap_or(true)) && !search_only;
         let scheduler_interval_secs = std::env::var("KHITMEE_SCHEDULER_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -161,6 +164,7 @@ impl EdgeConfig {
             stock_lock_protocol,
             ignore_csrf,
             scheduler_enabled,
+            scheduler_only,
             scheduler_interval_secs,
             parity_internal_enabled,
             parity_token,

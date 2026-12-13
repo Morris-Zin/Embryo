@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-13T00:23:11.699652Z","level":"INFO","fields":{"message":"khitmee-edge scheduler-only loop listening","interval_secs":60},"target":"khitmee_edge"}
+{"timestamp":"2026-12-13T00:33:51.892815Z","level":"INFO","fields":{"message":"khitmee-edge shutting down gracefully"},"target":"khitmee_edge"}

@@ -217,6 +217,7 @@ fn bench_state(oracle_url: String) -> AppState {
         stock_lock_protocol: StockLockProtocol::Legacy,
         ignore_csrf: false,
         scheduler_enabled: false,
+        scheduler_only: false,
         scheduler_interval_secs: 60,
         parity_internal_enabled: false,
         parity_token: None,
