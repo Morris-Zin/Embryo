@@ -374,6 +374,7 @@ fn golden_oracle_sale_vectors_match_erpnext_to_the_penny() {
                 selling: true,
                 enabled: true,
                 currency: Some(currency.to_string()),
+                price_not_uom_dependent: false,
             }),
             payment_mode: payment_mode.as_ref().map(|m| ModeOfPaymentSnapshot {
                 name: m.clone(),

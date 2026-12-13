@@ -140,10 +140,25 @@ class TestItemCatalogCache(unittest.TestCase):
 
 		search._load_item_catalog_rows()
 
+		self.assertEqual(len(queries), 2)
 		self.assertIn("ORDER BY item.name", queries[0])
-		self.assertIn("parentfield = 'barcodes'", queries[0])
-		self.assertIn("GROUP_CONCAT(barcode ORDER BY barcode SEPARATOR ' ')", queries[0])
+		self.assertNotIn("GROUP_CONCAT", queries[0])
+		self.assertIn("parentfield = 'barcodes'", queries[1])
 		self.assertIn("item.disabled = 0 AND item.has_variants = 0", queries[0])
+
+	def test_catalog_loader_preserves_barcodes_containing_spaces(self):
+		def fake_sql(sql, params=None, **kwargs):
+			if "SELECT barcode.parent, barcode.barcode" in sql:
+				return [AttrDict(parent="PEN", barcode="BOX 222")]
+			return [("PEN", "PEN", "Pen", "Piece", "Stationery", "")]
+
+		with patch.object(search.frappe.db, "sql", side_effect=fake_sql):
+			rows = search._load_item_catalog_rows()
+
+		self.assertEqual(rows[0][6], "BOX 222")
+		self.assertEqual(rows[0][8], ("BOX 222",))
+		catalog = search._build_item_catalog(rows)
+		self.assertEqual(catalog["exact_barcode_map"]["box 222"], "PEN")
 
 	def test_ranking_is_exact_barcode_then_prefix_then_substring(self):
 		catalog = search._build_item_catalog(catalog_rows())
@@ -309,6 +324,25 @@ class TestItemCatalogCache(unittest.TestCase):
 			item, = search.search_items("22", "W", "PL", match_barcode_uom="1")["items"]
 			self.assertNotIn("uom", item)
 			get_barcode.assert_not_called()
+
+	def test_spaced_barcode_search_returns_the_matched_box_uom(self):
+		catalog = search._build_item_catalog([
+			("PEN", "PEN", "Pen", "Piece", "Stationery", "", "BOX 222", "BOX 222", ("BOX 222",)),
+		])
+
+		with (
+			patch.object(search, "_get_item_catalog", return_value=catalog),
+			patch.object(search, "_validate_warehouse"),
+			patch.object(search, "_validate_price_list"),
+			patch.object(search, "_item_permission_restrictions_active", return_value=False),
+			patch.object(search.frappe.db, "get_value", return_value=AttrDict(barcode="BOX 222", uom="Box"), create=True),
+			patch.object(search.frappe.db, "sql", return_value=[
+				AttrDict(row_kind="price", item_code="PEN", price_list_rate=4500, uom="Box", customer=""),
+			]),
+		):
+			item, = search.search_items("BOX 222", "W", "PL", match_barcode_uom="1")["items"]
+
+		self.assertEqual((item["barcode"], item["uom"], item["rate"]), ("BOX 222", "Box", 4500))
 
 	def test_missing_price_list_is_rejected_for_default_sales_search(self):
 		with (
@@ -669,6 +703,59 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		self.assertEqual(result[0].actual_qty, 12)
 		self.assertEqual(result[1].rate, 0)
 		self.assertEqual(result[1].actual_qty, 4)
+
+	def test_stock_uom_price_fallback_scales_alternate_uom_quote(self):
+		rows = [AttrDict(item_code="PEN", stock_uom="Piece", uom="Box")]
+
+		def fake_sql(sql, params=None, **kwargs):
+			if "tabUOM Conversion Detail" in sql:
+				return [AttrDict(parent="PEN", uom="Box", conversion_factor=10)]
+			return [
+				AttrDict(row_kind="price", item_code="PEN", price_list_rate=500, uom="Piece", customer=""),
+				AttrDict(row_kind="bin", item_code="PEN", actual_qty=20),
+			]
+
+		with (
+			patch.object(search.frappe.db, "sql", side_effect=fake_sql),
+			patch.object(search.frappe, "get_cached_value", return_value=0),
+		):
+			result = search._fetch_rates_and_quantities(rows, "WH-1", "Standard Selling")
+
+		self.assertEqual(result[0].rate, 5000)
+		self.assertEqual(result[0].actual_qty, 20)
+
+	def test_price_not_uom_dependent_list_disables_stock_rate_scaling(self):
+		rows = [AttrDict(item_code="PEN", stock_uom="Piece", uom="Box")]
+
+		def fake_sql(sql, params=None, **kwargs):
+			if "tabUOM Conversion Detail" in sql:
+				raise AssertionError("conversion factors are not needed for UOM-independent prices")
+			return [AttrDict(row_kind="price", item_code="PEN", price_list_rate=500, uom="Piece", customer="")]
+
+		with (
+			patch.object(search.frappe.db, "sql", side_effect=fake_sql),
+			patch.object(search.frappe, "get_cached_value", return_value=1),
+		):
+			result = search._fetch_rates_and_quantities(rows, "WH-1", "Standard Selling")
+
+		self.assertEqual(result[0].rate, 500)
+
+	def test_exact_alternate_uom_price_wins_over_customer_stock_uom_price(self):
+		rows = [AttrDict(item_code="PEN", stock_uom="Piece", uom="Box")]
+		queries = []
+
+		def fake_sql(sql, params=None, **kwargs):
+			queries.append(sql)
+			return [
+				AttrDict(row_kind="price", item_code="PEN", price_list_rate=500, uom="Piece", customer="Bob"),
+				AttrDict(row_kind="price", item_code="PEN", price_list_rate=4500, uom="Box", customer=""),
+			]
+
+		with patch.object(search.frappe.db, "sql", side_effect=fake_sql):
+			result = search._fetch_rates_and_quantities(rows, "WH-1", "Standard Selling", customer="Bob")
+
+		self.assertEqual(result[0].rate, 4500)
+		self.assertEqual(len(queries), 1)
 
 class TestRankCache(unittest.TestCase):
 	def setUp(self):
