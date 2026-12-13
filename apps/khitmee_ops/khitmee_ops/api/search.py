@@ -672,7 +672,7 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 			NULL AS packing_unit
 		FROM `tabBin`
 		WHERE warehouse = %s AND item_code IN ({placeholders})
-		ORDER BY customer DESC, valid_from DESC, uom DESC
+		ORDER BY customer DESC, valid_from DESC, uom DESC, packing_unit DESC
 		""",
 		[price_list, *item_codes, posting_date, posting_date, customer or "", warehouse, *item_codes],
 		as_dict=True,

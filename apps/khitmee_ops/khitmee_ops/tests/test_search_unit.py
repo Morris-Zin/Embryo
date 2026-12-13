@@ -297,7 +297,7 @@ class TestItemCatalogCache(unittest.TestCase):
 		self.assertEqual(result["items"][0]["actual_qty"], 7)
 
 	def test_sales_search_quotes_eligible_item_prices(self):
-		fixtures = [("INK", "444", "Bob", 600), ("CLIP", "555", "Ann", 125), ("BAG", "666", "Bob", 900)]
+		fixtures = [("INK", "444", "Bob", 600), ("CLIP", "555", "Ann", 125), ("BAG", "666", "Bob", 800)]
 		catalog = search._build_item_catalog([
 			{
 				"name": code, "item_code": code, "item_name": code, "stock_uom": "Piece",
@@ -324,6 +324,7 @@ class TestItemCatalogCache(unittest.TestCase):
 					('CLIP', 140, 'Piece', 'Ann', NULL, '2026-12-02', NULL, 0, '2026-10-01'),
 					('CLIP', 150, 'Piece', 'Ann', NULL, '2026-11-01', '2026-11-30', 0, '2026-11-01'),
 					('BAG', 900, 'Piece', NULL, NULL, NULL, NULL, NULL, '2026-01-01'),
+					('BAG', 800, 'Piece', 'Bob', NULL, NULL, NULL, 0, '2026-01-03'),
 					('BAG', 750, 'Piece', 'Bob', NULL, NULL, NULL, 10, '2026-01-02'),
 					('BAG', 700, 'Piece', 'Ann', NULL, '2026-11-01', NULL, 10, '2026-11-01');
 			""")
@@ -348,7 +349,7 @@ class TestItemCatalogCache(unittest.TestCase):
 						self.assertEqual((item["item_code"], item["rate"]), (code, expected_rate))
 						if code == "BAG":
 							self.assertEqual(item["packing_rates"], [
-								{"packing_unit": 10, "rate": 750}, {"packing_unit": 0, "rate": 900},
+								{"packing_unit": 10, "rate": 750}, {"packing_unit": 0, "rate": 800},
 							])
 						else:
 							self.assertNotIn("packing_rates", item)
