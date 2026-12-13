@@ -17,7 +17,9 @@ use sqlx::{MySql, MySqlConnection, Pool, Row};
 use crate::ProfitConfig;
 use crate::report_spool::QueryReportJsonSpoolWriter;
 use crate::rounding::{flt, site_now};
-use crate::sql_batch::{row_i64, row_u64};
+use crate::sql_batch::{
+    raw_fetch_all_conn, raw_fetch_all_pool, row_i64, row_u64, sql_in_list, sql_quote, sql_quote_date,
+};
 use crate::stock_snapshot::{
     STOCK_SNAPSHOT_SCHEMA_VERSION, StockSnapshotRow, StockSnapshotStamp, format_timestamp,
     hash_adjustment_vouchers, hash_reco_counts, list_candidate_dates, resolve_snapshot_dir,
@@ -868,38 +870,39 @@ async fn verify_repost_triggers_on_conn(conn: &mut MySqlConnection) -> Result<bo
     Ok(found == REQUIRED_RIV_TRIGGERS.len())
 }
 
-fn covering_prefix_digest_sql(warehouse_count: usize) -> String {
-    let mut sql = String::from(
+fn covering_prefix_digest_raw_sql(
+    company: &str,
+    sorted_descendants: &[String],
+    snapshot_date: NaiveDate,
+) -> String {
+    format!(
         "SELECT COUNT(*) AS `sle_count`, \
          MIN(`posting_date`) AS `min_posting_date`, \
          COALESCE(BIT_XOR(CRC32(CONCAT(`warehouse`, '|', `posting_date`, '|', `name`))), 0) AS `sle_pk_digest` \
          FROM `tabStock Ledger Entry` \
-         WHERE `company` = ? AND `is_cancelled` = 0 AND `warehouse` IN (",
-    );
-    for idx in 0..warehouse_count {
-        if idx > 0 {
-            sql.push(',');
-        }
-        sql.push('?');
-    }
-    sql.push_str(") AND `posting_date` <= ?");
-    sql
+         WHERE `company` = {} AND `is_cancelled` = 0 AND `warehouse` IN ({}) AND `posting_date` <= {}",
+        sql_quote(company),
+        sql_in_list(sorted_descendants),
+        sql_quote_date(snapshot_date),
+    )
 }
 
-fn covering_tail_count_sql(warehouse_count: usize) -> String {
-    let mut sql = String::from(
+fn covering_tail_count_raw_sql(
+    company: &str,
+    sorted_descendants: &[String],
+    start_from: NaiveDate,
+    to_date: NaiveDate,
+) -> String {
+    format!(
         "SELECT COUNT(*) AS `tail_rows` \
          FROM `tabStock Ledger Entry` \
-         WHERE `company` = ? AND `is_cancelled` = 0 AND `warehouse` IN (",
-    );
-    for idx in 0..warehouse_count {
-        if idx > 0 {
-            sql.push(',');
-        }
-        sql.push('?');
-    }
-    sql.push_str(") AND `posting_date` >= ? AND `posting_date` <= ?");
-    sql
+         WHERE `company` = {} AND `is_cancelled` = 0 AND `warehouse` IN ({}) \
+           AND `posting_date` >= {} AND `posting_date` <= {}",
+        sql_quote(company),
+        sql_in_list(sorted_descendants),
+        sql_quote_date(start_from),
+        sql_quote_date(to_date),
+    )
 }
 
 async fn covering_tail_row_count(
@@ -912,17 +915,9 @@ async fn covering_tail_row_count(
     if sorted_descendants.is_empty() || start_from > to_date {
         return Ok(0);
     }
-    let sql = covering_tail_count_sql(sorted_descendants.len());
-    let mut query = sqlx::query(&sql).bind(company);
-    for warehouse in sorted_descendants {
-        query = query.bind(warehouse);
-    }
-    let row = query
-        .bind(start_from)
-        .bind(to_date)
-        .fetch_one(conn)
-        .await?;
-    Ok(row_i64(&row, "tail_rows"))
+    let sql = covering_tail_count_raw_sql(company, sorted_descendants, start_from, to_date);
+    let rows = raw_fetch_all_conn(conn, &sql).await?;
+    Ok(rows.first().map(|row| row_i64(row, "tail_rows")).unwrap_or(0))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -983,18 +978,17 @@ async fn compute_live_snapshot_stamp(
         return Ok(None);
     }
 
-    let sle_sql = covering_prefix_digest_sql(sorted_descendants.len());
-    let mut sle_query = sqlx::query(&sle_sql).bind(company);
-    for warehouse in sorted_descendants {
-        sle_query = sle_query.bind(warehouse);
-    }
-    let sle_row = sle_query.bind(snapshot_date).fetch_one(&mut *conn).await?;
-    let sle_count = row_i64(&sle_row, "sle_count");
+    let sle_sql = covering_prefix_digest_raw_sql(company, sorted_descendants, snapshot_date);
+    let sle_rows = raw_fetch_all_conn(&mut *conn, &sle_sql).await?;
+    let Some(sle_row) = sle_rows.first() else {
+        return Ok(None);
+    };
+    let sle_count = row_i64(sle_row, "sle_count");
     let min_posting_date: Option<NaiveDate> = sle_row
         .try_get::<Option<NaiveDate>, _>("min_posting_date")
         .ok()
         .flatten();
-    let sle_pk_digest = row_u64(&sle_row, "sle_pk_digest");
+    let sle_pk_digest = row_u64(sle_row, "sle_pk_digest");
 
     let (day_state_first_date, day_state_count, day_state_dirty_gen_sum, day_state_digest) =
         if sle_count == 0 {
@@ -2149,15 +2143,17 @@ pub async fn maintain_stock_balance_snapshots(
             let rgt = row_i64(&wh_row, "rgt");
             let descendants = vec![warehouse.clone()];
 
-            let bounds = sqlx::query(
+            let bounds_sql = format!(
                 "SELECT MIN(`posting_date`) AS `min_d`, MAX(`posting_date`) AS `max_d` \
                  FROM `tabStock Ledger Entry` \
-                 WHERE `company` = ? AND `is_cancelled` = 0 AND `warehouse` = ?",
-            )
-            .bind(&company)
-            .bind(&warehouse)
-            .fetch_one(pool)
-            .await?;
+                 WHERE `company` = {} AND `is_cancelled` = 0 AND `warehouse` = {}",
+                sql_quote(&company),
+                sql_quote(&warehouse),
+            );
+            let bounds_rows = raw_fetch_all_pool(pool, &bounds_sql).await?;
+            let Some(bounds) = bounds_rows.first() else {
+                continue;
+            };
             let min_d: Option<NaiveDate> = bounds.try_get("min_d").ok().flatten();
             let max_d: Option<NaiveDate> = bounds.try_get("max_d").ok().flatten();
             let (Some(min_sle_date), Some(max_sle_date)) = (min_d, max_d) else {
@@ -2756,13 +2752,18 @@ mod tests {
     }
 
     #[test]
-    fn covering_snapshot_sql_shapes_match_bind_arity() {
-        let prefix = covering_prefix_digest_sql(3);
-        assert_eq!(prefix.matches('?').count(), 5);
+    fn covering_snapshot_sql_shapes_escape_literals_for_index_plan() {
+        let wh = vec!["Shop 1 - KMD".into(), "Shop's 2".into()];
+        let d1 = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let prefix = covering_prefix_digest_raw_sql("Khit Me Distribution", &wh, d1);
         assert!(prefix.contains("BIT_XOR(CRC32"));
-        let tail = covering_tail_count_sql(2);
-        assert_eq!(tail.matches('?').count(), 5);
-        assert!(tail.contains("posting_date` >="));
+        assert!(prefix.contains("'Khit Me Distribution'"));
+        assert!(prefix.contains("'Shop\\'s 2'"));
+        assert!(prefix.contains("'2026-10-26'"));
+        let tail = covering_tail_count_raw_sql("Khit Me Distribution", &wh, d1, d2);
+        assert!(tail.contains("posting_date` >= '2026-10-26'"));
+        assert!(tail.contains("posting_date` <= '2026-11-26'"));
     }
 
     #[test]
