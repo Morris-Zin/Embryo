@@ -1,0 +1,105 @@
+{
+  "schema": "n1-sb-ignore-closing-bottleneck-v1",
+  "created_utc": "2026-12-13T03:40:00Z",
+  "branch": "t3/n1-sb-ignore-closing",
+  "baseline_commit": "c9ce32cc",
+  "baseline_binary_sha256": "cf537b23679f0e8def7240d3b6aaca05bf8312279d8d611cff27fa40641d5f4d",
+  "objective_metric": "end-to-end latency of native Stock Balance with ignore_closing_balance=1 through Khitmee Edge on the 2 vCPU / 2 GiB perf stack with byte-identical ERPNext parity",
+  "measurement_environment": {
+    "edge": "private khitmee-n1-sb-base on khitmee-perf_default, 127.0.0.1:18388, KHITMEE_DB_POOL_MAX=2, KHITMEE_SCHEDULER_ENABLED=0, 128 MiB memory limit, read-only rootfs + 64 MiB /tmp tmpfs",
+    "database": "shared khitmee-perf MariaDB 11.8.9 (read-only queries only, 0 writes)",
+    "site_database": "_a540a3a0df36f60d",
+    "probe_tool": "tools/report_tail_probe.py",
+    "samples": "1 warmup + 2 measured samples per shape"
+  },
+  "baseline_shapes": {
+    "sb_30d_shop1_ignore_closing": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-10-27",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "ignore_closing_balance": 1
+      },
+      "median_total_ms": 15203.495,
+      "median_ttfb_ms": 15198.517,
+      "median_edge_handler_ms": 15197.766,
+      "rows": 11074,
+      "payload_bytes": 3837081,
+      "handler": "rust"
+    },
+    "sb_1d_shop1_ignore_closing": {
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "to_date": "2026-11-26",
+        "warehouse": "Shop 1 - KMD",
+        "ignore_closing_balance": 1
+      },
+      "median_total_ms": 15062.524,
+      "median_ttfb_ms": 15057.255,
+      "median_edge_handler_ms": 15056.422,
+      "rows": 11074,
+      "payload_bytes": 3826402,
+      "handler": "rust"
+    },
+    "sb_30d_shop1_closing_reference": {
+      "median_total_ms": 3069.753,
+      "median_edge_handler_ms": 3063.612,
+      "rows": 11074,
+      "handler": "rust"
+    },
+    "sb_1d_shop1_closing_reference": {
+      "median_total_ms": 969.915,
+      "median_edge_handler_ms": 963.832,
+      "rows": 11074,
+      "handler": "rust"
+    }
+  },
+  "stage_attribution": {
+    "full_history_sle_rows": 241336,
+    "full_history_distinct_keys": 11073,
+    "preflight_scan_counts_full_ms": 7056.4,
+    "preflight_scan_counts_share_pct": 46.4,
+    "full_sle_scan_ms": 7912.9,
+    "full_sle_scan_share_pct": 52.0,
+    "combined_full_history_sle_io_ms": 14969.3,
+    "combined_target_share_pct": 98.5,
+    "rust_compute_spool_and_http_remainder_ms": 234.2,
+    "root_cause": "On perf/edge-wave3 (c9ce32cc), ignore_closing_balance=1 performs TWO full-history scans over all 241,336 Shop 1 SLEs (~50k clustered 16KiB pages each): first preflight_scan_counts (7.06s, touching table rows because docstatus and item_code are not in khitmee_sle_company_cancelled_date_wh), then the main SLE+Item join scan (7.91s). Combined full-history SLE I/O is 98.5% of total 15.20s latency."
+  },
+  "component_measurements_for_proposed_architecture": {
+    "covering_index_prefix_digest_30d_ms": 65.2,
+    "covering_index_prefix_digest_1d_ms": 69.7,
+    "covering_index_tail_count_30d_ms": 4.6,
+    "covering_index_tail_count_1d_ms": 0.2,
+    "day_state_stamp_ms": 2.6,
+    "repost_item_valuation_check_ms": 0.2,
+    "item_watermark_ms": 2.8,
+    "opening_vouchers_ms": 43.7,
+    "stock_reco_counts_ms": 1.1,
+    "adjustment_vouchers_ms": 0.1,
+    "reserved_stock_ms": 0.8,
+    "tail_sle_scan_30d_rows": 17921,
+    "tail_sle_scan_30d_ms": 873.4,
+    "tail_sle_scan_1d_rows": 55,
+    "tail_sle_scan_1d_ms": 68.9
+  },
+  "proposed_design": {
+    "name": "Edge-owned incrementally maintained LZ4 Stock Balance prefix snapshot store",
+    "storage": "Local Edge-owned files under KHITMEE_STOCK_SNAPSHOT_DIR (default {sites_dir}/{site}/private/files/khitmee_stock_balance_snapshots), zero MariaDB DDL and zero writes to MariaDB",
+    "exactness_mechanism": "Each snapshot at clean past date D (< from_date, < site_today) stores exact first-seen row order and raw IEEE-754 f64 bits (opening_qty, opening_val, bal_qty, bal_val, val_rate) after processing all SLEs <= D. Because process_entry before from_date does not depend on from_date or to_date, replaying live tail SLEs in [D+1 ..= to_date] in one REPEATABLE READ snapshot produces bit-for-bit identical IEEE-754 sums, valuation rates, and row insertion order.",
+    "freshness_proof": "Verified inside the same REPEATABLE READ consistent snapshot: (1) all 3 RIV triggers installed in information_schema.TRIGGERS, (2) zero blocking Repost Item Valuation <= D and exact completed-repost signature match, (3) zero unprocessed dirty ranges covering <= D, (4) every day from first SLE through D is clean with built_generation == dirty_generation and exact day-state digest match, (5) covering-index (khitmee_sle_company_cancelled_date_wh) exact SLE row count and BIT_XOR(CRC32(warehouse|posting_date|name)) PK digest match on <= D, (6) exact tabItem (count, max_modified) watermark match, (7) exact warehouse descendants, rounding_method, adjustment_vouchers digest, and reco_counts digest match, (8) monotonic posting_datetime boundary check across D -> D+1. Any mismatch, missing snapshot, or unsupported condition fails closed to the existing full live scan.",
+    "maintenance": "Incrementally maintained by the dirty-range scheduler (advancing from prior verified snapshot rather than rescanning full history, and invalidating snapshots >= rebuilt dirty day) plus read-through prefix capture during verified clean-prefix misses."
+  },
+  "materiality_gate": {
+    "target_share_pct": 98.5,
+    "target_share_gate_pass": true,
+    "projected_1d_total_ms": 300.0,
+    "projected_1d_gain_pct": 98.0,
+    "projected_30d_total_ms": 1150.0,
+    "projected_30d_gain_pct": 92.4,
+    "fix_projection_gate_pass": true,
+    "decision": "proceed_to_phase2"
+  }
+}

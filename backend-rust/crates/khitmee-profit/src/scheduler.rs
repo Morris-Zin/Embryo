@@ -37,6 +37,7 @@ pub const EXPANSION_RANGE_LIMIT: i64 = 200;
 pub const EXPANSION_BATCH_DAYS: i64 = 30;
 pub const SCHEDULED_MAX_SLICES: usize = 50;
 pub const SCHEDULED_TIME_BUDGET_SECONDS: u64 = 120;
+pub const STOCK_SNAPSHOT_TIME_BUDGET_SECONDS: u64 = 30;
 pub const RECONCILE_LOOKBACK_DAYS: i64 = 35;
 
 /// Tracks last execution timestamps so `tick_dirty_rebuilder` cleanly schedules
@@ -62,6 +63,7 @@ pub struct SchedulerTickReport {
     pub reconciled_drifts: u64,
     pub queued_reposts_seen: u64,
     pub pending_sales_seen: u64,
+    pub stock_snapshots_built: u64,
 }
 
 impl SchedulerTickReport {
@@ -75,6 +77,7 @@ impl SchedulerTickReport {
             + self.reconciled_drifts
             + self.queued_reposts_seen
             + self.pending_sales_seen
+            + self.stock_snapshots_built
     }
 }
 
@@ -137,6 +140,20 @@ pub async fn run_scheduler_tick(
             report.expired_claims_reset = reset;
             report.rebuilt_days = rebuilt;
             state.lock().await.last_dirty_expand = Some(now_mono);
+        }
+        if let Some(built) = run_due_lane(
+            "stock_snapshots",
+            &mut first_error,
+            crate::stock_balance::maintain_stock_balance_snapshots(
+                pool,
+                config,
+                site_today,
+                StdDuration::from_secs(STOCK_SNAPSHOT_TIME_BUDGET_SECONDS),
+            ),
+        )
+        .await
+        {
+            report.stock_snapshots_built = built;
         }
     }
 
@@ -286,7 +303,7 @@ pub async fn process_dirty_slices_scheduled_with_config(
     let work_res = async {
         // 1. Expire stale rebuilding claims + expand unprocessed dirty ranges.
         let (expanded, reset) =
-            expand_dirty_ranges_and_reset_claims_inner(pool, site_today, deadline).await?;
+            expand_dirty_ranges_and_reset_claims_inner(pool, config, site_today, deadline).await?;
 
         // 2. Claim & rebuild up to `max_slices` dirty past days within `time_budget`.
         let mut rebuilt: u64 = 0;
@@ -302,6 +319,12 @@ pub async fn process_dirty_slices_scheduled_with_config(
                             rebuilt += 1;
                             if let Some(cfg) = config {
                                 crate::segment_store::invalidate_day_segments(
+                                    cfg,
+                                    &cfg.site_name,
+                                    &claim.company,
+                                    claim.posting_date,
+                                );
+                                crate::stock_snapshot::invalidate_company_snapshots_from(
                                     cfg,
                                     &cfg.site_name,
                                     &claim.company,
@@ -340,6 +363,7 @@ pub async fn process_dirty_slices_scheduled_with_config(
 
 async fn expand_dirty_ranges_and_reset_claims_inner(
     pool: &Pool<MySql>,
+    config: Option<&ProfitConfig>,
     site_today: NaiveDate,
     deadline: Instant,
 ) -> Result<(u64, u64), EngineError> {
@@ -450,6 +474,14 @@ async fn expand_dirty_ranges_and_reset_claims_inner(
         match tx_res {
             Ok(()) => {
                 sqlx::query("COMMIT").execute(&mut *conn).await?;
+                if let Some(cfg) = config {
+                    crate::stock_snapshot::invalidate_company_snapshots_from(
+                        cfg,
+                        &cfg.site_name,
+                        &company,
+                        start,
+                    );
+                }
                 expanded += keys.len() as u64;
             }
             Err(err) => {

@@ -31,7 +31,7 @@ use crate::authz::{ProfitAuthOutcome, authorize_profit_request, collect_link_fil
 use crate::invoice_detail::detect_cross_voucher_sle_ties;
 use crate::rounding::{
     SUMMARY_STORAGE_SCALE, SiteProfitFlags, flt, flt_decimal, is_rounding_ambiguous,
-    max_safe_abs_sum, parse_site_profit_flags_from_pairs, resolve_site_now_fast,
+    max_safe_abs_sum, parse_site_profit_flags_checked, resolve_site_now_fast,
 };
 use crate::sql_batch::{
     raw_execute_conn, raw_fetch_all_conn, row_i64, row_naive_time, row_rs_tag, row_u64,
@@ -1364,7 +1364,9 @@ async fn execute_summary_batched(
     }
 
     // Gate 2: Precision envelope.
-    let flags = parse_site_profit_flags_from_pairs(&default_pairs, &single_pairs);
+    let Some(flags) = parse_site_profit_flags_checked(&default_pairs, &single_pairs) else {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    };
     if max_precision_exceeds_storage(&flags) {
         return Ok(EngineOutcome::fallback(
             FallbackReason::PrecisionEnvelopeExceeded,
