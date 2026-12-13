@@ -63,7 +63,7 @@ def summarize_run(run_id, analysis, verification):
         and not vouchers.get("unknown")
         and not dropped
         and sale10.get("p95") is not None
-        and sale10.get("p95") <= 1500
+        and sale10.get("p95") < 1500
         and search.get("p95") is not None
         and search.get("p95") < 300
         and verification.get("passed") is True
@@ -120,17 +120,41 @@ def load_run(artifact_dir, run_id, results_dir):
     verification_path = artifact_dir / f"{run_id}-seasonal-verification.json"
     if not verification_path.exists():
         verification_path = results_dir / f"{run_id}-seasonal-verification.json"
-    scorecard_path = results_dir / f"{run_id}-scorecard.md"
-    k6_summary_path = results_dir / f"{run_id}-k6-summary.json"
+    scorecard_path = artifact_dir / f"{run_id}-scorecard.md"
+    if not scorecard_path.exists():
+        scorecard_path = results_dir / f"{run_id}-scorecard.md"
+    k6_summary_path = artifact_dir / f"{run_id}-k6-summary.json"
+    if not k6_summary_path.exists():
+        k6_summary_path = results_dir / f"{run_id}-k6-summary.json"
     analysis = read_json(analysis_path)
     verification = read_json(verification_path) if verification_path.exists() else {}
     row = summarize_run(run_id, analysis, verification)
+    edge_log_path = artifact_dir / f"{run_id}-edge.log"
+    if edge_log_path.exists():
+        edge_log_text = edge_log_path.read_text(errors="replace")
+        row["edge_log_evidence"] = {
+            "pool_timeout_lines": edge_log_text.count("pool timed out"),
+            "scheduler_tick_failure_lines": edge_log_text.count("scheduler dirty-rebuilder tick failed"),
+        }
+    early_abort_path = artifact_dir / f"{run_id}-early-abort-proof.json"
+    if early_abort_path.exists():
+        early = read_json(early_abort_path)
+        row["early_abort_proof"] = {
+            key: early.get(key)
+            for key in ("result", "reason", "nearest_rank_failure_thresholds", "observed_when_stopped", "full_duration_schedule_counts")
+        }
     row["artifacts"] = {
         "analysis": artifact(analysis_path),
         "engine_attribution": artifact(attribution_path),
         "seasonal_verification": artifact(verification_path),
         "scorecard": artifact(scorecard_path),
         "k6_summary": artifact(k6_summary_path),
+        "edge_log": artifact(artifact_dir / f"{run_id}-edge.log"),
+        "scheduler_log": artifact(artifact_dir / f"{run_id}-scheduler.log"),
+        "scheduler_service_state": artifact(artifact_dir / f"{run_id}-scheduler-service-state.json"),
+        "edge_inspect": artifact(artifact_dir / f"{run_id}-edge-inspect.json"),
+        "scheduler_inspect": artifact(artifact_dir / f"{run_id}-scheduler-inspect.json"),
+        "early_abort_proof": artifact(artifact_dir / f"{run_id}-early-abort-proof.json"),
     }
     return row
 
@@ -299,12 +323,16 @@ def main():
         "updated_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "git": {"branch": git_output("branch", "--show-current"), "head_at_receipt_build": git_output("rev-parse", "HEAD")},
         "phase1_receipt": artifact(args.phase1_receipt),
+        "environment_evidence": {
+            "effective_cgroup_limits": artifact(Path(args.artifact_dir) / "effective-cgroup-limits-phase2.json"),
+            "edge_binary_sha256": artifact(Path(args.artifact_dir) / "edge-binary-sha256.json"),
+        },
         "objective": {
             "rate_vouchers_per_minute": args.rate,
             "primary_gates": [
                 "all scheduled vouchers complete exactly once; zero missing, duplicate, rejected or unresolved vouchers",
                 "zero dropped iterations, OOM kills or container restarts",
-                "10-line sale submit-to-committed-confirmation p95 <= 1500 ms",
+                "10-line sale submit-to-committed-confirmation p95 < 1500 ms",
                 "search p95 < 300 ms",
             ],
         },
@@ -338,11 +366,13 @@ def main():
             "comparison_candidate_vs_baseline": comparison,
         },
         "parity": parity,
+        "teardown_log": artifact(Path(args.artifact_dir) / "teardown" / "final-teardown.log"),
         "limitations": [
             "two repetitions per arm bound run-to-run noise at this rate but do not prove unmeasured rates",
             "Python purchase savedocs do not consume the Edge pool in this topology",
             "the candidate relocates existing scheduler work into a 32 MiB service inside the unchanged 2 vCPU/2 GiB cgroup envelope; it does not receive unrestricted extra resources",
             "k6 nonzero exit status may include nonprimary seasonal thresholds; the decision uses the explicit primary gates above",
+            "baseline arm 2 was stopped early only after nearest-rank primary-gate failure was mathematically certain; its early-abort artifact records the count bound and observed excess",
         ],
     }
 

@@ -1,0 +1,52 @@
+teardown_start=2026-12-13T01:09:59Z
+compose_before=khitmee-w3-cashier-backend-1 khitmee-w3-cashier-configurator-1 khitmee-w3-cashier-db-1 khitmee-w3-cashier-frontend-1 khitmee-w3-cashier-khitmee-edge-1 khitmee-w3-cashier-khitmee-scheduler-1 khitmee-w3-cashier-redis-cache-1 khitmee-w3-cashier-redis-queue-1 
+volumes_before=khitmee-w3-cashier_w3t-db-sock khitmee-w3-cashier_w3t-edge-sock w3t-db-data w3t-redis-queue-data w3t-sites 
+ Container khitmee-w3-cashier-khitmee-scheduler-1  Stopping
+ Container khitmee-w3-cashier-frontend-1  Stopping
+ Container khitmee-w3-cashier-khitmee-scheduler-1  Stopped
+ Container khitmee-w3-cashier-khitmee-scheduler-1  Removing
+ Container khitmee-w3-cashier-khitmee-scheduler-1  Removed
+ Container khitmee-w3-cashier-frontend-1  Stopped
+ Container khitmee-w3-cashier-frontend-1  Removing
+ Container khitmee-w3-cashier-frontend-1  Removed
+ Container khitmee-w3-cashier-khitmee-edge-1  Stopping
+ Container khitmee-w3-cashier-khitmee-edge-1  Stopped
+ Container khitmee-w3-cashier-khitmee-edge-1  Removing
+ Container khitmee-w3-cashier-khitmee-edge-1  Removed
+ Container khitmee-w3-cashier-backend-1  Stopping
+ Container khitmee-w3-cashier-backend-1  Stopped
+ Container khitmee-w3-cashier-backend-1  Removing
+ Container khitmee-w3-cashier-backend-1  Removed
+ Container khitmee-w3-cashier-configurator-1  Stopping
+ Container khitmee-w3-cashier-configurator-1  Stopped
+ Container khitmee-w3-cashier-configurator-1  Removing
+ Container khitmee-w3-cashier-configurator-1  Removed
+ Container khitmee-w3-cashier-db-1  Stopping
+ Container khitmee-w3-cashier-redis-cache-1  Stopping
+ Container khitmee-w3-cashier-redis-queue-1  Stopping
+ Container khitmee-w3-cashier-redis-cache-1  Stopped
+ Container khitmee-w3-cashier-redis-cache-1  Removing
+ Container khitmee-w3-cashier-redis-cache-1  Removed
+ Container khitmee-w3-cashier-redis-queue-1  Stopped
+ Container khitmee-w3-cashier-redis-queue-1  Removing
+ Container khitmee-w3-cashier-redis-queue-1  Removed
+ Container khitmee-w3-cashier-db-1  Stopped
+ Container khitmee-w3-cashier-db-1  Removing
+ Container khitmee-w3-cashier-db-1  Removed
+ Volume khitmee-w3-cashier_w3t-db-sock  Removing
+ Volume w3t-db-data  Removing
+ Network khitmee-w3-cashier_default  Removing
+ Volume khitmee-w3-cashier_w3t-edge-sock  Removing
+ Volume w3t-redis-queue-data  Removing
+ Volume w3t-sites  Removing
+ Volume khitmee-w3-cashier_w3t-db-sock  Removed
+ Volume w3t-db-data  Removed
+ Volume w3t-redis-queue-data  Removed
+ Volume khitmee-w3-cashier_w3t-edge-sock  Removed
+ Volume w3t-sites  Removed
+ Network khitmee-w3-cashier_default  Removed
+compose_down_rc=0
+compose_after=
+volumes_after=
+lock_probe=free
+teardown_end=2026-12-13T01:10:12Z

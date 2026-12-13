@@ -1,0 +1,53 @@
+{
+  "captured_at_utc": "2026-12-13T01:02:11.030479Z",
+  "dirty_range_rows_by_processed": [
+    {
+      "count": 123,
+      "processed": 0
+    },
+    {
+      "count": 36,
+      "processed": 1
+    }
+  ],
+  "foreground_metrics": {
+    "avg_latency_ms": 40.53,
+    "direct_proxy_total": 0,
+    "errors_total": 0,
+    "fallback_proxy_total": 0,
+    "fallback_reasons": {},
+    "handled_endpoints": {
+      "purchase_recovery": 6,
+      "search_items": 657,
+      "submit_sale": 662,
+      "submit_transfer": 83
+    },
+    "handled_fastpath_total": 1408,
+    "in_flight": 1,
+    "oracle_admission": {
+      "python-report": {
+        "admitted_total": 0,
+        "avg_wait_ms": 0.0,
+        "max_waiters": 1,
+        "permits": 1,
+        "queue_full_total": 0,
+        "queue_timeout_ms": 30000,
+        "queue_timeout_total": 0,
+        "waiting": 0
+      }
+    },
+    "requests_total": 1408,
+    "scheduler_ticks_total": 0
+  },
+  "profit_day_state_rows_by_status": [
+    {
+      "count": 100,
+      "status": "clean"
+    },
+    {
+      "count": 612,
+      "status": "dirty"
+    }
+  ],
+  "run_id": "w3t-abba4candidate-r85-20261213T005224Z"
+}
