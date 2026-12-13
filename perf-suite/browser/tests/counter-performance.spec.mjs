@@ -367,6 +367,29 @@ test.describe("cashier counter performance regressions", () => {
     await measureBarcodeScan(page, ean13ForIndex(1), 0);
   });
 
+  test("synchronous submission returns scanner focus after browser print fallback closes", async ({ page }) => {
+    test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", (route) => route.fulfill({
+      json: { message: { voucher_no: "SINV-FIXTURE", receipt_payload: {} } },
+    }));
+    await page.route("**/fixture/print-disabled", (route) => route.fulfill({ status: 503 }));
+    await page.addInitScript(() => { window.print = () => {}; });
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, ean13ForIndex(0), 0);
+
+    const search = page.locator("#item-search");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("F9");
+    const dialog = page.locator("#print-fallback-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(search).toBeFocused();
+    await page.keyboard.type(ean13ForIndex(1));
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#lines-body tr strong")).toHaveText(itemCode(1));
+  });
+
   test("large invoice edits preserve displayed amounts and the ordered posting payload", async ({ page }) => {
     test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
     await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {

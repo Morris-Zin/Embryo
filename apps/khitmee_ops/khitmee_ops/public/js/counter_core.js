@@ -721,7 +721,14 @@
 				state.submitting = false;
 				updatePostingControls();
 				renderTotals();
-				if (completed) els.search.focus();
+				if (completed) {
+					const printDialog = document.getElementById("print-fallback-dialog");
+					if (printDialog?.open) {
+						printDialog.addEventListener("close", function () { els.search.focus(); }, { once: true });
+					} else {
+						els.search.focus();
+					}
+				}
 			}
 		}
 
