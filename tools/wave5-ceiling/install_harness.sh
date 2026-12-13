@@ -36,6 +36,7 @@ PY
 
 cp "$REPO/tools/wave5-ceiling/start_stack.sh" "$ROOT/start_stack.sh"
 cp "$REPO/tools/wave5-ceiling/run_decomposition.sh" "$ROOT/run_decomposition.sh"
+cp "$REPO/tools/wave5-ceiling/engine_attribution.py" "$ROOT/engine_attribution.py"
 chmod +x "$ROOT"/*.sh
 
 if [[ ! -f "$ROOT/docker/.env" ]]; then
