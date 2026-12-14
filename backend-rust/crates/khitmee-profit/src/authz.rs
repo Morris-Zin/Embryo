@@ -72,6 +72,17 @@ pub fn collect_link_filters(filter_map: &Map<String, Value>) -> Vec<(&'static st
     out
 }
 
+fn missing_export_grant(roles: &BTreeSet<String>) -> Result<ProfitAuthOutcome, EngineError> {
+    if roles.contains("System Manager") {
+        return Ok(ProfitAuthOutcome::Fallback(
+            FallbackReason::RestrictedUserPermissions,
+        ));
+    }
+    Err(EngineError::Permission(
+        "Not permitted to export Sales Invoice".to_string(),
+    ))
+}
+
 /// Fail-closed authorization matching `eligibility.py::authorize_profit_request`.
 pub async fn authorize_profit_request(
     pool: &Pool<MySql>,
@@ -254,9 +265,7 @@ pub async fn authorize_profit_request(
         ));
     }
     if require_export && !perms.export {
-        return Err(EngineError::Permission(
-            "Not permitted to export Sales Invoice".to_string(),
-        ));
+        return missing_export_grant(&auth.roles);
     }
 
     // 4. Check `read` permission on every active link filter DocType (`eligibility.py:173`).
@@ -388,4 +397,23 @@ pub async fn compute_unrestricted_permission_fingerprint(
     Ok(compute_unrestricted_permission_fingerprint_from_roles(
         &roles, can_export,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frappe_decides_system_manager_exports_without_a_docperm_grant() {
+        let mut roles = BTreeSet::from(["Accounts Manager".to_string()]);
+        assert!(matches!(
+            missing_export_grant(&roles),
+            Err(EngineError::Permission(_))
+        ));
+        roles.insert("System Manager".to_string());
+        assert_eq!(
+            missing_export_grant(&roles).unwrap(),
+            ProfitAuthOutcome::Fallback(FallbackReason::RestrictedUserPermissions)
+        );
+    }
 }
