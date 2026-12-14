@@ -160,6 +160,12 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(chrome_state(row, "sidebar-item", "default", tokens, True)["fill"], "#00000000")
         self.assertEqual(chrome_state(row, "sidebar-item", "checked", tokens, False)["fill"], row["fill"])
 
+    def test_chrome_surface_can_suppress_sampled_decorations(self):
+        chrome = (GENERATED / "desk_chrome.slint").read_text(encoding="utf-8")
+        self.assertIn("in property <bool> show-decorations: true;", chrome)
+        self.assertIn('if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 0:', chrome)
+        self.assertIn('if root.show-decorations && root.kind == "alert-toast" && appearance.icon-count > 1:', chrome)
+
 
 class SearchTests(unittest.TestCase):
     def test_search_preserves_best_score_and_bounds(self):

@@ -2564,4 +2564,62 @@ mod tests {
             assert_eq!(doc["items"], rows);
         }
     }
+
+    #[test]
+    fn get_items_from_drops_untouched_starter_row_before_calling_map_docs() {
+        const MAPPER: &str = "POST /api/method/frappe.model.mapper.map_docs";
+        run_ui(|events| {
+            let server = DeskServer::new(|request| match request.route.as_str() {
+                MAPPER => DeskReply::json(json!({"message": {
+                    "doctype": "Sales Invoice",
+                    "name": "new-sales-invoice-1",
+                    "__islocal": 1,
+                    "docstatus": 0,
+                    "items": [{"item_code": "SKU-1", "qty": 2, "sales_order": "SO-1"}],
+                }})),
+                _ => DeskReply::json(json!({"message": {}})),
+            });
+            let route = Route::NewForm { doctype: "Sales Invoice".into() };
+            let fixture = DeskFixture::signed_in(&server.url, route);
+            let app = &fixture.app;
+            {
+                let mut state = fixture.state.borrow_mut();
+                state.frappe_doctypes = vec!["Sales Invoice".into()];
+                state.frappe_current_document.clear();
+                state.frappe_metadata.insert("Sales Invoice".into(), json!({"docs": [
+                    {"doctype": "DocType", "name": "Sales Invoice", "fields": [
+                        {"fieldname": "items", "fieldtype": "Table", "options": "Sales Invoice Item"}
+                    ]},
+                    {"doctype": "DocType", "name": "Sales Invoice Item", "fields": [
+                        {"fieldname": "item_code", "fieldtype": "Link", "options": "Item", "reqd": 1, "in_list_view": 1},
+                        {"fieldname": "qty", "fieldtype": "Float", "in_list_view": 1},
+                        {"fieldname": "conversion_factor", "fieldtype": "Float", "default": "1", "reqd": 1},
+                        {"fieldname": "sales_order", "fieldtype": "Link", "options": "Sales Order"}
+                    ]}
+                ]}));
+                state.frappe_current_document_payload = Some(json!({
+                    "doctype": "Sales Invoice",
+                    "name": "new-sales-invoice-1",
+                    "__islocal": 1,
+                    "docstatus": 0,
+                    "items": [{"__islocal": 1, "item_code": "", "qty": 0, "conversion_factor": 1.0}],
+                }));
+                state.desk_loads.form_extras = Some(Default::default());
+                crate::frappe_core::form::repaint_frappe_form(app, &mut state);
+            }
+            app.invoke_frappe_form_source_picked("Sales Order".into(), "SO-1".into(), "".into());
+            events.until("mapped sales order item", || {
+                fixture.state.borrow().frappe_current_document_payload.as_ref().is_some_and(|doc| {
+                    doc["items"].as_array().is_some_and(|items| {
+                        items.len() == 1 && items[0]["item_code"] == "SKU-1"
+                    })
+                })
+            });
+            let requests = server.requests.lock().unwrap();
+            let mapped = requests.iter().find(|request| request.route == MAPPER).unwrap();
+            let args: Value = serde_json::from_str(&mapped.body).unwrap();
+            let target: Value = serde_json::from_str(args["target_doc"].as_str().unwrap()).unwrap();
+            assert_eq!(target["items"], json!([]));
+        });
+    }
 }

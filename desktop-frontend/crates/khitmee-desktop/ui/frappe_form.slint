@@ -654,6 +654,20 @@ export component FrappeFormView inherits Rectangle {
     // Resize column tracks while preserving Desk's fixed interior gutters.
     property <float> column-scale: (root.layout-width + root.column-gutter) / (720px + root.column-gutter);
     property <float> content-scale: root.layout-width / 870px;
+    property <float> heatmap-scale: root.layout-width / 720px;
+    property <length> grid-fixed-leading: 71px;
+    property <length> grid-fixed-trailing: 30px;
+    property <float> grid-business-scale: max(0px, root.layout-width - root.grid-fixed-leading - root.grid-fixed-trailing) / (870px - root.grid-fixed-leading - root.grid-fixed-trailing);
+    pure function grid-track-x(raw-x: length) -> length {
+        return raw-x < root.grid-fixed-leading
+            ? raw-x
+            : root.grid-fixed-leading + (raw-x - root.grid-fixed-leading) * root.grid-business-scale;
+    }
+    pure function grid-track-width(raw-x: length, raw-width: length) -> length {
+        return raw-x < root.grid-fixed-leading
+            ? raw-width
+            : max(0px, raw-width * root.grid-business-scale);
+    }
     callback nav-selected(int);
     callback tab-selected(int);
     callback section-toggled(string);
@@ -1182,12 +1196,17 @@ export component FrappeFormView inherits Rectangle {
                 edited(value) => { root.party-item-rule-search(value); }
             }
             for group in root.dashboard-groups: Text {
-                x: group.x; y: group.y - root.content-top; width: group.width; height: 24px; text: group.label;
+                x: group.x * root.column-scale; y: group.y - root.content-top;
+                width: max(0px, min(root.layout-width - self.x, (group.width + root.column-gutter) * root.column-scale - root.column-gutter));
+                height: 24px; text: group.label;
+                accessible-role: text; accessible-label: group.label;
                 color: Theme.text-muted; font-family: Theme.font-family; font-size: Theme.font-size-12; font-weight: Theme.font-weight-semibold;
                 vertical-alignment: center; overflow: elide;
             }
             for link in root.dashboard-links: Rectangle {
-                x: link.x; y: link.y - root.content-top; width: link.width; height: link.height;
+                x: link.x * root.column-scale; y: link.y - root.content-top;
+                width: max(0px, min(root.layout-width - self.x, (link.width + root.column-gutter) * root.column-scale - root.column-gutter));
+                height: link.height;
                 border-radius: Theme.radius-md; background: Theme.surface-muted; border-width: 1px; border-color: Theme.border;
                 ActionHitTarget {
                     width: parent.width - (link.show-add ? 24px : 0px);
@@ -1210,11 +1229,14 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for month in root.heatmap-months: Text {
-                x: month.x; y: month.y - root.content-top; width: 42px; height: 14px; text: month.label;
+                x: month.x * root.heatmap-scale; y: month.y - root.content-top;
+                width: max(0px, min(42px, root.layout-width - self.x)); height: 14px; text: month.label;
+                accessible-role: text; accessible-label: month.label;
                 color: Theme.text-subtle; font-family: Theme.font-family; font-size: Theme.font-size-11; overflow: elide;
             }
             for cell in root.heatmap-cells: Rectangle {
-                x: cell.x; y: cell.y - root.content-top; width: 9px; height: 9px; border-radius: 2px;
+                x: cell.x * root.heatmap-scale; y: cell.y - root.content-top;
+                width: max(2px, min(9px, 9px * root.heatmap-scale)); height: 9px; border-radius: 2px;
                 background: cell.level == 0 ? Theme.heatmap-level-0 : cell.level == 1 ? Theme.heatmap-level-1 : cell.level == 2 ? Theme.heatmap-level-2 : cell.level == 3 ? Theme.heatmap-level-3 : Theme.heatmap-level-4;
             }
             if root.heatmap-message != "": Text {
@@ -1420,8 +1442,8 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for column in root.child-columns: Rectangle {
-                x: column.x * root.content-scale; y: column.y - root.content-top + 1px;
-                width: column.width * root.content-scale; height: 31px;
+                x: root.grid-track-x(column.x); y: column.y - root.content-top + 1px;
+                width: root.grid-track-width(column.x, column.width); height: 31px;
                 visible: self.width > 0px;
                 Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
                 header-label := Text {
@@ -1460,8 +1482,8 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for cell in root.child-cells: Rectangle {
-                x: cell.x * root.content-scale; y: cell.y - root.content-top;
-                width: max(0px, cell.width * root.content-scale); height: 44px;
+                x: root.grid-track-x(cell.x); y: cell.y - root.content-top;
+                width: root.grid-track-width(cell.x, cell.width); height: 44px;
                 visible: self.width > 0px;
                 property <bool> editing: false;
                 property <bool> changed-value: false;

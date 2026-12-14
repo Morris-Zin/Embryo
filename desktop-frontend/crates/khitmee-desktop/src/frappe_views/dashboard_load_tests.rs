@@ -80,6 +80,95 @@ fn dashboard_open_keeps_cards_charts_and_order() {
     assert!(state.chart_cards.iter().all(|chart| chart.subtitle == "Last synced just now" && !chart.points.is_empty()));
 }
 
+#[test]
+fn named_dashboard_loads_permitted_cards_and_charts_in_configured_order() {
+    let server = SlowDesk::new(Duration::ZERO, |route| {
+        let path = route.split_once(' ').map_or(route, |(_, path)| path);
+        if path == "/app" {
+            let boot = json!({"user": {"defaults": {"company": "Khit Co"}}, "current_fiscal_year": ["FY", "2026-04-01", "2027-03-31"]});
+            return ("text/html", format!("<script>frappe.boot = {boot};</script>"));
+        }
+        let message = if path.contains("get_permitted_cards") {
+            json!([{"card": "Active Customers"}, {"card": "Annual Sales"}])
+        } else if path.contains("get_permitted_charts") {
+            json!([{"chart": "Sales Order Trends"}, {"chart": "Top Customers"}])
+        } else if path.contains("get_list") && path.contains("Number") {
+            json!([
+                {
+                    "name": "Annual Sales",
+                    "label": "Annual Sales",
+                    "document_type": "Sales Order",
+                    "function": "Sum",
+                    "aggregate_function_based_on": "base_net_total",
+                    "filters_json": "[]",
+                    "dynamic_filters_json": ""
+                },
+                {
+                    "name": "Active Customers",
+                    "label": "Active Customers",
+                    "document_type": "Customer",
+                    "function": "Count",
+                    "filters_json": "[]",
+                    "dynamic_filters_json": ""
+                }
+            ])
+        } else if path.contains("get_list") && path.contains("Dashboard") {
+            json!([
+                {
+                    "name": "Top Customers",
+                    "chart_name": "Top Customers",
+                    "chart_type": "Report",
+                    "type": "Bar",
+                    "document_type": "",
+                    "filters_json": r#"{"periodicity":"Yearly"}"#,
+                    "dynamic_filters_json": r#"{"company":"frappe.defaults.get_user_default(\"Company\")"}"#
+                },
+                {
+                    "name": "Sales Order Trends",
+                    "chart_name": "Sales Order Trends",
+                    "chart_type": "Sum",
+                    "type": "Bar",
+                    "document_type": "Sales Order",
+                    "value_based_on": "base_net_total",
+                    "filters_json": "[]",
+                    "dynamic_filters_json": ""
+                }
+            ])
+        } else if path.contains("getdoctype") && path.contains("Sales") {
+            json!({"docs": [{"name": "Sales Order", "doctype": "DocType", "fields": [
+                {"fieldname": "base_net_total", "fieldtype": "Currency", "options": "currency"}
+            ]}]})
+        } else if path.contains("getdoctype") {
+            json!({"docs": [{"name": "Customer", "doctype": "DocType", "fields": []}]})
+        } else if path.contains("number_card.get_result") {
+            json!(250.0)
+        } else if path.contains("dashboard_chart.get") {
+            json!({"labels": ["Jan", "Feb"], "datasets": [{"name": "Total", "values": [10.0, 20.0]}]})
+        } else if path.contains("frappe.client.get_list") {
+            json!([{"name": "Khit Co", "default_currency": "MMK"}])
+        } else {
+            json!({})
+        };
+        ("application/json", json!({"message": message}).to_string())
+    });
+    let client = ErpClient::from_session_sid(&server.url, "fixture-sid").unwrap();
+    client.system_defaults();
+    let state = DashboardViewState::load_named_from_erp(&client, "Selling", Default::default()).unwrap();
+    assert!(state.named_dashboard);
+    assert_eq!(state.dashboard_name, "Selling");
+    assert_eq!(state.display_title(), "Selling Dashboard");
+    assert_eq!(
+        state.number_cards.iter().map(|c| (c.label.as_str(), c.value.as_str())).collect::<Vec<_>>(),
+        [("Active Customers", "250"), ("Annual Sales", "MMK 250.00")]
+    );
+    assert_eq!(
+        state.chart_cards.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+        ["Sales Order Trends", "Top Customers"]
+    );
+    assert!(server.routes().iter().any(|route| route.contains("get_permitted_cards")));
+    assert!(server.routes().iter().any(|route| route.contains("get_permitted_charts")));
+}
+
 /// Same-machine before/after receipt for opening a DocType dashboard with
 /// four number cards and three charts against a Desk with fixed latency.
 /// `cargo test -p khitmee-desktop dashboard_open_latency_receipt -- --ignored --nocapture`
