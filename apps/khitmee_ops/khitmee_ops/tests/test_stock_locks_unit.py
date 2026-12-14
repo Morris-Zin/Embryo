@@ -314,6 +314,20 @@ class TestStockLocks(unittest.TestCase):
 		self.assertFalse(hasattr(hooks, "override_whitelisted_methods"))
 		self.assertFalse(hasattr(hooks, "override_doctype_class"))
 
+	def test_hooks_wire_all_six_stock_doctypes_before_cancel(self):
+		for doctype in (
+			"Sales Invoice",
+			"Stock Entry",
+			"Delivery Note",
+			"Stock Reconciliation",
+			"Purchase Receipt",
+			"Purchase Invoice",
+		):
+			self.assertEqual(
+				hooks.doc_events[doctype]["before_cancel"],
+				"khitmee_ops.api.stock_locks.lock_stock_voucher_before_cancel",
+			)
+
 	def test_reentrant_before_submit_is_zero_sql_noop_and_clears_on_commit(self):
 		commit_callbacks = []
 		rollback_callbacks = []

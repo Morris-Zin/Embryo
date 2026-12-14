@@ -4242,6 +4242,7 @@ pub fn bind_full_desk_callbacks(
             let state_ref = state.borrow();
             let mut desk_ref = desk.borrow_mut();
             desk_ref.report.set_filter_value(key.as_str(), val.to_string());
+            apply_report_filters(&app, desk_ref.report.project_filters());
             run_report_async(&app, &state_ref, &mut desk_ref, true);
         }
     });
@@ -5679,6 +5680,9 @@ mod workspace_chart_filters;
 #[path = "desktop_test_support.rs"]
 mod desktop_test_support;
 mod report_charts;
+#[cfg(test)]
+#[path = "report_filter_tests.rs"]
+mod report_filter_tests;
 #[cfg(test)]
 #[path = "report_group_tests.rs"]
 mod report_group_tests;

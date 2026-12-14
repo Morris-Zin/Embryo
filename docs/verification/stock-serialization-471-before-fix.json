@@ -1,0 +1,1086 @@
+{
+  "schema": "khitmee.stock_serialization_471.v1",
+  "issue": 471,
+  "site": "bench-loadtest.localhost",
+  "edge_url": "http://khitmee-edge:8088",
+  "project": "khitmee-s471-serial",
+  "edge_binary_sha256": "484b44b877e9ddff536f4e31b7cf0b9ede992cd407b339304f8c74207fc1e5b5",
+  "created_at": "2026-12-14T15:46:15.533448Z",
+  "method": "ERPNext is paused after its first previous-SLE FOR UPDATE read; a native edge sale is started on the same item/warehouse before ERPNext is released. Final state is independently replayed from zero using active FIFO SLE rows.",
+  "cases": [
+    {
+      "case": "cancel",
+      "fixture": {
+        "item_code": "K471-C-263175001",
+        "source_warehouse": "Dist Hub 1 - KMD",
+        "target_warehouse": "Shop 2 - KMD",
+        "overflow_warehouse": "Shop 1 - KMD",
+        "company": "Khit Me Distribution",
+        "seed_vouchers": [
+          "MAT-STE-2026-08368",
+          "MAT-STE-2026-08369",
+          "MAT-STE-2026-08370"
+        ],
+        "posting_base": "2026-12-14T21:06:16.597182"
+      },
+      "harness_passed": true,
+      "errors": [],
+      "cancel_control": {
+        "fixture": {
+          "item_code": "K471-C-263175001x",
+          "source_warehouse": "Dist Hub 1 - KMD",
+          "target_warehouse": "Shop 2 - KMD",
+          "overflow_warehouse": "Shop 1 - KMD",
+          "company": "Khit Me Distribution",
+          "seed_vouchers": [
+            "MAT-STE-2026-08371",
+            "MAT-STE-2026-08372",
+            "MAT-STE-2026-08373"
+          ],
+          "posting_base": "2026-12-14T21:06:17.521264"
+        },
+        "initial_voucher": "MAT-STE-2026-08374",
+        "future_voucher": "MAT-STE-2026-08375",
+        "control_issue_voucher": "MAT-STE-2026-08376",
+        "independent_fifo_repost_audit": {
+          "passed": true,
+          "warehouses": {
+            "Dist Hub 1 - KMD": {
+              "passed": true,
+              "chain": {
+                "passed": true,
+                "mismatches": [],
+                "final": {
+                  "actual_qty": "199.0",
+                  "stock_value": "3980.00",
+                  "valuation_rate": "20.0",
+                  "stock_queue": [
+                    [
+                      "199.0",
+                      "20.0"
+                    ]
+                  ]
+                },
+                "row_count": 4,
+                "replayed_rows": [
+                  {
+                    "name": "fc69f6739c",
+                    "voucher_no": "MAT-STE-2026-08371",
+                    "actual_qty": "100.0",
+                    "incoming_rate_used": "20.0",
+                    "expected": {
+                      "qty_after_transaction": "100.0",
+                      "stock_value": "2000.00",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "100.0",
+                          "20.0"
+                        ]
+                      ]
+                    },
+                    "actual": {
+                      "qty_after_transaction": "100.0",
+                      "stock_value": "2000.0",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "100.0",
+                          "20.0"
+                        ]
+                      ]
+                    }
+                  },
+                  {
+                    "name": "cc38d28074",
+                    "voucher_no": "MAT-STE-2026-08372",
+                    "actual_qty": "60.0",
+                    "incoming_rate_used": "20.0",
+                    "expected": {
+                      "qty_after_transaction": "160.0",
+                      "stock_value": "3200.00",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "160.0",
+                          "20.0"
+                        ]
+                      ]
+                    },
+                    "actual": {
+                      "qty_after_transaction": "160.0",
+                      "stock_value": "3200.0",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "160.0",
+                          "20.0"
+                        ]
+                      ]
+                    }
+                  },
+                  {
+                    "name": "a52e5e48ef",
+                    "voucher_no": "MAT-STE-2026-08375",
+                    "actual_qty": "40.0",
+                    "incoming_rate_used": "20.0",
+                    "expected": {
+                      "qty_after_transaction": "200.0",
+                      "stock_value": "4000.00",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "200.0",
+                          "20.0"
+                        ]
+                      ]
+                    },
+                    "actual": {
+                      "qty_after_transaction": "200.0",
+                      "stock_value": "4000.0",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "200.0",
+                          "20.0"
+                        ]
+                      ]
+                    }
+                  },
+                  {
+                    "name": "f9c6c2225b",
+                    "voucher_no": "MAT-STE-2026-08376",
+                    "actual_qty": "-1.0",
+                    "fifo_outgoing_rate": "20.0",
+                    "expected": {
+                      "qty_after_transaction": "199.0",
+                      "stock_value": "3980.00",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "199.0",
+                          "20.0"
+                        ]
+                      ]
+                    },
+                    "actual": {
+                      "qty_after_transaction": "199.0",
+                      "stock_value": "3980.0",
+                      "valuation_rate": "20.0",
+                      "stock_queue": [
+                        [
+                          "199.0",
+                          "20.0"
+                        ]
+                      ]
+                    }
+                  }
+                ]
+              },
+              "bin": {
+                "name": "66vl3ubi3g",
+                "actual_qty": 199.0,
+                "valuation_rate": 20.0,
+                "stock_value": 3980.0
+              },
+              "bin_mismatch_fields": [],
+              "cancelled_rows": 2
+            },
+            "Shop 2 - KMD": {
+              "passed": true,
+              "chain": {
+                "passed": true,
+                "mismatches": [],
+                "final": {
+                  "actual_qty": "0",
+                  "stock_value": "0",
+                  "valuation_rate": "0",
+                  "stock_queue": []
+                },
+                "row_count": 0,
+                "replayed_rows": []
+              },
+              "bin": {
+                "name": "6719mt465o",
+                "actual_qty": 0.0,
+                "valuation_rate": 0.0,
+                "stock_value": 0.0
+              },
+              "bin_mismatch_fields": [],
+              "cancelled_rows": 2
+            },
+            "Shop 1 - KMD": {
+              "passed": true,
+              "chain": {
+                "passed": true,
+                "mismatches": [],
+                "final": {
+                  "actual_qty": "10.0",
+                  "stock_value": "300.00",
+                  "valuation_rate": "30.0",
+                  "stock_queue": [
+                    [
+                      "10.0",
+                      "30.0"
+                    ]
+                  ]
+                },
+                "row_count": 1,
+                "replayed_rows": [
+                  {
+                    "name": "8e6f217e65",
+                    "voucher_no": "MAT-STE-2026-08373",
+                    "actual_qty": "10.0",
+                    "incoming_rate_used": "30.0",
+                    "expected": {
+                      "qty_after_transaction": "10.0",
+                      "stock_value": "300.00",
+                      "valuation_rate": "30.0",
+                      "stock_queue": [
+                        [
+                          "10.0",
+                          "30.0"
+                        ]
+                      ]
+                    },
+                    "actual": {
+                      "qty_after_transaction": "10.0",
+                      "stock_value": "300.0",
+                      "valuation_rate": "30.0",
+                      "stock_queue": [
+                        [
+                          "10.0",
+                          "30.0"
+                        ]
+                      ]
+                    }
+                  }
+                ]
+              },
+              "bin": {
+                "name": "671uhsrjpn",
+                "actual_qty": 10.0,
+                "valuation_rate": 30.0,
+                "stock_value": 300.0
+              },
+              "bin_mismatch_fields": [],
+              "cancelled_rows": 0
+            }
+          }
+        },
+        "corruption_detected": false
+      },
+      "initial_voucher": "MAT-STE-2026-08377",
+      "future_voucher": "MAT-STE-2026-08378",
+      "worker": {
+        "pid": 8,
+        "stdout_path": "/tmp/k471-cancel-1-1797263178231.worker.out",
+        "stderr_path": "/tmp/k471-cancel-1-1797263178231.worker.err",
+        "returncode": 0
+      },
+      "lock_point": {
+        "held_after_previous_sle_for_update": true,
+        "pid": 8,
+        "args": {
+          "item_code": "K471-C-263175001",
+          "warehouse": "Dist Hub 1 - KMD",
+          "posting_date": "2026-12-14",
+          "posting_time": "21:06:19.597182",
+          "posting_datetime": "2026-12-14 21:06:19.597182",
+          "voucher_type": "Stock Entry",
+          "voucher_no": "MAT-STE-2026-08377",
+          "creation": "2026-12-14 21:16:20.113592",
+          "sle_id": "55296b4b1a",
+          "cancelled": 1
+        },
+        "previous_sle": {
+          "name": "3261c7e8dc",
+          "item_code": "K471-C-263175001",
+          "warehouse": "Dist Hub 1 - KMD",
+          "qty_after_transaction": 160.0,
+          "valuation_rate": 20.0,
+          "stock_value": 3200.0,
+          "stock_queue": "[[160.0, 20.0]]",
+          "posting_datetime": "2026-12-14 21:06:17.597182",
+          "creation": "2026-12-14 21:16:17.379187",
+          "voucher_type": "Stock Entry",
+          "voucher_no": "MAT-STE-2026-08369"
+        },
+        "held_at": "2026-12-14T15:46:20.122132Z"
+      },
+      "processlist_snapshots": {
+        "at_lock_point": [],
+        "two_seconds_after_edge_start": [
+          {
+            "id": 2833,
+            "host": "localhost",
+            "command": "Query",
+            "time": 1,
+            "state": "Update",
+            "info": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_no`, `voucher_detail_no`, `actual_qty`, `qty_after_transaction`, `incoming_rate`, `outgoing_rate`, `valuation_rate`, `stock_value`, `stock_value_difference`, `stock_queue`, `company`, `stock_uom`, `fiscal_year`, `has_batch_no`, `has_serial_no`, `is_cancelled`, `to_rename` ) VALUES ('zjwhaxw000','2026-12-14 21:16:20.173580','2026-12-14 21:16:20.173580','Administrator','Administrator',1,0,'K471-C-263175001','Dist Hub 1 - KMD','2026-12-14','21:16:20.173580','2026-12-14 21:16:20.173580',0,'Sales Invoice','ACC-SINV-2026-317845','zdfsp52000',-1,99,0,0,20,1980,-20.000000000,'[[99.0, 20.0]]','Khit Me Distribution','Nos','2026',0,0,0,1)"
+          }
+        ],
+        "before_release": [
+          {
+            "id": 2833,
+            "host": "localhost",
+            "command": "Query",
+            "time": 14,
+            "state": "Update",
+            "info": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `voucher_type`, `voucher_no`, `voucher_detail_no`, `actual_qty`, `qty_after_transaction`, `incoming_rate`, `outgoing_rate`, `valuation_rate`, `stock_value`, `stock_value_difference`, `stock_queue`, `company`, `stock_uom`, `fiscal_year`, `has_batch_no`, `has_serial_no`, `is_cancelled`, `to_rename` ) VALUES ('zjwhaxw000','2026-12-14 21:16:20.173580','2026-12-14 21:16:20.173580','Administrator','Administrator',1,0,'K471-C-263175001','Dist Hub 1 - KMD','2026-12-14','21:16:20.173580','2026-12-14 21:16:20.173580',0,'Sales Invoice','ACC-SINV-2026-317845','zdfsp52000',-1,99,0,0,20,1980,-20.000000000,'[[99.0, 20.0]]','Khit Me Distribution','Nos','2026',0,0,0,1)"
+          }
+        ],
+        "after_gate_wait": []
+      },
+      "edge_request": {
+        "client_voucher_id": "s471-cancel-263175001",
+        "warehouse": "Dist Hub 1 - KMD",
+        "customer": "KM-CUST-0001",
+        "price_list": "Standard Selling",
+        "items": [
+          {
+            "item_code": "K471-C-263175001",
+            "qty": 1
+          }
+        ],
+        "printer_type": "voucher",
+        "override_rate": false
+      },
+      "edge_completed_before_release": false,
+      "worker_result": {
+        "case": "cancel",
+        "voucher_no": "MAT-STE-2026-08377",
+        "ok": true
+      },
+      "worker_stderr_tail": "/home/frappe/frappe-bench/apps/erpnext/erpnext/controllers/stock_controller.py:1408: V16ERPNextDeprecationWarning: This codepath was marked (DATE: unknown) deprecated for removal (from v16 onwards); note:\n No instructions.\n\n  deprecation_warning(\"unknown\", \"v16\", \"No instructions.\")\n",
+      "edge_response": {
+        "status_code": 200,
+        "handled_by": "rust",
+        "fallback_reason": null,
+        "voucher_no": "ACC-SINV-2026-317845",
+        "elapsed_seconds": 15.185793907003244,
+        "body_excerpt": {
+          "message": {
+            "voucher_no": "ACC-SINV-2026-317845",
+            "doctype": "Sales Invoice",
+            "posting_date": "2026-12-14",
+            "warehouse": "Dist Hub 1 - KMD",
+            "party": "KM-CUST-0001",
+            "items": [
+              {
+                "item_code": "K471-C-263175001",
+                "item_name": "K471-C-263175001",
+                "qty": 1.0,
+                "uom": "Nos",
+                "rate": 50.0,
+                "amount": 50.0
+              }
+            ],
+            "grand_total": 50.0,
+            "receipt_payload": {
+              "printer_type": "voucher",
+              "voucher_no": "ACC-SINV-2026-317845",
+              "title": "Sales Invoice",
+              "shop_name": "Khit Me Distribution",
+              "date": "2026-12-14",
+              "party": "KM-CUST-0001",
+              "lines": [
+                {
+                  "name": "K471-C-263175001",
+                  "qty": 1.0,
+                  "rate": 50.0,
+                  "amount": 50.0
+                }
+              ],
+              "total": 50.0,
+              "footer": "Thank you"
+            }
+          }
+        }
+      },
+      "edge_reached_sle_insert_before_release": true,
+      "independent_fifo_repost_audit": {
+        "passed": true,
+        "warehouses": {
+          "Dist Hub 1 - KMD": {
+            "passed": true,
+            "chain": {
+              "passed": true,
+              "mismatches": [],
+              "final": {
+                "actual_qty": "199.0",
+                "stock_value": "3980.00",
+                "valuation_rate": "20.0",
+                "stock_queue": [
+                  [
+                    "199.0",
+                    "20.0"
+                  ]
+                ]
+              },
+              "row_count": 4,
+              "replayed_rows": [
+                {
+                  "name": "a0fe5bc69c",
+                  "voucher_no": "MAT-STE-2026-08368",
+                  "actual_qty": "100.0",
+                  "incoming_rate_used": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "100.0",
+                    "stock_value": "2000.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "100.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "100.0",
+                    "stock_value": "2000.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "100.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "3261c7e8dc",
+                  "voucher_no": "MAT-STE-2026-08369",
+                  "actual_qty": "60.0",
+                  "incoming_rate_used": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "160.0",
+                    "stock_value": "3200.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "160.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "160.0",
+                    "stock_value": "3200.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "160.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "e2184a6f1c",
+                  "voucher_no": "MAT-STE-2026-08378",
+                  "actual_qty": "40.0",
+                  "incoming_rate_used": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "200.0",
+                    "stock_value": "4000.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "200.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "200.0",
+                    "stock_value": "4000.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "200.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "zv70wjj000",
+                  "voucher_no": "ACC-SINV-2026-317845",
+                  "actual_qty": "-1.0",
+                  "fifo_outgoing_rate": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "199.0",
+                    "stock_value": "3980.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "199.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "199.0",
+                    "stock_value": "3980.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "199.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            },
+            "bin": {
+              "name": "66ra13ttvb",
+              "actual_qty": 199.0,
+              "valuation_rate": 20.0,
+              "stock_value": 3980.0
+            },
+            "bin_mismatch_fields": [],
+            "cancelled_rows": 2
+          },
+          "Shop 2 - KMD": {
+            "passed": true,
+            "chain": {
+              "passed": true,
+              "mismatches": [],
+              "final": {
+                "actual_qty": "0",
+                "stock_value": "0",
+                "valuation_rate": "0",
+                "stock_queue": []
+              },
+              "row_count": 0,
+              "replayed_rows": []
+            },
+            "bin": {
+              "name": "675i766dha",
+              "actual_qty": 0.0,
+              "valuation_rate": 0.0,
+              "stock_value": 0.0
+            },
+            "bin_mismatch_fields": [],
+            "cancelled_rows": 2
+          },
+          "Shop 1 - KMD": {
+            "passed": true,
+            "chain": {
+              "passed": true,
+              "mismatches": [],
+              "final": {
+                "actual_qty": "10.0",
+                "stock_value": "300.00",
+                "valuation_rate": "30.0",
+                "stock_queue": [
+                  [
+                    "10.0",
+                    "30.0"
+                  ]
+                ]
+              },
+              "row_count": 1,
+              "replayed_rows": [
+                {
+                  "name": "c85525ae93",
+                  "voucher_no": "MAT-STE-2026-08370",
+                  "actual_qty": "10.0",
+                  "incoming_rate_used": "30.0",
+                  "expected": {
+                    "qty_after_transaction": "10.0",
+                    "stock_value": "300.00",
+                    "valuation_rate": "30.0",
+                    "stock_queue": [
+                      [
+                        "10.0",
+                        "30.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "10.0",
+                    "stock_value": "300.0",
+                    "valuation_rate": "30.0",
+                    "stock_queue": [
+                      [
+                        "10.0",
+                        "30.0"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            },
+            "bin": {
+              "name": "66uf67vc6q",
+              "actual_qty": 10.0,
+              "valuation_rate": 30.0,
+              "stock_value": 300.0
+            },
+            "bin_mismatch_fields": [],
+            "cancelled_rows": 0
+          }
+        }
+      },
+      "corruption_detected": false
+    },
+    {
+      "case": "submit",
+      "fixture": {
+        "item_code": "K471-S-263194001",
+        "source_warehouse": "Dist Hub 1 - KMD",
+        "target_warehouse": "Shop 2 - KMD",
+        "overflow_warehouse": "Shop 1 - KMD",
+        "company": "Khit Me Distribution",
+        "seed_vouchers": [
+          "MAT-STE-2026-08379",
+          "MAT-STE-2026-08380",
+          "MAT-STE-2026-08381",
+          "MAT-STE-2026-08382",
+          "MAT-STE-2026-08383"
+        ],
+        "posting_base": "2026-12-14T21:06:34.792062"
+      },
+      "harness_passed": true,
+      "errors": [],
+      "worker": {
+        "pid": 11,
+        "stdout_path": "/tmp/k471-submit-1-1797263195134.worker.out",
+        "stderr_path": "/tmp/k471-submit-1-1797263195134.worker.err",
+        "returncode": 0
+      },
+      "lock_point": {
+        "held_after_previous_sle_for_update": true,
+        "pid": 11,
+        "args": {
+          "item_code": "K471-S-263194001",
+          "warehouse": "Dist Hub 1 - KMD",
+          "posting_date": "2026-12-14",
+          "posting_time": "21:16:36.073187",
+          "posting_datetime": "2026-12-14 21:16:36.073187",
+          "voucher_type": "Stock Entry",
+          "voucher_no": "MAT-STE-2026-08384",
+          "creation": "2026-12-14 21:16:36.918758",
+          "sle_id": "edf5dd9e42",
+          "cancelled": 0
+        },
+        "previous_sle": {
+          "name": "7e763e8da3",
+          "item_code": "K471-S-263194001",
+          "warehouse": "Dist Hub 1 - KMD",
+          "qty_after_transaction": 160.0,
+          "valuation_rate": 20.0,
+          "stock_value": 3200.0,
+          "stock_queue": "[[160.0, 20.0]]",
+          "posting_datetime": "2026-12-14 21:06:35.792062",
+          "creation": "2026-12-14 21:16:34.899393",
+          "voucher_type": "Stock Entry",
+          "voucher_no": "MAT-STE-2026-08380"
+        },
+        "held_at": "2026-12-14T15:46:36.935465Z"
+      },
+      "processlist_snapshots": {
+        "at_lock_point": [],
+        "two_seconds_after_edge_start": [
+          {
+            "id": 2833,
+            "host": "localhost",
+            "command": "Query",
+            "time": 1,
+            "state": "Statistics",
+            "info": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`, `enable_deferred_revenue`, `valuation_method`, `grant_commission` FROM `tabItem` WHERE `name` IN ('K471-S-263194001') ORDER BY `name` FOR UPDATE"
+          }
+        ],
+        "before_release": [
+          {
+            "id": 2833,
+            "host": "localhost",
+            "command": "Query",
+            "time": 15,
+            "state": "Statistics",
+            "info": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`, `enable_deferred_revenue`, `valuation_method`, `grant_commission` FROM `tabItem` WHERE `name` IN ('K471-S-263194001') ORDER BY `name` FOR UPDATE"
+          }
+        ],
+        "after_gate_wait": []
+      },
+      "edge_request": {
+        "client_voucher_id": "s471-submit-263194001",
+        "warehouse": "Dist Hub 1 - KMD",
+        "customer": "KM-CUST-0001",
+        "price_list": "Standard Selling",
+        "items": [
+          {
+            "item_code": "K471-S-263194001",
+            "qty": 1
+          }
+        ],
+        "printer_type": "voucher",
+        "override_rate": false
+      },
+      "edge_completed_before_release": false,
+      "worker_result": {
+        "case": "submit",
+        "voucher_no": "MAT-STE-2026-08384",
+        "ok": true
+      },
+      "edge_response": {
+        "status_code": 200,
+        "handled_by": "rust",
+        "fallback_reason": null,
+        "voucher_no": "ACC-SINV-2026-317846",
+        "elapsed_seconds": 15.219958776026033,
+        "body_excerpt": {
+          "message": {
+            "voucher_no": "ACC-SINV-2026-317846",
+            "doctype": "Sales Invoice",
+            "posting_date": "2026-12-14",
+            "warehouse": "Dist Hub 1 - KMD",
+            "party": "KM-CUST-0001",
+            "items": [
+              {
+                "item_code": "K471-S-263194001",
+                "item_name": "K471-S-263194001",
+                "qty": 1.0,
+                "uom": "Nos",
+                "rate": 50.0,
+                "amount": 50.0
+              }
+            ],
+            "grand_total": 50.0,
+            "receipt_payload": {
+              "printer_type": "voucher",
+              "voucher_no": "ACC-SINV-2026-317846",
+              "title": "Sales Invoice",
+              "shop_name": "Khit Me Distribution",
+              "date": "2026-12-14",
+              "party": "KM-CUST-0001",
+              "lines": [
+                {
+                  "name": "K471-S-263194001",
+                  "qty": 1.0,
+                  "rate": 50.0,
+                  "amount": 50.0
+                }
+              ],
+              "total": 50.0,
+              "footer": "Thank you"
+            }
+          }
+        }
+      },
+      "edge_reached_sle_insert_before_release": false,
+      "independent_fifo_repost_audit": {
+        "passed": true,
+        "warehouses": {
+          "Dist Hub 1 - KMD": {
+            "passed": true,
+            "chain": {
+              "passed": true,
+              "mismatches": [],
+              "final": {
+                "actual_qty": "59.0",
+                "stock_value": "1180.00",
+                "valuation_rate": "20.0",
+                "stock_queue": [
+                  [
+                    "59.0",
+                    "20.0"
+                  ]
+                ]
+              },
+              "row_count": 4,
+              "replayed_rows": [
+                {
+                  "name": "48c6fd9caa",
+                  "voucher_no": "MAT-STE-2026-08379",
+                  "actual_qty": "100.0",
+                  "incoming_rate_used": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "100.0",
+                    "stock_value": "2000.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "100.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "100.0",
+                    "stock_value": "2000.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "100.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "7e763e8da3",
+                  "voucher_no": "MAT-STE-2026-08380",
+                  "actual_qty": "60.0",
+                  "incoming_rate_used": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "160.0",
+                    "stock_value": "3200.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "160.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "160.0",
+                    "stock_value": "3200.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "160.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "edf5dd9e42",
+                  "voucher_no": "MAT-STE-2026-08384",
+                  "actual_qty": "-100.0",
+                  "fifo_outgoing_rate": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "60.0",
+                    "stock_value": "1200.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "60.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "60.0",
+                    "stock_value": "1200.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "60.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "zytfui3000",
+                  "voucher_no": "ACC-SINV-2026-317846",
+                  "actual_qty": "-1.0",
+                  "fifo_outgoing_rate": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "59.0",
+                    "stock_value": "1180.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "59.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "59.0",
+                    "stock_value": "1180.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "59.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            },
+            "bin": {
+              "name": "6ccu4hauth",
+              "actual_qty": 59.0,
+              "valuation_rate": 20.0,
+              "stock_value": 1180.0
+            },
+            "bin_mismatch_fields": [],
+            "cancelled_rows": 0
+          },
+          "Shop 2 - KMD": {
+            "passed": true,
+            "chain": {
+              "passed": true,
+              "mismatches": [],
+              "final": {
+                "actual_qty": "100.0",
+                "stock_value": "2000.00",
+                "valuation_rate": "20.0",
+                "stock_queue": [
+                  [
+                    "100.0",
+                    "20.0"
+                  ]
+                ]
+              },
+              "row_count": 3,
+              "replayed_rows": [
+                {
+                  "name": "fe1ad065f6",
+                  "voucher_no": "MAT-STE-2026-08382",
+                  "actual_qty": "1.0",
+                  "incoming_rate_used": "5.0",
+                  "expected": {
+                    "qty_after_transaction": "1.0",
+                    "stock_value": "5.00",
+                    "valuation_rate": "5.0",
+                    "stock_queue": [
+                      [
+                        "1.0",
+                        "5.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "1.0",
+                    "stock_value": "5.0",
+                    "valuation_rate": "5.0",
+                    "stock_queue": [
+                      [
+                        "1.0",
+                        "5.0"
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "name": "8850fe0b34",
+                  "voucher_no": "MAT-STE-2026-08383",
+                  "actual_qty": "-1.0",
+                  "fifo_outgoing_rate": "5.0",
+                  "expected": {
+                    "qty_after_transaction": "0.0",
+                    "stock_value": "0.00",
+                    "valuation_rate": "0",
+                    "stock_queue": []
+                  },
+                  "actual": {
+                    "qty_after_transaction": "0.0",
+                    "stock_value": "0.0",
+                    "valuation_rate": "5.0",
+                    "stock_queue": []
+                  }
+                },
+                {
+                  "name": "470629d6c8",
+                  "voucher_no": "MAT-STE-2026-08384",
+                  "actual_qty": "100.0",
+                  "incoming_rate_used": "20.0",
+                  "expected": {
+                    "qty_after_transaction": "100.0",
+                    "stock_value": "2000.00",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "100.0",
+                        "20.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "100.0",
+                    "stock_value": "2000.0",
+                    "valuation_rate": "20.0",
+                    "stock_queue": [
+                      [
+                        "100.0",
+                        "20.0"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            },
+            "bin": {
+              "name": "6cefetb1i1",
+              "actual_qty": 100.0,
+              "valuation_rate": 20.0,
+              "stock_value": 2000.0
+            },
+            "bin_mismatch_fields": [],
+            "cancelled_rows": 0
+          },
+          "Shop 1 - KMD": {
+            "passed": true,
+            "chain": {
+              "passed": true,
+              "mismatches": [],
+              "final": {
+                "actual_qty": "10.0",
+                "stock_value": "300.00",
+                "valuation_rate": "30.0",
+                "stock_queue": [
+                  [
+                    "10.0",
+                    "30.0"
+                  ]
+                ]
+              },
+              "row_count": 1,
+              "replayed_rows": [
+                {
+                  "name": "4c7bd35572",
+                  "voucher_no": "MAT-STE-2026-08381",
+                  "actual_qty": "10.0",
+                  "incoming_rate_used": "30.0",
+                  "expected": {
+                    "qty_after_transaction": "10.0",
+                    "stock_value": "300.00",
+                    "valuation_rate": "30.0",
+                    "stock_queue": [
+                      [
+                        "10.0",
+                        "30.0"
+                      ]
+                    ]
+                  },
+                  "actual": {
+                    "qty_after_transaction": "10.0",
+                    "stock_value": "300.0",
+                    "valuation_rate": "30.0",
+                    "stock_queue": [
+                      [
+                        "10.0",
+                        "30.0"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            },
+            "bin": {
+              "name": "6cdl1tafkv",
+              "actual_qty": 10.0,
+              "valuation_rate": 30.0,
+              "stock_value": 300.0
+            },
+            "bin_mismatch_fields": [],
+            "cancelled_rows": 0
+          }
+        }
+      },
+      "corruption_detected": false
+    }
+  ],
+  "harness_passed": true,
+  "corruption_detected": false
+}

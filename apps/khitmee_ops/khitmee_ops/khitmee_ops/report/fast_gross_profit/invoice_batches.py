@@ -88,9 +88,47 @@ def _invoice_span_presence(stock_query, invoice, filters, start, end, session):
 	return type(present) is not int or present != 0
 
 
+def _export_read_session():
+	session = _invoice_read_session()
+	if session is None:
+		return None
+	db, _, identifier, _ = session
+	rows = db.sql("SELECT CONNECTION_ID(), @@in_transaction, @@tx_isolation")
+	if not _same_invoice_read_session(session):
+		raise RuntimeError("Invoice export lost the original read view")
+	if rows and len(rows) == 1 and rows[0] == (identifier, 1, "REPEATABLE-READ"):
+		return session
+	return None
+
+
+def _invoice_days(query, invoice, filters, phase, start, end, export_session):
+	if export_session is not None:
+		if not _same_invoice_read_session(export_session):
+			raise RuntimeError("Invoice date scan lost the export read view")
+		probe = copy(query)
+		probe._selects = []
+		probe._orderbys = []
+		probe = probe.select(invoice.posting_date).distinct().where(
+			invoice.posting_date.between(start, end) & fast.invoice_phase_filter(invoice, phase, filters)
+		)
+		rows = _query_invoice_keys(probe.limit(367), phase)
+		if not _same_invoice_read_session(export_session):
+			raise RuntimeError("Invoice date scan lost the export read view")
+		if isinstance(rows, (list, tuple)) and len(rows) <= 366:
+			days = [row.get("posting_date") if isinstance(row, dict) else None for row in rows]
+			if all(type(day) is date and start <= day <= end for day in days):
+				for day in sorted(set(days), reverse=True):
+					yield day
+					if not _same_invoice_read_session(export_session):
+						raise RuntimeError("Invoice traversal lost the export read view")
+				return
+	for ordinal in range(end.toordinal(), start.toordinal() - 1, -1):
+		yield date.fromordinal(ordinal)
+
+
 def _invoice_keys(
 	filters, invoice_ids, *, count_rows=False, key_first_counts=False, batch_size=INVOICE_KEY_BATCH_SIZE,
-	empty_span_session=None,
+	empty_span_session=None, export_session=None,
 ):
 	from pypika import Table
 	from pypika.enums import Order
@@ -144,9 +182,10 @@ def _invoice_keys(
 	first_day = date.fromisoformat(fast.posting_date_sort_value(filters["to_date"]))
 	if (first_day - last_day).days + 1 < MIN_INVOICE_ABSENCE_DAYS:
 		empty_span_session = None
+	if not 90 <= (first_day - last_day).days + 1 <= 366 or getattr(query, "immutable", None) is not True:
+		export_session = None
 	for phase in (1, 0):
-		for ordinal in range(first_day.toordinal(), last_day.toordinal() - 1, -1):
-			day = date.fromordinal(ordinal)
+		for day in _invoice_days(query, si, filters, phase, last_day, first_day, export_session):
 			daily_filter = (si.posting_date == day) & fast.invoice_phase_filter(si, phase, filters)
 			daily = ordered.where(daily_filter)
 			cursor = None
@@ -230,6 +269,9 @@ def iter_invoice_detail_batches(
 	filters = fast._copy_report_filters(filters)
 	fast.validate_date_range(filters)
 	key_options = {} if batch_size is None else {"batch_size": batch_size}
+	if _direct_csv and ledger_snapshot is not None and page is None and invoice_ids is None and export_scope is None:
+		if session := _export_read_session():
+			key_options["export_session"] = session
 	if page == 1 and getattr(fast.frappe, "conf", {}).get("khitmee_invoice_first_page_key_scan") is True:
 		key_options["key_first_counts"] = True
 	if not (

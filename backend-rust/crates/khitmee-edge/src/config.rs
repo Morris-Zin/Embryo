@@ -141,7 +141,7 @@ impl EdgeConfig {
         let oracle_report_queue = std::env::var("KHITMEE_ORACLE_REPORT_QUEUE")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(1usize)
+            .unwrap_or(3usize)
             .min(32);
         let oracle_report_queue_timeout_secs =
             std::env::var("KHITMEE_ORACLE_REPORT_QUEUE_TIMEOUT_SECS")
@@ -228,7 +228,7 @@ fn json_truthy(val: &Value, key: &str) -> bool {
     }
 }
 
-fn env_bool(name: &str) -> Option<bool> {
+pub(crate) fn env_bool(name: &str) -> Option<bool> {
     std::env::var(name).ok().map(|v| {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),
