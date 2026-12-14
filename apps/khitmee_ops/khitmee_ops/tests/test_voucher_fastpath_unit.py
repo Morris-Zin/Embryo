@@ -158,7 +158,112 @@ def _ensure_stubs():
 
 STOCK_LEDGER_MOD, ACC_DIM_MOD, PACKED_ITEM_MOD, SRE_MOD, GET_ITEM_DETAILS_MOD = _ensure_stubs()
 
-from khitmee_ops.api import voucher_fastpath
+from khitmee_ops.api import purchase_reads, voucher_fastpath
+
+
+class TestPurchaseReads(unittest.TestCase):
+	def setUp(self):
+		self.db = SimpleNamespace(
+			value_cache=defaultdict(dict), transaction_writes=1, db_type="mariadb", _conn=object(),
+			sql=Mock(return_value=((1, "REPEATABLE-READ"),)), get_values=Mock(return_value=[]),
+		)
+		self.conf = {"khitmee_purchase_read_cache": 1}
+		self.enterContext(patch.object(purchase_reads.frappe, "conf", self.conf, create=True))
+		self.enterContext(patch.object(purchase_reads.frappe, "db", self.db))
+		self.doc = SimpleNamespace(
+			docstatus=1, is_return=False, items=[SimpleNamespace(item_code=str(i)) for i in range(5)],
+		)
+
+		class Document:
+			def _load_child_table_from_db(self, fieldname, child_doctype):
+				return ["native"]
+
+		class Item(purchase_reads.ItemChildrenMixin, Document):
+			name = "0"
+			flags = SimpleNamespace(for_update=False)
+
+		self.enterContext(patch.dict(sys.modules, {"frappe.model.document": SimpleNamespace(Document=Document)}))
+		self.item = Item()
+
+	def test_empty_proof_is_bounded_and_never_covers_another_table_or_item(self):
+		load = self.item._load_child_table_from_db
+		with purchase_reads._purchase_scope(self.doc):
+			self.assertEqual(load("barcodes", "Item Barcode"), [])
+			self.item.name = "4"
+			self.assertEqual(load("barcodes", "Item Barcode"), [])
+			self.db.get_values.assert_called_once()
+			self.assertEqual(set(self.db.get_values.call_args.args[1]["parent"][1]), set("01234"))
+			self.assertEqual(self.db.get_values.call_args.kwargs["limit"], 1)
+			self.db.get_values.return_value = [("entry",)]
+			self.assertEqual(load("uoms", "UOM Conversion Detail"), ["native"])
+			self.item.flags.for_update = True
+			self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
+			self.item.flags.for_update = False
+			self.item.name = "5"
+			self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
+		self.item.name = "0"
+		self.assertEqual(load("barcodes", "Item Barcode"), ["native"])
+
+	def test_write_rollback_connection_change_and_failure_restore_native_reads(self):
+		def load():
+			return self.item._load_child_table_from_db("barcodes", "Item Barcode")
+
+		with purchase_reads._purchase_scope(self.doc):
+			self.assertEqual(load(), [])
+			self.db.transaction_writes += 1
+			self.assertEqual(load(), ["native"])
+			with purchase_reads._purchase_scope(self.doc):
+				self.assertEqual(load(), [])
+				self.db.value_cache.clear()
+				self.assertEqual(load(), ["native"])
+			self.assertEqual(load(), ["native"])
+		with self.assertRaises(RuntimeError), purchase_reads._purchase_scope(self.doc):
+			self.assertEqual(load(), [])
+			self.db._conn = object()
+			self.assertEqual(load(), ["native"])
+			raise RuntimeError()
+		self.assertIsNone(purchase_reads._active_purchase.get())
+
+	def test_requires_enabled_repeatable_read_submission(self):
+		self.conf.clear()
+		self.assertIsNone(purchase_reads._new_scope(self.doc))
+		self.conf["khitmee_purchase_read_cache"] = 1
+		self.doc.is_return = True
+		self.assertIsNone(purchase_reads._new_scope(self.doc))
+		self.doc.is_return = False
+		for state in ((1, "READ-COMMITTED"), (0, "REPEATABLE-READ")):
+			self.db.sql.return_value = (state,)
+			self.assertIsNone(purchase_reads._new_scope(self.doc))
+
+	def test_receipt_status_only_skips_missing_native_links(self):
+		class Updater:
+			def _update_children(self, args, update_modified):
+				return "native"
+
+			def _update_modified(self, args, update_modified):
+				pass
+
+		class Receipt(purchase_reads.PurchaseReceiptMixin, Updater):
+			def get_all_children(self):
+				return [row]
+
+		row = type("Row", (dict,), {"doctype": "Purchase Receipt Item"})()
+		doc = Receipt()
+		doc.__dict__.update(vars(self.doc))
+		config = dict(source_dt=row.doctype, second_source_dt="Purchase Invoice Item")
+		with (
+			patch.dict(sys.modules, {"erpnext.controllers.status_updater": SimpleNamespace(StatusUpdater=Updater)}),
+			purchase_reads._purchase_scope(doc),
+		):
+			for join, other in (("purchase_order_item", "po_detail"), ("material_request_item", "material_request_item")):
+				config.update(join_field=join, second_join_field=other)
+				self.assertIsNone(doc._update_children(config, True))
+				for value in ("", "linked"):
+					row[join] = value
+					self.assertEqual(doc._update_children(config, True), "native")
+				row.clear()
+				config["second_join_field"] = "custom"
+				self.assertEqual(doc._update_children(config, True), "native")
 
 
 def _sale_doc(items, *, name="SI-0001", is_return=0, docstatus=1, packed_items=None, posting_date="2026-11-28", posting_time="09:05:00"):

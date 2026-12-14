@@ -14,6 +14,9 @@ _profit_stock_voucher_hook = "khitmee_ops.profit_summary.store.on_stock_voucher_
 
 extend_doctype_class = {
 	"Sales Invoice": ["khitmee_ops.api.voucher_fastpath.CounterSalesInvoiceStatusMixin"],
+	"Purchase Receipt": ["khitmee_ops.api.purchase_reads.PurchaseReceiptMixin"],
+	"Purchase Invoice": ["khitmee_ops.api.purchase_reads.PurchaseReadsMixin"],
+	"Item": ["khitmee_ops.api.purchase_reads.ItemChildrenMixin"],
 }
 
 doc_events = {

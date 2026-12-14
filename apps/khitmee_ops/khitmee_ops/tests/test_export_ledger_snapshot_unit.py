@@ -93,6 +93,23 @@ class TestExportLedgerSnapshot(TestCase):
 		self.assertFalse(report._matched_sles)
 		self.assertEqual((snapshot.hits, snapshot.native_keys), (0, 1))
 
+	def test_binary_timestamps_preserve_microseconds_and_reject_incomplete_history(self):
+		posted = b"2026-01-01 10:00:00.000000"
+		later = b"2026-01-01 10:00:00.000001"
+		key = ("I", "WH", "Sales Invoice", "V", "D")
+		for creation, hits in ((later, 1), (posted, 0), (None, 0)):
+			with self.subTest(creation=creation):
+				rows = [(*key, posted, posted, 90, -1), (*key, posted, creation, 80, -1)]
+				snapshot = self.snapshot(FixtureDB(rows))
+				report = generator(10)
+				native = []
+				snapshot.fetch(report, [key], native.extend)
+				self.assertEqual(native, [] if hits else [key])
+				self.assertEqual(snapshot.hits, hits)
+				if hits:
+					self.assertEqual(report._sle_predecessors[key], {"stock_value": "90"})
+				snapshot.close()
+
 	def test_sql_row_limit_can_force_full_native_fetch(self):
 		key = ("I", "WH", "Sales Invoice", "V", "D")
 		snapshot = self.snapshot(FixtureDB([(*key, 1, 1, 90, -1)], count=2))

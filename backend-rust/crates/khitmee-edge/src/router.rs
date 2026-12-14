@@ -1034,6 +1034,12 @@ async fn execute_hot_route(
         .await;
     }
 
+    let stock_turn = match &state.oracle_admission.stock_coordination {
+        Some(order) if matches!(route, HotRoute::SubmitSale | HotRoute::SubmitTransfer) => {
+            order.native_turn().await
+        }
+        _ => None,
+    };
     let outcome: Result<EngineOutcome<Response>, EngineError> = match route {
         HotRoute::SubmitSale => match parse_submit_sale(&params) {
             Ok(req) => state
@@ -1230,6 +1236,7 @@ async fn execute_hot_route(
         HotRoute::DirectProxy => Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint)),
     };
 
+    drop(stock_turn);
     match outcome {
         Ok(EngineOutcome::Handled(resp)) => {
             state
@@ -1814,6 +1821,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -1945,6 +1953,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2119,6 +2128,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2196,6 +2206,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2323,6 +2334,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 8,
             oracle_stock_write_queue_timeout_secs: 30,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2471,6 +2483,7 @@ mod tests {
             oracle_stock_write_permits: 1,
             oracle_stock_write_queue: 1,
             oracle_stock_write_queue_timeout_secs: 2,
+            stock_coordination_ms: 1000,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {
@@ -2603,6 +2616,7 @@ mod tests {
             oracle_stock_write_permits: 0,
             oracle_stock_write_queue: 1,
             oracle_stock_write_queue_timeout_secs: 1,
+            stock_coordination_ms: 0,
             oracle_admission_retry_after_secs: 5,
         });
         let state = AppState {

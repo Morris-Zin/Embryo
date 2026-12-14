@@ -40,6 +40,7 @@ pub struct EdgeConfig {
     pub oracle_stock_write_permits: usize,
     pub oracle_stock_write_queue: usize,
     pub oracle_stock_write_queue_timeout_secs: u64,
+    pub stock_coordination_ms: u64,
     pub oracle_admission_retry_after_secs: u64,
 }
 
@@ -171,6 +172,11 @@ impl EdgeConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5u64)
                 .clamp(1, 60);
+        let stock_coordination_ms = std::env::var("KHITMEE_STOCK_COORDINATION_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0u64)
+            .min(5000);
 
         Ok(Self {
             bind_addr,
@@ -199,6 +205,7 @@ impl EdgeConfig {
             oracle_stock_write_permits,
             oracle_stock_write_queue,
             oracle_stock_write_queue_timeout_secs,
+            stock_coordination_ms,
             oracle_admission_retry_after_secs,
         })
     }
