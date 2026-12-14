@@ -6,13 +6,16 @@ use khitmee_proto::wire::{QueryReportRequest, QueryReportResponse};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, RoundingMethod,
 };
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value};
+use sqlx::mysql::MySqlRow;
 use sqlx::{MySql, MySqlConnection, Pool, Row};
 
 use crate::rounding::flt;
-use crate::sql_batch::row_i64;
+use crate::sql_batch::{raw_fetch_all_conn, row_i64, sql_quote, sql_quote_date};
 use crate::stock_balance::{
-    begin_repeatable_read_ro, decimal_val, doctype_grants, filter_string, json_float,
+    begin_repeatable_read_ro, doctype_grants, filter_string, json_float,
     link_titles_may_apply, parse_cint, py_truthy, string_opt, string_val,
 };
 
@@ -148,6 +151,8 @@ struct PeriodBucket {
     year_end_date: NaiveDate,
 }
 
+const SHORT_WINDOW_INDEX_MAX_DAYS: i64 = 62;
+
 #[derive(Debug, Clone)]
 struct AccountRow {
     name: String,
@@ -160,8 +165,8 @@ struct AccountRow {
     account_type: Option<String>,
     is_group: i64,
     indent: usize,
-    period_values: HashMap<String, f64>,
-    opening_balance: f64,
+    period_values: HashMap<String, Decimal>,
+    opening_balance: Decimal,
 }
 
 #[derive(Debug, Clone)]
@@ -172,8 +177,19 @@ struct GlBucketRow {
     is_cancelled: i64,
     is_pcv: i64,
     open_state: i64,
-    sum_debit: f64,
-    sum_credit: f64,
+    sum_debit: Decimal,
+    sum_credit: Decimal,
+}
+
+fn decimal_exact_val(row: &MySqlRow, col: &str) -> Decimal {
+    if let Ok(value) = row.try_get::<Option<Decimal>, _>(col) {
+        return value.unwrap_or(Decimal::ZERO);
+    }
+    row.try_get::<Option<f64>, _>(col)
+        .ok()
+        .flatten()
+        .and_then(Decimal::from_f64_retain)
+        .unwrap_or(Decimal::ZERO)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -637,7 +653,9 @@ fn compute_root_type_data(
                     if !ignore_accumulated_values_for_fy
                         || row.fiscal_year == period.to_date_fiscal_year
                     {
-                        *acc.period_values.entry(period.key.clone()).or_insert(0.0) += delta;
+                        *acc.period_values
+                            .entry(period.key.clone())
+                            .or_insert(Decimal::ZERO) += delta;
                     }
                 }
             }
@@ -651,12 +669,16 @@ fn compute_root_type_data(
                     if !ignore_accumulated_values_for_fy
                         || row.fiscal_year == period.to_date_fiscal_year
                     {
-                        *acc.period_values.entry(period.key.clone()).or_insert(0.0) += delta;
+                        *acc.period_values
+                            .entry(period.key.clone())
+                            .or_insert(Decimal::ZERO) += delta;
                     }
                 }
             } else {
                 let period = &period_list[bucket_idx];
-                *acc.period_values.entry(period.key.clone()).or_insert(0.0) += delta;
+                *acc.period_values
+                    .entry(period.key.clone())
+                    .or_insert(Decimal::ZERO) += delta;
             }
         }
     }
@@ -674,18 +696,25 @@ fn compute_root_type_data(
             return None;
         };
         let child_ob = accounts[idx].opening_balance;
-        let child_vals: Vec<(String, f64)> = period_list
+        let child_vals: Vec<(String, Decimal)> = period_list
             .iter()
             .map(|p| {
                 (
                     p.key.clone(),
-                    accounts[idx].period_values.get(&p.key).copied().unwrap_or(0.0),
+                    accounts[idx]
+                        .period_values
+                        .get(&p.key)
+                        .copied()
+                        .unwrap_or(Decimal::ZERO),
                 )
             })
             .collect();
         accounts[pidx].opening_balance += child_ob;
         for (k, v) in child_vals {
-            *accounts[pidx].period_values.entry(k).or_insert(0.0) += v;
+            *accounts[pidx]
+                .period_values
+                .entry(k)
+                .or_insert(Decimal::ZERO) += v;
         }
     }
 
@@ -719,11 +748,8 @@ fn compute_root_type_data(
                 .unwrap_or(Value::Null),
         );
         row.insert("is_group".into(), Value::from(acc.is_group));
-        let ob = if acc.opening_balance != 0.0 {
-            acc.opening_balance * sign
-        } else {
-            0.0
-        };
+        let ob_f64 = acc.opening_balance.to_f64().unwrap_or(0.0);
+        let ob = if ob_f64 != 0.0 { ob_f64 * sign } else { 0.0 };
         row.insert("opening_balance".into(), json_float(ob));
         let display_name = match acc.account_number.as_deref().filter(|s| !s.is_empty()) {
             Some(num) => format!("{num} - {}", acc.account_name),
@@ -741,7 +767,13 @@ fn compute_root_type_data(
 
         let mut rounded_by_key: HashMap<String, f64> = HashMap::with_capacity(period_list.len());
         for period in period_list {
-            let raw = acc.period_values.get(&period.key).copied().unwrap_or(0.0);
+            let raw = acc
+                .period_values
+                .get(&period.key)
+                .copied()
+                .unwrap_or(Decimal::ZERO)
+                .to_f64()
+                .unwrap_or(0.0);
             let signed = if raw != 0.0 && balance_must_be == "Credit" {
                 -raw
             } else {
@@ -1683,7 +1715,7 @@ fn build_cash_flow_response(
         npl.insert("total".into(), json_float(total_sum));
     }
 
-    let mut net_credit_by_account_bucket: HashMap<&str, Vec<(f64, bool)>> = HashMap::new();
+    let mut net_credit_by_account_bucket: HashMap<&str, Vec<(Decimal, bool)>> = HashMap::new();
     for row in gl_rows {
         if row.bucket < 1 || row.is_pcv != 0 {
             continue;
@@ -1697,7 +1729,7 @@ fn build_cash_flow_response(
         }
         let entry = net_credit_by_account_bucket
             .entry(row.account.as_str())
-            .or_insert_with(|| vec![(0.0, false); period_list.len()]);
+            .or_insert_with(|| vec![(Decimal::ZERO, false); period_list.len()]);
         entry[bidx].0 += row.sum_credit - row.sum_debit;
         entry[bidx].1 = true;
     }
@@ -1744,7 +1776,7 @@ fn build_cash_flow_response(
 
             for (pidx, period) in period_list.iter().enumerate() {
                 let sidx = start_indices[pidx];
-                let mut sum_val = 0.0;
+                let mut sum_val = Decimal::ZERO;
                 let mut any_row = false;
                 for acc_name in &accounts {
                     if let Some(buckets) = net_credit_by_account_bucket.get(acc_name.as_str()) {
@@ -1756,8 +1788,9 @@ fn build_cash_flow_response(
                         }
                     }
                 }
-                let mut amount = if any_row && sum_val != 0.0 {
-                    CfAmount::Float(flt(sum_val, None, rounding_method))
+                let sum_f64 = sum_val.to_f64().unwrap_or(0.0);
+                let mut amount = if any_row && sum_f64 != 0.0 {
+                    CfAmount::Float(flt(sum_f64, None, rounding_method))
                 } else {
                     CfAmount::Zero
                 };
@@ -1829,7 +1862,7 @@ fn build_cash_flow_response(
     );
 
     if filters.show_opening_and_closing_balance {
-        let mut opening_sum = 0.0;
+        let mut opening_sum = Decimal::ZERO;
         for row in gl_rows {
             if row.is_cancelled != 0 || !cash_bank_accounts.contains(&row.account) {
                 continue;
@@ -1841,7 +1874,7 @@ fn build_cash_flow_response(
                 opening_sum += row.sum_debit - row.sum_credit;
             }
         }
-        let mut opening = flt(opening_sum, None, rounding_method);
+        let mut opening = flt(opening_sum.to_f64().unwrap_or(0.0), None, rounding_method);
         let mut closing = opening;
         let mut movement_start: Option<NaiveDate> = None;
 
@@ -2358,7 +2391,7 @@ async fn load_accounts_on_conn(
             is_group: row_i64(&r, "is_group"),
             indent: 0,
             period_values: HashMap::new(),
-            opening_balance: 0.0,
+            opening_balance: Decimal::ZERO,
         })
         .collect())
 }
@@ -2452,31 +2485,40 @@ async fn load_cash_bank_accounts_on_conn(
     Ok(names.into_iter().collect())
 }
 
+fn build_pnl_gl_sql(company: &str, period_list: &[PeriodBucket]) -> String {
+    let case_sql = build_bucket_case_sql(period_list, false);
+    let company_sql = sql_quote(company);
+    let start_date = period_list[0].year_start_date;
+    let end_date = period_list[period_list.len() - 1].to_date;
+    let start_sql = sql_quote_date(start_date);
+    let end_sql = sql_quote_date(end_date);
+    let index_hint = if (end_date - start_date).num_days() <= SHORT_WINDOW_INDEX_MAX_DAYS {
+        " FORCE INDEX (`posting_date_company_index`)"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, \
+                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
+         FROM `tabGL Entry`{index_hint} \
+         WHERE `company` = {company_sql} \
+           AND `is_cancelled` = 0 \
+           AND `posting_date` >= {start_sql} \
+           AND `posting_date` <= {end_sql} \
+           AND `voucher_type` != 'Period Closing Voucher' \
+           AND (`finance_book` = '' OR `finance_book` IS NULL) \
+         GROUP BY `account`, `bucket`, `fiscal_year` \
+         ORDER BY NULL"
+    )
+}
+
 async fn load_gl_buckets_pnl_on_conn(
     conn: &mut MySqlConnection,
     company: &str,
     period_list: &[PeriodBucket],
 ) -> Result<Vec<GlBucketRow>, EngineError> {
-    let case_sql = build_bucket_case_sql(period_list, false);
-    let sql = format!(
-        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, \
-                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
-         FROM `tabGL Entry` \
-         WHERE `company` = ? \
-           AND `is_cancelled` = 0 \
-           AND `posting_date` >= ? \
-           AND `posting_date` <= ? \
-           AND `voucher_type` != 'Period Closing Voucher' \
-           AND (`finance_book` = '' OR `finance_book` IS NULL) \
-         GROUP BY `account`, `bucket`, `fiscal_year` \
-         ORDER BY NULL"
-    );
-    let rows = sqlx::query(&sql)
-        .bind(company)
-        .bind(period_list[0].year_start_date)
-        .bind(period_list[period_list.len() - 1].to_date)
-        .fetch_all(conn)
-        .await?;
+    let sql = build_pnl_gl_sql(company, period_list);
+    let rows = raw_fetch_all_conn(conn, &sql).await?;
 
     Ok(rows
         .into_iter()
@@ -2487,10 +2529,27 @@ async fn load_gl_buckets_pnl_on_conn(
             is_cancelled: 0,
             is_pcv: 0,
             open_state: 0,
-            sum_debit: decimal_val(&r, "sum_debit"),
-            sum_credit: decimal_val(&r, "sum_credit"),
+            sum_debit: decimal_exact_val(&r, "sum_debit"),
+            sum_credit: decimal_exact_val(&r, "sum_credit"),
         })
         .collect())
+}
+
+fn build_bs_gl_sql(company: &str, period_list: &[PeriodBucket]) -> String {
+    let case_sql = build_bucket_case_sql(period_list, true);
+    let company_sql = sql_quote(company);
+    let end_sql = sql_quote_date(period_list[period_list.len() - 1].to_date);
+    format!(
+        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, \
+                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
+         FROM `tabGL Entry` \
+         WHERE `company` = {company_sql} \
+           AND `is_cancelled` = 0 \
+           AND `posting_date` <= {end_sql} \
+           AND (`finance_book` = '' OR `finance_book` IS NULL) \
+         GROUP BY `account`, `bucket`, `fiscal_year` \
+         ORDER BY NULL"
+    )
 }
 
 async fn load_gl_buckets_bs_on_conn(
@@ -2498,23 +2557,8 @@ async fn load_gl_buckets_bs_on_conn(
     company: &str,
     period_list: &[PeriodBucket],
 ) -> Result<Vec<GlBucketRow>, EngineError> {
-    let case_sql = build_bucket_case_sql(period_list, true);
-    let sql = format!(
-        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, \
-                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
-         FROM `tabGL Entry` \
-         WHERE `company` = ? \
-           AND `is_cancelled` = 0 \
-           AND `posting_date` <= ? \
-           AND (`finance_book` = '' OR `finance_book` IS NULL) \
-         GROUP BY `account`, `bucket`, `fiscal_year` \
-         ORDER BY NULL"
-    );
-    let rows = sqlx::query(&sql)
-        .bind(company)
-        .bind(period_list[period_list.len() - 1].to_date)
-        .fetch_all(conn)
-        .await?;
+    let sql = build_bs_gl_sql(company, period_list);
+    let rows = raw_fetch_all_conn(conn, &sql).await?;
 
     Ok(rows
         .into_iter()
@@ -2525,10 +2569,52 @@ async fn load_gl_buckets_bs_on_conn(
             is_cancelled: 0,
             is_pcv: 0,
             open_state: 0,
-            sum_debit: decimal_val(&r, "sum_debit"),
-            sum_credit: decimal_val(&r, "sum_credit"),
+            sum_debit: decimal_exact_val(&r, "sum_debit"),
+            sum_credit: decimal_exact_val(&r, "sum_credit"),
         })
         .collect())
+}
+
+fn build_cf_gl_sql(
+    company: &str,
+    period_list: &[PeriodBucket],
+    show_opening_and_closing: bool,
+    ignore_is_opening: bool,
+) -> String {
+    let case_sql = build_bucket_case_sql(period_list, show_opening_and_closing);
+    let company_sql = sql_quote(company);
+    let start_date = period_list[0].year_start_date;
+    let end_date = period_list[period_list.len() - 1].to_date;
+    let start_sql = sql_quote_date(start_date);
+    let end_sql = sql_quote_date(end_date);
+    let index_hint = if !show_opening_and_closing
+        && (end_date - start_date).num_days() <= SHORT_WINDOW_INDEX_MAX_DAYS
+    {
+        " FORCE INDEX (`posting_date_company_index`)"
+    } else {
+        ""
+    };
+    let where_dates = if show_opening_and_closing {
+        if ignore_is_opening {
+            format!("`posting_date` <= {end_sql}")
+        } else {
+            format!("(`posting_date` <= {end_sql} OR `is_opening` = 'Yes')")
+        }
+    } else {
+        format!("`posting_date` >= {start_sql} AND `posting_date` <= {end_sql}")
+    };
+    format!(
+        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, `is_cancelled`, \
+                CASE WHEN `voucher_type` = 'Period Closing Voucher' THEN 1 ELSE 0 END AS `is_pcv`, \
+                CASE WHEN `is_opening` = 'Yes' THEN 1 WHEN `is_opening` IS NULL THEN 2 ELSE 0 END AS `open_state`, \
+                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
+         FROM `tabGL Entry`{index_hint} \
+         WHERE `company` = {company_sql} \
+           AND {where_dates} \
+           AND (`finance_book` = '' OR `finance_book` IS NULL) \
+         GROUP BY `account`, `bucket`, `fiscal_year`, `is_cancelled`, `is_pcv`, `open_state` \
+         ORDER BY NULL"
+    )
 }
 
 async fn load_gl_buckets_cf_on_conn(
@@ -2538,37 +2624,13 @@ async fn load_gl_buckets_cf_on_conn(
     show_opening_and_closing: bool,
     ignore_is_opening: bool,
 ) -> Result<Vec<GlBucketRow>, EngineError> {
-    let case_sql = build_bucket_case_sql(period_list, show_opening_and_closing);
-    let where_dates = if show_opening_and_closing {
-        if ignore_is_opening {
-            "`posting_date` <= ?"
-        } else {
-            "(`posting_date` <= ? OR `is_opening` = 'Yes')"
-        }
-    } else {
-        "`posting_date` >= ? AND `posting_date` <= ?"
-    };
-    let sql = format!(
-        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, `is_cancelled`, \
-                CASE WHEN `voucher_type` = 'Period Closing Voucher' THEN 1 ELSE 0 END AS `is_pcv`, \
-                CASE WHEN `is_opening` = 'Yes' THEN 1 WHEN `is_opening` IS NULL THEN 2 ELSE 0 END AS `open_state`, \
-                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
-         FROM `tabGL Entry` \
-         WHERE `company` = ? \
-           AND {where_dates} \
-           AND (`finance_book` = '' OR `finance_book` IS NULL) \
-         GROUP BY `account`, `bucket`, `fiscal_year`, `is_cancelled`, `is_pcv`, `open_state` \
-         ORDER BY NULL"
+    let sql = build_cf_gl_sql(
+        company,
+        period_list,
+        show_opening_and_closing,
+        ignore_is_opening,
     );
-    let mut query = sqlx::query(&sql).bind(company);
-    if show_opening_and_closing {
-        query = query.bind(period_list[period_list.len() - 1].to_date);
-    } else {
-        query = query
-            .bind(period_list[0].year_start_date)
-            .bind(period_list[period_list.len() - 1].to_date);
-    }
-    let rows = query.fetch_all(conn).await?;
+    let rows = raw_fetch_all_conn(conn, &sql).await?;
 
     Ok(rows
         .into_iter()
@@ -2579,8 +2641,8 @@ async fn load_gl_buckets_cf_on_conn(
             is_cancelled: row_i64(&r, "is_cancelled"),
             is_pcv: row_i64(&r, "is_pcv"),
             open_state: row_i64(&r, "open_state"),
-            sum_debit: decimal_val(&r, "sum_debit"),
-            sum_credit: decimal_val(&r, "sum_credit"),
+            sum_debit: decimal_exact_val(&r, "sum_debit"),
+            sum_credit: decimal_exact_val(&r, "sum_credit"),
         })
         .collect())
 }
@@ -3047,7 +3109,7 @@ mod tests {
             is_group,
             indent: 0,
             period_values: HashMap::new(),
-            opening_balance: 0.0,
+            opening_balance: Decimal::ZERO,
         }
     }
 
@@ -3163,8 +3225,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 0.0,
-                sum_credit: 1000.0,
+                sum_debit: Decimal::ZERO,
+                sum_credit: Decimal::new(100000, 2),
             },
             GlBucketRow {
                 account: "COGS - KMD".to_owned(),
@@ -3173,8 +3235,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 650.25,
-                sum_credit: 0.0,
+                sum_debit: Decimal::new(65025, 2),
+                sum_credit: Decimal::ZERO,
             },
         ];
 
@@ -3269,8 +3331,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 200.0,
-                sum_credit: 0.0,
+                sum_debit: Decimal::new(20000, 2),
+                sum_credit: Decimal::ZERO,
             },
             GlBucketRow {
                 account: "Cash - KMD".to_owned(),
@@ -3279,8 +3341,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 300.0,
-                sum_credit: 0.0,
+                sum_debit: Decimal::new(30000, 2),
+                sum_credit: Decimal::ZERO,
             },
             GlBucketRow {
                 account: "Creditors - KMD".to_owned(),
@@ -3289,8 +3351,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 0.0,
-                sum_credit: 50.0,
+                sum_debit: Decimal::ZERO,
+                sum_credit: Decimal::new(5000, 2),
             },
         ];
 
@@ -3407,8 +3469,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 25.0,
-                sum_credit: 0.0,
+                sum_debit: Decimal::new(2500, 2),
+                sum_credit: Decimal::ZERO,
             },
             GlBucketRow {
                 account: "Debtors - KMD".to_owned(),
@@ -3417,8 +3479,8 @@ mod tests {
                 is_cancelled: 0,
                 is_pcv: 0,
                 open_state: 0,
-                sum_debit: 100.0,
-                sum_credit: 40.0,
+                sum_debit: Decimal::new(10000, 2),
+                sum_credit: Decimal::new(4000, 2),
             },
         ];
         let filters = FsFilters {
@@ -3498,5 +3560,35 @@ mod tests {
         assert!(sql.contains("WHEN `posting_date` <= '2026-01-31' THEN 1"));
         assert!(sql.contains("WHEN `posting_date` <= '2026-02-28' THEN 2"));
         assert!(sql.contains("WHEN `posting_date` <= '2026-03-31' THEN 3"));
+
+        let pnl_sql = build_pnl_gl_sql("Khit Me Distribution", &periods);
+        assert!(pnl_sql.contains("`posting_date` >= '2026-01-01'"));
+        assert!(pnl_sql.contains("`posting_date` <= '2026-03-31'"));
+        assert!(!pnl_sql.contains("FORCE INDEX"));
+
+        let bs_sql = build_bs_gl_sql("Khit Me Distribution", &periods);
+        assert!(bs_sql.contains("`posting_date` <= '2026-03-31'"));
+        assert!(!bs_sql.contains("FORCE INDEX"));
+
+        let cf_sql = build_cf_gl_sql("Khit Me Distribution", &periods, false, false);
+        assert!(cf_sql.contains("`posting_date` >= '2026-01-01'"));
+        assert!(cf_sql.contains("`posting_date` <= '2026-03-31'"));
+        assert!(!cf_sql.contains("FORCE INDEX"));
+
+        let short_periods = build_period_list(
+            NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 10, 31).unwrap(),
+            FilterBasedOn::DateRange,
+            Periodicity::Yearly,
+            false,
+            &fys,
+        )
+        .unwrap();
+        let short_pnl_sql = build_pnl_gl_sql("Khit Me Distribution", &short_periods);
+        assert!(short_pnl_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
+        let short_cf_sql = build_cf_gl_sql("Khit Me Distribution", &short_periods, false, false);
+        assert!(short_cf_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
+        let short_cf_open_sql = build_cf_gl_sql("Khit Me Distribution", &short_periods, true, false);
+        assert!(!short_cf_open_sql.contains("FORCE INDEX"));
     }
 }

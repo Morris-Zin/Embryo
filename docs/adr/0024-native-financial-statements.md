@@ -43,7 +43,7 @@ Implement native **Profit and Loss Statement**, **Balance Sheet**, and **Cash Fl
 
 Execute one `REPEATABLE READ` consistent-snapshot read-only grouped query over `tabGL Entry` per report call, bucketing `posting_date` into period indices via SQL `CASE` expressions and grouping by `(account, bucket, fiscal_year)` (plus `is_cancelled`, `voucher_type = 'Period Closing Voucher'`, `is_opening = 'Yes'` for Cash Flow) with `ORDER BY NULL`.
 
-Empirical `EXPLAIN` and timing on `khitmee-perf-db-1` proved that forcing `khitmee_gl_company_posting_date` is 2.6x–2.8x slower on full-year scans (42–49 s vs 16.5–17.5 s) because the non-covering secondary index triggers 2.57M random PK lookups on the 96 MiB InnoDB buffer pool. Leaving the query unhinted lets MariaDB choose a fast index range scan on 1-month windows and a sequential clustered PK scan on 1-year windows, returning ~110–120 aggregated rows (<20 KiB) instead of 1.25M–1.57M raw rows.
+Empirical `EXPLAIN` and timing on `khitmee-perf-db-1` proved that forcing a date index is 2.6x–2.8x slower on full-year scans (42–49 s vs 16.5–17.5 s) because the non-covering secondary index triggers 2.57M random PK lookups on the 96 MiB InnoDB buffer pool, whereas on narrow windows (`<= 62 days`, e.g., 1-month P&L and Cash Flow without opening balance) forcing the ERPNext core index `posting_date_company_index` cuts query time from ~13–16 s down to ~2.1 s. The SQL generator therefore uses `FORCE INDEX (posting_date_company_index)` only for bounded short windows (`<= 62 days`) and leaves wider windows and Balance Sheet unhinted for MariaDB's sequential clustered PK scan, returning ~10–120 aggregated rows (<20 KiB) instead of 1.25M–1.57M raw rows.
 
 ### Certified Envelope and Fail-Closed Fallback Boundaries
 

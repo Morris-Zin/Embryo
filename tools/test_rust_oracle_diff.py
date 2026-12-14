@@ -854,6 +854,18 @@ class TestRustOracleDiff(unittest.TestCase):
 		self.assertEqual(len(diffs), 1)
 		self.assertEqual(diffs[0]["kind"], "exact")
 
+		oracle_bs = copy.deepcopy(oracle_msg)
+		oracle_bs["result"][0]["opening_balance"] = 49821846.679998204
+		rust_bs_exact = copy.deepcopy(oracle_bs)
+		rust_bs_exact["result"][0]["opening_balance"] = 49821846.68
+		self.assertEqual(rod.diff_financial_statement_response(rust_bs_exact, oracle_bs), [])
+
+		rust_bs_bad = copy.deepcopy(oracle_bs)
+		rust_bs_bad["result"][0]["opening_balance"] = 49821846.681
+		diffs = rod.diff_financial_statement_response(rust_bs_bad, oracle_bs)
+		self.assertEqual(len(diffs), 1)
+		self.assertEqual(diffs[0]["kind"], "exact")
+
 
 if __name__ == "__main__":
 	unittest.main()

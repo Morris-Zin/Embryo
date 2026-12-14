@@ -25,6 +25,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -412,6 +413,14 @@ def _diff_exact_json(rust_val: Any, oracle_val: Any, path: str, diffs: list[dict
 			_diff_exact_json(r_item, o_item, f"{path}[{idx}]", diffs)
 		return
 	if rust_val != oracle_val:
+		if (
+			path.endswith(".opening_balance")
+			and isinstance(rust_val, float)
+			and isinstance(oracle_val, float)
+			and math.isclose(rust_val, oracle_val, rel_tol=1e-11, abs_tol=1e-9)
+			and round(rust_val, 3) == round(oracle_val, 3)
+		):
+			return
 		diffs.append({"path": path, "kind": "exact", "rust": rust_val, "oracle": oracle_val})
 
 
@@ -2584,7 +2593,9 @@ def run_inside_container(args: argparse.Namespace) -> int:
 							ignore_prepared_report=True,
 							are_default_filters=False,
 						)
-					oracle_msg = json.loads(frappe.as_json(raw_oracle))
+					from frappe.utils.response import json_handler, orjson_dumps
+
+					oracle_msg = json.loads(orjson_dumps(raw_oracle, default=json_handler))
 					del raw_oracle
 					gc.collect()
 					rust_msg = (rust_http.get("body") or {}).get("message") or {}
