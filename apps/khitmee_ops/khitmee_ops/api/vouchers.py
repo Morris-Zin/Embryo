@@ -478,7 +478,7 @@ def _receipt_lines_from_sales_invoice(doc):
 
 def _sale_response(doc, printer_type):
 	lines = _receipt_lines_from_sales_invoice(doc)
-	grand_total = flt(doc.rounded_total) or flt(doc.grand_total)
+	grand_total = _sales_invoice_payable_total(doc)
 	currency_precision = _sales_invoice_rate_precision(doc)
 	receipt_payload = make_receipt_payload(
 		printer_type=printer_type,
@@ -531,7 +531,10 @@ def _validate_sale_inputs(customer, price_list, payment_mode):
 
 
 def _sales_invoice_payable_total(doc):
-	return flt(getattr(doc, "rounded_total", 0)) or flt(getattr(doc, "grand_total", 0))
+	rounded_total = flt(getattr(doc, "rounded_total", 0))
+	if rounded_total or flt(getattr(doc, "rounding_adjustment", 0)):
+		return rounded_total
+	return flt(getattr(doc, "grand_total", 0))
 
 
 def _sales_invoice_payments_match_total(doc, total):

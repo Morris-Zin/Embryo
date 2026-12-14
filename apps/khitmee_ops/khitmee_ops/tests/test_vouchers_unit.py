@@ -512,6 +512,16 @@ class TestSinglePassVoucherSubmit(unittest.TestCase):
 		self.assertEqual(doc.submit_calls, 0)
 
 
+class TestSalesInvoicePayableTotal(unittest.TestCase):
+	def test_zero_rounded_total_is_payable_when_rounding_adjusted_the_invoice(self):
+		doc = SimpleNamespace(rounded_total=0, rounding_adjustment=-0.4, grand_total=0.4)
+		self.assertEqual(vouchers._sales_invoice_payable_total(doc), 0)
+
+	def test_zero_rounded_total_falls_back_when_rounding_is_disabled(self):
+		doc = SimpleNamespace(rounded_total=0, rounding_adjustment=0, grand_total=0.4)
+		self.assertEqual(vouchers._sales_invoice_payable_total(doc), 0.4)
+
+
 class TestReceiveTransferAllocation(unittest.TestCase):
 	def prepare_receipt(self, rows, requests, *, precision=3, request_factor=1):
 		outgoing = SimpleNamespace(
