@@ -246,6 +246,10 @@ def install_fake_frappe(export_dir):
 	utils_module.cint = lambda value: int(value or 0)
 	utils_module.nowdate = lambda: state.now.date().isoformat()
 
+	background_jobs = types.ModuleType("frappe.utils.background_jobs")
+	background_jobs.get_queue = Mock(return_value=object())
+	background_jobs.get_workers = Mock(return_value=[object()])
+
 	desk_module = types.ModuleType("frappe.desk")
 	desk_module.__path__ = []
 	reportview_module = types.ModuleType("frappe.desk.reportview")
@@ -258,6 +262,7 @@ def install_fake_frappe(export_dir):
 		"frappe": frappe_module,
 		"frappe.permissions": permissions_module,
 		"frappe.utils": utils_module,
+		"frappe.utils.background_jobs": background_jobs,
 		"frappe.desk": desk_module,
 		"frappe.desk.reportview": reportview_module,
 		"frappe.commands": commands_module,
@@ -415,6 +420,20 @@ class ExportServiceTestCase(unittest.TestCase):
 
 
 class TestEnqueueAndWorker(ExportServiceTestCase):
+	def test_ui_export_requires_a_long_queue_worker_before_creating_a_log(self):
+		jobs = self.installed_modules["frappe.utils.background_jobs"]
+		jobs.get_workers.return_value = []
+		with self.assertRaises(export_service.ProfitExportUnavailableError) as error:
+			export_service.enqueue_profit_csv_export({"company": "Company"})
+
+		self.assertEqual(error.exception.http_status_code, 503)
+		jobs.get_queue.assert_called_once_with("long")
+		jobs.get_workers.assert_called_once_with(jobs.get_queue.return_value)
+		self.fake.db.rollback()
+		self.assertEqual(self.fake.docs, {})
+		self.assertEqual(self.fake.enqueued, [])
+		self.assertEqual(self.fake.db.admission_locks, 0)
+
 	def test_enqueue_binds_session_user_and_schedules_rq_only_after_commit(self):
 		result = export_service.enqueue_profit_csv_export({"company": "Company", "from_date": "2026-01-01"})
 
@@ -814,7 +833,10 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertNotEqual(second["export_log_name"], first["export_log_name"])
 
 	def test_cli_inline_claim_does_not_dispatch_a_second_copy(self):
+		jobs = self.installed_modules["frappe.utils.background_jobs"]
+		jobs.get_workers.return_value = []
 		result = export_service.enqueue_profit_csv_export_for_user({"company": "Company"}, "owner")
+		jobs.get_workers.assert_not_called()
 		with patch.object(export_service, "write_profit_csv", side_effect=OSError("stop before publish")), self.assertRaises(OSError):
 			export_service.run_profit_csv_export(result["export_log_name"])
 		self.assertEqual(self.fake.enqueued, [])
