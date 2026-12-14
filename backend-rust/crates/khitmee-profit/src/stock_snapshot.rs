@@ -13,7 +13,7 @@ use crate::ProfitConfig;
 
 pub const STOCK_SNAPSHOT_DIRECTORY: &str = "khitmee_stock_balance_snapshots";
 pub const STOCK_SNAPSHOT_MAGIC: &[u8; 8] = b"KSB2\0\0\0\0";
-pub const STOCK_SNAPSHOT_SCHEMA_VERSION: u32 = 2;
+pub const STOCK_SNAPSHOT_SCHEMA_VERSION: u32 = 3;
 pub const MAX_SNAPSHOT_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_SNAPSHOT_UNCOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_SNAPSHOT_ROWS: u64 = 12_000;
