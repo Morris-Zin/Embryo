@@ -531,6 +531,41 @@ elif mode == "moved":
         self.assertEqual(submit.returncode, 0, submit.stderr)
         self.assertEqual(load_run(repo, RUN)["status"], "ready_to_merge")
 
+    def test_ci_shadow_accepts_a_signed_approval_with_a_fresh_owner_label(self):
+        signer, public = self.signer()
+        repo, base = self.fixture("signed-fresh-label", disabled=True, auto=True, key=public)
+        _git(repo, "add", str(self.checkpoint(repo).relative_to(repo)))
+        _git(repo, "commit", "-m", "record checkpoint")
+        snapshot, contract = self.signed_fixture(repo, base)
+        approval = v.OwnerApprovalEvidence(
+            snapshot.tooling[0].meta, v.Obligation.MERGE_ELIGIBILITY, "auto-merge", snapshot.integration_tree_digest,
+        )
+        document = self.sign(signer, self.root / "approved-fresh.json", replace(snapshot, approvals=(approval,)))
+        encoded = base64.b64encode(canonical_json_bytes(document)).decode()
+        client = FakeGitHubClient(
+            pushed_at="2026-01-01T00:00:00+00:00",
+            pr_events=[{
+                "event": "labeled", "label": "allow-auto-merge", "actor": "Morris-Zin",
+                "created_at": "2026-01-01T00:01:00+00:00",
+            }],
+            comments_by_number={PR: [
+                {"author": "Morris-Zin", "body": format_contract_comment(contract), "lastEditedAt": None},
+                {"author": "Morris-Zin", "body": f"<!-- autoloop-verification:v1 {encoded} -->", "lastEditedAt": None},
+            ]},
+        )
+        labels = ("autoloop", "allow-auto-merge")
+        ci_args = [arg for arg in self.ci_args(repo, base, labels=labels) if arg != "--offline"]
+        with patch("autoloop.cli._github_client_factory", return_value=client):
+            code, output, error = self.in_process(repo, *ci_args, "--shadow-verification")
+        self.assertEqual(code, 0, error)
+        result = json.loads(output)
+        self.assertTrue(result["shadow_merge_eligibility"]["auto_merge_approved"])
+        self.assertTrue(result["shadow_merge_eligibility"]["ok"])
+        self.assertEqual(
+            result["shadow_merge_eligibility"]["ok"],
+            self.command(repo, *self.ci_args(repo, base, labels=labels), oracle=True).returncode == 0,
+        )
+
     def test_ci_shadow_rejects_a_signed_approval_when_owner_revokes_the_label(self):
         signer, public = self.signer()
         repo, base = self.fixture("signed-revoked", disabled=True, auto=True, key=public)

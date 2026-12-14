@@ -302,6 +302,16 @@ class IntegrityGuardAcceptanceTest(unittest.TestCase):
         report = evaluate_text_files(base, candidate)
         self.assertIn("added-skip-only-ignore", violation_rules(report))
 
+    def test_multiline_skipif_condition_change_is_flagged(self):
+        base = {
+            "tests/test_example.py": "import pytest\n\n@pytest.mark.skipif(\n    False,\n    reason='waived environment',\n)\ndef test_case():\n    assert True\n"
+        }
+        candidate = {
+            "tests/test_example.py": "import pytest\n\n@pytest.mark.skipif(\n    True,\n    reason='waived environment',\n)\ndef test_case():\n    assert True\n"
+        }
+        report = evaluate_text_files(base, candidate)
+        self.assertIn("added-skip-only-ignore", violation_rules(report))
+
     def test_added_js_only_marker_is_flagged(self):
         base = {"tests/example.k6.js": "import { test } from 'k6';\ntest('case', () => { assert(true); });\n"}
         candidate = {"tests/example.k6.js": "import { test } from 'k6';\ntest.only('case', () => { assert(true); });\n"}

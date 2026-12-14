@@ -462,6 +462,31 @@ class TestScenario1OrdinaryDocsAndPolicyGuard(unittest.TestCase):
         self.assertFalse(res["enrolled"])
         self.assertLess(elapsed, 2.0)
 
+    def test_trusted_base_with_literal_backslash_path_fails_closed(self) -> None:
+        blob = _git(self.repo, "rev-parse", f"{self.main_sha}:README.md")
+        records = _git(self.repo, "ls-tree", self.main_sha).splitlines()
+        docs_index = next(index for index, record in enumerate(records) if record.endswith("\tdocs"))
+        records.insert(docs_index, f"100644 blob {blob}\tdir\\file")
+        proc = subprocess.run(
+            [_GIT_BIN, "mktree"], cwd=self.repo, input="\n".join(records) + "\n",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        tree = proc.stdout.strip()
+        base = _git(self.repo, "commit-tree", tree, "-p", self.main_sha, "-m", "trusted base with backslash path")
+        head = _git(self.repo, "commit-tree", tree, "-p", base, "-m", "candidate")
+
+        with self.assertRaisesRegex(GuardError, "noncanonical path"):
+            verify_pr_integrity(
+                self.repo,
+                base_sha=base,
+                head_sha=head,
+                pr_number=103,
+                pr_author="external-contributor",
+                pr_labels=[],
+                github_client=FakeGitHubClient(),
+            )
+
     def test_unauthorized_bot_policy_edit_rejected_and_owner_override_verified(self) -> None:
         _git(self.repo, "checkout", "-b", "bot-policy")
         _write_lf(self.repo / "AGENTS.md", "## Rules\nmodified by bot\n")
