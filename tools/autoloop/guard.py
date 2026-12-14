@@ -1754,7 +1754,6 @@ def _assert_publish_time_pr_state(
     review_approval_required: bool = False,
     committers: set[str] | None = None,
 ) -> None:
-    """Re-read the live PR immediately before a successful finalize is published."""
     try:
         pushed_at = github_client.get_head_push_time(pr_number, head_sha)
         pr = github_client.get_pull_request(pr_number)
