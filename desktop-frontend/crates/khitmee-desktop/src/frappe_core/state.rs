@@ -4,6 +4,7 @@ use crate::*;
 #[cfg(feature = "encrypted-catalog")]
 use khitmee_catalog::{hex_key, load_or_create_key, EncryptedStore};
 use khitmee_catalog::{CatalogIndex, CatalogItem};
+use khitmee_erp::counter_sale::{SaleTermSettings, SaleTerms};
 use khitmee_erp::sysdefaults::SysDefaults;
 use khitmee_erp::{ErpClient, SaleItem};
 use slint::{ModelRc, SharedString, VecModel};
@@ -50,6 +51,9 @@ pub(crate) struct PilotState {
     pub(crate) client_voucher_id: String,
     pub(crate) warehouses: Vec<(String, String)>,
     pub(crate) customers: Vec<(String, String)>,
+    pub(crate) customer_currencies: HashMap<String, String>,
+    pub(crate) warehouse_companies: HashMap<String, String>,
+    pub(crate) sale_term_settings: SaleTermSettings,
     pub(crate) payment_modes: Vec<(String, String)>,
     pub(crate) print_formats: Vec<String>,
     pub(crate) customer_search_generation: crate::runtime::RouteGeneration,
@@ -174,12 +178,33 @@ impl PilotState {
         self.client_voucher_id = new_client_voucher_id();
     }
 
+    pub(crate) fn counter_sale_terms(&self) -> SaleTerms {
+        let customer_currency = self.customer_currencies.get(&self.customer);
+        let company_currency = self
+            .warehouse_companies
+            .get(&self.warehouse)
+            .and_then(|company| self.sale_term_settings.company_currencies.get(company));
+        let currency = customer_currency
+            .or(company_currency)
+            .map(String::as_str)
+            .unwrap_or(self.sale_term_settings.default_currency.as_str());
+        self.sale_term_settings.terms_for(currency)
+    }
+
     pub(crate) fn counter_totals(&self, transfer: bool) -> (f64, Option<f64>) {
         let total_qty = self.lines.iter().map(|line| line.qty).sum();
-        let amount = self.lines.iter().map(|line| {
-            line.counter_rate(transfer).map(|rate| line.qty * rate)
-        }).sum();
-        (total_qty, amount)
+        if transfer {
+            let amount = self.lines.iter().map(|line| {
+                line.counter_rate(true).map(|rate| line.qty * rate)
+            }).sum();
+            return (total_qty, amount);
+        }
+        let terms = self.counter_sale_terms();
+        let amounts = self.lines.iter().map(|line| {
+            terms.line_amount(line.qty, line.item.rate)
+        }).collect::<Vec<_>>();
+        let grand_total = terms.grand_total(&amounts);
+        (total_qty, Some(terms.total_as_f64(grand_total)))
     }
 
     pub(crate) fn clear_counter_submission(&mut self) {

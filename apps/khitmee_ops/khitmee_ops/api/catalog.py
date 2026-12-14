@@ -23,6 +23,7 @@ from khitmee_ops.api.search import (
 
 SYNC_SCHEMA_VERSION = 2
 SYNC_OVERLAP_SECONDS = 10
+SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS = 300
 MAX_DELTA_AGE = timedelta(hours=24)
 MAX_CATALOG_ITEMS = 20000
 PERMISSION_BATCH_SIZE = 500
@@ -56,6 +57,26 @@ def _parse_datetime(value):
 def _server_now():
 	row = frappe.db.sql("SELECT NOW(6)", as_dict=False)
 	return _format_datetime(row[0][0] if row and row[0] else datetime.now())
+
+
+def _oldest_open_transaction_started():
+	rows = frappe.db.sql(
+		"SELECT MIN(TRX_STARTED) FROM information_schema.INNODB_TRX",
+		as_dict=False,
+	)
+	return _parse_datetime(rows[0][0]) if rows else None
+
+
+def _catalog_checkpoint(now):
+	if now is None:
+		return None
+	try:
+		oldest_started = _oldest_open_transaction_started()
+	except Exception:
+		return now - timedelta(seconds=SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
+	if oldest_started is not None and oldest_started <= now - timedelta(seconds=SYNC_OVERLAP_SECONDS):
+		return oldest_started
+	return now
 
 
 def _json_state(value):
@@ -325,6 +346,8 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	now_text = _server_now()
 	now = _parse_datetime(now_text)
+	checkpoint = _catalog_checkpoint(now)
+	checkpoint_text = _format_datetime(checkpoint)
 	incoming = _json_state(state)
 	permission_version = _permission_version(frappe.session.user)
 	scope = _scope(warehouse, price_list, customer)
@@ -382,7 +405,7 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	new_state = {
 		"schema": SYNC_SCHEMA_VERSION,
-		"since": now_text,
+		"since": checkpoint_text,
 		"permission": permission_version,
 		"scope": scope,
 	}

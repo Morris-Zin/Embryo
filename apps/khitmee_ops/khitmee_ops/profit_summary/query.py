@@ -96,7 +96,18 @@ def _date_range(from_date, to_date):
 
 
 def _month_label(posting_date):
-	parsed = datetime.fromisoformat(_as_date_string(posting_date)).date()
+	date_string = _as_date_string(posting_date)
+	formatdate = None
+	if frappe is not None:
+		try:
+			from frappe.utils import formatdate as frappe_formatdate
+
+			formatdate = frappe_formatdate
+		except (ImportError, AttributeError):
+			formatdate = None
+	if callable(formatdate):
+		return formatdate(date_string, "MMM YYYY")
+	parsed = datetime.fromisoformat(date_string).date()
 	return f"{MONTH_ABBREVIATIONS[parsed.month - 1]} {parsed.year:04d}"
 
 

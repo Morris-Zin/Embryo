@@ -90,6 +90,7 @@ pub struct PriceListSnapshot {
     pub selling: bool,
     pub enabled: bool,
     pub currency: Option<String>,
+    pub price_not_uom_dependent: bool,
 }
 
 /// Mode of Payment + Company account loaded inside the transaction.
@@ -521,6 +522,7 @@ pub fn validate_sale_set_a(
             &item.stock_uom,
             &cust.name,
             conversion_factor,
+            !pl.price_not_uom_dependent,
         )?;
 
         let (price_list_rate, rate) = if req.override_rate
@@ -813,8 +815,8 @@ pub fn validate_transfer_set_a(
     Ok(validated)
 }
 
-/// Resolve selling `Item Price` matching ERPNext's exact precedence (`customer` > general,
-/// `uom` > `stock_uom` > blank UOM). Rejects `packing_unit > 0` by returning `Err(FallbackReason)`!
+/// Resolve selling `Item Price` with ERPNext's requested-UOM then stock-UOM fallback.
+/// Rejects `packing_unit > 0` by returning `Err(FallbackReason)`!
 fn resolve_item_price(
     candidates: &[ItemPriceCandidate],
     item_code: &str,
@@ -822,6 +824,7 @@ fn resolve_item_price(
     stock_uom: &str,
     customer: &str,
     conversion_factor: Decimal,
+    scale_stock_rate: bool,
 ) -> Result<Option<Decimal>, FallbackReason> {
     let matching: Vec<&ItemPriceCandidate> = candidates
         .iter()
@@ -838,37 +841,67 @@ fn resolve_item_price(
         ));
     }
 
-    // Prefer customer-specific prices if any exist, else general (customer IS NULL / "").
-    let cust_specific: Vec<&ItemPriceCandidate> = matching
+    fn select_price<'a>(
+        rows: &[&'a ItemPriceCandidate],
+        uom: &str,
+        customer: &str,
+    ) -> Option<&'a ItemPriceCandidate> {
+        let customer_specific: Vec<&ItemPriceCandidate> = rows
+            .iter()
+            .copied()
+            .filter(|p| p.customer.as_deref().map(str::trim) == Some(customer))
+            .collect();
+        let general: Vec<&ItemPriceCandidate> = rows
+            .iter()
+            .copied()
+            .filter(|p| p.customer.as_deref().map(str::trim).unwrap_or("").is_empty())
+            .collect();
+        let pool = if !customer_specific.is_empty() {
+            customer_specific
+        } else {
+            general
+        };
+        pool.iter()
+            .copied()
+            .find(|p| p.uom.as_deref().map(str::trim).unwrap_or("") == uom)
+            .or_else(|| {
+                pool.iter()
+                    .copied()
+                    .find(|p| p.uom.as_deref().map(str::trim).unwrap_or("").is_empty())
+            })
+    }
+
+    let requested_rows: Vec<&ItemPriceCandidate> = matching
         .iter()
         .copied()
-        .filter(|p| p.customer.as_deref().map(str::trim) == Some(customer))
+        .filter(|p| {
+            let u = p.uom.as_deref().map(str::trim).unwrap_or("");
+            u.is_empty() || u == requested_uom
+        })
         .collect();
-    let pool = if !cust_specific.is_empty() {
-        cust_specific
-    } else {
-        matching
-            .into_iter()
-            .filter(|p| p.customer.as_deref().map(str::trim).unwrap_or("").is_empty())
-            .collect()
-    };
+    let mut selected = select_price(&requested_rows, requested_uom, customer);
 
-    // 1. Exact UOM match
-    if let Some(p) = pool
-        .iter()
-        .find(|p| p.uom.as_deref().map(str::trim) == Some(requested_uom))
-    {
-        return Ok(Some(p.price_list_rate));
+    if selected.is_none() && requested_uom != stock_uom {
+        let stock_rows: Vec<&ItemPriceCandidate> = matching
+            .iter()
+            .copied()
+            .filter(|p| {
+                let u = p.uom.as_deref().map(str::trim).unwrap_or("");
+                u.is_empty() || u == stock_uom
+            })
+            .collect();
+        selected = select_price(&stock_rows, stock_uom, customer);
     }
-    // 2. Stock UOM or blank UOM match (scaled by conversion_factor when requested_uom != stock_uom)
-    if let Some(p) = pool.iter().find(|p| {
-        let u = p.uom.as_deref().map(str::trim).unwrap_or("");
-        u == stock_uom || u.is_empty()
-    }) {
-        if requested_uom == stock_uom {
-            return Ok(Some(p.price_list_rate));
+
+    if let Some(p) = selected {
+        let price_uom = p.uom.as_deref().map(str::trim).unwrap_or("");
+        if scale_stock_rate
+            && requested_uom != stock_uom
+            && (price_uom.is_empty() || price_uom == stock_uom)
+        {
+            return Ok(Some(p.price_list_rate * conversion_factor));
         }
-        return Ok(Some(p.price_list_rate * conversion_factor));
+        return Ok(Some(p.price_list_rate));
     }
 
     Ok(None)
@@ -1100,6 +1133,7 @@ mod tests {
                 selling: true,
                 enabled: true,
                 currency: Some("USD".to_string()),
+                price_not_uom_dependent: false,
             }),
             payment_mode: Some(ModeOfPaymentSnapshot {
                 name: "Cash".to_string(),
@@ -1219,6 +1253,76 @@ mod tests {
             validate_sale_set_a(&req, &snap).unwrap_err(),
             FallbackReason::MissingBinOrMasterData
         ));
+    }
+
+    #[test]
+    fn requested_uom_price_beats_customer_stock_uom_price() {
+        let prices = vec![
+            ItemPriceCandidate {
+                item_code: "KM-00001".to_string(),
+                uom: Some("Nos".to_string()),
+                customer: Some("KM-CUST-0030".to_string()),
+                packing_unit: 0,
+                price_list_rate: dec("500"),
+            },
+            ItemPriceCandidate {
+                item_code: "KM-00001".to_string(),
+                uom: Some("Box".to_string()),
+                customer: None,
+                packing_unit: 0,
+                price_list_rate: dec("4500"),
+            },
+        ];
+
+        let resolved = resolve_item_price(
+            &prices,
+            "KM-00001",
+            "Box",
+            "Nos",
+            "KM-CUST-0030",
+            dec("10"),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(resolved, Some(dec("4500")));
+    }
+
+    #[test]
+    fn stock_uom_price_fallback_scales_to_requested_uom() {
+        let prices = vec![ItemPriceCandidate {
+            item_code: "KM-00001".to_string(),
+            uom: Some("Nos".to_string()),
+            customer: None,
+            packing_unit: 0,
+            price_list_rate: dec("500"),
+        }];
+
+        let resolved = resolve_item_price(
+            &prices,
+            "KM-00001",
+            "Box",
+            "Nos",
+            "KM-CUST-0030",
+            dec("10"),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(resolved, Some(dec("5000")));
+
+        let resolved = resolve_item_price(
+            &prices,
+            "KM-00001",
+            "Box",
+            "Nos",
+            "KM-CUST-0030",
+            dec("10"),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(resolved, Some(dec("500")));
     }
 
     #[test]
