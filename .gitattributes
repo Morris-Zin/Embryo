@@ -20,6 +20,3 @@ AGENTS.md text eol=lf
 # Devin Review focused on the implementation.
 desktop-frontend/fixtures/** linguist-generated
 desktop-frontend/Cargo.lock linguist-generated
-
-# This legacy Windows-edited Rust source is committed with CRLF line endings.
-desktop-frontend/crates/khitmee-desktop/src/frappe_core/counter.rs whitespace=cr-at-eol
