@@ -346,7 +346,7 @@ impl SidebarBoot {
 fn route_entity(route: &Route) -> Option<(&str, &str)> {
     match route {
         Route::Report { name } => Some(("Report", name)),
-        Route::Dashboard { doctype } => Some(("Dashboard", doctype)),
+        Route::NamedDashboard { name } => Some(("Dashboard", name)),
         Route::Page { page } => Some(("Page", page)),
         Route::Home { workspace } => Some(("Workspace", workspace)),
         route => route_doctype(route).map(|doctype| ("DocType", doctype)),
@@ -760,6 +760,37 @@ mod tests {
             assert!(!std::ptr::eq(list_rows.as_any(), workspace_rows.as_any()));
             assert_eq!(workspace_rows.row_data(0).unwrap().label.as_str(), "Home");
         });
+    }
+
+    #[test]
+    fn doctype_dashboard_resolves_through_doctype_shell_and_named_dashboard_stays_distinct() {
+        let mut boot = boot();
+        boot["canonical_shell"]["DocType"]["Item"] = json!("Stock");
+        boot["canonical_shell"]["Dashboard"] = json!({"Stock": "Stock"});
+        boot["module_sidebars"]["Stock"] = json!({
+            "app": "erpnext",
+            "label": "Stock",
+            "workspaces": ["Stock"],
+            "items": [
+                {"type": "Link", "label": "Dashboard", "link_type": "Dashboard", "link_to": "Stock"},
+                {"type": "Link", "label": "Item", "link_type": "DocType", "link_to": "Item"}
+            ]
+        });
+        let data = SidebarBoot::from_boot(&boot).unwrap();
+        let sidebar = DeskSidebar::default();
+        let stock = &data.modules["Stock"];
+
+        let doctype_dashboard = Route::Dashboard { doctype: "Item".into() };
+        assert_eq!(data.shell_for_route(&doctype_dashboard, "", None), Some("Stock"));
+        let rows = sidebar.rows(&data, "Stock", stock, route_entity(&doctype_dashboard));
+        assert!(!rows[0].active);
+        assert!(rows[1].active);
+
+        let named_dashboard = Route::NamedDashboard { name: "Stock".into() };
+        assert_eq!(data.shell_for_route(&named_dashboard, "", None), Some("Stock"));
+        let rows = sidebar.rows(&data, "Stock", stock, route_entity(&named_dashboard));
+        assert!(rows[0].active);
+        assert!(!rows[1].active);
     }
 
     #[test]
