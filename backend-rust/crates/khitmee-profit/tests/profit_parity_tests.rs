@@ -139,6 +139,12 @@ fn max_safe_abs_sum_and_rounding_ambiguity_match_python() {
     assert_eq!(format_python_float(40.0), "40.0");
     assert_eq!(format_python_float(-0.0), "0.0");
     assert_eq!(format_python_float(76.18), "76.18");
+    assert_eq!(format_python_float(1e15), "1000000000000000.0");
+    assert_eq!(format_python_float(1e16), "1e+16");
+    assert_eq!(format_python_float(-1e20), "-1e+20");
+    assert_eq!(format_python_float(1e-4), "0.0001");
+    assert_eq!(format_python_float(1e-5), "1e-05");
+    assert_eq!(format_python_float(-1e-7), "-1e-07");
 }
 
 // ---------------------------------------------------------------------------
