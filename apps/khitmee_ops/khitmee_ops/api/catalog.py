@@ -58,6 +58,27 @@ def _server_now():
 	return _format_datetime(row[0][0] if row and row[0] else datetime.now())
 
 
+def _oldest_open_transaction_started():
+	rows = frappe.db.sql(
+		"SELECT MIN(TRX_STARTED) FROM information_schema.INNODB_TRX",
+		as_dict=False,
+	)
+	return _parse_datetime(rows[0][0]) if rows else None
+
+
+def _catalog_checkpoint(now):
+	"""Return a watermark older than any write the standard overlap cannot prove visible."""
+	if now is None:
+		return None, False
+	try:
+		oldest_started = _oldest_open_transaction_started()
+	except Exception:
+		return now, False
+	if oldest_started is not None and oldest_started <= now - timedelta(seconds=SYNC_OVERLAP_SECONDS):
+		return oldest_started, True
+	return now, True
+
+
 def _json_state(value):
 	if isinstance(value, dict):
 		return dict(value)
@@ -304,13 +325,16 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	now_text = _server_now()
 	now = _parse_datetime(now_text)
+	checkpoint, checkpoint_safe = _catalog_checkpoint(now)
+	checkpoint_text = _format_datetime(checkpoint)
 	incoming = _json_state(state)
 	permission_version = _permission_version(frappe.session.user)
 	scope = _scope(warehouse, price_list, customer)
 	previous_since = _parse_datetime(incoming.get("since"))
 	permissioned_reset = _item_permission_restrictions_active()
 	reset = (
-		permissioned_reset
+		not checkpoint_safe
+		or permissioned_reset
 		or cint(incoming.get("schema")) != SYNC_SCHEMA_VERSION
 		or incoming.get("permission") != permission_version
 		or incoming.get("scope") != scope
@@ -361,7 +385,7 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	new_state = {
 		"schema": SYNC_SCHEMA_VERSION,
-		"since": now_text,
+		"since": checkpoint_text,
 		"permission": permission_version,
 		"scope": scope,
 	}

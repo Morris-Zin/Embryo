@@ -1,5 +1,9 @@
+import contextlib
 import json
+import re
+import sqlite3
 import sys
+import tempfile
 import types
 import unittest
 from datetime import datetime, timedelta
@@ -259,6 +263,26 @@ class TestCatalogEndpoint(unittest.TestCase):
 		self.assertTrue(result["reset"])
 		changed.assert_not_called()
 
+	def test_uninspectable_open_transactions_force_reset(self):
+		now = datetime(2026, 1, 2, 12, 0, 0)
+		previous = {
+			"schema": 1,
+			"since": catalog._format_datetime(now - timedelta(minutes=2)),
+			"permission": "plain:v1",
+			"scope": {"warehouse": "Shop 1", "price_list": "Retail", "customer": ""},
+		}
+		with (
+			patch.object(catalog, "_server_now", return_value=catalog._format_datetime(now)),
+			patch.object(catalog, "_permission_version", return_value="plain:v1"),
+			patch.object(catalog, "_oldest_open_transaction_started", side_effect=Exception("inspection denied")),
+			patch.object(catalog, "_all_active_item_codes", return_value=[]),
+			patch.object(catalog, "_active_item_count", return_value=0),
+			patch.object(catalog, "_changed_item_codes") as changed,
+		):
+			result = catalog.sync_catalog("Shop 1", "Retail", state=json.dumps(previous))
+		self.assertTrue(result["reset"])
+		changed.assert_not_called()
+
 	def test_scope_or_permission_mismatch_forces_reset(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
@@ -279,6 +303,115 @@ class TestCatalogEndpoint(unittest.TestCase):
 		):
 			result = catalog.sync_catalog("Shop 1", "Retail", state=json.dumps(previous))
 		self.assertTrue(result["reset"])
+
+	def test_late_committing_price_and_stock_changes_converge_with_full_sync(self):
+		def adapt_sql(query):
+			adapted = query.replace(
+				"GROUP_CONCAT(barcode ORDER BY barcode SEPARATOR ' ')",
+				"GROUP_CONCAT(barcode, ' ')",
+			)
+			adapted = adapted.replace("CURDATE()", "date('now')")
+			return re.sub(r"%s", "?", adapted)
+
+		def run_repro(change_kind):
+			with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as connections:
+				path = str(Path(directory) / "catalog.sqlite")
+				reader = sqlite3.connect(path, isolation_level=None, timeout=1)
+				writer = sqlite3.connect(path, isolation_level=None, timeout=1)
+				connections.callback(reader.close)
+				connections.callback(writer.close)
+				reader.executescript(
+					"""
+					CREATE TABLE "tabItem" (
+						name TEXT PRIMARY KEY, item_code TEXT, item_name TEXT, stock_uom TEXT,
+						item_group TEXT, brand TEXT, disabled INTEGER, has_variants INTEGER, modified TEXT
+					);
+					CREATE TABLE "tabItem Barcode" (parent TEXT, parentfield TEXT, barcode TEXT, modified TEXT);
+					CREATE TABLE "tabItem Price" (
+						item_code TEXT, price_list TEXT, price_list_rate REAL, uom TEXT, customer TEXT,
+						selling INTEGER, valid_from TEXT, valid_upto TEXT, batch_no TEXT, modified TEXT
+					);
+					CREATE TABLE "tabBin" (item_code TEXT, warehouse TEXT, actual_qty REAL, modified TEXT);
+					CREATE TABLE "tabUser Permission" (user TEXT, allow TEXT, modified TEXT);
+					CREATE TABLE "tabDeleted Document" (deleted_doctype TEXT, data TEXT, modified TEXT);
+					CREATE TABLE "tabKhitmee Catalog Tombstone" (item_code TEXT, modified TEXT);
+					"""
+				)
+				reader.execute(
+					'INSERT INTO "tabItem" VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)',
+					("Z-PEN", "Z-PEN", "Z Pen", "Nos", "Stationery", "", "2026-01-02 09:59:00.000000"),
+				)
+				reader.execute(
+					'INSERT INTO "tabItem Price" VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, ?)',
+					("Z-PEN", "Retail", 500.0, "Nos", None, "2026-01-02 09:59:00.000000"),
+				)
+				reader.execute(
+					'INSERT INTO "tabBin" VALUES (?, ?, ?, ?)',
+					("Z-PEN", "Shop 1", 100.0, "2026-01-02 09:59:00.000000"),
+				)
+				oldest_open = [None]
+
+				def sql(query, values=None, as_dict=False, **_kwargs):
+					if "INNODB_TRX" in query.upper():
+						row = (oldest_open[0],)
+						return [AttrDict({"oldest_started": oldest_open[0], "MIN(TRX_STARTED)": oldest_open[0]})] if as_dict else [row]
+					cursor = reader.execute(adapt_sql(query), tuple(values or ()))
+					rows = cursor.fetchall()
+					if not as_dict:
+						return rows
+					columns = [description[0] for description in cursor.description]
+					return [AttrDict(zip(columns, row)) for row in rows]
+
+				server_now = [datetime(2026, 1, 2, 9, 59, 30)]
+				with (
+					patch.object(catalog, "_require_counter_user", return_value=None),
+					patch.object(catalog, "_server_now", side_effect=lambda: catalog._format_datetime(server_now[0])),
+					patch.object(catalog.frappe.db, "sql", new=sql),
+				):
+					initial = catalog.sync_catalog("Shop 1", "Retail")
+					self.assertTrue(initial["reset"])
+					self.assertEqual(initial["items"][0]["rate"], 500)
+					self.assertEqual(initial["items"][0]["actual_qty"], 100)
+
+					writer.execute("BEGIN IMMEDIATE")
+					if change_kind == "price":
+						writer.execute(
+							'UPDATE "tabItem Price" SET price_list_rate = 600, modified = ? WHERE item_code = ?',
+							("2026-01-02 10:00:00.000000", "Z-PEN"),
+						)
+					else:
+						writer.execute(
+							'UPDATE "tabBin" SET actual_qty = 90, modified = ? WHERE item_code = ? AND warehouse = ?',
+							("2026-01-02 10:00:00.000000", "Z-PEN", "Shop 1"),
+						)
+					oldest_open[0] = datetime(2026, 1, 2, 10, 0, 0)
+
+					server_now[0] = datetime(2026, 1, 2, 10, 0, 11)
+					before_commit = catalog.sync_catalog("Shop 1", "Retail", state=initial["sync_token"])
+					self.assertFalse(before_commit["reset"])
+					self.assertEqual(before_commit["items"], [])
+
+					writer.commit()
+					oldest_open[0] = None
+					server_now[0] = datetime(2026, 1, 2, 10, 0, 31)
+					after_commit = catalog.sync_catalog("Shop 1", "Retail", state=before_commit["sync_token"])
+					self.assertFalse(after_commit["reset"])
+					self.assertEqual(len(after_commit["items"]), 1)
+					row = after_commit["items"][0]
+					self.assertEqual(row["rate"], 600 if change_kind == "price" else 500)
+					self.assertEqual(row["actual_qty"], 90 if change_kind == "bin" else 100)
+
+					server_now[0] = datetime(2026, 1, 2, 10, 1, 11)
+					converged = catalog.sync_catalog("Shop 1", "Retail", state=after_commit["sync_token"])
+					self.assertEqual(converged["items"], [])
+					full = catalog.sync_catalog("Shop 1", "Retail")
+					self.assertEqual(full["items"][0]["rate"], row["rate"])
+					self.assertEqual(full["items"][0]["actual_qty"], row["actual_qty"])
+
+		for change_kind in ("price", "bin"):
+			with self.subTest(change_kind=change_kind):
+				run_repro(change_kind)
+
 
 
 if __name__ == "__main__":

@@ -122,6 +122,17 @@ pub fn build_sync_token(
     token
 }
 
+/// Return a watermark older than any write the standard overlap cannot prove visible.
+pub fn transaction_safe_checkpoint(
+    now: NaiveDateTime,
+    oldest_started: Option<NaiveDateTime>,
+) -> NaiveDateTime {
+    match oldest_started {
+        Some(started) if started <= now - Duration::seconds(SYNC_OVERLAP_SECONDS) => started,
+        _ => now,
+    }
+}
+
 /// Determine whether the incoming state requires a full reset (exact parity with `catalog.py`).
 pub fn should_reset_catalog(
     incoming: &Map<String, Value>,
@@ -237,6 +248,17 @@ pub async fn handle_sync_catalog(
         .fetch_one(pool)
         .await?;
     let now_text = format_frappe_datetime(now);
+    let transaction_visibility = sqlx::query_scalar::<_, Option<NaiveDateTime>>(
+        "SELECT MIN(TRX_STARTED) FROM information_schema.INNODB_TRX",
+    )
+    .fetch_one(pool)
+    .await;
+    let checkpoint_safe = transaction_visibility.is_ok();
+    let checkpoint = match transaction_visibility {
+        Ok(oldest_started) => transaction_safe_checkpoint(now, oldest_started),
+        Err(_) => now,
+    };
+    let checkpoint_text = format_frappe_datetime(checkpoint);
 
     let perm_row: PermVersionRow = sqlx::query_as(
         r#"
@@ -256,8 +278,15 @@ pub async fn handle_sync_catalog(
     let permission_version = format!("plain:{}:{perm_modified}", perm_row.cnt);
 
     let incoming = parse_sync_state(req.state.as_ref());
-    let (reset, previous_since) =
-        should_reset_catalog(&incoming, &permission_version, warehouse, price_list, customer, now);
+    let (mut reset, previous_since) = should_reset_catalog(
+        &incoming,
+        &permission_version,
+        warehouse,
+        price_list,
+        customer,
+        now,
+    );
+    reset = reset || !checkpoint_safe;
 
     let mut tombstoned_codes: Vec<String> = Vec::new();
     let mut complete = true;
@@ -369,7 +398,7 @@ pub async fn handle_sync_catalog(
 
     let sync_token = build_sync_token(
         SYNC_SCHEMA_VERSION,
-        &now_text,
+        &checkpoint_text,
         &permission_version,
         warehouse,
         price_list,
@@ -571,6 +600,23 @@ mod tests {
             token,
             r#"{"permission":"plain:0:","schema":1,"scope":{"customer":"A\ud83d\ude00\u007f","price_list":"Standard\\Selling","warehouse":"Shop \u1000 - KMD"},"since":"2026-01-02 12:00:00.123456"}"#
         );
+    }
+
+    #[test]
+    fn checkpoint_accounts_for_transactions_older_than_the_overlap() {
+        let now = parse_frappe_datetime("2026-01-02 10:00:11.000000").unwrap();
+        let started_before_overlap = parse_frappe_datetime("2026-01-02 10:00:00.000000");
+        assert_eq!(
+            transaction_safe_checkpoint(now, started_before_overlap),
+            started_before_overlap.unwrap()
+        );
+
+        let started_inside_overlap = parse_frappe_datetime("2026-01-02 10:00:05.000000");
+        assert_eq!(
+            transaction_safe_checkpoint(now, started_inside_overlap),
+            now
+        );
+        assert_eq!(transaction_safe_checkpoint(now, None), now);
     }
 
     #[test]
