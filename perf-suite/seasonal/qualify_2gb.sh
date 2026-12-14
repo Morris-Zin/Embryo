@@ -277,8 +277,10 @@ if [[ "$REPO_ROOT" == /mnt/* ]]; then
   APP_TREE_MATERIALIZED_PARENT="$(mktemp -d /tmp/khitmee-seasonal-app-tree.XXXXXX)"
   APP_TREE_MATERIALIZED="$APP_TREE_MATERIALIZED_PARENT/tree"
   # Remove it even if validation fails before the main cleanup trap is installed;
-  # cleanup() below replaces this trap and removes it too.
-  trap remove_materialized_tree EXIT INT TERM
+  # cleanup() below replaces these traps and removes it too.
+  trap remove_materialized_tree EXIT
+  trap 'remove_materialized_tree; exit 130' INT
+  trap 'remove_materialized_tree; exit 143' TERM
 fi
 APP_REF_ARGS=()
 if [[ -n "$APP_REF" ]]; then
@@ -501,7 +503,7 @@ fi
 if [[ "$RUNTIME_PROFILE" == "adr0009-write-admission" ]]; then
   SEASONAL_COMPOSE_FILES+=("$DOCKER_DIR/khitmee-write-admission-guest.yaml")
   DEPLOY_SERVICES+=(--extra-service counter-read)
-  export COUNTER_READ_GUNICORN_ARGS="--access-logfile=- --access-logformat='%({x-k6-request-id}i)s|%({x-k6-endpoint-class}i)s|%(m)s|%(U)s|%(q)s|%(s)s|%(D)s|%(p)s'"
+  export COUNTER_READ_GUNICORN_ARGS="--access-logfile=- --access-logformat='%({x-k6-request-id}i)s|%({x-k6-endpoint-class}i)s|%(m)s|%(r)s|%(s)s|%(D)s|%(p)s'"
 fi
 SEASONAL_COMPOSE_FILES+=("$SCRIPT_DIR/compose-observability.yaml")
 for compose_file in "${SEASONAL_COMPOSE_FILES[@]}"; do

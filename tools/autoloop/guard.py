@@ -1038,6 +1038,8 @@ def verify_phase2(
         decision = v.verify(v.Target(level, sid), frozen, snapshot)
         decisions[sid] = asdict(decision)
     result = {"obligation": obligation, "ok": all(item["ok"] for item in decisions.values()), "decisions": decisions}
+    if auto_merge_approved is not None:
+        result["auto_merge_approved"] = auto_merge_approved
     result["digest"] = contract_sha256(result)
     if evidence_error is not None:
         result["evidence_error"] = evidence_error

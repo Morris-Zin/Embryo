@@ -1604,7 +1604,71 @@ def _compare_suppressions(
                 occurrence.text,
             )
         )
+
+    protected_paths = {
+        path
+        for path, kind in _concrete_protected_kinds(manifest, additions).items()
+        if kind in protected_text_kinds
+    }
+    base_decorators, _base_decorator_occurrences = _python_suppression_decorators(base, protected_paths)
+    candidate_decorators, candidate_decorator_occurrences = _python_suppression_decorators(candidate, protected_paths)
+    reported_python_lines = {(violation.path, violation.line) for violation in violations}
+    for key, count in sorted((candidate_decorators - base_decorators).items()):
+        occurrence = candidate_decorator_occurrences[key]
+        if (occurrence.path, occurrence.line) in reported_python_lines:
+            continue
+        violations.append(
+            _with_acceptance(
+                manifest,
+                IntegrityViolation(
+                    "added-skip-only-ignore",
+                    occurrence.path,
+                    f"candidate adds or changes {count} {occurrence.key} suppression decorator(s)",
+                    occurrence.line,
+                ),
+                occurrence.path,
+                occurrence.text,
+            )
+        )
     return violations
+
+
+def _python_suppression_decorators(
+    files: dict[str, bytes], paths: Iterable[str]
+) -> tuple[Counter[str], dict[str, _Occurrence]]:
+    counts: Counter[str] = Counter()
+    occurrences: dict[str, _Occurrence] = {}
+    for path in sorted(paths):
+        if not path.endswith(".py"):
+            continue
+        content = files.get(path)
+        if content is None:
+            continue
+        try:
+            text = content.decode("utf-8")
+            tree = ast.parse(text, filename=path)
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            for decorator in node.decorator_list:
+                chain = _call_chain(decorator.func if isinstance(decorator, ast.Call) else decorator)
+                if not chain or chain[-1] not in _SUPPRESSION_DECORATOR_NAMES:
+                    continue
+                marker = chain[-1]
+                key = marker + ":" + ast.dump(decorator, include_attributes=False)
+                counts[key] += 1
+                occurrences.setdefault(
+                    key,
+                    _Occurrence(
+                        marker,
+                        path,
+                        getattr(decorator, "lineno", 0),
+                        ast.get_source_segment(text, decorator) or marker,
+                    ),
+                )
+    return counts, occurrences
 
 
 def _suppression_keys_in_line(line: str) -> list[tuple[str, str]]:

@@ -179,16 +179,14 @@ def parse_gunicorn_log(path):
         parts = line.strip().split("|")
         if len(parts) < 8:
             continue
-        # Format: request_id|endpoint_class|method|path|query|status|duration|pid.
-        # Gunicorn logs %(U)s decoded, so a %7C in a resource name becomes a literal
-        # pipe inside the path field; the raw query, status, duration and pid stay
-        # pipe-free. A Docker/Compose prefix ("svc-1  | ") may precede the record.
-        # Anchor on both ends: the leftmost HTTP-method field (after the request id
-        # and endpoint class) on the left, the final four fields on the right, and
-        # keep everything between as the path.
-        query, status, duration_usec, pid = parts[-4:]
+        # Runtime format: request_id|endpoint_class|method|request_line|status|duration|pid.
+        # Older artifacts use path|query in place of request_line. A Docker/Compose
+        # prefix ("svc-1  | ") may precede either record. Anchor on the leftmost
+        # HTTP-method field and the final three fields; request lines are joined
+        # before splitting so a literal pipe in a raw query cannot corrupt them.
+        status, duration_usec, pid = parts[-3:]
         method_index = next(
-            (index for index in range(2, len(parts) - 4) if parts[index] in HTTP_METHODS),
+            (index for index in range(2, len(parts) - 3) if parts[index] in HTTP_METHODS),
             None,
         )
         if method_index is None:
@@ -197,7 +195,21 @@ def parse_gunicorn_log(path):
         request_id = request_id_field[-1] if request_id_field else ""
         endpoint_class = parts[method_index - 1]
         method = parts[method_index]
-        path_part = "|".join(parts[method_index + 1:-4])
+        request_fields = parts[method_index + 1:-3]
+        if not request_fields:
+            continue
+        if request_fields[0].startswith(method + " "):
+            request_line = "|".join(request_fields)
+            request_match = re.fullmatch(re.escape(method) + r"\s+(\S+)\s+HTTP/\d(?:\.\d)?", request_line)
+            if request_match is None:
+                continue
+            raw_path, _separator, query = request_match.group(1).partition("?")
+            path_part = unquote_to_bytes(raw_path).decode("latin-1")
+        else:
+            if len(request_fields) < 2:
+                continue
+            path_part = "|".join(request_fields[:-1])
+            query = request_fields[-1]
         if request_id in ("-", ""):
             continue
         try:
