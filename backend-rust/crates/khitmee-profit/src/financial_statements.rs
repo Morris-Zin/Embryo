@@ -32,6 +32,23 @@ const MONTH_ABBRS: [&str; 12] = [
 
 const GL_PERMISSION_QUERY_SCRIPT_SQL: &str = "SELECT COUNT(*) FROM `tabServer Script`          WHERE `disabled` = 0 AND `script_type` = 'Permission Query'            AND `reference_doctype` IN ('GL Entry', 'Account')";
 
+const BS_ACCOUNT_CLOSING_BALANCE_PROBE_SQL: &str = "SELECT COUNT(*) FROM `tabPeriod Closing Voucher` WHERE `docstatus` = 1 AND `company` = ? AND `period_end_date` < ?";
+
+fn default_finance_book_fallback_required(
+    filter_map: &Map<String, Value>,
+    default_finance_book: Option<&str>,
+) -> bool {
+    py_truthy(filter_map.get("include_default_book_entries"))
+        && default_finance_book.is_some_and(|fb| !fb.is_empty())
+}
+
+fn balance_sheet_pcv_fallback_required(
+    ignore_account_closing_balance: bool,
+    pcv_count: i64,
+) -> bool {
+    !ignore_account_closing_balance && pcv_count > 0
+}
+
 const UNSUPPORTED_FILTER_KEYS: &[&str] = &[
     "cost_center",
     "project",
@@ -2796,7 +2813,7 @@ pub async fn run_financial_statement_report(
         tx.rollback().await?;
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     };
-    if default_fb.is_some() {
+    if default_finance_book_fallback_required(filter_map, default_fb.as_deref()) {
         tx.rollback().await?;
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
@@ -2844,15 +2861,15 @@ pub async fn run_financial_statement_report(
     };
 
     if kind == StatementKind::BalanceSheet && !accounts_settings.ignore_account_closing_balance {
-        let pcv_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM `tabPeriod Closing Voucher` \
-             WHERE `docstatus` = 1 AND `company` = ? AND `period_end_date` < ?",
-        )
-        .bind(&filters.company)
-        .bind(period_list[0].year_start_date)
-        .fetch_one(&mut *tx)
-        .await?;
-        if pcv_count > 0 {
+        let pcv_count: i64 = sqlx::query_scalar(BS_ACCOUNT_CLOSING_BALANCE_PROBE_SQL)
+            .bind(&filters.company)
+            .bind(period_list[0].year_start_date)
+            .fetch_one(&mut *tx)
+            .await?;
+        if balance_sheet_pcv_fallback_required(
+            accounts_settings.ignore_account_closing_balance,
+            pcv_count,
+        ) {
             tx.rollback().await?;
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
         }
@@ -3827,6 +3844,34 @@ mod tests {
         let short_cf_open_sql =
             build_cf_gl_sql("Khit Me Distribution", &short_periods, true, false);
         assert!(!short_cf_open_sql.contains("FORCE INDEX"));
+    }
+
+    #[test]
+    fn finance_book_and_pcv_fallback_guards_match_oracle_cases() {
+        let mut filters = Map::new();
+        filters.insert("include_default_book_entries".into(), json!(1));
+        assert!(default_finance_book_fallback_required(
+            &filters,
+            Some("Default FB")
+        ));
+        assert!(!default_finance_book_fallback_required(&filters, None));
+        filters.insert("include_default_book_entries".into(), json!(0));
+        assert!(!default_finance_book_fallback_required(
+            &filters,
+            Some("Default FB")
+        ));
+        filters.remove("include_default_book_entries");
+        assert!(!default_finance_book_fallback_required(
+            &filters,
+            Some("Default FB")
+        ));
+
+        assert!(balance_sheet_pcv_fallback_required(false, 1));
+        assert!(!balance_sheet_pcv_fallback_required(false, 0));
+        assert!(!balance_sheet_pcv_fallback_required(true, 1));
+        assert!(BS_ACCOUNT_CLOSING_BALANCE_PROBE_SQL.contains("`docstatus` = 1"));
+        assert!(BS_ACCOUNT_CLOSING_BALANCE_PROBE_SQL.contains("`company` = ?"));
+        assert!(BS_ACCOUNT_CLOSING_BALANCE_PROBE_SQL.contains("`period_end_date` < ?"));
     }
 
     #[test]
