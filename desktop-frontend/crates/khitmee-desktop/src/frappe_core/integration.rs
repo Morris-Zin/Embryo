@@ -5609,6 +5609,10 @@ mod report_group_tests;
 mod form_actions_tests;
 
 #[cfg(test)]
+#[path = "form_layout_tests.rs"]
+mod form_layout_tests;
+
+#[cfg(test)]
 #[path = "tax_rows_tests.rs"]
 mod tax_rows_tests;
 #[cfg(test)]

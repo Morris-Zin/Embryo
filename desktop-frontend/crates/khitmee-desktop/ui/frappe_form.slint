@@ -654,6 +654,19 @@ export component FrappeFormView inherits Rectangle {
     // Resize column tracks while preserving Desk's fixed interior gutters.
     property <float> column-scale: (root.layout-width + root.column-gutter) / (720px + root.column-gutter);
     property <float> content-scale: root.layout-width / 870px;
+    property <length> grid-fixed-leading: 71px;
+    property <length> grid-fixed-trailing: 30px;
+    property <float> grid-business-scale: max(0px, root.layout-width - root.grid-fixed-leading - root.grid-fixed-trailing) / (870px - root.grid-fixed-leading - root.grid-fixed-trailing);
+    pure function grid-track-x(raw-x: length) -> length {
+        return raw-x < root.grid-fixed-leading
+            ? raw-x
+            : root.grid-fixed-leading + (raw-x - root.grid-fixed-leading) * root.grid-business-scale;
+    }
+    pure function grid-track-width(raw-x: length, raw-width: length) -> length {
+        return raw-x < root.grid-fixed-leading
+            ? raw-width
+            : max(0px, raw-width * root.grid-business-scale);
+    }
     callback nav-selected(int);
     callback tab-selected(int);
     callback section-toggled(string);
@@ -1420,8 +1433,8 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for column in root.child-columns: Rectangle {
-                x: column.x * root.content-scale; y: column.y - root.content-top + 1px;
-                width: column.width * root.content-scale; height: 31px;
+                x: root.grid-track-x(column.x); y: column.y - root.content-top + 1px;
+                width: root.grid-track-width(column.x, column.width); height: 31px;
                 visible: self.width > 0px;
                 Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: Theme.border; }
                 header-label := Text {
@@ -1460,8 +1473,8 @@ export component FrappeFormView inherits Rectangle {
                 }
             }
             for cell in root.child-cells: Rectangle {
-                x: cell.x * root.content-scale; y: cell.y - root.content-top;
-                width: max(0px, cell.width * root.content-scale); height: 44px;
+                x: root.grid-track-x(cell.x); y: cell.y - root.content-top;
+                width: root.grid-track-width(cell.x, cell.width); height: 44px;
                 visible: self.width > 0px;
                 property <bool> editing: false;
                 property <bool> changed-value: false;
