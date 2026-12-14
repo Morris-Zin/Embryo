@@ -30,6 +30,8 @@ const MONTH_ABBRS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+const GL_PERMISSION_QUERY_SCRIPT_SQL: &str = "SELECT COUNT(*) FROM `tabServer Script`          WHERE `disabled` = 0 AND `script_type` = 'Permission Query'            AND `reference_doctype` IN ('GL Entry', 'Account')";
+
 const UNSUPPORTED_FILTER_KEYS: &[&str] = &[
     "cost_center",
     "project",
@@ -2158,6 +2160,12 @@ async fn authorize_financial_statement(
     if auth.is_guest() || !auth.enabled {
         return Err(EngineError::Permission("Not permitted".to_string()));
     }
+    let permission_query_scripts: i64 = sqlx::query_scalar(GL_PERMISSION_QUERY_SCRIPT_SQL)
+        .fetch_one(pool)
+        .await?;
+    if permission_query_scripts > 0 {
+        return Ok(Err(FallbackReason::RestrictedUserPermissions));
+    }
     if auth.is_administrator() {
         return Ok(Ok(()));
     }
@@ -3819,6 +3827,14 @@ mod tests {
         let short_cf_open_sql =
             build_cf_gl_sql("Khit Me Distribution", &short_periods, true, false);
         assert!(!short_cf_open_sql.contains("FORCE INDEX"));
+    }
+
+    #[test]
+    fn permission_query_probe_is_disabled_aware_and_scoped_to_gl_account() {
+        assert!(GL_PERMISSION_QUERY_SCRIPT_SQL.contains("`disabled` = 0"));
+        assert!(GL_PERMISSION_QUERY_SCRIPT_SQL.contains("`script_type` = 'Permission Query'"));
+        assert!(GL_PERMISSION_QUERY_SCRIPT_SQL.contains("'GL Entry'"));
+        assert!(GL_PERMISSION_QUERY_SCRIPT_SQL.contains("'Account'"));
     }
 
     #[test]
