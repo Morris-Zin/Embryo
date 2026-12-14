@@ -136,7 +136,7 @@ mod tests {
             message: None,
             chart: None,
             report_summary: None,
-            skip_total_row: 0,
+            skip_total_row: Value::from(0),
             status: None,
             execution_time,
             add_total_row,

@@ -25,6 +25,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -55,7 +56,7 @@ DEFAULT_EDGE_URL = "http://khitmee-edge:8088"
 DEFAULT_PARITY_TOKEN = "khitmee-local-parity"
 DEFAULT_ORACLE_URL = "http://127.0.0.1:18087"
 DEFAULT_PERF_URL = "http://127.0.0.1:18086"
-ALL_SECTIONS = ("voucher", "search", "gp", "sb", "permissions")
+ALL_SECTIONS = ("voucher", "search", "gp", "sb", "fs", "permissions")
 DEFAULT_SECTIONS = ("voucher", "search", "gp")
 
 PUBLIC_ITEM_FIELDS = frozenset(("item_code", "item_name", "stock_uom", "barcode", "rate", "actual_qty"))
@@ -359,6 +360,78 @@ def handler_diffs(case: dict[str, Any], *, require_rust: bool) -> list[dict[str,
 	if claim in ("unattributed", "session_unverified") or (require_rust and claim == "oracle_fallback"):
 		return [{"path": "handler", "kind": claim, "handled_by": case.get("handled_by"), "reason": case.get("fallback_reason")}]
 	return []
+
+
+FS_EXACT_MESSAGE_KEYS = (
+	"columns",
+	"result",
+	"message",
+	"chart",
+	"report_summary",
+	"skip_total_row",
+	"status",
+	"add_total_row",
+)
+
+
+def _diff_exact_json(rust_val: Any, oracle_val: Any, path: str, diffs: list[dict[str, Any]]) -> None:
+	if type(rust_val) is not type(oracle_val):
+		diffs.append(
+			{
+				"path": path,
+				"kind": "type",
+				"rust_type": type(rust_val).__name__,
+				"oracle_type": type(oracle_val).__name__,
+				"rust": rust_val,
+				"oracle": oracle_val,
+			}
+		)
+		return
+	if isinstance(rust_val, dict):
+		rust_keys = list(rust_val.keys())
+		oracle_keys = list(oracle_val.keys())
+		if set(rust_keys) != set(oracle_keys):
+			diffs.append(
+				{
+					"path": path,
+					"kind": "keys",
+					"rust_only": sorted(set(rust_keys) - set(oracle_keys)),
+					"oracle_only": sorted(set(oracle_keys) - set(rust_keys)),
+				}
+			)
+		elif rust_keys != oracle_keys:
+			diffs.append({"path": path, "kind": "key_order", "rust": rust_keys, "oracle": oracle_keys})
+		for key in oracle_keys:
+			if key in rust_val:
+				_diff_exact_json(rust_val[key], oracle_val[key], f"{path}.{key}" if path else key, diffs)
+		return
+	if isinstance(rust_val, list):
+		if len(rust_val) != len(oracle_val):
+			diffs.append({"path": path, "kind": "length", "rust": len(rust_val), "oracle": len(oracle_val)})
+			return
+		for idx, (r_item, o_item) in enumerate(zip(rust_val, oracle_val)):
+			_diff_exact_json(r_item, o_item, f"{path}[{idx}]", diffs)
+		return
+	if rust_val != oracle_val:
+		diffs.append({"path": path, "kind": "exact", "rust": rust_val, "oracle": oracle_val})
+
+
+def diff_financial_statement_response(rust_msg: dict[str, Any], oracle_msg: dict[str, Any]) -> list[dict[str, Any]]:
+	diffs: list[dict[str, Any]] = []
+	for key in FS_EXACT_MESSAGE_KEYS:
+		if (key in rust_msg) != (key in oracle_msg):
+			diffs.append(
+				{
+					"path": f"message.{key}",
+					"kind": "key_presence",
+					"rust_present": key in rust_msg,
+					"oracle_present": key in oracle_msg,
+				}
+			)
+			continue
+		if key in oracle_msg:
+			_diff_exact_json(rust_msg[key], oracle_msg[key], f"message.{key}", diffs)
+	return diffs
 
 
 # ---------------------------------------------------------------------------
@@ -2356,6 +2429,186 @@ def run_inside_container(args: argparse.Namespace) -> int:
 					}
 				)
 
+		# 4b. FINANCIAL STATEMENTS DIFFERENTIAL (P&L, Balance Sheet, Cash Flow — exact comparison)
+		if "fs" in sections:
+			import gc
+
+			fs_cases = [
+				(
+					"pnl-1m-yearly-desk",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{
+						"is_tree": 1,
+						"parent_field": "parent_account",
+						"js_filters": [{"fieldname": "company", "fieldtype": "Link", "options": "Company"}],
+					},
+				),
+				(
+					"pnl-1m-monthly",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Monthly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"pnl-1y-yearly",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"pnl-1y-monthly",
+					"Profit and Loss Statement",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Monthly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"bs-1m-yearly",
+					"Balance Sheet",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Yearly",
+						"accumulated_values": 1,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"bs-1y-yearly",
+					"Balance Sheet",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Yearly",
+						"accumulated_values": 1,
+						"include_default_book_entries": 1,
+						"selected_view": "Report",
+					},
+					{},
+				),
+				(
+					"cf-1m-yearly-openclose",
+					"Cash Flow",
+					{
+						"company": company,
+						"filter_based_on": "Date Range",
+						"period_start_date": "2026-10-01",
+						"period_end_date": "2026-10-31",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+						"show_opening_and_closing_balance": 1,
+					},
+					{},
+				),
+				(
+					"cf-1y-yearly",
+					"Cash Flow",
+					{
+						"company": company,
+						"filter_based_on": "Fiscal Year",
+						"from_fiscal_year": "2026",
+						"to_fiscal_year": "2026",
+						"periodicity": "Yearly",
+						"accumulated_values": 0,
+						"include_default_book_entries": 1,
+					},
+					{},
+				),
+			]
+			for fs_case_name, fs_report_name, fs_filters, extra_params in fs_cases:
+				t0 = time.monotonic()
+				fs_client = report_client()
+				saved_timeout = fs_client.timeout
+				fs_client.timeout = max(saved_timeout, 300.0)
+				req_payload = {
+					"report_name": fs_report_name,
+					"filters": fs_filters,
+					"ignore_prepared_report": 1,
+					**extra_params,
+				}
+				try:
+					rust_http = fs_client.post_json("/api/method/frappe.desk.query_report.run", req_payload)
+				finally:
+					fs_client.timeout = saved_timeout
+				handled_by, fallback_reason = _extract_handler_and_reason(rust_http["headers"], rust_http.get("body"))
+				diffs = []
+				if rust_http["status_code"] != 200:
+					diffs.append({"path": "http.status_code", "kind": "exact", "rust": rust_http["status_code"], "oracle": 200})
+				else:
+					with _disable_edge_bridge():
+						raw_oracle = frappe.get_attr("frappe.desk.query_report.run")(
+							fs_report_name,
+							filters=dict(fs_filters),
+							ignore_prepared_report=True,
+							are_default_filters=False,
+						)
+					from frappe.utils.response import json_handler, orjson_dumps
+
+					oracle_msg = json.loads(orjson_dumps(raw_oracle, default=json_handler))
+					del raw_oracle
+					gc.collect()
+					rust_msg = (rust_http.get("body") or {}).get("message") or {}
+					diffs.extend(diff_financial_statement_response(rust_msg, oracle_msg))
+				ok = len(diffs) == 0
+				if not ok:
+					report["passed"] = False
+				report["cases"].append(
+					{
+						"section": "fs",
+						"case": fs_case_name,
+						"handled_by": handled_by,
+						"fallback_reason": fallback_reason,
+						"oracle_cache_hit": False,
+						"elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+						"passed": ok,
+						"diff_count": len(diffs),
+						"diffs": diffs[:20],
+					}
+				)
+
 		# 5. PERMISSIONS (Guest 403 / Bad-CSRF 400 checks over live HTTP)
 		if "permissions" in sections:
 			t0 = time.monotonic()
@@ -2575,6 +2828,8 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 
 	backend_container = f"{PROJECT}-backend-1"
 
+	sidecar_mem = "2048m" if "fs" in args.sections else "1536m"
+
 	docker_cmd = [
 		"docker",
 		"run",
@@ -2588,9 +2843,9 @@ def launch_in_sidecar(args: argparse.Namespace) -> int:
 		tools_mount,
 		*extra_mounts,
 		"--memory",
-		"1536m",
+		sidecar_mem,
 		"--memory-swap",
-		"1536m",
+		sidecar_mem,
 		"-w",
 		"/home/frappe/frappe-bench/sites",
 		"-e",
