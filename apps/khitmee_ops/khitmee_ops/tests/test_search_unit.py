@@ -32,10 +32,8 @@ def install_frappe_stub():
 	frappe.get_list = lambda *args, **kwargs: []
 	frappe.log_error = lambda *args, **kwargs: None
 	frappe._dict = AttrDict
-	frappe.db = SimpleNamespace(sql=lambda *args, **kwargs: [], get_single_value=lambda *args: None, get_value=lambda *args: None, get_default=lambda *args: None)
+	frappe.db = SimpleNamespace(sql=lambda *args, **kwargs: [], get_single_value=lambda *args: None, get_value=lambda *args: None)
 	frappe.local = SimpleNamespace(site="test-site")
-	frappe.defaults = SimpleNamespace(get_user_default=lambda *args, **kwargs: None)
-	frappe.conf = SimpleNamespace(get=lambda key=None, default=None, *args, **kwargs: default)
 
 	def whitelist(*args, **kwargs):
 		if args and callable(args[0]):
@@ -47,7 +45,6 @@ def install_frappe_stub():
 
 	utils = sys.modules.get("frappe.utils") or types.ModuleType("frappe.utils")
 	utils.cint = lambda value: int(value or 0)
-	utils.nowdate = lambda: "2026-12-01"
 
 	sys.modules["frappe"] = frappe
 	sys.modules["frappe.utils"] = utils
@@ -921,11 +918,16 @@ class TestCounterContextTerms(unittest.TestCase):
 				return AttrDict(fieldname=fieldname, fieldtype="Currency", precision="")
 
 		with (
-			patch.object(search.frappe, "get_list", side_effect=fake_get_list),
-			patch.object(search.frappe.db, "get_single_value", side_effect=single_value),
-			patch.object(search.frappe.db, "get_value", side_effect=db_value),
-			patch.object(search.frappe.db, "get_default", side_effect=lambda key: 3 if key == "currency_precision" else None),
-			patch.object(search.frappe, "get_cached_value", side_effect=cached_value),
+			patch.object(search.frappe, "session", SimpleNamespace(user="counter@example.com"), create=True),
+			patch.object(search.frappe, "local", SimpleNamespace(site="test-site"), create=True),
+			patch.object(search.frappe, "has_permission", lambda *args, **kwargs: True, create=True),
+			patch.object(search.frappe, "defaults", SimpleNamespace(get_user_default=lambda *args, **kwargs: None), create=True),
+			patch.object(search.frappe, "conf", SimpleNamespace(get=lambda key=None, default=None, *args, **kwargs: default), create=True),
+			patch.object(search.frappe, "get_list", side_effect=fake_get_list, create=True),
+			patch.object(search.frappe.db, "get_single_value", side_effect=single_value, create=True),
+			patch.object(search.frappe.db, "get_value", side_effect=db_value, create=True),
+			patch.object(search.frappe.db, "get_default", side_effect=lambda key: 3 if key == "currency_precision" else None, create=True),
+			patch.object(search.frappe, "get_cached_value", side_effect=cached_value, create=True),
 			patch.object(
 				search.frappe,
 				"get_all",
