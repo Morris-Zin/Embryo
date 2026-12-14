@@ -308,6 +308,16 @@ pub fn month_label(posting_date: NaiveDate) -> String {
     format!("{abbr} {:04}", posting_date.year())
 }
 
+pub fn non_english_language_fallback(language_is_english: bool) -> Option<FallbackReason> {
+    if language_is_english {
+        None
+    } else {
+        Some(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_owned(),
+        ))
+    }
+}
+
 /// Pure clean-day gate matching `query.py::partition_request_days`.
 ///
 /// Returns `Ok(())` ONLY when EVERY single day in `[from_date..=to_date]` is:
@@ -981,10 +991,10 @@ pub async fn run_summary_report(
         Ok(f) => f,
         Err(reason) => return Ok(EngineOutcome::fallback(reason)),
     };
-    if !crate::stock_balance::language_is_english(pool, auth).await? {
-        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
-            "non_english_language".to_owned(),
-        )));
+    if let Some(reason) =
+        non_english_language_fallback(crate::stock_balance::language_is_english(pool, auth).await?)
+    {
+        return Ok(EngineOutcome::fallback(reason));
     }
     if crate::stock_balance::link_titles_may_apply(pool, crate::stock_balance::GP_SUMMARY_LINK_DOCTYPES).await? {
         return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(

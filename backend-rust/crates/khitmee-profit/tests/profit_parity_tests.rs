@@ -37,7 +37,8 @@ use khitmee_profit::summary::{
     DayStateRecord, LinkedReturnEntry, ReplayContribution, RepostSignature, StoredShopGroupRow,
     SummaryGroup, SummaryGroupBy, aggregate_stored_and_replay_rows, aggregate_stored_rows,
     apply_linked_return_fold, format_summary_groups, make_phase_first_seen_key,
-    normalize_filter_map, parse_summary_filters, summary_columns, verify_all_days_clean,
+    non_english_language_fallback, normalize_filter_map, parse_summary_filters, summary_columns,
+    verify_all_days_clean,
 };
 use khitmee_proto::{AuthContext, FallbackReason, RoundingMethod, UserPermissionRule};
 use rust_decimal::Decimal;
@@ -236,6 +237,17 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
         verify_all_days_clean(d1, d2, today, &high_prec, &states, &sigs, None, None),
         Err(FallbackReason::PrecisionEnvelopeExceeded)
     );
+}
+
+#[test]
+fn summary_non_english_locale_falls_back_instead_of_emitting_english_month_keys() {
+    assert_eq!(
+        non_english_language_fallback(false),
+        Some(FallbackReason::UnknownEdgeCase(
+            "non_english_language".to_string()
+        ))
+    );
+    assert_eq!(non_english_language_fallback(true), None);
 }
 
 #[test]

@@ -396,6 +396,16 @@ class TestPrecisionAndOrdering(unittest.TestCase):
 		)
 		self.assertFalse(result["row_precision_safe"])
 
+	def test_monthly_group_ids_use_frappe_report_locale_formatdate(self):
+		filters = {"group_by": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31"}
+		with patch.object(sys.modules["frappe.utils"], "formatdate", return_value="ဇန် 2026", create=True) as format_day:
+			aggregated = query.aggregate_summary_rows(
+				[], [contribution(posting_date="2026-01-15")], filters, warehouse_scope=set()
+			)
+
+		self.assertEqual(list(aggregated["groups"]), ["ဇန် 2026"])
+		format_day.assert_called_once_with("2026-01-15", "MMM YYYY")
+
 	def test_phase_zero_cross_month_emits_feb_before_jan(self):
 		filters = {"group_by": "Monthly", "from_date": "2026-01-01", "to_date": "2026-02-28", "currency": "USD"}
 		rows = [
