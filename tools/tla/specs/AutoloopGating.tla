@@ -3,47 +3,6 @@
 TLA+ abstraction of Autoloop merge/label gating in
 .github/workflows/autoloop-gate.yml, .github/workflows/verify-rule-edit.yml,
 tools/autoloop/cli.py, tools/autoloop/guard.py, and tools/verify/rule_edit.py.
-
-Action to implementation mapping:
-  Push                         pull_request synchronize: the PR head ref moves. Labels are
-                               not removed by any workflow (skill/SKILL.md:109); they persist
-                               but become stale because their application epoch is older.
-  AddLabel/RemoveLabel         owner label operations. Freshness abstracts guard.py
-                               _has_owner_label_event: newest event must be an owner label
-                               whose timestamp is after the current head branch activity. With
-                               RetractOnUnlabel enabled, removal also revokes the current head's
-                               green status, abstracting the pull_request_target status latch.
-  StartRun                     a pull_request/labeled/unlabeled/synchronize event starts an
-                               Autoloop Gate run. The run snapshots event head and event labels
-                               (cli.py:1765-1777), as GitHub Actions does.
-  ValidatePass                 the final trusted verification scan: head equality checks in
-                               autoloop-gate.yml:562-583 plus live label/event evaluation in
-                               guard.py:2205-2226, 2308-2357, 2936-2950. Validation and
-                               publication are separate actions because the scan does not lock
-                               labels or the PR head.
-  ReportGreen                  completion publishes a commit-scoped green required status. With
-                               PublishRecheck enabled it first rereads the live head and the labels
-                               that the decision relied on, matching the finalize-time recheck.
-  CancelRun                    asynchronous cancellation of an in-progress run after a newer
-                               pull_request event joins the same concurrency group. Cancellation
-                               is explicitly not atomic with the label/push change.
-  Rerun                        GitHub rerun of an old run; it retains the original event snapshot
-                               but evaluates rules again when the rerun reaches validation.
-  EnableAutoMerge              external GitHub native auto-merge enablement. No repository
-                               workflow enables or performs the merge.
-  HumanMerge/AutoMerge         external merge consuming the required status for the current head.
-                               RequireGreen models the intended (but live-unverified) ruleset.
-
-Simplifications: one PR; pushes are numbered rather than SHA-valued; each push records whether
-it touches critical policy paths and whether the PR is enrolled; cloud/deep review configuration
-is enabled for enrolled PRs. OwnerBypass models only the implementation's verified trusted-owner
-commit-provenance alternative for critical paths; the separate trusted-owner GitHub review
-alternative to the owner-approved label is omitted because this model isolates label freshness.
-All non-label evidence is assumed to pass. MergeTimeRecheck is an ideal
-variant, not the implementation: it re-evaluates the desired label policy at the merge boundary.
-PublishRecheck and RetractOnUnlabel model the implemented finalize/publish and unlabeled-event
-status latch. They shrink the scan/publish/consume race but cannot model webhook delivery latency;
-the residual operational window is documented in tools/tla/README.md.
 *)
 EXTENDS Naturals
 
