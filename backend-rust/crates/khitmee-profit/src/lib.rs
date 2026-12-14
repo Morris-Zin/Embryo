@@ -9,6 +9,7 @@
 
 pub mod authz;
 pub mod export;
+pub mod financial_statements;
 pub mod invoice_detail;
 mod python_json;
 pub mod report_spool;
@@ -147,6 +148,9 @@ impl ProfitEngine for DirectProfitEngine {
     ) -> EngineResult<QueryReportResponse> {
         if req.report_name == stock_balance::STOCK_BALANCE_REPORT_NAME {
             return stock_balance::run_stock_balance_report(&self.pool, &self.config, auth, req).await;
+        }
+        if financial_statements::is_financial_statement_report(&req.report_name) {
+            return financial_statements::run_financial_statement_report(&self.pool, auth, req).await;
         }
         if req.report_name != authz::PROFIT_REPORT_NAME {
             return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
