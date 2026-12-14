@@ -177,7 +177,7 @@ def parse_gunicorn_log(path):
         if "|" not in line:
             continue
         parts = line.strip().split("|")
-        if len(parts) < 8:
+        if len(parts) < 7:
             continue
         # Runtime format: request_id|endpoint_class|method|request_line|status|duration|pid.
         # Older artifacts use path|query in place of request_line. A Docker/Compose

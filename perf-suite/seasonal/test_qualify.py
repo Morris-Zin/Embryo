@@ -729,6 +729,20 @@ class QualifyEntryPointTests(unittest.TestCase):
         self.assertEqual(rows["r1"]["query"], "q=a|b")
         self.assertEqual(rows["r1"]["service_ms"], 100.0)
 
+    def test_gunicorn_raw_request_line_without_pipe_is_parsed(self):
+        spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "gunicorn.log"
+            log.write_text(
+                "r1|search|GET|GET /api/search?q=a HTTP/1.1|200|100000|<42>" + chr(10)
+            )
+            rows = module.parse_gunicorn_log(log)
+        self.assertEqual(rows["r1"]["path"], "/api/search")
+        self.assertEqual(rows["r1"]["query"], "q=a")
+        self.assertEqual(rows["r1"]["service_ms"], 100.0)
+
     def test_real_k6_summary_direct_counter_shape_is_attribution_denominator(self):
         spec = importlib.util.spec_from_file_location("attribution", ROOT / "attribution.py")
         module = importlib.util.module_from_spec(spec)
