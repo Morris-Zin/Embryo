@@ -2,6 +2,17 @@
 	"use strict";
 
 	window.addEventListener("DOMContentLoaded", function () {
+		const form = document.getElementById("counter-form");
+		for (const button of form.querySelectorAll("button[data-focus]")) {
+			button.addEventListener("click", function () {
+				const target = button.dataset.focus === "printer_type"
+					? form.querySelector('input[name="printer_type"]:checked')
+					: document.getElementById(button.dataset.focus);
+				target.focus();
+				if (target.type === "search") target.select();
+			});
+		}
+
 		window.KhitmeeCounterCore.createCounter({
 			mode: "sales",
 			showRates: true,

@@ -16,6 +16,7 @@ const ASSETS = [
   "js/print_bridge.js",
   "js/sales_counter.js",
   "js/stock_transfer.js",
+  "css/invoice.css",
 ];
 const WAREHOUSES = [
   { name: "Shop 1 - Fixture", warehouse_name: "Shop 1", company: "Counter Fixture" },
@@ -49,21 +50,25 @@ function jsonResponse(message) {
 }
 
 async function loadCounterFiles(appRoot) {
-  const assets = new Map(await Promise.all(ASSETS.map(async (name) => {
+  const templates = await Promise.all(["khitmee_sales", "khitmee_transfer"].map(async (name) => {
+    const template = await readFile(path.join(appRoot, "www", `${name}.html`), "utf8");
+    return [name, template];
+  }));
+  const files = ASSETS.filter((asset) => templates.some(([, template]) => template.includes(ASSET_PREFIX + asset)));
+  const assets = new Map(await Promise.all(files.map(async (name) => {
     const body = await readFile(path.join(appRoot, "public", name));
     const digest = createHash("sha256").update(body).digest("hex");
     const version = String(parseInt(digest.slice(0, 12), 16));
     const type = name.endsWith(".css") ? "text/css" : "application/javascript";
     return [name, { version, payload: response(body, type, "public, max-age=86400") }];
   })));
-  const pages = new Map(await Promise.all(["khitmee_sales", "khitmee_transfer"].map(async (name) => {
-    const template = await readFile(path.join(appRoot, "www", `${name}.html`), "utf8");
+  const pages = new Map(templates.map(([name, template]) => {
     const html = template
       .replaceAll(/{{\s*asset_versions\["([^"]+)"\]\s*}}/g, (_, asset) => assets.get(asset).version)
       .replaceAll(/{{\s*csrf_token\s*}}/g, "counter-fixture");
     if (/{[{%#]/.test(html)) throw new Error(`Unsupported template expression in ${name}.html`);
     return [`/${name}`, response(html, "text/html; charset=utf-8")];
-  })));
+  }));
   const digest = createHash("sha256");
   for (const [name, asset] of assets) {
     digest.update(name);

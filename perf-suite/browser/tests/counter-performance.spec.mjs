@@ -54,6 +54,41 @@ test.describe("cashier counter performance regressions", () => {
     }
   });
 
+  test("short screens show an F9 rejection while scanning", async ({ page }) => {
+    test.skip(!fixtureMode, "Use the synthetic cashier for posting responses");
+    await page.setViewportSize({ width: 360, height: 600 });
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", route => route.fulfill({
+      status: 422,
+      json: { message: { error: { message: "Check the payment" } } },
+    }));
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, ean13ForIndex(0), 0);
+    await page.locator("#item-search").press("F9");
+    await expect(page.locator("#status")).toHaveText("Check the payment");
+    await expect(page.locator("#status")).toBeInViewport({ ratio: 1 });
+  });
+
+  test("narrow invoices keep scanned rows and quantity controls in view", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 600 });
+    await openAuthenticatedCounter(page);
+    await page.getByRole("button", { name: "Payment", exact: true }).click();
+    await expect(page.locator("#payment-mode")).toBeFocused();
+    await page.getByRole("button", { name: "Find item" }).click();
+    await expect(page.locator("#item-search")).toBeFocused();
+    for (let index = 0; index < 5; index++) {
+      await measureBarcodeScan(page, ean13ForIndex(index), index);
+    }
+    const lines = page.locator("#lines-body tr");
+    await expect(lines.last().locator(".line-amount")).toBeInViewport({ ratio: 1 });
+    await expect(lines.last().locator(".line-qty")).toBeInViewport({ ratio: 1 });
+    await measureBarcodeRepeat(page, ean13ForIndex(0), 0, 2);
+    await expect(lines.first().getByRole("button", { name: "Increase quantity" })).toBeInViewport();
+    await expect(page.locator("#line-count")).toHaveText("5");
+    await expect(page.locator("#total-qty")).toHaveText("6");
+    await expect(page.locator(".table-scroll")).toHaveJSProperty("scrollLeft", 0);
+    expect(await page.locator(".table-scroll").evaluate(grid => grid.scrollWidth <= grid.clientWidth)).toBe(true);
+  });
+
   test("exact barcode scan uses one bounded search request and adds the correct row", async ({ page }) => {
     await openAuthenticatedCounter(page);
     const apiRequests = [];
