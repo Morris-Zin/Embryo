@@ -413,14 +413,6 @@ def _diff_exact_json(rust_val: Any, oracle_val: Any, path: str, diffs: list[dict
 			_diff_exact_json(r_item, o_item, f"{path}[{idx}]", diffs)
 		return
 	if rust_val != oracle_val:
-		if (
-			path.endswith(".opening_balance")
-			and isinstance(rust_val, float)
-			and isinstance(oracle_val, float)
-			and math.isclose(rust_val, oracle_val, rel_tol=1e-11, abs_tol=1e-9)
-			and round(rust_val, 3) == round(oracle_val, 3)
-		):
-			return
 		diffs.append({"path": path, "kind": "exact", "rust": rust_val, "oracle": oracle_val})
 
 
