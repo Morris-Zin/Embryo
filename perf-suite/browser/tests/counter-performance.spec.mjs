@@ -54,6 +54,26 @@ test.describe("cashier counter performance regressions", () => {
     }
   });
 
+  test("narrow invoices keep scanned rows and quantity controls in view", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await openAuthenticatedCounter(page);
+    await page.getByRole("button", { name: "Payment", exact: true }).click();
+    await expect(page.locator("#payment-mode")).toBeFocused();
+    await page.getByRole("button", { name: "Find item" }).click();
+    await expect(page.locator("#item-search")).toBeFocused();
+    for (let index = 0; index < 5; index++) {
+      await measureBarcodeScan(page, ean13ForIndex(index), index);
+    }
+    const lines = page.locator("#lines-body tr");
+    await expect(lines.last().locator(".line-amount")).toBeInViewport();
+    await measureBarcodeRepeat(page, ean13ForIndex(0), 0, 2);
+    await expect(lines.first().getByRole("button", { name: "Increase quantity" })).toBeInViewport();
+    await expect(page.locator("#line-count")).toHaveText("5");
+    await expect(page.locator("#total-qty")).toHaveText("6");
+    await expect(page.locator(".table-scroll")).toHaveJSProperty("scrollLeft", 0);
+    expect(await page.locator(".table-scroll").evaluate(grid => grid.scrollWidth <= grid.clientWidth)).toBe(true);
+  });
+
   test("exact barcode scan uses one bounded search request and adds the correct row", async ({ page }) => {
     await openAuthenticatedCounter(page);
     const apiRequests = [];
