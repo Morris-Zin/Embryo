@@ -553,7 +553,7 @@ pub fn build_number_card_vm(
                 shorten_number(number, 5)
             };
             let formatted = if currency {
-                format::format_currency(mantissa, None, defaults)
+                format::format_currency(mantissa, Some(text(&meta.raw, "currency")), defaults)
             } else {
                 plain_number(mantissa, defaults)
             };
@@ -614,7 +614,7 @@ pub fn axis_scale(values: &[f64]) -> (f64, f64, f64) {
     ((min / step).floor() * step, (max / step).ceil() * step, step)
 }
 
-fn axis_label(value: f64, currency: bool, defaults: &SysDefaults) -> String {
+fn axis_label(value: f64, currency: Option<&str>, defaults: &SysDefaults) -> String {
     let (mantissa, suffix) = shorten_number(value, 4);
     let decimals = (0..2)
         .find(|decimals| {
@@ -624,12 +624,19 @@ fn axis_label(value: f64, currency: bool, defaults: &SysDefaults) -> String {
         .unwrap_or(2);
     let number = format::format_number(mantissa, decimals as usize, defaults);
     let number = format!("{number} {suffix}").trim_end().to_owned();
-    if !currency {
-        number
-    } else if defaults.currency_symbol_on_right {
-        format!("{number} {}", defaults.currency_symbol)
+    let Some(code) = currency else {
+        return number;
+    };
+    let code = code.trim();
+    let symbol = if code.is_empty() || code.eq_ignore_ascii_case(&defaults.default_currency) {
+        defaults.currency_symbol.as_str()
     } else {
-        format!("{} {number}", defaults.currency_symbol)
+        code
+    };
+    if defaults.currency_symbol_on_right {
+        format!("{number} {symbol}")
+    } else {
+        format!("{symbol} {number}")
     }
 }
 
@@ -717,9 +724,10 @@ pub fn build_chart_card_vm(
     }
     let count = data.labels.len().min(values.len());
     let (labels, values) = (&data.labels[..count], &values[..count]);
+    let currency_code = text(chart, "currency");
     let tooltip = |label: &str, value: f64| {
         let value = if currency {
-            format::format_currency(value, None, defaults)
+            format::format_currency(value, Some(currency_code), defaults)
         } else {
             plain_number(value, defaults)
         };
@@ -755,7 +763,7 @@ pub fn build_chart_card_vm(
     for tick in 0..ticks {
         let value = low + step * f64::from(tick);
         vm.points.push(ChartPointViewModel {
-            label: axis_label(value, currency, defaults),
+            label: axis_label(value, currency.then_some(currency_code), defaults),
             value,
             value_text: format!("{:.5}", ratio(0.0)),
             ratio: ratio(value),
@@ -844,6 +852,21 @@ mod tests {
         assert!(!large.trend_positive);
         let failed = build_number_card_vm(&metas[0], None, true, None, &usd());
         assert_eq!(failed.value, "N/A");
+    }
+
+    #[test]
+    fn configured_card_and_chart_currency_wins_over_the_site_default() {
+        let metas = parse_number_card_metas(&json!([{
+            "name": "Kyat Sales", "label": "Kyat Sales", "currency": "MMK",
+            "document_type": "Sales Invoice", "function": "Sum"
+        }]));
+        let card = build_number_card_vm(&metas[0], Some(1_500.0), true, None, &usd());
+        assert!(card.value.starts_with("MMK "), "{}", card.value);
+        let chart = json!({"name": "Kyat", "type": "Bar", "timeseries": 1, "currency": "MMK",
+            "timespan": "Last Year", "time_interval": "Monthly"});
+        let vm = build_chart_card_vm(&chart, Some(&data(&["Jan 2026", "Feb 2026"], &[100.0, 200.0])), true, &usd());
+        assert!(vm.points.iter().any(|point| point.label.starts_with("MMK ")));
+        assert!(vm.points.iter().all(|point| !point.label.starts_with("$ ")));
     }
 
     #[test]
