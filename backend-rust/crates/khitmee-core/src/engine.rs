@@ -2549,7 +2549,7 @@ fn build_sale_rtt2_sql(
     // __rs = 12: Price List
     let _ = write!(
         sql,
-        "SELECT 12 AS `__rs`, `name`, `selling`, `enabled`, `currency` \
+        "SELECT 12 AS `__rs`, `name`, `selling`, `enabled`, `currency`, `price_not_uom_dependent` \
          FROM `{TAB_PRICE_LIST}` WHERE `name` = "
     );
     push_sql_str(&mut sql, price_list);
@@ -2859,6 +2859,7 @@ fn parse_sale_rtt2_rows(
                     selling: r.try_get::<i8, _>("selling")? != 0,
                     enabled: r.try_get::<i8, _>("enabled")? != 0,
                     currency: r.try_get("currency")?,
+                    price_not_uom_dependent: r.try_get::<i8, _>("price_not_uom_dependent")? != 0,
                 });
             }
             13 => {

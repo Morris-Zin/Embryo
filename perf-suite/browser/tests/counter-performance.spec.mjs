@@ -10,6 +10,7 @@ import {
   loginContext,
   measureBarcodeRepeat,
   measureBarcodeScan,
+  measureBarcodeRepeat,
   openCounter,
   probeSummary,
   readEnvFile,
@@ -99,6 +100,56 @@ test.describe("cashier counter performance regressions", () => {
     expect(apiRequests, "an immediate repeat scan of the same barcode should not repeat the item-search API call").toHaveLength(1);
   });
 
+
+  for (const scans of [["111"], ["222"], ["111", "222"], ["222", "111"], ["333"], ["222", "222"]]) {
+    test(`sales barcode ${scans.join(" then ")} preserves selling units through posting`, async ({ page }) => {
+      test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+      const prices = { "111": ["Piece", 500], "222": ["Box", 4500], "333": ["Piece", 500] };
+      await page.route("**/api/method/khitmee_ops.api.search.search_items?*", async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        const barcode = params.get("q");
+        const [uom, rate] = prices[barcode];
+        expect(params.get("match_barcode_uom")).toBe("1");
+        await route.fulfill({ json: { message: { items: [{
+          item_code: "PEN", item_name: "Pen", barcode, stock_uom: "Piece", uom, rate, actual_qty: 100,
+        }] } } });
+      });
+      await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", (route) => route.fulfill({
+        status: 422,
+        json: { exc_type: "ValidationError", message: { error: { message: "Captured by test" } } },
+      }));
+      await openAuthenticatedCounter(page);
+
+      const expected = [];
+      for (const barcode of scans) {
+        const [uom, rate] = prices[barcode];
+        const index = expected.findIndex((item) => item.uom === uom);
+        if (index >= 0) {
+          expected[index].qty += 1;
+          await measureBarcodeRepeat(page, barcode, index, expected[index].qty);
+        } else {
+          await measureBarcodeScan(page, barcode, expected.length);
+          expected.push({ item_code: "PEN", uom, rate, qty: 1 });
+        }
+      }
+
+      const rows = page.locator("#lines-body tr");
+      await expect(rows).toHaveCount(expected.length);
+      await expect(rows.locator(".line-uom")).toHaveText(expected.map(({ uom }) => uom));
+      const amounts = expected.map(({ qty, rate }) => qty * rate);
+      const total = amounts.reduce((sum, amount) => sum + amount, 0);
+      const shown = await page.evaluate(({ rates, amounts, total }) => {
+        const { formatMoney } = window.KhitmeeCounterCore;
+        return { rates: rates.map(formatMoney), amounts: amounts.map(formatMoney), total: formatMoney(total) };
+      }, { rates: expected.map(({ rate }) => rate), amounts, total });
+      await expect(rows.locator(".line-rate")).toHaveText(shown.rates);
+      await expect(rows.locator(".line-amount")).toHaveText(shown.amounts);
+      await expect(page.locator("#subtotal")).toHaveText(shown.total);
+      const posting = page.waitForRequest((request) => request.url().endsWith(".submit_sale"));
+      await page.keyboard.press("F9");
+      expect((await posting).postDataJSON().items).toEqual(expected);
+    });
+  }
 
   test("transfer item search uses explicit no-rate mode and adds a row without a price list", async ({ page }) => {
     await openAuthenticatedCounter(page, "/khitmee_transfer");

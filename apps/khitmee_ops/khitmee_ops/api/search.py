@@ -188,7 +188,7 @@ def _fold_search_text(value):
 
 
 def _load_item_catalog_rows():
-	return frappe.db.sql(
+	item_rows = frappe.db.sql(
 		"""
 		SELECT
 			item.name,
@@ -196,35 +196,55 @@ def _load_item_catalog_rows():
 			item.item_name,
 			item.stock_uom,
 			item.item_group,
-			item.brand,
-			COALESCE(barcode.barcode, '') AS barcode,
-			COALESCE(barcode.barcode_text, '') AS barcode_text
+			item.brand
 		FROM `tabItem` AS item
-		LEFT JOIN (
-			SELECT
-				parent,
-				MIN(barcode) AS barcode,
-				GROUP_CONCAT(barcode ORDER BY barcode SEPARATOR ' ') AS barcode_text
-			FROM `tabItem Barcode`
-			WHERE parentfield = 'barcodes'
-			GROUP BY parent
-		) AS barcode ON barcode.parent = item.name
 		WHERE item.disabled = 0 AND item.has_variants = 0
 		ORDER BY item.name
 		""",
 		as_dict=False,
 	)
+	barcode_rows = frappe.db.sql(
+		"""
+		SELECT barcode.parent, barcode.barcode
+		FROM `tabItem Barcode` AS barcode
+		INNER JOIN `tabItem` AS item ON item.name = barcode.parent
+		WHERE barcode.parentfield = 'barcodes'
+			AND item.disabled = 0 AND item.has_variants = 0
+		ORDER BY barcode.parent, barcode.barcode
+		""",
+		as_dict=True,
+	)
+	barcodes_by_item = {}
+	for barcode_row in barcode_rows:
+		parent = str(barcode_row.get("parent") or "")
+		barcode = str(barcode_row.get("barcode") or "")
+		if parent and barcode:
+			barcodes_by_item.setdefault(parent, []).append(barcode)
+
+	rows = []
+	for source_row in item_rows:
+		values = tuple(source_row or ())
+		values = values + (None,) * (6 - len(values))
+		name = str(values[0] or values[1] or "")
+		barcodes = barcodes_by_item.get(name, [])
+		rows.append((
+			*values[:6],
+			barcodes[0] if barcodes else "",
+			" ".join(barcodes),
+			tuple(barcodes),
+		))
+	return rows
 
 
 def _catalog_row_values(source_row):
 	if hasattr(source_row, "get"):
 		return tuple(source_row.get(fieldname) for fieldname in (
 			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text"
-		))
+		)) + (source_row.get("barcodes"),)
 	values = tuple(source_row or ())
-	if len(values) < 8:
-		values = values + (None,) * (8 - len(values))
-	return values[:8]
+	if len(values) < 9:
+		values = values + (None,) * (9 - len(values))
+	return values[:9]
 
 
 def _build_item_catalog(rows):
@@ -243,7 +263,7 @@ def _build_item_catalog(rows):
 	prepared = []
 	exact_barcode_map = {}
 	for source_row in rows or []:
-		name_value, item_code, item_name, stock_uom, item_group, brand, barcode, barcode_text = _catalog_row_values(source_row)
+		name_value, item_code, item_name, stock_uom, item_group, brand, barcode, barcode_text, barcode_values = _catalog_row_values(source_row)
 		name = str(name_value or item_code or "")
 		if not name:
 			continue
@@ -256,9 +276,14 @@ def _build_item_catalog(rows):
 		barcode = str(barcode or "")
 		barcode_text = str(barcode_text or "")
 
-		barcodes = barcode_text.split()
+		if barcode_values is None:
+			barcodes = barcode_text.split()
+		else:
+			barcodes = [str(value or "") for value in barcode_values if str(value or "")]
 		if barcode and barcode not in barcodes:
 			barcodes.insert(0, barcode)
+		if not barcode and barcodes:
+			barcode = barcodes[0]
 		for barcode_value in barcodes:
 			folded_barcode = fold_field(barcode_value)
 			if folded_barcode and folded_barcode not in exact_barcode_map:
@@ -593,19 +618,13 @@ def _permitted_item_codes(item_codes):
 	return [item_code for item_code in item_codes if item_code in permitted]
 
 
-def _packing_rates(candidates, requested_uom, stock_uom):
-	sale_uom = requested_uom or stock_uom
-	matching = [row for row in candidates if not row.uom or row.uom == sale_uom]
-	if not matching and requested_uom and requested_uom != stock_uom:
-		matching = [row for row in candidates if row.uom == stock_uom]
-
-	rates = []
-	for row in matching:
-		packing_unit = row.packing_unit or 0
-		rates.append({"packing_unit": packing_unit, "rate": row.price_list_rate})
-		if not packing_unit:
+def _packing_price_rows(candidates):
+	rows = []
+	for row in candidates:
+		rows.append(row)
+		if not (row.packing_unit or 0):
 			break
-	return rates
+	return rows
 
 
 def _search_include_rates(value):
@@ -629,6 +648,31 @@ def _fetch_quantities(rows, warehouse):
 		as_dict=True,
 	)
 	return {row.item_code: row.actual_qty for row in bin_rows}
+
+
+def batched(values, size=500):
+	items = list(values or [])
+	for start in range(0, len(items), max(1, int(size))):
+		yield items[start : start + max(1, int(size))]
+
+
+def _fetch_uom_conversion_factors(item_codes):
+	if not item_codes:
+		return {}
+	factors = {}
+	for item_code_chunk in batched(item_codes, 500):
+		placeholders = ", ".join(["%s"] * len(item_code_chunk))
+		rows = frappe.db.sql(
+			f"""
+			SELECT parent, uom, conversion_factor
+			FROM `tabUOM Conversion Detail`
+			WHERE parent IN ({placeholders})
+			""",
+			item_code_chunk,
+			as_dict=True,
+		)
+		factors.update({(row.parent, row.uom): row.conversion_factor for row in rows})
+	return factors
 
 
 def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=None):
@@ -685,8 +729,44 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 		else:
 			price_candidates.setdefault(entry.item_code, []).append(entry)
 
+	priced_rows = []
+	needs_conversion = False
 	for row in rows:
-		rates = _packing_rates(price_candidates.get(row.item_code, ()), uom, row.stock_uom)
+		candidates = price_candidates.get(row.item_code) or []
+		requested_uom = row.get("uom") or uom or row.stock_uom
+		initial_candidates = [
+			price for price in candidates if not (price.uom or "") or (price.uom or "") == requested_uom
+		]
+		price_rows = _packing_price_rows(initial_candidates)
+		if not initial_candidates and requested_uom != row.stock_uom:
+			stock_candidates = [
+				price for price in candidates if not (price.uom or "") or (price.uom or "") == row.stock_uom
+			]
+			price_rows = _packing_price_rows(stock_candidates)
+		scaled_rows = [
+			bool(requested_uom != row.stock_uom and (not (price.uom or "") or (price.uom or "") == row.stock_uom))
+			for price in price_rows
+		]
+		needs_conversion = needs_conversion or any(scaled_rows)
+		priced_rows.append((row, requested_uom, price_rows, scaled_rows))
+
+	price_not_uom_dependent = bool(
+		needs_conversion and frappe.get_cached_value("Price List", price_list, "price_not_uom_dependent")
+	)
+	conversion_factors = (
+		_fetch_uom_conversion_factors(item_codes) if needs_conversion and not price_not_uom_dependent else {}
+	)
+	for row, requested_uom, price_rows, scaled_rows in priced_rows:
+		rates = []
+		for price, scale_stock_rate in zip(price_rows, scaled_rows):
+			rate = price.price_list_rate
+			if scale_stock_rate and not price_not_uom_dependent:
+				factor = conversion_factors.get((row.item_code, requested_uom), 1)
+				try:
+					rate = rate * factor
+				except TypeError:
+					rate = float(rate) * float(factor)
+			rates.append({"packing_unit": price.packing_unit or 0, "rate": rate})
 		row.rate = next((price["rate"] for price in rates if 1 % (price["packing_unit"] or 1) == 0), 0)
 		if rates and rates[0]["packing_unit"]:
 			row.packing_rates = rates
@@ -779,6 +859,7 @@ def search_items(
 	uom=None,
 	include_rates=True,
 	include_packing_rates=None,
+	match_barcode_uom=False,
 ):
 	"""Counter-safe item search.
 
@@ -790,7 +871,8 @@ def search_items(
 	_require_counter_user()
 	include_rates = _search_include_rates(include_rates)
 	include_packing_rates = include_rates and include_packing_rates in (1, "1")
-	if not include_packing_rates and edge_bridge.edge_enabled_for("search"):
+	match_barcode_uom = bool(cint(match_barcode_uom))
+	if not include_packing_rates and not match_barcode_uom and edge_bridge.edge_enabled_for("search"):
 		edge_payload = edge_bridge.dispatch_search_items(
 			frappe,
 			q=q,
@@ -823,6 +905,15 @@ def search_items(
 		if _catalog_item_matches_term(catalog, code, folded_term)
 	)
 	metadata = _catalog_item_metadata(catalog, islice(visible, limit))
+	if match_barcode_uom and metadata and metadata[0].item_code == catalog["exact_barcode_map"].get(folded_term):
+		row = metadata[0]
+		barcode = frappe.db.get_value(
+			"Item Barcode", {"parent": row.item_code, "parentfield": "barcodes", "barcode": term},
+			["barcode", "uom"], as_dict=True,
+		)
+		if barcode:
+			row.barcode = barcode.barcode
+			row.uom = barcode.uom or row.stock_uom
 	if include_rates:
 		_fetch_rates_and_quantities(metadata, warehouse, price_list, customer=customer, uom=uom)
 	else:

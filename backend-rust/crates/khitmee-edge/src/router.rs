@@ -1064,6 +1064,9 @@ async fn execute_hot_route(
             .list_open_sales(&auth)
             .await
             .map(|o| map_outcome(o, |res| ok_frappe_json(StatusCode::OK, &res, true))),
+        HotRoute::SearchItems if param_nonempty_untrimmed(&params, "match_barcode_uom") => {
+            Ok(EngineOutcome::Fallback(FallbackReason::UnsupportedEndpoint))
+        }
         HotRoute::SearchItems => {
             let req = SearchItemsRequest {
                 q: param_str(&params, "q").unwrap_or_default(),
