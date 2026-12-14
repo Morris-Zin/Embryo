@@ -302,7 +302,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 	def test_uninspectable_open_transactions_use_bounded_checkpoint_without_reset(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
-			"schema": 1,
+			"schema": catalog.SYNC_SCHEMA_VERSION,
 			"since": catalog._format_datetime(now - timedelta(minutes=2)),
 			"permission": "plain:v1",
 			"scope": {"warehouse": "Shop 1", "price_list": "Retail", "customer": ""},
