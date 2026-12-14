@@ -986,6 +986,11 @@ pub async fn run_summary_report(
             "non_english_language".to_owned(),
         )));
     }
+    if crate::stock_balance::link_titles_may_apply(pool, crate::stock_balance::GP_SUMMARY_LINK_DOCTYPES).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "report_link_titles".to_owned(),
+        )));
+    }
 
     // 1. Authorization & fail-closed permission check (0 RTT for Admin, 1 batched RTT otherwise).
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();

@@ -465,6 +465,43 @@ async fn load_numeric_settings_on_conn(
     }))
 }
 
+pub(crate) const STOCK_BALANCE_LINK_DOCTYPES: &[&str] = &["Item", "Item Group", "Warehouse", "UOM", "Company"];
+pub(crate) const GP_SUMMARY_LINK_DOCTYPES: &[&str] = &["Warehouse", "Currency"];
+pub(crate) const GP_INVOICE_LINK_DOCTYPES: &[&str] = &[
+    "Item",
+    "Customer",
+    "Customer Group",
+    "Item Group",
+    "Brand",
+    "Warehouse",
+    "Project",
+    "Currency",
+];
+
+pub(crate) async fn link_titles_may_apply(pool: &Pool<MySql>, doctypes: &[&str]) -> Result<bool, EngineError> {
+    let placeholders = vec!["?"; doctypes.len()].join(", ");
+    let sql = format!(
+        "SELECT `dt`.`name` FROM `tabDocType` AS `dt`          WHERE `dt`.`name` IN ({placeholders})            AND (`dt`.`show_title_field_in_link` = 1 OR EXISTS(              SELECT 1 FROM `tabProperty Setter` AS `ps`              WHERE `ps`.`doc_type` = `dt`.`name`                AND `ps`.`property` = 'show_title_field_in_link'                AND COALESCE(`ps`.`value`, '') NOT IN ('', '0')))"
+    );
+    let mut query = sqlx::query_scalar::<_, String>(&sql);
+    for doctype in doctypes {
+        query = query.bind(*doctype);
+    }
+    let titled: Vec<String> = query.fetch_all(pool).await?;
+    for doctype in titled {
+        if doctype != "Project" {
+            return Ok(true);
+        }
+        let has_projects: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM `tabProject` LIMIT 1)")
+            .fetch_one(pool)
+            .await?;
+        if has_projects != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) async fn language_is_english(pool: &Pool<MySql>, auth: &AuthContext) -> Result<bool, EngineError> {
     let user_language: Option<String> = sqlx::query_scalar("SELECT `language` FROM `tabUser` WHERE `name` = ? LIMIT 1")
         .bind(&auth.user)
@@ -999,12 +1036,12 @@ async fn compute_live_snapshot_stamp(
     let riv_row = sqlx::query(&format!(
         "SELECT \
            CAST(COALESCE(SUM(CASE WHEN `status` IN ('Queued', 'In Progress', 'Failed') THEN 1 ELSE 0 END), 0) AS SIGNED) AS `blocking_count`, \
-           CAST(COALESCE(SUM(CASE WHEN `status` = 'Completed' THEN 1 ELSE 0 END), 0) AS SIGNED) AS `completed_count`, \
-           MAX(CASE WHEN `status` = 'Completed' THEN `modified` ELSE NULL END) AS `watermark`, \
-           COALESCE(BIT_XOR(CASE WHEN `status` = 'Completed' THEN CRC32(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS `riv_xor32`, \
-           COALESCE(BIT_XOR(CASE WHEN `status` = 'Completed' THEN CRC32C(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS `riv_xor32c`, \
-           CAST(COALESCE(SUM(CASE WHEN `status` = 'Completed' THEN CRC32(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS UNSIGNED) AS `riv_sum32`, \
-           CAST(COALESCE(SUM(CASE WHEN `status` = 'Completed' THEN CRC32C(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS UNSIGNED) AS `riv_sum32c` \
+           CAST(COALESCE(SUM(CASE WHEN `status` IN ('Completed', 'Skipped') THEN 1 ELSE 0 END), 0) AS SIGNED) AS `completed_count`, \
+           MAX(CASE WHEN `status` IN ('Completed', 'Skipped') THEN `modified` ELSE NULL END) AS `watermark`, \
+           COALESCE(BIT_XOR(CASE WHEN `status` IN ('Completed', 'Skipped') THEN CRC32(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS `riv_xor32`, \
+           COALESCE(BIT_XOR(CASE WHEN `status` IN ('Completed', 'Skipped') THEN CRC32C(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS `riv_xor32c`, \
+           CAST(COALESCE(SUM(CASE WHEN `status` IN ('Completed', 'Skipped') THEN CRC32(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS UNSIGNED) AS `riv_sum32`, \
+           CAST(COALESCE(SUM(CASE WHEN `status` IN ('Completed', 'Skipped') THEN CRC32C(CONCAT_WS(0x1f, `name`, DATE_FORMAT(`modified`, '%Y-%m-%d %H:%i:%s.%f'), `posting_date`)) ELSE 0 END), 0) AS UNSIGNED) AS `riv_sum32c` \
          FROM `{}` \
          WHERE `company` = ? AND `docstatus` = 1 AND `posting_date` <= ?",
         schema_catalog::TAB_REPOST_ITEM_VALUATION
@@ -1435,6 +1472,11 @@ fn process_entry(
     map.rows[idx].bal_val += value_diff;
 }
 
+
+fn currency_may_parse_as_number(currency: &str) -> bool {
+    let lowered = currency.to_ascii_lowercase();
+    currency.chars().any(|c| c.is_ascii_digit()) || lowered.contains("inf") || lowered.contains("nan")
+}
 
 fn round_and_filter_rows(
     map: &mut BalanceMap,
@@ -2471,7 +2513,10 @@ async fn execute_stock_balance(
     {
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
-    if !inventory_dimensions_empty(pool).await? || !language_is_english(pool, auth).await? {
+    if !inventory_dimensions_empty(pool).await?
+        || !language_is_english(pool, auth).await?
+        || link_titles_may_apply(pool, STOCK_BALANCE_LINK_DOCTYPES).await?
+    {
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     }
     if let Err(reason) = authorize_stock_balance(pool, auth, filter_map).await? {
@@ -2484,6 +2529,10 @@ async fn execute_stock_balance(
         tx.rollback().await?;
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
     };
+    if currency_may_parse_as_number(&currency) {
+        tx.rollback().await?;
+        return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+    }
     let Some(settings) = load_numeric_settings_on_conn(&mut *tx).await? else {
         tx.rollback().await?;
         return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
@@ -2692,6 +2741,16 @@ async fn execute_stock_balance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_like_currency_names_fall_back() {
+        assert!(currency_may_parse_as_number("123"));
+        assert!(currency_may_parse_as_number("1e3"));
+        assert!(currency_may_parse_as_number("Infinity"));
+        assert!(currency_may_parse_as_number("NaN"));
+        assert!(!currency_may_parse_as_number("MMK"));
+        assert!(!currency_may_parse_as_number("USD"));
+    }
     use serde_json::json;
 
     #[test]

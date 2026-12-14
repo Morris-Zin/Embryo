@@ -825,6 +825,11 @@ pub async fn run_invoice_detail_page(
             "non_english_language".to_owned(),
         )));
     }
+    if crate::stock_balance::link_titles_may_apply(pool, crate::stock_balance::GP_INVOICE_LINK_DOCTYPES).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "report_link_titles".to_owned(),
+        )));
+    }
     let page = filters.invoice_page.unwrap_or(1);
 
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
@@ -871,6 +876,11 @@ pub async fn run_invoice_detail_full(
             "non_english_language".to_owned(),
         )));
     }
+    if crate::stock_balance::link_titles_may_apply(pool, crate::stock_balance::GP_INVOICE_LINK_DOCTYPES).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "report_link_titles".to_owned(),
+        )));
+    }
 
     let from_str = filters.from_date.format("%Y-%m-%d").to_string();
     let to_str = filters.to_date.format("%Y-%m-%d").to_string();
@@ -913,6 +923,11 @@ pub async fn run_invoice_detail_full_spooled(
     if !crate::stock_balance::language_is_english(pool, auth).await? {
         return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
             "non_english_language".to_owned(),
+        )));
+    }
+    if crate::stock_balance::link_titles_may_apply(pool, crate::stock_balance::GP_INVOICE_LINK_DOCTYPES).await? {
+        return Ok(EngineOutcome::fallback(FallbackReason::UnknownEdgeCase(
+            "report_link_titles".to_owned(),
         )));
     }
 
