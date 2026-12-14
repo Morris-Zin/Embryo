@@ -318,7 +318,6 @@ impl DirectLedgerEngine {
             &auth.user,
             key,
             fingerprint,
-            req.printer_type,
             &item_codes,
             &bin_pairs,
             &[warehouse_name],
@@ -973,7 +972,6 @@ impl DirectLedgerEngine {
             &auth.user,
             key,
             fingerprint,
-            req.printer_type,
             &item_codes,
             &bin_pairs,
             &[src_wh_name, dst_wh_name],
@@ -1885,7 +1883,7 @@ impl DirectLedgerEngine {
         }
 
         let idem_sql = format!(
-            "SELECT `reference_doctype`, `reference_name`, `printer_type` \
+            "SELECT `reference_doctype`, `reference_name` \
              FROM `{TAB_KHITMEE_IDEMPOTENCY_LOG}` WHERE `idempotency_key` = ? LIMIT 1"
         );
         if let Some(row) = sqlx::query(&idem_sql)
@@ -1898,13 +1896,9 @@ impl DirectLedgerEngine {
             if dt.as_deref() == Some("Sales Invoice")
                 && let Some(inv_name) = name.filter(|s| !s.is_empty())
             {
-                let printer = row
-                    .try_get::<Option<String>, _>("printer_type")?
-                    .as_deref()
-                    .and_then(|value| PrinterType::from_wire_str(value).ok())
-                    .unwrap_or(PrinterType::Voucher);
-                if let Some((sale_resp, docstatus, _)) =
-                    self.load_sale_response_from_db(&inv_name, printer).await?
+                if let Some((sale_resp, docstatus, _)) = self
+                    .load_sale_response_from_db(&inv_name, PrinterType::Voucher)
+                    .await?
                 {
                     let mut response = SaleStatusResponse {
                         client_voucher_id: client_id.clone(),
@@ -2113,7 +2107,6 @@ fn build_rtt1_sql(
     user: &str,
     idem_key: &str,
     fingerprint: &str,
-    printer_type: PrinterType,
     item_codes: &[String],
     bin_pairs: &[(String, String)],
     warehouses: &[&str],
@@ -2130,7 +2123,6 @@ fn build_rtt1_sql(
         user,
         idem_key,
         fingerprint,
-        printer_type.as_str(),
     );
 
     if fastpath_bin_first {
@@ -4055,7 +4047,6 @@ mod tests {
             "cashier@example.com",
             "sale:abc:cashier@example.com",
             "deadbeef",
-            PrinterType::Voucher,
             &items,
             &bins,
             &["Shop '1' - KMD"],
@@ -4079,8 +4070,7 @@ mod tests {
         assert!(pos_singles < pos_def);
         assert!(pos_def < pos_wh);
 
-        assert!(sql.contains("`printer_type`"));
-        assert!(sql.contains("'voucher'"));
+        assert!(!sql.contains("`printer_type`"));
         assert!(sql.contains("ORDER BY `name` LOCK IN SHARE MODE;"));
         assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
         assert!(sql.contains("UTC_TIMESTAMP(6)"));
@@ -4101,7 +4091,6 @@ mod tests {
             "cashier@example.com",
             "sale:abc:cashier@example.com",
             "deadbeef",
-            PrinterType::Voucher,
             &items,
             &bins,
             &["Shop 1 - KMD"],

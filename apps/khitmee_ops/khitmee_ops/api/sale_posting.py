@@ -214,7 +214,7 @@ def status(client_id):
 			if cint(doc.docstatus) == 1:
 				result.update(
 					voucher_no=doc.name,
-					receipt=vouchers._sale_response(doc, existing.get("printer_type") or "voucher"),
+					receipt=vouchers._sale_response(doc, "voucher"),
 				)
 			else:
 				result["status"] = "needs_review"
@@ -311,7 +311,7 @@ def accept(key, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint
 	if frappe.db.transaction_writes:
 		frappe.throw(_("Background sale acceptance requires a fresh transaction."))
 	frappe.db.rollback()
-	if not vouchers._reserve_idempotency_key(key, fingerprint, sale["printer_type"]):
+	if not vouchers._reserve_idempotency_key(key, fingerprint):
 		frappe.db.rollback()
 		if row := request_for_key(key):
 			return replay(row, fingerprint, sale, displayed_terms, corrects, legacy_fingerprint)

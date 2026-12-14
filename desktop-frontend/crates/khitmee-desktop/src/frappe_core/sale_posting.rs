@@ -60,7 +60,10 @@ impl PendingSale {
                 && self.request_id.is_none()
                 && confirmed_receipt(&response)
             {
-                Progress::Posted(response)
+                Progress::Posted(with_submission_printer_type(
+                    response,
+                    self.submission.printer_type(),
+                ))
             } else {
                 Progress::Wait {
                     message: "Waiting for a confirmed receipt.".into(),
@@ -98,13 +101,26 @@ impl PendingSale {
                 if confirmed_receipt(&response["receipt"])
                     && response["receipt"]["voucher_no"] == response["voucher_no"] =>
             {
-                Progress::Posted(response["receipt"].clone())
+                Progress::Posted(with_submission_printer_type(
+                    response["receipt"].clone(),
+                    self.submission.printer_type(),
+                ))
             }
             "failed" => Progress::Failed(error()),
             "needs_review" => Progress::Review(error()),
             _ => Progress::Review("ERPNext did not confirm a posted receipt.".into()),
         }
     }
+}
+
+fn with_submission_printer_type(mut receipt: Value, printer_type: &str) -> Value {
+    if let Some(payload) = receipt
+        .get_mut("receipt_payload")
+        .and_then(Value::as_object_mut)
+    {
+        payload.insert("printer_type".into(), printer_type.into());
+    }
+    receipt
 }
 
 fn confirmed_receipt(response: &Value) -> bool {
@@ -245,7 +261,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn pending() -> PendingSale {
+    fn pending_with_printer_type(printer_type: &str) -> PendingSale {
         PendingSale {
             submission: SaleSubmission::new(
                 "client",
@@ -254,13 +270,17 @@ mod tests {
                 "Selling",
                 &[],
                 None,
-                "voucher",
+                printer_type,
                 None,
             ),
             request_id: None,
             replay_allowed: true,
             print: Default::default(),
         }
+    }
+
+    fn pending() -> PendingSale {
+        pending_with_printer_type("voucher")
     }
 
     fn status(status: &str) -> Value {
@@ -293,6 +313,25 @@ mod tests {
         assert_eq!(
             sale.advance(Operation::Check, Ok(posted)),
             Progress::Posted(receipt)
+        );
+    }
+
+    #[test]
+    fn recovered_status_uses_the_pending_sale_printer_type() {
+        let mut sale = pending_with_printer_type("a4");
+        let mut posted = status("posted");
+        posted["voucher_no"] = json!("INV-1");
+        posted["receipt"] = json!({
+            "voucher_no": "INV-1",
+            "receipt_payload": {"voucher_no": "INV-1", "printer_type": "voucher"}
+        });
+
+        assert_eq!(
+            sale.advance(Operation::Check, Ok(posted)),
+            Progress::Posted(json!({
+                "voucher_no": "INV-1",
+                "receipt_payload": {"voucher_no": "INV-1", "printer_type": "a4"}
+            }))
         );
     }
 

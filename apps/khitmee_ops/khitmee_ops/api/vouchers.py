@@ -187,7 +187,7 @@ def _truthy(value):
 def _lookup_idempotency(key, for_update=False):
 	"""Read the reservation row; locking reads bypass REPEATABLE READ snapshots."""
 	sql = (
-		f"SELECT idempotency_key, reference_doctype, reference_name, request_fingerprint, printer_type "
+		f"SELECT idempotency_key, reference_doctype, reference_name, request_fingerprint "
 		f"FROM `{IDEMPOTENCY_TABLE}` WHERE idempotency_key = %s"
 	)
 	if for_update:
@@ -331,7 +331,7 @@ def _release_lock_after_transaction(lock):
 	frappe.db.after_rollback.add(release)
 
 
-def _reserve_idempotency_key(key, fingerprint, printer_type=None):
+def _reserve_idempotency_key(key, fingerprint):
 	"""Atomically insert the reservation row before the voucher exists.
 
 	The unique key serializes concurrent retries at the database level: a conflicting
@@ -343,10 +343,10 @@ def _reserve_idempotency_key(key, fingerprint, printer_type=None):
 			f"""
 			INSERT INTO `{IDEMPOTENCY_TABLE}` (
 				`name`, `creation`, `modified`, `modified_by`, `owner`,
-				`docstatus`, `idx`, `idempotency_key`, `request_fingerprint`, `printer_type`
-			) VALUES (%s, NOW(6), NOW(6), %s, %s, 0, 0, %s, %s, %s)
+				`docstatus`, `idx`, `idempotency_key`, `request_fingerprint`
+			) VALUES (%s, NOW(6), NOW(6), %s, %s, 0, 0, %s, %s)
 			""",
-			(random_string(10), frappe.session.user, frappe.session.user, key, fingerprint, printer_type),
+			(random_string(10), frappe.session.user, frappe.session.user, key, fingerprint),
 		)
 		return True
 	except Exception as exc:
@@ -368,7 +368,7 @@ def _bind_reservation(key, reference_doctype, reference_name):
 
 def _run_idempotent(
 	client_voucher_id, voucher_kind, reference_doctype, fingerprint, create_document, prepare=None, on_conflict=None,
-	*, legacy_fingerprint=None, sale=None, printer_type=None,
+	*, legacy_fingerprint=None, sale=None,
 ):
 	key = idempotency_key(voucher_kind, client_voucher_id, user=frappe.session.user)
 
@@ -404,7 +404,7 @@ def _run_idempotent(
 	lock_handled = False
 	try:
 		# Reserve the idempotency row directly; unique index handles duplicates without gap locks.
-		reserved = _reserve_idempotency_key(key, fingerprint, printer_type)
+		reserved = _reserve_idempotency_key(key, fingerprint)
 		if not reserved:
 			# Another transaction committed or reserved this key first; inspect existing row.
 			_release_lock(lock)
@@ -839,7 +839,6 @@ def submit_sale(
 			on_conflict=queued_on_conflict if background_enabled else None,
 			legacy_fingerprint=legacy_fingerprint,
 			sale=sale,
-			printer_type=printer_type,
 		)
 	)
 	if isinstance(doc, dict):
@@ -1180,7 +1179,6 @@ def submit_transfer(
 				))
 			),
 			prepare=prepare_fn,
-			printer_type=printer_type,
 		)
 	)
 	_check_voucher_read_permission(doc)

@@ -616,32 +616,21 @@ class TestCancelledVoucherReplay(unittest.TestCase):
 				vouchers._wait_for_idempotent_document("key", "fingerprint", attempts=1)
 
 
-class TestIdempotencyPrinterType(unittest.TestCase):
-	def test_reserve_idempotency_key_records_printer_type(self):
+class TestIdempotencySchemaCompatibility(unittest.TestCase):
+	def test_durable_reservation_uses_only_the_existing_schema_columns(self):
 		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
-			self.assertTrue(vouchers._reserve_idempotency_key("key", "fingerprint", "a4"))
+			self.assertTrue(vouchers._reserve_idempotency_key("key", "fingerprint"))
 
 		statement, params = sql.call_args.args[:2]
-		self.assertIn("`printer_type`", statement)
-		self.assertEqual(params[-1], "a4")
+		self.assertNotIn("`printer_type`", statement)
+		self.assertEqual(len(params), 5)
+		self.assertEqual(params[3:], ("key", "fingerprint"))
 
-	def test_run_idempotent_passes_sale_printer_type_to_the_durable_reservation(self):
-		lock = TestIdempotencyLockCleanup.Lock()
-		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-A4")
-		with (
-			patch.object(vouchers, "_lookup_idempotency", return_value=None),
-			patch.object(vouchers, "_acquire_idempotency_lock", return_value=lock),
-			patch.object(vouchers, "_reserve_idempotency_key", return_value=True) as reserve,
-			patch.object(vouchers, "_bind_reservation", return_value=None),
-			patch.object(vouchers, "_release_lock_after_transaction", return_value=None),
-		):
-			created_doc, created = vouchers._run_idempotent(
-				"client-a4", "sale", "Sales Invoice", "fingerprint", lambda: doc, printer_type="a4"
-			)
+	def test_idempotency_lookup_does_not_select_a_printer_type_column(self):
+		with patch.object(vouchers.frappe.db, "sql", return_value=[]) as sql:
+			self.assertIsNone(vouchers._lookup_idempotency("key"))
 
-		self.assertIs(created_doc, doc)
-		self.assertTrue(created)
-		self.assertEqual(reserve.call_args.args[2], "a4")
+		self.assertNotIn("printer_type", sql.call_args.args[0])
 
 
 class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
@@ -783,7 +772,7 @@ class TestPass3IdempotencyAndDeadlockCorrectness(unittest.TestCase):
 			pending["general_ledger"] = name
 			return SimpleNamespace(doctype="Sales Invoice", name=name)
 
-		def reserve(key, fingerprint, printer_type=None):
+		def reserve(key, fingerprint):
 			pending["idempotency"] = key
 			return True
 

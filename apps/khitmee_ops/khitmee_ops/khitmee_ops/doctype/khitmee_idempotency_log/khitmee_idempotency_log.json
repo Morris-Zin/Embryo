@@ -9,8 +9,7 @@
   "idempotency_key",
   "request_fingerprint",
   "reference_doctype",
-  "reference_name",
-  "printer_type"
+  "reference_name"
  ],
  "fields": [
   {
@@ -46,17 +45,10 @@
    "in_list_view": 1,
    "label": "Reference Name",
    "read_only": 1
-  },
-  {
-   "fieldname": "printer_type",
-   "fieldtype": "Select",
-   "label": "Printer Type",
-   "options": "voucher\na4",
-   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-14 06:05:39.000000",
+ "modified": "2026-11-26 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Khitmee Ops",
  "name": "Khitmee Idempotency Log",
