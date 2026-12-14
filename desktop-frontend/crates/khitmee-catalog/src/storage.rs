@@ -143,6 +143,7 @@ mod tests {
             brand: Some("Brand".to_string()),
             barcode: Some(code.to_string()),
             barcode_text: Some(code.to_string()),
+            barcodes: vec![code.to_string()],
             rate: 2.0,
             actual_qty: 3.0,
             modified: None,

@@ -15,7 +15,8 @@ fn catalog_row(index: usize) -> CatalogSourceRow {
         item_group: format!("Group {}", index % 32),
         brand: format!("Brand {}", index % 20),
         barcode: barcode.clone(),
-        barcode_text: barcode,
+        barcode_text: barcode.clone(),
+        barcodes: vec![barcode],
         uom_conversions: Vec::new(),
     }
 }

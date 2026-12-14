@@ -86,34 +86,65 @@ pub fn render_text_preview(payload: &ReceiptPayload, paper_width_chars: usize) -
 
 pub(crate) fn format_money(value: f64) -> String {
     let negative = value.is_sign_negative() && value != 0.0;
-    let absolute = value.abs();
-    let rounded_cents = (absolute * 100.0).round() as u64;
     let sign = if negative { "-" } else { "" };
-
-    if rounded_cents % 100 == 0 {
-        format!("{}{}", sign, group_integer(rounded_cents / 100))
+    let decimal = decimal_text(value.abs());
+    let (integer, fraction) = decimal
+        .split_once('.')
+        .map(|(integer, fraction)| (integer, fraction.trim_end_matches('0')))
+        .unwrap_or((decimal.as_str(), ""));
+    if fraction.is_empty() {
+        format!("{}{}", sign, group_integer_text(integer))
     } else {
+        let decimals = fraction.len().max(2);
         format!(
-            "{}{}.{:02}",
+            "{}{}.{}{}",
             sign,
-            group_integer(rounded_cents / 100),
-            rounded_cents % 100
+            group_integer_text(integer),
+            fraction,
+            "0".repeat(decimals - fraction.len())
         )
     }
 }
 
 pub(crate) fn format_qty(value: f64) -> String {
-    if value.fract().abs() < 0.0000001 {
-        format!("{}", value.round() as i64)
+    let negative = value.is_sign_negative() && value != 0.0;
+    let sign = if negative { "-" } else { "" };
+    let decimal = decimal_text(value.abs());
+    if let Some((integer, fraction)) = decimal.split_once('.') {
+        let fraction = fraction.trim_end_matches('0');
+        if fraction.is_empty() {
+            format!("{sign}{integer}")
+        } else {
+            format!("{sign}{integer}.{fraction}")
+        }
     } else {
-        let mut text = format!("{:.3}", value);
-        while text.ends_with('0') {
-            text.pop();
-        }
-        if text.ends_with('.') {
-            text.pop();
-        }
-        text
+        format!("{sign}{decimal}")
+    }
+}
+
+fn decimal_text(value: f64) -> String {
+    let text = format!("{}", value);
+    let Some(exponent_at) = text.find(['e', 'E']) else {
+        return text;
+    };
+    let (mantissa, exponent_text) = text.split_at(exponent_at);
+    let Ok(exponent) = exponent_text[1..].parse::<i32>() else {
+        return text;
+    };
+    let point = mantissa.find('.').unwrap_or(mantissa.len()) as i32;
+    let digits: String = mantissa.chars().filter(|ch| *ch != '.').collect();
+    let new_point = point + exponent;
+    if new_point <= 0 {
+        format!("0.{}{}", "0".repeat((-new_point) as usize), digits)
+    } else if new_point as usize >= digits.len() {
+        format!(
+            "{}{}",
+            digits,
+            "0".repeat(new_point as usize - digits.len())
+        )
+    } else {
+        let split = new_point as usize;
+        format!("{}.{}", &digits[..split], &digits[split..])
     }
 }
 
@@ -135,13 +166,16 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
     )));
     lines.push(StyledLine::left(separator(width)));
 
-    if width >= WIDE_LAYOUT_MIN_WIDTH {
+    let wide_layout = (width >= WIDE_LAYOUT_MIN_WIDTH)
+        .then(|| wide_columns(payload, width))
+        .flatten();
+    if let Some(columns) = wide_layout {
         lines.push(StyledLine::bold_left(wide_item_row(
-            "ITEM", "QTY", "RATE", "AMOUNT", width,
+            "ITEM", "QTY", "RATE", "AMOUNT", columns,
         )));
         lines.push(StyledLine::left(separator(width)));
         for item in &payload.lines {
-            push_wide_item(&mut lines, item, width);
+            push_wide_item(&mut lines, item, columns);
         }
     } else {
         lines.push(StyledLine::bold_left(two_columns("ITEM", "AMOUNT", width)));
@@ -153,11 +187,12 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
 
     lines.push(StyledLine::left(separator(width)));
     if let Some(total) = payload.total {
-        lines.push(StyledLine::bold_left(two_columns(
-            "TOTAL",
-            &format_money(total),
-            width,
-        )));
+        let total_text = format_money(total);
+        let total_start = lines.len();
+        push_two_columns_preserving_right(&mut lines, "TOTAL", &total_text, width);
+        for line in &mut lines[total_start..] {
+            line.bold = true;
+        }
         lines.push(StyledLine::left(separator(width)));
     }
 
@@ -168,9 +203,12 @@ fn build_lines(payload: &ReceiptPayload, width: usize) -> Vec<StyledLine> {
     lines
 }
 
-fn push_wide_item(lines: &mut Vec<StyledLine>, item: &crate::models::ReceiptLine, width: usize) {
-    let name_width = wide_name_width(width);
-    let wrapped = wrap_text(&item.name, name_width);
+fn push_wide_item(
+    lines: &mut Vec<StyledLine>,
+    item: &crate::models::ReceiptLine,
+    columns: WideColumns,
+) {
+    let wrapped = wrap_text(&item.name, columns.name);
     let qty = format_qty(item.qty);
     let rate = format_money(item.rate);
     let amount = format_money(item.amount);
@@ -178,10 +216,10 @@ fn push_wide_item(lines: &mut Vec<StyledLine>, item: &crate::models::ReceiptLine
     for (index, part) in wrapped.iter().enumerate() {
         if index == 0 {
             lines.push(StyledLine::left(wide_item_row(
-                part, &qty, &rate, &amount, width,
+                part, &qty, &rate, &amount, columns,
             )));
         } else {
-            lines.push(StyledLine::left(wide_item_row(part, "", "", "", width)));
+            lines.push(StyledLine::left(wide_item_row(part, "", "", "", columns)));
         }
     }
 }
@@ -191,16 +229,20 @@ fn push_narrow_item(lines: &mut Vec<StyledLine>, item: &crate::models::ReceiptLi
     let amount = format_money(item.amount);
     for (index, part) in wrapped.iter().enumerate() {
         if index == 0 {
-            lines.push(StyledLine::left(two_columns(part, &amount, width)));
+            push_two_columns_preserving_right(lines, part, &amount, width);
         } else {
             lines.push(StyledLine::left(part.clone()));
         }
     }
-    lines.push(StyledLine::left(format!(
-        "  {} x {}",
-        format_qty(item.qty),
-        format_money(item.rate)
-    )));
+    let qty = format_qty(item.qty);
+    let rate = format_money(item.rate);
+    let detail = format!("  {qty} x {rate}");
+    if display_len(&detail) <= width {
+        lines.push(StyledLine::left(detail));
+    } else {
+        push_two_columns_preserving_right(lines, "  Qty", &qty, width);
+        push_two_columns_preserving_right(lines, "  Rate", &rate, width);
+    }
 }
 
 fn normalized_width(width: usize) -> usize {
@@ -211,23 +253,57 @@ fn separator(width: usize) -> String {
     "-".repeat(width)
 }
 
-fn wide_name_width(width: usize) -> usize {
-    width.saturating_sub(5 + 10 + 12 + 3).max(8)
+#[derive(Debug, Clone, Copy)]
+struct WideColumns {
+    name: usize,
+    qty: usize,
+    rate: usize,
+    amount: usize,
 }
 
-fn wide_item_row(name: &str, qty: &str, rate: &str, amount: &str, width: usize) -> String {
-    let qty_width = 5;
-    let rate_width = 10;
-    let amount_width = 12;
-    let name_width = wide_name_width(width);
+fn wide_columns(payload: &ReceiptPayload, width: usize) -> Option<WideColumns> {
+    let qty = payload
+        .lines
+        .iter()
+        .map(|line| display_len(&format_qty(line.qty)))
+        .max()
+        .unwrap_or(0)
+        .max(5);
+    let rate = payload
+        .lines
+        .iter()
+        .map(|line| display_len(&format_money(line.rate)))
+        .max()
+        .unwrap_or(0)
+        .max(10);
+    let amount = payload
+        .lines
+        .iter()
+        .map(|line| display_len(&format_money(line.amount)))
+        .max()
+        .unwrap_or(0)
+        .max(12);
+    let name = width.checked_sub(qty + rate + amount + 3)?;
+    (name >= 8).then_some(WideColumns {
+        name,
+        qty,
+        rate,
+        amount,
+    })
+}
+
+fn wide_item_row(name: &str, qty: &str, rate: &str, amount: &str, columns: WideColumns) -> String {
     let mut row = String::new();
-    row.push_str(&pad_right(&truncate_chars(name, name_width), name_width));
+    row.push_str(&pad_right(
+        &truncate_chars(name, columns.name),
+        columns.name,
+    ));
     row.push(' ');
-    row.push_str(&pad_left(&truncate_chars(qty, qty_width), qty_width));
+    row.push_str(&pad_left(qty, columns.qty));
     row.push(' ');
-    row.push_str(&pad_left(&truncate_chars(rate, rate_width), rate_width));
+    row.push_str(&pad_left(rate, columns.rate));
     row.push(' ');
-    row.push_str(&pad_left(&truncate_chars(amount, amount_width), amount_width));
+    row.push_str(&pad_left(amount, columns.amount));
     row
 }
 
@@ -239,6 +315,37 @@ fn two_columns(left: &str, right: &str, width: usize) -> String {
     let left_width = width.saturating_sub(right_len + 1);
     let left_part = pad_right(&truncate_chars(left, left_width), left_width);
     format!("{} {}", left_part, right)
+}
+
+fn push_two_columns_preserving_right(
+    lines: &mut Vec<StyledLine>,
+    left: &str,
+    right: &str,
+    width: usize,
+) {
+    let right_len = display_len(right);
+    if right_len < width {
+        let left_width = width.saturating_sub(right_len + 1);
+        if display_len(left) <= left_width {
+            lines.push(StyledLine::left(two_columns(left, right, width)));
+            return;
+        }
+    }
+    if !left.trim().is_empty() {
+        lines.push(StyledLine::left(left.to_string()));
+    }
+    push_right_text(lines, right, width);
+}
+
+fn push_right_text(lines: &mut Vec<StyledLine>, text: &str, width: usize) {
+    if display_len(text) <= width {
+        lines.push(StyledLine::left(pad_left(text, width)));
+        return;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for chunk in chars.chunks(width.max(1)) {
+        lines.push(StyledLine::left(chunk.iter().collect::<String>()));
+    }
 }
 
 fn center_text(text: &str, width: usize) -> String {
@@ -314,8 +421,7 @@ fn pad_left(text: &str, width: usize) -> String {
     }
 }
 
-fn group_integer(value: u64) -> String {
-    let digits = value.to_string();
+fn group_integer_text(digits: &str) -> String {
     let mut out = String::new();
     for (index, ch) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index) % 3 == 0 {
@@ -405,9 +511,14 @@ mod tests {
     #[test]
     fn narrow_preview_uses_two_line_layout_for_58mm_width() {
         let preview = render_text_preview(&sample_payload(), 32);
-        assert!(preview.lines().any(|line| line.contains("Product Sample A")));
+        assert!(preview
+            .lines()
+            .any(|line| line.contains("Product Sample A")));
         assert!(preview.lines().any(|line| line.contains("5 x 11,760")));
-        for line in preview.lines().filter(|line| !line.contains("[partial cut]")) {
+        for line in preview
+            .lines()
+            .filter(|line| !line.contains("[partial cut]"))
+        {
             assert!(line.chars().count() <= 32, "line too wide: {line:?}");
         }
     }
@@ -415,10 +526,14 @@ mod tests {
     #[test]
     fn long_item_names_wrap_without_exceeding_width() {
         let mut payload = sample_payload();
-        payload.lines[0].name = "A very long product name that must wrap across receipt lines".to_string();
+        payload.lines[0].name =
+            "A very long product name that must wrap across receipt lines".to_string();
         let preview = render_text_preview(&payload, 48);
         assert!(preview.contains("must wrap"));
-        for line in preview.lines().filter(|line| !line.contains("[partial cut]")) {
+        for line in preview
+            .lines()
+            .filter(|line| !line.contains("[partial cut]"))
+        {
             assert!(line.chars().count() <= 48, "line too wide: {line:?}");
         }
     }
@@ -448,5 +563,39 @@ mod tests {
         assert_eq!(format_money(-1200.0), "-1,200");
         assert_eq!(format_qty(5.0), "5");
         assert_eq!(format_qty(1.25), "1.25");
+    }
+
+    #[test]
+    fn payload_precision_is_not_capped() {
+        assert_eq!(format_qty(0.0004), "0.0004");
+        assert_eq!(format_qty(0.9999), "0.9999");
+        assert_eq!(format_money(1.234), "1.234");
+        assert_eq!(format_money(0.005), "0.005");
+    }
+
+    #[test]
+    fn wide_layout_never_truncates_numeric_fields() {
+        for (qty, rate, amount, expected) in [
+            (12.345, 500.0, 6172.5, "12.345"),
+            (1.0, 100_000_000.0, 100_000_000.0, "100,000,000"),
+            (20.0, 50_000_000.0, 1_000_000_000.0, "1,000,000,000"),
+        ] {
+            let mut payload = sample_payload();
+            payload.lines[0].qty = qty;
+            payload.lines[0].rate = rate;
+            payload.lines[0].amount = amount;
+            payload.total = Some(amount);
+            let preview = render_text_preview(&payload, 48);
+            assert!(
+                preview.contains(expected),
+                "missing {expected} in {preview}"
+            );
+            for line in preview
+                .lines()
+                .filter(|line| !line.contains("[partial cut]"))
+            {
+                assert!(line.chars().count() <= 48, "line too wide: {line:?}");
+            }
+        }
     }
 }
