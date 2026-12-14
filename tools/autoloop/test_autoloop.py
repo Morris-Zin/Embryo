@@ -312,7 +312,8 @@ class TestScenario1OrdinaryDocsAndPolicyGuard(unittest.TestCase):
     def test_trusted_base_with_literal_backslash_path_fails_closed(self) -> None:
         blob = _git(self.repo, "rev-parse", f"{self.main_sha}:README.md")
         records = _git(self.repo, "ls-tree", self.main_sha).splitlines()
-        records.append(f"100644 blob {blob}\tdir\\file")
+        docs_index = next(index for index, record in enumerate(records) if record.endswith("\tdocs"))
+        records.insert(docs_index, f"100644 blob {blob}\tdir\\file")
         proc = subprocess.run(
             [_GIT_BIN, "mktree"], cwd=self.repo, input="\n".join(records) + "\n",
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
