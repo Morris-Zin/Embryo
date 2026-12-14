@@ -1,0 +1,13 @@
+PARITY_START {"profile": "unspecified", "seed": 20261126, "site": "bench-loadtest.localhost"}
+PARITY_VOUCHER_CASE {"bin_actual_qty_net": -7.0, "bin_count": 3, "bin_stock_value_net": -40.87, "case": "pos_cash_multiline", "differences": 0, "gl_count": 6, "gl_credit_sum": 146.37, "gl_debit_sum": 146.37, "sle_actual_qty_sum": -7.0, "sle_count": 3, "tax_templates_available": 1, "tax_total": 0.0, "uoms": ["Nos"]}
+PARITY_VOUCHER_CASE {"bin_actual_qty_net": -11.0, "bin_count": 4, "bin_stock_value_net": -34.26, "case": "price_override_rounding", "differences": 0, "gl_count": 6, "gl_credit_sum": 982.08, "gl_debit_sum": 982.08, "sle_actual_qty_sum": -11.0, "sle_count": 4, "tax_templates_available": 1, "tax_total": 0.0, "uoms": ["Nos"]}
+PARITY_VOUCHER_CASE {"bin_actual_qty_net": -5.0, "bin_count": 2, "bin_stock_value_net": -79.47, "case": "credit_sale", "differences": 0, "gl_count": 4, "gl_credit_sum": 186.0, "gl_debit_sum": 186.0, "sle_actual_qty_sum": -5.0, "sle_count": 2, "tax_templates_available": 1, "tax_total": 0.0, "uoms": ["Nos"]}
+PARITY_VOUCHER_CASE {"bin_actual_qty_net": 0.0, "bin_count": 4, "bin_stock_value_net": 0.0, "case": "direct_transfer", "differences": 0, "gl_count": 2, "gl_credit_sum": 47.28, "gl_debit_sum": 47.28, "sle_actual_qty_sum": 0.0, "sle_count": 4}
+PARITY_IDEMPOTENCY_LOCK {"released_after_forced_exception": true}
+PARITY_VOUCHER_ROLLBACK {"persisted_idempotency_rows": 0, "persisted_sales_invoices": 0, "persisted_stock_entries": 0}
+PARITY_VOUCHER_SUMMARY {"commits": 0, "differences": 0}
+PARITY_SECTION_TIMINGS {"sections": {"voucher": 2.651}, "total_seconds": 4.661}
+PARITY_REQUIRE_DB_CHECK {"executed_cases": 1, "failed_cases": 0, "ok": true, "skipped_cases": 0}
+PARITY_PERSISTED_WRITE_CHECK {"after": {"tabGL Entry": 2985062, "tabKhitmee Idempotency Log": 1801, "tabSales Invoice": 361636, "tabStock Entry": 16759, "tabStock Ledger Entry": 1283756, "tabUser": 7, "tabUser Permission": 0}, "before": {"tabGL Entry": 2985062, "tabKhitmee Idempotency Log": 1801, "tabSales Invoice": 361636, "tabStock Entry": 16759, "tabStock Ledger Entry": 1283756, "tabUser": 7, "tabUser Permission": 0}, "deltas": {"tabGL Entry": 0, "tabKhitmee Idempotency Log": 0, "tabSales Invoice": 0, "tabStock Entry": 0, "tabStock Ledger Entry": 0, "tabUser": 0, "tabUser Permission": 0}, "missing_tables": [], "ok": true, "persisted_writes": 0}
+PARITY_PARTIAL_PASS {"partial": true, "persisted_writes": 0, "sections": ["voucher"], "site": "bench-loadtest.localhost"}
+PARITY_PEAK_RSS {"ru_maxrss_mib": 129.25}

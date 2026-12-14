@@ -21,6 +21,7 @@ pub struct GlobalAndCompanySnapshot {
     pub company_currency: String,
     pub company_valuation_method: Option<String>,
     pub enable_perpetual_inventory: bool,
+    pub enable_item_wise_inventory_account: bool,
     pub default_receivable_account: Option<String>,
     pub default_income_account: Option<String>,
     pub default_expense_account: Option<String>,
@@ -78,6 +79,7 @@ pub struct WarehouseSnapshot {
     pub is_group: bool,
     pub disabled: bool,
     pub account: Option<String>,
+    pub parent_warehouse: Option<String>,
     pub warehouse_type: Option<String>,
 }
 
@@ -181,6 +183,8 @@ pub struct SaleGateSnapshot {
     pub item_prices: Vec<ItemPriceCandidate>,
     /// Keyed by `(item_code, warehouse)`.
     pub bins: BTreeMap<(String, String), BinAndSleSnapshot>,
+    /// Selected warehouses and their ancestor chain, keyed by warehouse name.
+    pub warehouses: BTreeMap<String, WarehouseSnapshot>,
 }
 
 /// Complete locked snapshot for `submit_transfer` Set A gate validation.
@@ -194,6 +198,8 @@ pub struct TransferGateSnapshot {
     pub uom_conversions: BTreeMap<(String, String), Decimal>,
     pub uom_whole_number: BTreeMap<String, bool>,
     pub bins: BTreeMap<(String, String), BinAndSleSnapshot>,
+    /// Selected warehouses and their ancestor chains, keyed by warehouse name.
+    pub warehouses: BTreeMap<String, WarehouseSnapshot>,
 }
 
 /// Validated, resolved per-line sale data produced by `validate_sale_set_a`.
@@ -306,6 +312,11 @@ pub fn validate_sale_set_a(
             "perpetual_inventory_disabled".to_string(),
         ));
     }
+    if g.enable_item_wise_inventory_account {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "item_wise_inventory_account".to_string(),
+        ));
+    }
     if g.allow_negative_stock {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
@@ -343,10 +354,12 @@ pub fn validate_sale_set_a(
     if wh.disabled || wh.is_group || wh.company != g.company {
         return Err(FallbackReason::MissingBinOrMasterData);
     }
-    let wh_account = non_empty(wh.account.as_deref())
-        .or_else(|| non_empty(g.default_inventory_account.as_deref()))
-        .ok_or(FallbackReason::MissingBinOrMasterData)?
-        .to_string();
+    let wh_account = resolve_warehouse_account(
+        wh,
+        &snap.warehouses,
+        g.default_inventory_account.as_deref(),
+    )
+    .ok_or(FallbackReason::MissingBinOrMasterData)?;
 
     // 3. Customer checks (#22 §1)
     let cust = snap
@@ -622,6 +635,11 @@ pub fn validate_transfer_set_a(
             "perpetual_inventory_disabled".to_string(),
         ));
     }
+    if g.enable_item_wise_inventory_account {
+        return Err(FallbackReason::UnknownEdgeCase(
+            "item_wise_inventory_account".to_string(),
+        ));
+    }
     if g.allow_negative_stock {
         return Err(FallbackReason::NegativeStockOrZeroBalance);
     }
@@ -655,12 +673,18 @@ pub fn validate_transfer_set_a(
     if src.name == dst.name || src.company != dst.company || src.company != g.company {
         return Err(FallbackReason::UnsupportedTransferMode);
     }
-    let _src_acct = non_empty(src.account.as_deref())
-        .or_else(|| non_empty(g.default_inventory_account.as_deref()))
-        .ok_or(FallbackReason::MissingBinOrMasterData)?;
-    let _dst_acct = non_empty(dst.account.as_deref())
-        .or_else(|| non_empty(g.default_inventory_account.as_deref()))
-        .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let _src_acct = resolve_warehouse_account(
+        src,
+        &snap.warehouses,
+        g.default_inventory_account.as_deref(),
+    )
+    .ok_or(FallbackReason::MissingBinOrMasterData)?;
+    let _dst_acct = resolve_warehouse_account(
+        dst,
+        &snap.warehouses,
+        g.default_inventory_account.as_deref(),
+    )
+    .ok_or(FallbackReason::MissingBinOrMasterData)?;
 
     let mut cumulative_source_qty: BTreeMap<&str, Decimal> = BTreeMap::new();
     let mut validated = Vec::with_capacity(req.items.len());
@@ -882,6 +906,34 @@ fn non_empty(opt: Option<&str>) -> Option<&str> {
     opt.map(str::trim).filter(|s| !s.is_empty())
 }
 
+pub fn resolve_warehouse_account(
+    warehouse: &WarehouseSnapshot,
+    warehouses: &BTreeMap<String, WarehouseSnapshot>,
+    default_inventory_account: Option<&str>,
+) -> Option<String> {
+    if let Some(account) = non_empty(warehouse.account.as_deref()) {
+        return Some(account.to_string());
+    }
+
+    let mut parent_name = non_empty(warehouse.parent_warehouse.as_deref());
+    let mut seen = BTreeSet::new();
+    while let Some(name) = parent_name {
+        if !seen.insert(name.to_string()) {
+            return None;
+        }
+        let parent = warehouses.get(name)?;
+        if parent.company != warehouse.company {
+            return None;
+        }
+        if let Some(account) = non_empty(parent.account.as_deref()) {
+            return Some(account.to_string());
+        }
+        parent_name = non_empty(parent.parent_warehouse.as_deref());
+    }
+
+    non_empty(default_inventory_account).map(str::to_string)
+}
+
 /// Fail-closed check for Bin vs latest SLE drift (#53 finding #5b):
 /// - If a prior SLE exists, its `qty_after_transaction` must equal `tabBin.actual_qty`.
 /// - If no prior SLE exists, `tabBin.actual_qty` must be zero.
@@ -909,6 +961,7 @@ mod tests {
             company_currency: "USD".to_string(),
             company_valuation_method: Some("FIFO".to_string()),
             enable_perpetual_inventory: true,
+            enable_item_wise_inventory_account: false,
             default_receivable_account: Some("Debtors - KMD".to_string()),
             default_income_account: Some("Sales - KMD".to_string()),
             default_expense_account: Some("Cost of Goods Sold - KMD".to_string()),
@@ -1010,17 +1063,21 @@ mod tests {
                 has_adjustment_sle: false,
             },
         );
+        let warehouse = WarehouseSnapshot {
+            name: "Shop 1 - KMD".to_string(),
+            company: "Khit Me Distribution".to_string(),
+            is_group: false,
+            disabled: false,
+            account: Some("Stock - Shop 1 - KMD".to_string()),
+            parent_warehouse: None,
+            warehouse_type: None,
+        };
+        let mut warehouses = BTreeMap::new();
+        warehouses.insert(warehouse.name.clone(), warehouse.clone());
         let snap = SaleGateSnapshot {
             posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
             global: sample_global(),
-            warehouse: Some(WarehouseSnapshot {
-                name: "Shop 1 - KMD".to_string(),
-                company: "Khit Me Distribution".to_string(),
-                is_group: false,
-                disabled: false,
-                account: Some("Stock - Shop 1 - KMD".to_string()),
-                warehouse_type: None,
-            }),
+            warehouse: Some(warehouse),
             customer: Some(CustomerSnapshot {
                 name: "KM-CUST-0030".to_string(),
                 customer_name: "Customer 30".to_string(),
@@ -1062,6 +1119,7 @@ mod tests {
                 price_list_rate: dec("38.09"),
             }],
             bins,
+            warehouses,
         };
         (req, snap)
     }
@@ -1074,6 +1132,93 @@ mod tests {
         assert_eq!(lines[0].rate, dec("38.09"));
         assert_eq!(lines[0].stock_qty, dec("2"));
         assert_eq!(lines[0].warehouse_account, "Stock - Shop 1 - KMD");
+    }
+
+    #[test]
+    fn sale_stock_account_inherits_nearest_parent_warehouse_account() {
+        let (req, mut snap) = sample_sale_snap();
+        let parent = WarehouseSnapshot {
+            name: "Stores Parent - KMD".to_string(),
+            company: "Khit Me Distribution".to_string(),
+            is_group: true,
+            disabled: false,
+            account: Some("Stock - Parent - KMD".to_string()),
+            parent_warehouse: None,
+            warehouse_type: None,
+        };
+        let warehouse = snap.warehouse.as_mut().unwrap();
+        warehouse.account = None;
+        warehouse.parent_warehouse = Some(parent.name.clone());
+        snap.warehouses.insert(warehouse.name.clone(), warehouse.clone());
+        snap.warehouses.insert(parent.name.clone(), parent);
+
+        let lines = validate_sale_set_a(&req, &snap).unwrap();
+        assert_eq!(lines[0].warehouse_account, "Stock - Parent - KMD");
+    }
+
+    #[test]
+    fn item_wise_inventory_accounting_fails_closed_for_sale_and_transfer() {
+        let (req, mut snap) = sample_sale_snap();
+        snap.global.enable_item_wise_inventory_account = true;
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(ref s) if s == "item_wise_inventory_account"
+        ));
+
+        let req = SubmitTransferRequest {
+            client_voucher_id: "tr-1".to_string(),
+            source_warehouse: "Dist Hub 1 - KMD".to_string(),
+            target_warehouse: "Shop 1 - KMD".to_string(),
+            transfer_mode: TransferMode::Direct,
+            outgoing_stock_entry: None,
+            items: vec![],
+            printer_type: PrinterType::Voucher,
+        };
+        let snap = TransferGateSnapshot {
+            posting_date: NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+            global: sample_global(),
+            source_warehouse: None,
+            target_warehouse: None,
+            items: BTreeMap::new(),
+            uom_conversions: BTreeMap::new(),
+            uom_whole_number: BTreeMap::new(),
+            bins: BTreeMap::new(),
+            warehouses: BTreeMap::new(),
+        };
+        let mut snap = snap;
+        snap.global.enable_item_wise_inventory_account = true;
+        assert!(matches!(
+            validate_transfer_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::UnknownEdgeCase(ref s) if s == "item_wise_inventory_account"
+        ));
+    }
+
+    #[test]
+    fn warehouse_account_resolution_fails_closed_on_cycle_or_missing_parent() {
+        let (req, mut snap) = sample_sale_snap();
+        let warehouse = snap.warehouse.as_mut().unwrap();
+        warehouse.account = None;
+        warehouse.parent_warehouse = Some("Missing Parent - KMD".to_string());
+        snap.warehouses.insert(warehouse.name.clone(), warehouse.clone());
+        assert_eq!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::MissingBinOrMasterData
+        );
+
+        let parent = WarehouseSnapshot {
+            name: "Missing Parent - KMD".to_string(),
+            company: "Khit Me Distribution".to_string(),
+            is_group: true,
+            disabled: false,
+            account: None,
+            parent_warehouse: Some("Missing Parent - KMD".to_string()),
+            warehouse_type: None,
+        };
+        snap.warehouses.insert(parent.name.clone(), parent);
+        assert!(matches!(
+            validate_sale_set_a(&req, &snap).unwrap_err(),
+            FallbackReason::MissingBinOrMasterData
+        ));
     }
 
     #[test]
@@ -1195,6 +1340,7 @@ mod tests {
             uom_conversions: BTreeMap::new(),
             uom_whole_number: BTreeMap::new(),
             bins: BTreeMap::new(),
+            warehouses: BTreeMap::new(),
         };
         assert_eq!(
             validate_transfer_set_a(&req, &snap).unwrap_err(),

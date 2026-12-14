@@ -1,0 +1,429 @@
+{
+  "schema_version": "dev-loop-diff-oracle-cache-v1",
+  "created_utc": "2026-12-13T02:06:56.400169Z",
+  "branch": "t3/w4-diff-oracle-cache",
+  "implementation_commit": "4a141e9f255c926b661a56bb90ee846b13a98474",
+  "objective": "cut tools/rust_oracle_diff.py --mode rollback --sections gp sb permissions below 120 seconds without changing comparator behavior",
+  "command": "python3 tools/rust_oracle_diff.py --mode rollback --sections gp sb permissions",
+  "measurement_basis": "total_elapsed_s in the JSON report, the same elapsed metric as the cited uncached dev-loop evidence; driver wall time additionally includes private container startup and teardown",
+  "cache": {
+    "schema_version": "perf-parity-oracle-cache-v2",
+    "implementation": "perf_parity.ParityOracleCache reused by rust_oracle_diff.DiffOracleReportCache",
+    "key_fields": [
+      "report",
+      "filters",
+      "user",
+      "db_fingerprint",
+      "erpnext_source_sha256",
+      "precision_settings"
+    ],
+    "key_example": {
+      "db_fingerprint": "172a4e6f176d06b7f289bafb136c749d2ddb9d5e126b38cf709bd7d09be2e38e",
+      "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce",
+      "filters": {
+        "company": "Khit Me Distribution",
+        "from_date": "2026-11-26",
+        "group_by": "Warehouse",
+        "include_returned_invoices": 1,
+        "to_date": "2026-11-26"
+      },
+      "precision_settings": {
+        "currency_precision": 3,
+        "float_precision": 2,
+        "rounding_method": "Banker's Rounding (legacy)"
+      },
+      "report": "Gross Profit",
+      "user": "Administrator"
+    },
+    "cache_dir": "/var/lib/khitmee-oracle/cache-rustdiff-w4pop-7ace41ed",
+    "manifest_path": "/var/lib/khitmee-oracle/manifest-rustdiff-w4pop-7ace41ed/manifest.json",
+    "manifest_sha256": "d92770a4a983883686fd7c9074dda28c9341c163dda1eaa07cfa7775f557ab14",
+    "manifest_sha256_after_replay": "d92770a4a983883686fd7c9074dda28c9341c163dda1eaa07cfa7775f557ab14",
+    "pinned_replay_manifest_unchanged": true,
+    "entries": 10,
+    "payload_bytes_total": 31575466,
+    "cached_reports": [
+      "Gross Profit",
+      "Stock Balance"
+    ],
+    "entry_summaries": [
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-10-27",
+          "group_by": "Invoice",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "row_count": 24068,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-10-27",
+          "group_by": "Invoice",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "row_count": 24554,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-25",
+          "group_by": "Invoice",
+          "include_returned_invoices": 0,
+          "sales_invoice": "ACC-SINV-2026-317796",
+          "to_date": "2026-11-25",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "row_count": 5,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "group_by": "Invoice",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "row_count": 71,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "group_by": "Invoice",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "row_count": 71,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "group_by": "Monthly",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26"
+        },
+        "row_count": 2,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "group_by": "Monthly",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "row_count": 2,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 0,
+          "to_date": "2026-11-26"
+        },
+        "row_count": 2,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Gross Profit",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "group_by": "Warehouse",
+          "include_returned_invoices": 1,
+          "to_date": "2026-11-26"
+        },
+        "row_count": 2,
+        "erpnext_source_sha256": "fff7460f8e9609ab89a27f96c26af903c18ec6564b60e08702ad672d0bc11cce"
+      },
+      {
+        "report": "Stock Balance",
+        "filters": {
+          "company": "Khit Me Distribution",
+          "from_date": "2026-11-26",
+          "to_date": "2026-11-26",
+          "warehouse": "Shop 1 - KMD"
+        },
+        "row_count": 11074,
+        "erpnext_source_sha256": "870685f4e85ee25435ba840004f0e63e5477664be6477d84af5d750eb60ebc3a"
+      }
+    ]
+  },
+  "private_edge": {
+    "source_ref": "perf/edge-wave3",
+    "source_commit": "7ace41ed260de700d6453f9aed766371fafd9d30",
+    "binary_sha256": "cf537b23679f0e8def7240d3b6aaca05bf8312279d8d611cff27fa40641d5f4d",
+    "cargo_test_release_workspace": {
+      "passed": 181,
+      "failed": 0
+    },
+    "attachment": "private Edge containers joined khitmee-perf_default and used the shared perf database read-only through rollback-mode verification",
+    "container_constraints": {
+      "read_only": true,
+      "tmpfs": "/tmp:rw,size=64m,mode=1777",
+      "KHITMEE_DB_POOL_MAX": 2,
+      "KHITMEE_SCHEDULER_ENABLED": 0,
+      "memory": "128m"
+    }
+  },
+  "runs": {
+    "uncached_population": {
+      "edge": "private perf/edge-wave3 Edge on the shared khitmee-perf stack",
+      "cache_mode": "population: unpinned, writes entries",
+      "verdict": "PASS",
+      "report_elapsed_seconds": 367.284,
+      "driver_wall_seconds": 373,
+      "case_count": 14,
+      "case_list": [
+        "gp:1d-Warehouse-ret0",
+        "gp:1d-Warehouse-ret1",
+        "gp:1d-Monthly-ret0",
+        "gp:1d-Monthly-ret1",
+        "gp:1d-Shop_1-Invoice-ret0",
+        "gp:1d-Shop_1-Invoice-ret0-page1",
+        "gp:1d-Shop_1-Invoice-ret1",
+        "gp:30d-Shop_1-Invoice-ret0",
+        "gp:30d-Shop_1-Invoice-ret1",
+        "gp:scoped-Shop_1-Invoice-multiline-ret0",
+        "sb:1d-Shop_1-Stock_Balance",
+        "sb:1d-company-wide-Stock_Balance",
+        "permissions:guest_denied",
+        "permissions:bad_csrf_rejected"
+      ],
+      "oracle_cache": {
+        "report_hits": 1,
+        "report_total": 12,
+        "in_process_oracle_hits": 1,
+        "in_process_oracle_total": 11,
+        "fallback_oracle_not_invoked": [
+          "sb:1d-company-wide-Stock_Balance"
+        ],
+        "non_report_hits": 0,
+        "non_report_total": 2,
+        "by_case": {
+          "gp:1d-Warehouse-ret0": false,
+          "gp:1d-Warehouse-ret1": false,
+          "gp:1d-Monthly-ret0": false,
+          "gp:1d-Monthly-ret1": false,
+          "gp:1d-Shop_1-Invoice-ret0": false,
+          "gp:1d-Shop_1-Invoice-ret0-page1": true,
+          "gp:1d-Shop_1-Invoice-ret1": false,
+          "gp:30d-Shop_1-Invoice-ret0": false,
+          "gp:30d-Shop_1-Invoice-ret1": false,
+          "gp:scoped-Shop_1-Invoice-multiline-ret0": false,
+          "sb:1d-Shop_1-Stock_Balance": false,
+          "sb:1d-company-wide-Stock_Balance": false,
+          "permissions:guest_denied": false,
+          "permissions:bad_csrf_rejected": false
+        }
+      },
+      "persisted_write_check": {
+        "before": {
+          "tabSales Invoice": 360035,
+          "tabStock Entry": 16523,
+          "tabKhitmee Idempotency Log": 0,
+          "tabGL Entry": 2974528,
+          "tabStock Ledger Entry": 1207912,
+          "tabUser": 8,
+          "tabUser Permission": 0
+        },
+        "after": {
+          "tabSales Invoice": 360035,
+          "tabStock Entry": 16523,
+          "tabKhitmee Idempotency Log": 0,
+          "tabGL Entry": 2974528,
+          "tabStock Ledger Entry": 1207912,
+          "tabUser": 8,
+          "tabUser Permission": 0
+        },
+        "deltas": {
+          "tabSales Invoice": 0,
+          "tabStock Entry": 0,
+          "tabKhitmee Idempotency Log": 0,
+          "tabGL Entry": 0,
+          "tabStock Ledger Entry": 0,
+          "tabUser": 0,
+          "tabUser Permission": 0
+        },
+        "missing_tables": [],
+        "persisted_writes": 0,
+        "ok": true
+      }
+    },
+    "pinned_replay": {
+      "edge": "private perf/edge-wave3 Edge on the shared khitmee-perf stack",
+      "cache_mode": "replay: pinned by independent manifest SHA-256, no extension",
+      "verdict": "PASS",
+      "report_elapsed_seconds": 234.17,
+      "driver_wall_seconds": 240,
+      "case_count": 14,
+      "case_list": [
+        "gp:1d-Warehouse-ret0",
+        "gp:1d-Warehouse-ret1",
+        "gp:1d-Monthly-ret0",
+        "gp:1d-Monthly-ret1",
+        "gp:1d-Shop_1-Invoice-ret0",
+        "gp:1d-Shop_1-Invoice-ret0-page1",
+        "gp:1d-Shop_1-Invoice-ret1",
+        "gp:30d-Shop_1-Invoice-ret0",
+        "gp:30d-Shop_1-Invoice-ret1",
+        "gp:scoped-Shop_1-Invoice-multiline-ret0",
+        "sb:1d-Shop_1-Stock_Balance",
+        "sb:1d-company-wide-Stock_Balance",
+        "permissions:guest_denied",
+        "permissions:bad_csrf_rejected"
+      ],
+      "oracle_cache": {
+        "report_hits": 11,
+        "report_total": 12,
+        "in_process_oracle_hits": 11,
+        "in_process_oracle_total": 11,
+        "fallback_oracle_not_invoked": [
+          "sb:1d-company-wide-Stock_Balance"
+        ],
+        "non_report_hits": 0,
+        "non_report_total": 2,
+        "by_case": {
+          "gp:1d-Warehouse-ret0": true,
+          "gp:1d-Warehouse-ret1": true,
+          "gp:1d-Monthly-ret0": true,
+          "gp:1d-Monthly-ret1": true,
+          "gp:1d-Shop_1-Invoice-ret0": true,
+          "gp:1d-Shop_1-Invoice-ret0-page1": true,
+          "gp:1d-Shop_1-Invoice-ret1": true,
+          "gp:30d-Shop_1-Invoice-ret0": true,
+          "gp:30d-Shop_1-Invoice-ret1": true,
+          "gp:scoped-Shop_1-Invoice-multiline-ret0": true,
+          "sb:1d-Shop_1-Stock_Balance": true,
+          "sb:1d-company-wide-Stock_Balance": false,
+          "permissions:guest_denied": false,
+          "permissions:bad_csrf_rejected": false
+        }
+      },
+      "persisted_write_check": {
+        "before": {
+          "tabSales Invoice": 360035,
+          "tabStock Entry": 16523,
+          "tabKhitmee Idempotency Log": 0,
+          "tabGL Entry": 2974528,
+          "tabStock Ledger Entry": 1207912,
+          "tabUser": 8,
+          "tabUser Permission": 0
+        },
+        "after": {
+          "tabSales Invoice": 360035,
+          "tabStock Entry": 16523,
+          "tabKhitmee Idempotency Log": 0,
+          "tabGL Entry": 2974528,
+          "tabStock Ledger Entry": 1207912,
+          "tabUser": 8,
+          "tabUser Permission": 0
+        },
+        "deltas": {
+          "tabSales Invoice": 0,
+          "tabStock Entry": 0,
+          "tabKhitmee Idempotency Log": 0,
+          "tabGL Entry": 0,
+          "tabStock Ledger Entry": 0,
+          "tabUser": 0,
+          "tabUser Permission": 0
+        },
+        "missing_tables": [],
+        "persisted_writes": 0,
+        "ok": true
+      }
+    },
+    "initial_shared_edge_uncached_control": {
+      "edge": "shared khitmee-perf Edge service",
+      "verdict": "PASS",
+      "report_elapsed_seconds": 366.206,
+      "case_count": 14,
+      "case_list": [
+        "gp:1d-Warehouse-ret0",
+        "gp:1d-Warehouse-ret1",
+        "gp:1d-Monthly-ret0",
+        "gp:1d-Monthly-ret1",
+        "gp:1d-Shop_1-Invoice-ret0",
+        "gp:1d-Shop_1-Invoice-ret0-page1",
+        "gp:1d-Shop_1-Invoice-ret1",
+        "gp:30d-Shop_1-Invoice-ret0",
+        "gp:30d-Shop_1-Invoice-ret1",
+        "gp:scoped-Shop_1-Invoice-multiline-ret0",
+        "sb:1d-Shop_1-Stock_Balance",
+        "sb:1d-company-wide-Stock_Balance",
+        "permissions:guest_denied",
+        "permissions:bad_csrf_rejected"
+      ],
+      "note": "this control used the older shared Edge; fallback report arms are marked oracle_fallback and are not required for the private-wave3 population/replay comparison"
+    }
+  },
+  "comparison": {
+    "same_pass_verdict": true,
+    "same_case_list": true,
+    "before_report_elapsed_seconds": 367.284,
+    "after_report_elapsed_seconds": 234.17,
+    "speedup_ratio": 1.57,
+    "reduction_percent": 36.24,
+    "objective_under_120_seconds": false,
+    "companywide_stock_balance_replay_seconds": 125.04010000000001,
+    "after_minus_uncacheable_companywide_seconds": 109.13,
+    "cacheable_report_cases_replay_seconds": 45.097,
+    "replay_case_seconds_total": 200.02,
+    "replay_non_case_overhead_seconds": 34.15,
+    "companywide_stock_balance_cacheable": false,
+    "companywide_stock_balance_native_preflight": {
+      "budget_balance_keys": 12000,
+      "budget_scan_rows": 400000,
+      "closing_entry": "CBAL-00002",
+      "closing_keys": 64826,
+      "closing_to_date": "2026-11-25",
+      "scan_keys": 4,
+      "scan_keys_plus_closing_keys": 64830,
+      "scan_rows": 70,
+      "scan_rows_exceeded": false,
+      "scan_start_from": "2026-11-26"
+    },
+    "companywide_stock_balance_note": "when the Edge falls back, rust_oracle_diff intentionally skips the redundant in-process oracle; that fallback HTTP oracle time is an Edge response path and is not eligible for this cache",
+    "comparison_code_sha256_at_implementation": "comparator/diff helper bodies were not edited; only oracle value acquisition and case audit metadata changed"
+  },
+  "offline_verification": {
+    "python tools/test_rust_oracle_diff.py": "27 tests passed",
+    "python tools/test_perf_parity_comparator.py": "43 tests passed, 5 POSIX-only skipped on Windows",
+    "python tools/khitmee_dev.py fast-check": "PASS (29.17s)"
+  },
+  "artifacts": {
+    "baseline_shared_log": "/var/tmp/khitmee-w4-diff-proof/baseline-shared.log",
+    "populate_log": "/var/tmp/khitmee-w4-diff-proof/populate-private.log",
+    "replay_log": "/var/tmp/khitmee-w4-diff-proof/replay.log",
+    "populate_report": "/var/tmp/khitmee-w4-diff-proof/populate-private-report.json",
+    "replay_report": "/var/tmp/khitmee-w4-diff-proof/replay-report.json",
+    "build_log": "/mnt/e/Khitmee-ERPNext/perf-suite/tmp/edge-wave2/build-7ace41ed.log",
+    "private_edge_container_constraints": "/var/tmp/khitmee-w4-diff-proof/private-edge-container-constraints.json",
+    "companywide_sb_native_preflight": "/var/tmp/khitmee-w4-diff-proof/companywide-sb-preflight.json"
+  }
+}

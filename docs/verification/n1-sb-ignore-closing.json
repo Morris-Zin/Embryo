@@ -1,0 +1,230 @@
+{
+  "schema": "n1-sb-ignore-closing-final-v2",
+  "generated_at_utc": "2026-12-13T09:55:00Z",
+  "slug": "n1-sb-ignore-closing",
+  "branch": "t3/n1-sb-ignore-closing",
+  "baseline_commit": "1dd1a063",
+  "baseline_binary_sha256": "cf537b23679f0e8def7240d3b6aaca05bf8312279d8d611cff27fa40641d5f4d",
+  "candidate_commit": "f6d9c719",
+  "candidate_binary_sha256": "930eee7230f042ca7b2be8fe2b0677512f9c6a6e7f35ef1d6f58fb70efb73cb5",
+  "decision": {
+    "status": "implemented_and_verified",
+    "implemented": true,
+    "summary": "Edge-owned KSB2 LZ4 verified prefix snapshots with SHA-256 header+payload integrity, LZ4 block/content checksums, Frappe-exact Commercial/Banker rounding, cancellation-safe sqlx::Transaction, 128-bit multiset digests, microsecond repost watermarks, tabItem output-column digest, and in-transaction metadata cut native Stock Balance ignore-closing latency from 18.40s to 0.226s on 1d (81.4x, -98.77%) and from 18.33s to 0.916s on 30d (20.0x, -95.00%) in paired ABBA (8/arm), with byte-identical HTTP responses vs the unmodified ERPNext oracle and zero MariaDB DDL or writes.",
+    "guard_changed": false,
+    "comparator_changed": false,
+    "tolerance_changed": false,
+    "bottleneck_receipt": "docs/verification/n1-sb-ignore-closing-bottleneck.json",
+    "adr": "docs/adr/0022-edge-stock-balance-prefix-snapshots.md"
+  },
+  "redteam_remediation": {
+    "source_branch": "t3/r1h-snapshot-redteam",
+    "source_commit": "e3ef6cb6",
+    "findings": {
+      "P0-1": {
+        "status": "FIXED",
+        "fix": "KSB2 format (schema v2) with 32-byte SHA-256 over magic+header_len+header_json, payload_sha256 over raw uncompressed payload, LZ4 content_checksum(true)+block_checksums(true)+content_size, and trailing-byte rejection.",
+        "verification": "Rust p0_flipped_byte_in_lz4_payload_must_be_rejected PASS, stock_snapshot tamper unit test PASS, and live .ksb LZ4 payload bit-flip rejected fail-closed with byte-identical oracle SHA-256 and clean warm rebuild (208.4ms)."
+      },
+      "P0-2": {
+        "status": "FIXED",
+        "fix": "Exact port of Frappe _round_away_from_zero (math.ulp + exact IEEE-754 decimal rounding) and _bankers_rounding in khitmee-profit::rounding::flt and flt_decimal (shared by Stock Balance and Gross Profit), plus fail-closed guard in Gross Profit summary.rs for unknown rounding_method strings.",
+        "verification": "Rust p0_commercial_rounding_matches_frappe_ulp_boundary PASS (194.386, 476.77) and 38 Frappe-generated rounding vectors PASS across Commercial, Banker's, and Banker's Legacy."
+      },
+      "P1-1": {
+        "status": "FIXED",
+        "fix": "Replaced all manual pool.acquire + START TRANSACTION blocks in stock_balance.rs with begin_repeatable_read_ro() returning sqlx::Transaction<'static, MySql>, guaranteeing automatic Drop rollback/cleanup on cancellation.",
+        "verification": "Live 5-request mid-flight client-disconnect stress test with KHITMEE_DB_POOL_MAX=2 followed by 6 full Stock Balance requests: 6/6 HTTP 200, 0 MariaDB 1568 errors in Edge logs."
+      },
+      "P1-2": {
+        "status": "FIXED_WITH_DOCUMENTED_RESIDUAL_RISK",
+        "fix": "Replaced 32-bit BIT_XOR(CRC32) with 128-bit 4-lane MultisetDigest (BIT_XOR(CRC32), BIT_XOR(CRC32C), SUM(CRC32), SUM(CRC32C)) staying 100% index-only; automatically adds docstatus < 2 when a 5-column covering index includes docstatus and enforces cap.scanned_rows == live_stamp.sle_count at capture; documented raw out-of-band SQL SLE mutation residual risk in ADR-0022."
+      },
+      "P1-3": {
+        "status": "FIXED",
+        "fix": "Replaced 1s UNIX_TIMESTAMP(modified) in completed_repost_digest with microsecond DATE_FORMAT(modified, '%Y-%m-%d %H:%i:%s.%f') and 128-bit MultisetDigest."
+      },
+      "P1-4": {
+        "status": "FIXED",
+        "fix": "Replaced 32-bit BIT_XOR(CRC32) in day_state_digest with 128-bit 4-lane MultisetDigest."
+      },
+      "P1-5": {
+        "status": "FIXED",
+        "fix": "Added 128-bit MultisetDigest over tabItem output-affecting columns (name, item_name, item_group, stock_uom, has_serial_no with NULL vs empty distinction) catching update_modified=False edits (~8.5ms)."
+      },
+      "P1-6": {
+        "status": "FIXED",
+        "fix": "Moved company_currency, load_numeric_settings, warehouse_range, warehouse_descendants, site_now, and closing/preflight queries inside the single REPEATABLE READ sqlx::Transaction in execute_stock_balance and maintain_stock_balance_snapshots."
+      }
+    }
+  },
+  "objective_metric_result": {
+    "metric": "end-to-end HTTP latency of native Stock Balance with ignore_closing_balance=1 through private Khitmee Edge (KHITMEE_DB_POOL_MAX=2, 128 MiB limit, read-only rootfs + 64 MiB /tmp tmpfs) on the 2 vCPU / 2 GiB perf stack",
+    "lock_held": "/tmp/khitmee-wave2-heavy.lock held exclusively around the timed ABBA window",
+    "tool": "tools/n1_sb_ignore_closing_bench.py --mode abba --blocks 4 --warmups 1",
+    "blocks": 4,
+    "samples_per_arm": 8,
+    "all_arms_byte_identical": true,
+    "snapshot_storage_bytes_total": 874461,
+    "edge_memory_observed": {
+      "baseline_mib": 29.03,
+      "candidate_mib": 53.11,
+      "limit_mib": 128
+    },
+    "shapes": {
+      "sb_1d_shop1_ignore_closing": {
+        "blocks": 4,
+        "samples_per_arm": 8,
+        "baseline": {
+          "n": 8,
+          "median_ms": 18398.255,
+          "mean_ms": 18549.138,
+          "p25_ms": 18182.648,
+          "p75_ms": 18482.177,
+          "min_ms": 17963.737,
+          "max_ms": 20388.444,
+          "statuses": [200],
+          "handlers": ["rust"],
+          "masked_sha256": ["0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c"]
+        },
+        "candidate": {
+          "n": 8,
+          "median_ms": 225.976,
+          "mean_ms": 226.06,
+          "p25_ms": 223.027,
+          "p75_ms": 229.666,
+          "min_ms": 219.336,
+          "max_ms": 234.033,
+          "statuses": [200],
+          "handlers": ["rust"],
+          "masked_sha256": ["0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c"]
+        },
+        "byte_identical_between_arms": true,
+        "speedup_median": 81.417,
+        "reduction_pct_median": 98.77,
+        "candidate_block_wins": 4
+      },
+      "sb_30d_shop1_ignore_closing": {
+        "blocks": 4,
+        "samples_per_arm": 8,
+        "baseline": {
+          "n": 8,
+          "median_ms": 18329.581,
+          "mean_ms": 18320.307,
+          "p25_ms": 18062.765,
+          "p75_ms": 18585.998,
+          "min_ms": 17980.219,
+          "max_ms": 18697.362,
+          "statuses": [200],
+          "handlers": ["rust"],
+          "masked_sha256": ["5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f"]
+        },
+        "candidate": {
+          "n": 8,
+          "median_ms": 916.399,
+          "mean_ms": 904.222,
+          "p25_ms": 876.837,
+          "p75_ms": 929.933,
+          "min_ms": 868.828,
+          "max_ms": 930.623,
+          "statuses": [200],
+          "handlers": ["rust"],
+          "masked_sha256": ["5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f"]
+        },
+        "byte_identical_between_arms": true,
+        "speedup_median": 20.002,
+        "reduction_pct_median": 95.0,
+        "candidate_block_wins": 4
+      }
+    }
+  },
+  "parity_results": {
+    "byte_identical_http_vs_oracle": {
+      "tool": "tools/n1_sb_ignore_closing_bench.py --mode byte-parity --oracle-url http://127.0.0.1:18087 --candidate-url http://127.0.0.1:18942",
+      "masking": "execution_time number zeroed in both arms; no other normalization",
+      "passed": true,
+      "cases": [
+        {
+          "shape": "sb_1d_shop1_ignore_closing",
+          "handler": "rust",
+          "oracle_status": 200,
+          "candidate_status": 200,
+          "oracle_bytes": 3826398,
+          "candidate_bytes": 3826400,
+          "masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+          "byte_identical_masked": true,
+          "oracle_ms": 9286.902,
+          "candidate_ms": 230.519
+        },
+        {
+          "shape": "sb_30d_shop1_ignore_closing",
+          "handler": "rust",
+          "oracle_status": 200,
+          "candidate_status": 200,
+          "oracle_bytes": 3837077,
+          "candidate_bytes": 3837080,
+          "masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+          "byte_identical_masked": true,
+          "oracle_ms": 8877.668,
+          "candidate_ms": 941.162
+        },
+        {
+          "shape": "sb_1d_shop1_closing",
+          "handler": "rust",
+          "oracle_status": 200,
+          "candidate_status": 200,
+          "oracle_bytes": 3826396,
+          "candidate_bytes": 3826400,
+          "masked_sha256": "acb4fd96a6707c06a694e60de0581c98f6983bd304fd75a1c499916458ffac05",
+          "byte_identical_masked": true,
+          "oracle_ms": 746.986,
+          "candidate_ms": 1316.321
+        },
+        {
+          "shape": "sb_30d_shop1_closing",
+          "handler": "rust",
+          "oracle_status": 200,
+          "candidate_status": 200,
+          "oracle_bytes": 3837076,
+          "candidate_bytes": 3837079,
+          "masked_sha256": "dfe6cd185f9533aa4357a87faa908b68c283fe1feb197287ba72ffb805882095",
+          "byte_identical_masked": true,
+          "oracle_ms": 1399.052,
+          "candidate_ms": 3967.866
+        }
+      ]
+    },
+    "rollback_oracle_diff": {
+      "command": "python3 tools/rust_oracle_diff.py --mode rollback --edge-url http://khitmee-n1-edge-cand:8088 --sections gp sb permissions",
+      "passed": true,
+      "verdict": "PASS",
+      "elapsed_s": 226.985,
+      "case_count": 14,
+      "diff_count_total": 0,
+      "execution_claim_counts": {
+        "native_match": 11,
+        "oracle_fallback": 1,
+        "boundary_check": 2
+      },
+      "persisted_write_check_ok": true,
+      "persisted_writes": 0
+    }
+  },
+  "validation": {
+    "offline_fast_check": {
+      "command": "python tools/khitmee_dev.py fast-check",
+      "passed": true,
+      "elapsed_s": 56.72
+    },
+    "cargo_test_workspace": {
+      "command": "cargo test --offline --locked --release --workspace",
+      "passed": true,
+      "tests_passed": 191,
+      "tests_failed": 0,
+      "tests_ignored": 7,
+      "cargo_build_jobs": 1
+    },
+    "private_cleanup": "khitmee-n1-edge-base, khitmee-n1-edge-cand, edge-n1-sb-rust-target volume, and /tmp/n1-sb-stage removed"
+  },
+  "persisted_writes": 0
+}

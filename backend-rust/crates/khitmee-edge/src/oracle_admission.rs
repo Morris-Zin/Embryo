@@ -1,0 +1,380 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::config::EdgeConfig;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OracleAdmissionClass {
+    PythonReport,
+    PythonStockWrite,
+}
+
+impl OracleAdmissionClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PythonReport => "python-report",
+            Self::PythonStockWrite => "python-stock-write",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum AdmissionRejection {
+    QueueFull,
+    QueueTimeout,
+    Closed,
+}
+
+impl AdmissionRejection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::QueueFull => "queue_full",
+            Self::QueueTimeout => "queue_timeout",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct AdmissionLane {
+    semaphore: Arc<Semaphore>,
+    permits: usize,
+    max_waiters: usize,
+    queue_timeout: Duration,
+    waiting: AtomicUsize,
+    admitted_total: AtomicU64,
+    queue_full_total: AtomicU64,
+    queue_timeout_total: AtomicU64,
+    wait_micros_total: AtomicU64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AdmissionLaneSnapshot {
+    pub permits: usize,
+    pub waiting: usize,
+    pub max_waiters: usize,
+    pub queue_timeout_ms: u64,
+    pub admitted_total: u64,
+    pub queue_full_total: u64,
+    pub queue_timeout_total: u64,
+    pub avg_wait_ms: f64,
+}
+
+struct WaiterSlot<'a>(&'a AtomicUsize);
+
+impl Drop for WaiterSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl AdmissionLane {
+    fn new(permits: usize, max_waiters: usize, queue_timeout: Duration) -> Self {
+        Self {
+            semaphore: Arc::new(Semaphore::new(permits)),
+            permits,
+            max_waiters,
+            queue_timeout,
+            waiting: AtomicUsize::new(0),
+            admitted_total: AtomicU64::new(0),
+            queue_full_total: AtomicU64::new(0),
+            queue_timeout_total: AtomicU64::new(0),
+            wait_micros_total: AtomicU64::new(0),
+        }
+    }
+
+    async fn acquire(&self) -> Result<OwnedSemaphorePermit, AdmissionRejection> {
+        let start = std::time::Instant::now();
+        if let Ok(permit) = self.semaphore.clone().try_acquire_owned() {
+            self.admitted_total.fetch_add(1, Ordering::Relaxed);
+            return Ok(permit);
+        }
+
+        let waiting = self.waiting.fetch_add(1, Ordering::AcqRel) + 1;
+        let waiter = WaiterSlot(&self.waiting);
+        if waiting > self.max_waiters {
+            drop(waiter);
+            self.queue_full_total.fetch_add(1, Ordering::Relaxed);
+            return Err(AdmissionRejection::QueueFull);
+        }
+
+        let acquired = tokio::time::timeout(
+            self.queue_timeout,
+            self.semaphore.clone().acquire_owned(),
+        )
+        .await;
+        drop(waiter);
+        match acquired {
+            Ok(Ok(permit)) => {
+                self.admitted_total.fetch_add(1, Ordering::Relaxed);
+                self.wait_micros_total
+                    .fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
+                Ok(permit)
+            }
+            Ok(Err(_)) => Err(AdmissionRejection::Closed),
+            Err(_) => {
+                self.queue_timeout_total.fetch_add(1, Ordering::Relaxed);
+                Err(AdmissionRejection::QueueTimeout)
+            }
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.permits > 0
+    }
+
+    fn snapshot(&self) -> AdmissionLaneSnapshot {
+        let admitted = self.admitted_total.load(Ordering::Relaxed);
+        let wait_us = self.wait_micros_total.load(Ordering::Relaxed);
+        AdmissionLaneSnapshot {
+            permits: self.permits,
+            waiting: self.waiting.load(Ordering::Relaxed),
+            max_waiters: self.max_waiters,
+            queue_timeout_ms: self.queue_timeout.as_millis() as u64,
+            admitted_total: admitted,
+            queue_full_total: self.queue_full_total.load(Ordering::Relaxed),
+            queue_timeout_total: self.queue_timeout_total.load(Ordering::Relaxed),
+            avg_wait_ms: if admitted > 0 {
+                ((wait_us as f64 / admitted as f64) / 1000.0 * 1000.0).round() / 1000.0
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct OracleAdmission {
+    python_report: AdmissionLane,
+    python_stock_write: AdmissionLane,
+    retry_after_seconds: u64,
+}
+
+impl OracleAdmission {
+    pub fn from_config(config: &EdgeConfig) -> Self {
+        Self {
+            python_report: AdmissionLane::new(
+                config.oracle_report_permits,
+                config.oracle_report_queue,
+                Duration::from_secs(config.oracle_report_queue_timeout_secs),
+            ),
+            python_stock_write: AdmissionLane::new(
+                config.oracle_stock_write_permits,
+                config.oracle_stock_write_queue,
+                Duration::from_secs(config.oracle_stock_write_queue_timeout_secs),
+            ),
+            retry_after_seconds: config.oracle_admission_retry_after_secs,
+        }
+    }
+
+    pub fn retry_after_seconds(&self) -> u64 {
+        self.retry_after_seconds
+    }
+
+    pub fn is_enabled(&self, class: OracleAdmissionClass) -> bool {
+        match class {
+            OracleAdmissionClass::PythonReport => self.python_report.enabled(),
+            OracleAdmissionClass::PythonStockWrite => self.python_stock_write.enabled(),
+        }
+    }
+
+    pub async fn acquire(
+        &self,
+        class: OracleAdmissionClass,
+    ) -> Result<OwnedSemaphorePermit, AdmissionRejection> {
+        match class {
+            OracleAdmissionClass::PythonReport => self.python_report.acquire().await,
+            OracleAdmissionClass::PythonStockWrite => self.python_stock_write.acquire().await,
+        }
+    }
+
+    pub fn snapshot(&self) -> BTreeMap<String, AdmissionLaneSnapshot> {
+        BTreeMap::from([
+            (
+                OracleAdmissionClass::PythonReport.as_str().to_string(),
+                self.python_report.snapshot(),
+            ),
+            (
+                OracleAdmissionClass::PythonStockWrite.as_str().to_string(),
+                self.python_stock_write.snapshot(),
+            ),
+        ])
+    }
+}
+
+const STOCK_WRITE_DOCTYPES: &[&str] = &[
+    "Delivery Note",
+    "Purchase Invoice",
+    "Purchase Receipt",
+    "Sales Invoice",
+    "Stock Entry",
+    "Stock Reconciliation",
+];
+
+fn stock_submit_doc_type(value: &serde_json::Value) -> Option<bool> {
+    let action = value.get("action").and_then(|v| v.as_str());
+    if let Some(action) = action
+        && !action.eq_ignore_ascii_case("submit")
+    {
+        return Some(false);
+    }
+    let doc = value.get("doc")?;
+    let doc = if let Some(text) = doc.as_str() {
+        serde_json::from_str::<serde_json::Value>(text).ok()?
+    } else {
+        doc.clone()
+    };
+    let doctype = doc.get("doctype").and_then(|v| v.as_str())?;
+    Some(STOCK_WRITE_DOCTYPES.contains(&doctype))
+}
+
+fn savedocs_stock_write_submit(body: &[u8]) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body)
+        && let Some(result) = stock_submit_doc_type(&value)
+    {
+        return result;
+    }
+    let Ok(fields) = serde_urlencoded::from_bytes::<BTreeMap<String, String>>(body) else {
+        return false;
+    };
+    if let Some(action) = fields.get("action")
+        && !action.eq_ignore_ascii_case("submit")
+    {
+        return false;
+    }
+    let Some(doc) = fields.get("doc") else {
+        return false;
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(doc) else {
+        return true;
+    };
+    doc.get("doctype")
+        .and_then(|value| value.as_str())
+        .is_some_and(|doctype| STOCK_WRITE_DOCTYPES.contains(&doctype))
+}
+
+pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissionClass> {
+    if path == "/api/method/frappe.desk.query_report.run" {
+        Some(OracleAdmissionClass::PythonReport)
+    } else if matches!(
+        path,
+        "/api/method/khitmee_ops.api.vouchers.submit_sale"
+            | "/api/method/khitmee_ops.api.vouchers.submit_transfer"
+    ) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else if path == "/api/method/frappe.desk.form.save.savedocs" && savedocs_stock_write_submit(body) {
+        Some(OracleAdmissionClass::PythonStockWrite)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelled_waiter_releases_its_queue_slot() {
+        let lane = AdmissionLane::new(1, 1, Duration::from_secs(60));
+        let held = lane.acquire().await.unwrap();
+        let cancelled = tokio::time::timeout(Duration::from_millis(10), lane.acquire()).await;
+        assert!(cancelled.is_err());
+        assert_eq!(lane.waiting.load(Ordering::Acquire), 0);
+        drop(held);
+        assert!(lane.acquire().await.is_ok());
+    }
+
+    #[test]
+    fn admission_classifier_separates_report_and_stock_write_lanes() {
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.query_report.run", b""),
+            Some(OracleAdmissionClass::PythonReport)
+        );
+        assert_eq!(
+            fallback_admission_class("/api/method/khitmee_ops.api.vouchers.submit_sale", b"{}"),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+        assert_eq!(
+            fallback_admission_class("/api/method/khitmee_ops.api.vouchers.submit_transfer", b"{}"),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+    }
+
+    #[test]
+    fn savedocs_stock_submit_classifier_reads_form_and_json_bodies() {
+        let doc = serde_json::json!({"doctype":"Purchase Receipt","items":[]});
+        let form = serde_urlencoded::to_string([
+            ("doc", doc.to_string()),
+            ("action", "Submit".to_string()),
+        ])
+        .expect("form encoding");
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", form.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+
+        let json = serde_json::json!({"doc":{"doctype":"Stock Entry"},"action":"Submit"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", json.as_bytes()),
+            Some(OracleAdmissionClass::PythonStockWrite)
+        );
+    }
+
+    #[test]
+    fn savedocs_classifier_excludes_saves_and_non_stock_doctypes() {
+        let save = serde_json::json!({"doc":{"doctype":"Purchase Receipt"},"action":"Save"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", save.as_bytes()),
+            None
+        );
+        let customer = serde_json::json!({"doc":{"doctype":"Customer"},"action":"Submit"}).to_string();
+        assert_eq!(
+            fallback_admission_class("/api/method/frappe.desk.form.save.savedocs", customer.as_bytes()),
+            None
+        );
+    }
+
+    #[test]
+    fn zero_permit_stock_write_lane_is_disabled() {
+        let admission = OracleAdmission {
+            python_report: AdmissionLane::new(1, 1, Duration::from_millis(20)),
+            python_stock_write: AdmissionLane::new(0, 8, Duration::from_millis(20)),
+            retry_after_seconds: 5,
+        };
+        assert!(admission.is_enabled(OracleAdmissionClass::PythonReport));
+        assert!(!admission.is_enabled(OracleAdmissionClass::PythonStockWrite));
+    }
+
+    #[tokio::test]
+    async fn lane_rejects_queue_timeout_and_reuses_permit() {
+        let lane = AdmissionLane::new(1, 1, Duration::from_millis(20));
+        let first = lane.acquire().await.expect("first permit");
+        let timed_out = lane.acquire().await;
+        assert!(matches!(timed_out, Err(AdmissionRejection::QueueTimeout)));
+        drop(first);
+        let second = lane.acquire().await.expect("permit reused after release");
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn lane_rejects_when_bounded_waiter_queue_is_full() {
+        let lane = Arc::new(AdmissionLane::new(1, 1, Duration::from_millis(100)));
+        let first = lane.acquire().await.expect("first permit");
+        let waiting_lane = Arc::clone(&lane);
+        let waiter = tokio::spawn(async move { waiting_lane.acquire().await });
+        tokio::task::yield_now().await;
+        let rejected = lane.acquire().await;
+        assert!(matches!(rejected, Err(AdmissionRejection::QueueFull)));
+        drop(first);
+        let waited = waiter.await.expect("waiting task");
+        assert!(waited.is_ok());
+    }
+}

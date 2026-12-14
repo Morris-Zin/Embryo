@@ -1,0 +1,80 @@
+{
+  "baseline": "bd7e2e73af35c05648dedf0a9369871f02e6a828",
+  "export_change": "d47b9f58009a6f13d88dc618db9e580f7b921dc0",
+  "public_api_preserved_at": "0833387d51f373f3b81dc0bc2bbd574a6103e6af",
+  "fixture": "khitmee-perf, Khit Me Distribution, Invoice grouping, 2025-11-27 through 2026-11-26",
+  "oracle": {
+    "file_bytes": 211340076,
+    "rows": 1346850,
+    "pinned_python_sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70"
+  },
+  "cold_then_warm": {
+    "runner": "cargo test --release --locked -p khitmee-profit --test perf_export_replay -- --ignored",
+    "cache": "fresh private segment and output directories per arm",
+    "baseline_ns": [
+      527243617655,
+      1106457371
+    ],
+    "export_change_ns": [
+      489816434299,
+      1121867734
+    ],
+    "all_four_sha256_match_python": true,
+    "candidate_byte_compared_to_baseline": true,
+    "scope": "One sequential cold and warm render per arm. The independent stock parity job shared the database. Cold durations are observations only."
+  },
+  "reused_baseline_segments": {
+    "fixture": "2025-11-27/2026-11-26",
+    "scope": "full-year CSV rendering with common read-only baseline segments",
+    "order": "base/candidate/candidate/base, 3 renders per block",
+    "exact_output_files": 12,
+    "python_sha256": "d332c8fe19ba07ada175b2d6a851ca864ead6a72581957153e22ad1236dd0a70",
+    "arms": {
+      "bd7e2e73": {
+        "sample_ns": [
+          1472585272,
+          662134077,
+          1022105369,
+          2531844647,
+          1926746318,
+          1371991149
+        ],
+        "median_ns": 1422288210.5
+      },
+      "0833387d": {
+        "sample_ns": [
+          1161040987,
+          1078821165,
+          771611586,
+          1691910752,
+          844240365,
+          1043407489
+        ],
+        "median_ns": 1061114327.0
+      }
+    }
+  },
+  "release_binary_sha256": "df447f62e0ecc5a1b62d9cab6353aece700cfa361fd77aa380215aac69eac588",
+  "rollback_and_reads": {
+    "mode": "Separate private baseline and candidate Edge services with a snapshot of the baseline Python fallback application and one reused session per suite.",
+    "native_suite": {
+      "native_match": 24
+    },
+    "mixed_suite": {
+      "oracle_fallback": 7,
+      "native_match": 1,
+      "boundary_check": 2
+    },
+    "persisted_writes": 0
+  },
+  "release_workspace_tests": {
+    "passed": 138,
+    "failed": 0,
+    "ignored": 3
+  },
+  "offline_fast_check": {
+    "passed": 9,
+    "elapsed_seconds": 20.21,
+    "environment": "WSL ext4, pinned dev venv, Node v24.22.3"
+  }
+}

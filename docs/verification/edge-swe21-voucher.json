@@ -1,0 +1,645 @@
+{
+  "candidate": "dfc5231d",
+  "qualification": "Historical pre-guard measurement. Repeated ERPNext executions exposed an order-dependent GL counterpart on the 200-line transfer. Commit 36d5ab37 delegates that case to ERPNext. The transfer latency measured here applies only to the earlier binary. See edge-swe21-combined.json for the verified branch behavior.",
+  "candidate_binary_sha256": "106ff7266cf2886d2d66c6f4ab2951b1537e7a60fa5328e56ba3af4cbed4a9eb",
+  "sql_construction": {
+    "command": "cargo run --offline --locked --release -p khitmee-core --example sql_construction_bench -- --lines 200 --iterations 500",
+    "method": "Baseline, candidate, candidate, baseline. Same Linux CPU and fixture. Two runs per revision, 500 samples per case per run.",
+    "case_median_ns": {
+      "ce7cd2c0": {
+        "sale_row_write_batch": [
+          1239201,
+          740314
+        ],
+        "sale_items_insert": [
+          239828,
+          197561
+        ],
+        "sale_sle_insert": [
+          668462,
+          464003
+        ],
+        "sale_bin_update": [
+          53986,
+          32517
+        ],
+        "transfer_row_write_batch": [
+          1244832,
+          1084752
+        ],
+        "transfer_details_insert": [
+          108961,
+          117607
+        ],
+        "transfer_sle_insert": [
+          1019661,
+          938818
+        ],
+        "transfer_bin_update": [
+          67023,
+          70634
+        ]
+      },
+      "dfc5231d": {
+        "sale_row_write_batch": [
+          323908,
+          328707
+        ],
+        "sale_items_insert": [
+          122349,
+          121272
+        ],
+        "sale_sle_insert": [
+          147459,
+          139098
+        ],
+        "sale_bin_update": [
+          30540,
+          32161
+        ],
+        "transfer_row_write_batch": [
+          465805,
+          474248
+        ],
+        "transfer_details_insert": [
+          87284,
+          85017
+        ],
+        "transfer_sle_insert": [
+          298491,
+          274236
+        ],
+        "transfer_bin_update": [
+          60287,
+          56701
+        ]
+      }
+    },
+    "identical_outputs": {
+      "sale_row_write_batch": {
+        "sha256": "16ba13e733c1a8844cbf5b95f7cff70f7124ca6628c39176582d54d2a7373947",
+        "len": 278603
+      },
+      "sale_items_insert": {
+        "sha256": "7522101ea1a02b5912e71cbc1f4266f6797d94382e21d9e9a82c431110b2500f",
+        "len": 94150
+      },
+      "sale_sle_insert": {
+        "sha256": "e80d6375c77d161cf48c7eb2eb3e3c0f30311948ff4cd61fb999e62716289156",
+        "len": 172760
+      },
+      "sale_bin_update": {
+        "sha256": "815d1a4a427accb05bd750dbbbe3f33d73ef3ccd1e29ef999734ff4ec0d88b38",
+        "len": 11693
+      },
+      "transfer_row_write_batch": {
+        "sha256": "0322e4dffec869550fcff09bb99f148dea84816d9982b294f0eb03c6ef02c04b",
+        "len": 446412
+      },
+      "transfer_details_insert": {
+        "sha256": "03b0cbb21e5ce457dc544451cd6b13f60adb9a4214f52a3d9d79c35337350782",
+        "len": 77906
+      },
+      "transfer_sle_insert": {
+        "sha256": "7d0a3295e3af6eee8f87376f04bc3b722789550c2e518333ed0f9e1d5568da0f",
+        "len": 344320
+      },
+      "transfer_bin_update": {
+        "sha256": "65028692be10065e055d161f21048e4323cbe44618d0c3f81533daa46485c087",
+        "len": 24186
+      }
+    }
+  },
+  "rollback_http": {
+    "baseline": "bd7e2e73",
+    "method": "Two private services sharing the perf fixture. Alternating order, same payload and actor, two warmup pairs then twelve pairs (eight on the larger-transfer drill). Requests include transaction-local snapshot, serialization, and rollback. Each snapshot compared against the first baseline response, which also matched the candidate's independently ERPNext-verified output. Stock parity was running concurrently.",
+    "sample_order": [
+      "baseline",
+      "candidate"
+    ],
+    "runs": {
+      "voucher-paired": {
+        "counts": {
+          "native_match": 6
+        },
+        "watched_writes": 0,
+        "samples": {
+          "rustdiff-pos_cash_10L-52": {
+            "line_count": 10,
+            "median_ns": [
+              22312041.0,
+              21476190.5
+            ],
+            "samples_ns": [
+              [
+                25852764,
+                24865252
+              ],
+              [
+                23744503,
+                24889949
+              ],
+              [
+                24021572,
+                21933994
+              ],
+              [
+                19131450,
+                19479484
+              ],
+              [
+                38808960,
+                19192709
+              ],
+              [
+                18026858,
+                19014361
+              ],
+              [
+                20519891,
+                21018387
+              ],
+              [
+                20879579,
+                20177873
+              ],
+              [
+                20823341,
+                23921949
+              ],
+              [
+                26061121,
+                24876494
+              ],
+              [
+                18036709,
+                20979085
+              ],
+              [
+                28009205,
+                75700735
+              ]
+            ]
+          },
+          "rustdiff-pos_cash_50L-53": {
+            "line_count": 50,
+            "median_ns": [
+              37083951.0,
+              40521889.0
+            ],
+            "samples_ns": [
+              [
+                37189762,
+                36942955
+              ],
+              [
+                34232188,
+                48825552
+              ],
+              [
+                37723891,
+                39361334
+              ],
+              [
+                36978140,
+                34314314
+              ],
+              [
+                80376983,
+                53811652
+              ],
+              [
+                36552281,
+                38117827
+              ],
+              [
+                54933732,
+                41682444
+              ],
+              [
+                35006112,
+                45854041
+              ],
+              [
+                36924930,
+                44615120
+              ],
+              [
+                46215381,
+                55414763
+              ],
+              [
+                35824245,
+                36605794
+              ],
+              [
+                39724974,
+                38892404
+              ]
+            ]
+          },
+          "rustdiff-pos_cash_200L-54": {
+            "line_count": 200,
+            "median_ns": [
+              121225360.5,
+              124777026.0
+            ],
+            "samples_ns": [
+              [
+                173374554,
+                191011462
+              ],
+              [
+                169774410,
+                176473544
+              ],
+              [
+                198053340,
+                164456989
+              ],
+              [
+                172387018,
+                143725811
+              ],
+              [
+                136119186,
+                122210495
+              ],
+              [
+                118807465,
+                110508871
+              ],
+              [
+                123643256,
+                133095691
+              ],
+              [
+                112914384,
+                120826834
+              ],
+              [
+                106090804,
+                111119148
+              ],
+              [
+                115696323,
+                122734098
+              ],
+              [
+                99688324,
+                126819954
+              ],
+              [
+                99277838,
+                98559820
+              ]
+            ]
+          },
+          "rustdiff-price_override_rounding_4L-142": {
+            "line_count": 4,
+            "median_ns": [
+              16402498.0,
+              16372549.5
+            ],
+            "samples_ns": [
+              [
+                16412863,
+                22125675
+              ],
+              [
+                19809067,
+                17950372
+              ],
+              [
+                13719640,
+                12381914
+              ],
+              [
+                16792424,
+                16571626
+              ],
+              [
+                17107954,
+                16258888
+              ],
+              [
+                16218350,
+                15699479
+              ],
+              [
+                16392133,
+                16486211
+              ],
+              [
+                15707600,
+                16001437
+              ],
+              [
+                25264241,
+                17847425
+              ],
+              [
+                14357318,
+                15088015
+              ],
+              [
+                16280992,
+                14540139
+              ],
+              [
+                17162870,
+                16725450
+              ]
+            ]
+          },
+          "rustdiff-credit_sale_3L-143": {
+            "line_count": 3,
+            "median_ns": [
+              13695473.0,
+              13754330.0
+            ],
+            "samples_ns": [
+              [
+                12725522,
+                12842245
+              ],
+              [
+                13352141,
+                11891083
+              ],
+              [
+                14340219,
+                15484403
+              ],
+              [
+                14732574,
+                14487065
+              ],
+              [
+                13697612,
+                13085220
+              ],
+              [
+                11552347,
+                12691401
+              ],
+              [
+                13693334,
+                15633346
+              ],
+              [
+                17638906,
+                13212982
+              ],
+              [
+                14089361,
+                17000325
+              ],
+              [
+                13063248,
+                14295678
+              ],
+              [
+                14001861,
+                14333993
+              ],
+              [
+                12685780,
+                12811143
+              ]
+            ]
+          },
+          "rustdiff-transfer-42": {
+            "line_count": 3,
+            "median_ns": [
+              11585045.0,
+              11870667.0
+            ],
+            "samples_ns": [
+              [
+                11045474,
+                12304770
+              ],
+              [
+                13203812,
+                12092882
+              ],
+              [
+                11992693,
+                13003291
+              ],
+              [
+                12391437,
+                12005610
+              ],
+              [
+                10990719,
+                10598241
+              ],
+              [
+                31614922,
+                10758285
+              ],
+              [
+                12468532,
+                11298085
+              ],
+              [
+                11414667,
+                10925657
+              ],
+              [
+                11465228,
+                12911630
+              ],
+              [
+                10542725,
+                11805786
+              ],
+              [
+                11074882,
+                11935548
+              ],
+              [
+                11704862,
+                10854272
+              ]
+            ]
+          }
+        }
+      },
+      "voucher-large": {
+        "counts": {
+          "native_match": 4
+        },
+        "watched_writes": 0,
+        "samples": {
+          "rustdiff-pos_cash_10L-52": {
+            "line_count": 10,
+            "median_ns": [
+              20007030.5,
+              19690725.0
+            ],
+            "samples_ns": [
+              [
+                16679520,
+                26565427
+              ],
+              [
+                17030730,
+                16861443
+              ],
+              [
+                17111567,
+                19707526
+              ],
+              [
+                59998551,
+                17866935
+              ],
+              [
+                22536092,
+                19673924
+              ],
+              [
+                22588891,
+                44224547
+              ],
+              [
+                17477969,
+                19168220
+              ],
+              [
+                27586078,
+                21212583
+              ]
+            ]
+          },
+          "rustdiff-price_override_rounding_4L-142": {
+            "line_count": 4,
+            "median_ns": [
+              15200311.5,
+              15080603.0
+            ],
+            "samples_ns": [
+              [
+                15415218,
+                13798694
+              ],
+              [
+                14580594,
+                15213520
+              ],
+              [
+                17399497,
+                25154063
+              ],
+              [
+                14221785,
+                14158822
+              ],
+              [
+                14985405,
+                14947686
+              ],
+              [
+                29257940,
+                14543626
+              ],
+              [
+                22193043,
+                16928577
+              ],
+              [
+                14151668,
+                15773386
+              ]
+            ]
+          },
+          "rustdiff-credit_sale_3L-143": {
+            "line_count": 3,
+            "median_ns": [
+              15706689.0,
+              14834110.0
+            ],
+            "samples_ns": [
+              [
+                15678809,
+                14485323
+              ],
+              [
+                15734569,
+                23677586
+              ],
+              [
+                17646030,
+                14762046
+              ],
+              [
+                16863011,
+                17007999
+              ],
+              [
+                17379503,
+                24935315
+              ],
+              [
+                14167518,
+                14825561
+              ],
+              [
+                14029503,
+                12802925
+              ],
+              [
+                15153427,
+                14842659
+              ]
+            ]
+          },
+          "rustdiff-transfer-42-200L": {
+            "line_count": 200,
+            "median_ns": [
+              141485144.0,
+              124992889.0
+            ],
+            "samples_ns": [
+              [
+                222505732,
+                205664743
+              ],
+              [
+                146296500,
+                186641537
+              ],
+              [
+                188378937,
+                204468163
+              ],
+              [
+                136673788,
+                125570539
+              ],
+              [
+                119663222,
+                121076724
+              ],
+              [
+                124415382,
+                121193696
+              ],
+              [
+                107545652,
+                124415239
+              ],
+              [
+                163048359,
+                110763530
+              ]
+            ]
+          }
+        }
+      }
+    }
+  }
+}

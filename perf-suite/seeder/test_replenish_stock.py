@@ -152,7 +152,15 @@ class ReplenishmentCliTests(unittest.TestCase):
             },
         }
         live_bins = {("Shop 1 - KMD", "HEALTHY"): 400.0}
-        args = SimpleNamespace(site="bench-loadtest.localhost", allow_non_bench_site=False, manifest=None)
+        args = SimpleNamespace(
+            site="bench-loadtest.localhost",
+            allow_non_bench_site=False,
+            manifest=None,
+            min_hub_hot_qty=1500.0,
+            hub_hot_rank=50,
+            min_shop_hot_qty=400.0,
+            shop_hot_rank=50,
+        )
         output = io.StringIO()
         with (
             mock.patch.object(replenish_stock, "connect_and_assert_site", return_value="bench-loadtest.localhost"),
@@ -167,6 +175,45 @@ class ReplenishmentCliTests(unittest.TestCase):
         payload = json.loads(output.getvalue())
         self.assertFalse(payload["applied"])
         self.assertEqual(payload["total_deficits"], 0)
+
+    def test_cli_tuning_extends_replenishment_floors_to_tail_items(self):
+        manifest = sample_manifest()
+        live_bins = {
+            ("Dist Hub 1 - KMD", "HUB-COLD"): 10.0,
+            ("Shop 1 - KMD", "SHOP-COLD"): 20.0,
+        }
+        args = SimpleNamespace(
+            site="bench-loadtest.localhost",
+            allow_non_bench_site=False,
+            manifest=None,
+            min_hub_hot_qty=1500.0,
+            hub_hot_rank=3,
+            min_shop_hot_qty=800.0,
+            shop_hot_rank=3,
+        )
+        output = io.StringIO()
+        with (
+            mock.patch.object(replenish_stock, "connect_and_assert_site", return_value="bench-loadtest.localhost"),
+            mock.patch.object(replenish_stock, "load_manifest", return_value=(manifest, "fixture-manifest.json")),
+            mock.patch.object(replenish_stock, "fetch_live_bins", return_value=live_bins),
+            mock.patch.object(replenish_stock, "verify_completed_stock_closings", return_value={"cbal_rows": 0, "bad_rows": 0}),
+            mock.patch.object(
+                replenish_stock,
+                "post_replenishment_stock_entries",
+                return_value=[{"name": "MAT-STE-TEST", "warehouse": "w", "item_count": 2}],
+            ),
+            mock.patch.object(replenish_stock, "resolve_valuation_rates", return_value={}),
+            mock.patch.object(replenish_stock, "verify_plan_applied", return_value=[]),
+            mock.patch.object(replenish_stock, "frappe", SimpleNamespace(db=SimpleNamespace(commit=lambda: None))),
+            redirect_stdout(output),
+        ):
+            rc = replenish_stock.run_apply(args)
+        self.assertEqual(rc, 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["total_deficits"], 6)
+        self.assertEqual(payload["hot_summary"]["distribution"]["hot_items"], 3)
+        self.assertEqual(payload["hot_summary"]["retail"]["hot_items"], 3)
+
 
 
 class ReplenishmentSafetyTests(unittest.TestCase):

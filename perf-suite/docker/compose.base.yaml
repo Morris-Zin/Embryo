@@ -33,6 +33,7 @@ services:
         bench set-config -g redis_queue "redis://$$REDIS_QUEUE";
         bench set-config -g redis_socketio "redis://$$REDIS_QUEUE";
         bench set-config -gp socketio_port $$SOCKETIO_PORT;
+        if [ -n "$${KHITMEE_STOCK_LOCK_PROTOCOL:-}" ]; then bench set-config -g khitmee_stock_lock_protocol "$${KHITMEE_STOCK_LOCK_PROTOCOL}"; fi;
     environment:
       DB_HOST: db
       DB_PORT: "3306"

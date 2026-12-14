@@ -279,18 +279,32 @@ pub struct QueryReportRequest {
 pub struct QueryReportResponse {
     pub result: Vec<Value>,
     pub columns: Vec<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub chart: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub report_summary: Option<Value>,
     #[serde(default)]
     pub skip_total_row: i32,
-    #[serde(default)]
-    pub prepared_report: bool,
+    pub status: Option<Value>,
     #[serde(default)]
     pub execution_time: f64,
+    #[serde(default, serialize_with = "serialize_add_total_row")]
+    pub add_total_row: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueryReportSpool {
+    pub file_path: String,
+}
+
+fn serialize_add_total_row<S: serde::Serializer>(
+    value: &i32,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if *value == 0 {
+        serializer.serialize_i32(0)
+    } else {
+        serializer.serialize_bool(true)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

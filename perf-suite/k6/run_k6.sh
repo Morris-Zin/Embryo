@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PERF_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+DOCKER_DIR="${PERF_DOCKER_DIR:-$PERF_ROOT/docker}"
 RESULT_DIR="$PERF_ROOT/results"
 mkdir -p "$RESULT_DIR"
 
@@ -239,7 +240,7 @@ rm -f "$STATS_CSV" "$K6_SUMMARY" "$K6_LOG" "$STATS_LOG" "$SCORECARD"
 start_stats_collector
 
 if [[ "$SCENARIO" == "seasonal" || "$SCENARIO" == "seasonal_preflight" ]]; then
-  python3 -B "$PERF_ROOT/seasonal/attribution.py" start --artifact-dir "$ATTRIBUTION_DIR" --docker-dir "$PERF_ROOT/docker" >"$RESULT_DIR/${RUN_ID}-attribution-start.log" 2>&1 || echo "WARNING: attribution start collection failed" >&2
+  python3 -B "$PERF_ROOT/seasonal/attribution.py" start --artifact-dir "$ATTRIBUTION_DIR" --docker-dir "$DOCKER_DIR" >"$RESULT_DIR/${RUN_ID}-attribution-start.log" 2>&1 || echo "WARNING: attribution start collection failed" >&2
 fi
 
 K6_STATUS=0
@@ -453,7 +454,7 @@ sleep "${STATS_FLUSH_SECONDS:-1}"
 stop_stats_collector
 
 if [[ "$SCENARIO" == "seasonal" || "$SCENARIO" == "seasonal_preflight" ]]; then
-  python3 -B "$PERF_ROOT/seasonal/attribution.py" finish --artifact-dir "$ATTRIBUTION_DIR" --docker-dir "$PERF_ROOT/docker" --k6-summary "$K6_SUMMARY" --k6-log "$K6_LOG" --run-id "$RUN_ID" >"$RESULT_DIR/${RUN_ID}-attribution-finish.log" 2>&1 || echo "WARNING: attribution finish collection failed" >&2
+  python3 -B "$PERF_ROOT/seasonal/attribution.py" finish --artifact-dir "$ATTRIBUTION_DIR" --docker-dir "$DOCKER_DIR" --k6-summary "$K6_SUMMARY" --k6-log "$K6_LOG" --run-id "$RUN_ID" >"$RESULT_DIR/${RUN_ID}-attribution-finish.log" 2>&1 || echo "WARNING: attribution finish collection failed" >&2
 fi
 
 EVAL_STATUS=0
@@ -466,7 +467,7 @@ if [[ -f "$K6_SUMMARY" ]]; then
       "$PYTHON_BIN" "$PERF_ROOT/seasonal/verify_run.py" \
         --k6-log "$K6_LOG" \
         --output "$SEASONAL_VERIFICATION_JSON" \
-        --docker-dir "$PERF_ROOT/docker" \
+        --docker-dir "$DOCKER_DIR" \
         --compose-project "$COMPOSE_PROJECT_NAME" \
         --site-name "${SITE_NAME:-bench-loadtest.localhost}"
       VERIFY_STATUS=$?

@@ -1,0 +1,13 @@
+2026-12-12T09:18:35Z reset idx=1 arm=candidate
+2026-12-12T09:19:15Z run_start idx=1 arm=candidate
+2026-12-12T09:29:45Z run_done idx=1 arm=candidate rc=99 runid=w2t-abba1candidate-r85-20261212T091915Z
+2026-12-12T09:29:45Z reset idx=2 arm=baseline
+2026-12-12T09:30:26Z run_start idx=2 arm=baseline
+2026-12-12T09:40:55Z run_done idx=2 arm=baseline rc=99 runid=w2t-abba2baseline-r85-20261212T093026Z
+2026-12-12T09:40:55Z reset idx=3 arm=baseline
+2026-12-12T09:41:37Z run_start idx=3 arm=baseline
+2026-12-12T09:52:08Z run_done idx=3 arm=baseline rc=99 runid=w2t-abba3baseline-r85-20261212T094137Z
+2026-12-12T09:52:08Z reset idx=4 arm=candidate
+2026-12-12T09:52:55Z run_start idx=4 arm=candidate
+2026-12-12T10:03:25Z run_done idx=4 arm=candidate rc=99 runid=w2t-abba4candidate-r85-20261212T095255Z
+2026-12-12T10:03:25Z sequence_done

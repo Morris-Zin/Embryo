@@ -26,7 +26,7 @@ from tempfile import TemporaryDirectory
 
 from perf_gp_result import GrossProfitResult, UnavailableGrossProfit, build_report_runner_source, classify_gross_profit_result
 
-PROJECT = "khitmee-perf"
+PROJECT = os.environ.get("KHITMEE_PERF_PROJECT", "khitmee-perf")
 FORBIDDEN_PROJECT = "khitmee-erpnext"
 COMPANY = "Khit Me Distribution"
 ALL_SECTIONS = ("gp", "sb", "search", "voucher")
@@ -1401,7 +1401,8 @@ def run_upstream_gross_profit_piecewise_by_month(frappe, filters):
     return columns, output, time.monotonic() - start_wall
 
 
-ORACLE_CACHE_SCHEMA_VERSION = "perf-parity-oracle-cache-v1"
+ORACLE_CACHE_SCHEMA_VERSION = "perf-parity-oracle-cache-v2"
+ORACLE_TYPE_TAG = "$oracle_type"
 ORACLE_CACHE_REQUIRED_FIELDS = (
     "db_fingerprint",
     "erpnext_source_sha256",
@@ -1418,6 +1419,61 @@ class OracleCacheDriftError(ParityFailure):
 
 def canonical_oracle_json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str)
+
+
+def encode_oracle_value(value):
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise OracleCacheDriftError("oracle cache cannot encode non-finite float")
+        return value
+    if isinstance(value, Decimal):
+        return {ORACLE_TYPE_TAG: "decimal", "v": str(value)}
+    if isinstance(value, datetime):
+        return {ORACLE_TYPE_TAG: "datetime", "v": value.isoformat()}
+    if isinstance(value, date):
+        return {ORACLE_TYPE_TAG: "date", "v": value.isoformat()}
+    if isinstance(value, timedelta):
+        return {ORACLE_TYPE_TAG: "timedelta", "v": [value.days, value.seconds, value.microseconds]}
+    if isinstance(value, tuple):
+        return {ORACLE_TYPE_TAG: "tuple", "v": [encode_oracle_value(item) for item in value]}
+    if isinstance(value, list):
+        return [encode_oracle_value(item) for item in value]
+    if isinstance(value, dict):
+        if ORACLE_TYPE_TAG in value:
+            raise OracleCacheDriftError("oracle cache cannot encode a dict that uses the reserved type tag")
+        encoded = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise OracleCacheDriftError(f"oracle cache cannot encode non-string key {key!r}")
+            encoded[key] = encode_oracle_value(item)
+        return encoded
+    raise OracleCacheDriftError(f"oracle cache cannot encode value of type {type(value).__name__}")
+
+
+def decode_oracle_value(value):
+    if isinstance(value, list):
+        return [decode_oracle_value(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if ORACLE_TYPE_TAG not in value:
+        return {key: decode_oracle_value(item) for key, item in value.items()}
+    tag = value[ORACLE_TYPE_TAG]
+    raw = value.get("v")
+    if set(value) != {ORACLE_TYPE_TAG, "v"}:
+        raise OracleCacheDriftError(f"malformed oracle cache typed value: {value!r}")
+    if tag == "decimal":
+        return Decimal(raw)
+    if tag == "datetime":
+        return datetime.fromisoformat(raw)
+    if tag == "date":
+        return date.fromisoformat(raw)
+    if tag == "timedelta":
+        return timedelta(days=raw[0], seconds=raw[1], microseconds=raw[2])
+    if tag == "tuple":
+        return tuple(decode_oracle_value(item) for item in raw)
+    raise OracleCacheDriftError(f"unknown oracle cache type tag {tag!r}")
 
 
 def canonical_oracle_sha256(value):
@@ -1557,9 +1613,8 @@ class ParityOracleCache:
             raise OracleCacheDriftError("cannot extend a pinned oracle cache")
         normalized_key = build_oracle_cache_key(**key)
         key_hash = canonical_oracle_sha256(normalized_key)
-        # Round-trip through canonical JSON so cached types/values are exact JSON.
-        clean_columns = json.loads(canonical_oracle_json(columns or []))
-        clean_rows = json.loads(canonical_oracle_json(rows or []))
+        clean_columns = encode_oracle_value(list(columns or []))
+        clean_rows = encode_oracle_value(list(rows or []))
         payload = {
             "schema_version": ORACLE_CACHE_SCHEMA_VERSION,
             "key_hash": key_hash,
@@ -1636,7 +1691,9 @@ class ParityOracleCache:
             raise OracleCacheDriftError(f"oracle cache payload columns_sha256 mismatch: {rel_path}")
         if canonical_oracle_sha256(rows) != entry["rows_sha256"]:
             raise OracleCacheDriftError(f"oracle cache payload rows_sha256 mismatch: {rel_path}")
-        return columns, rows
+        if payload.get("schema_version") != ORACLE_CACHE_SCHEMA_VERSION:
+            raise OracleCacheDriftError(f"oracle cache payload schema mismatch: {rel_path}")
+        return decode_oracle_value(columns), decode_oracle_value(rows)
 
 
 FINGERPRINT_EXTRA_TABLES = (
@@ -1673,13 +1730,23 @@ def capture_db_fingerprint(frappe, site=None):
     })
 
 
+def capture_erpnext_module_source_sha256(module, source_name):
+    source_file = inspect.getsourcefile(module) or getattr(module, "__file__", None)
+    if not source_file or not Path(source_file).is_file():
+        raise OracleCacheDriftError(f"cannot locate upstream ERPNext {source_name} source for hash pinning")
+    return compute_file_sha256(source_file)
+
+
 def capture_erpnext_gp_source_sha256():
     import erpnext.accounts.report.gross_profit.gross_profit as gp_mod
 
-    source_file = inspect.getsourcefile(gp_mod) or getattr(gp_mod, "__file__", None)
-    if not source_file or not Path(source_file).is_file():
-        raise OracleCacheDriftError("cannot locate upstream ERPNext gross_profit.py source for hash pinning")
-    return compute_file_sha256(source_file)
+    return capture_erpnext_module_source_sha256(gp_mod, "gross_profit.py")
+
+
+def capture_erpnext_stock_balance_source_sha256():
+    import erpnext.stock.report.stock_balance.stock_balance as sb_mod
+
+    return capture_erpnext_module_source_sha256(sb_mod, "stock_balance.py")
 
 
 def capture_precision_settings(frappe):

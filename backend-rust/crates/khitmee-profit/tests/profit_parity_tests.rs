@@ -141,7 +141,7 @@ fn max_safe_abs_sum_and_rounding_ambiguity_match_python() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Clean-vs-Dirty Day Gate & Fail-Closed Set B Tests (ADR-0001)
+// 2. Clean-vs-Dirty Day Gate Tests (ADR-0001)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -159,36 +159,30 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
 
     // All clean -> Ok
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, None),
         Ok(())
     );
 
     // 1. Today or future included -> MissingOrDirtyProfitDays
     assert_eq!(
-        verify_all_days_clean(d1, today, today, &flags, &states, &sigs, None, None, false),
+        verify_all_days_clean(d1, today, today, &flags, &states, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
-    );
-
-    // 2. Any Set B Replay Candidate overlaps -> SetBReplayRequired
-    assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, None, true),
-        Err(FallbackReason::SetBReplayRequired)
     );
 
     // 3. Blocking Repost Item Valuation <= to_date -> BlockingRepostActive
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(d1), None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(d1), None),
         Err(FallbackReason::BlockingRepostActive)
     );
     // Blocking repost strictly after to_date does NOT block [d1..=d2]
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(today), None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, Some(today), None),
         Ok(())
     );
 
     // 4. Active dirty range covering d2 -> MissingOrDirtyProfitDays
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, Some(d2), false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &sigs, None, Some(d2)),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -196,7 +190,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
     let mut missing = states.clone();
     missing.remove(&d2);
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &missing, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &missing, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -204,7 +198,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
     let mut stale_gen = states.clone();
     stale_gen.get_mut(&d2).unwrap().dirty_generation += 1;
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &stale_gen, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &stale_gen, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -219,7 +213,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
         },
     );
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &states, &changed_sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &states, &changed_sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -227,7 +221,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
     let mut unsafe_day = states.clone();
     unsafe_day.get_mut(&d1).unwrap().is_additive_safe = false;
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &flags, &unsafe_day, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &flags, &unsafe_day, &sigs, None, None),
         Err(FallbackReason::MissingOrDirtyProfitDays)
     );
 
@@ -239,7 +233,7 @@ fn clean_day_gate_passes_only_when_all_adr0001_invariants_hold() {
         rounding_method: RoundingMethod::BankersLegacy,
     };
     assert_eq!(
-        verify_all_days_clean(d1, d2, today, &high_prec, &states, &sigs, None, None, false),
+        verify_all_days_clean(d1, d2, today, &high_prec, &states, &sigs, None, None),
         Err(FallbackReason::PrecisionEnvelopeExceeded)
     );
 }

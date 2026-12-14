@@ -1,0 +1,720 @@
+{
+  "config": {
+    "baseline_only": null,
+    "export_enabled": false,
+    "managers_enabled": false,
+    "preauthenticated_actors": true,
+    "regular_vouchers_per_minute": 61.6,
+    "total_duration_seconds": 600
+  },
+  "containers": {
+    "_total": {
+      "avg_cpu_cores": 0.368
+    },
+    "backend": {
+      "avg_cpu_cores": 0.1238,
+      "avg_io_read_bps": 26945.8,
+      "avg_io_write_bps": 20788.8,
+      "max_cpu_cores": 0.7873,
+      "memory_limit_mib": 256.0,
+      "memory_peak_mib": 157.668,
+      "oom_kill": 0,
+      "restart_count": 0,
+      "throttle_periods_end": 0
+    },
+    "db": {
+      "avg_cpu_cores": 0.2323,
+      "avg_io_read_bps": 2713064.2,
+      "avg_io_write_bps": 3144061.9,
+      "max_cpu_cores": 0.5069,
+      "memory_limit_mib": 384.0,
+      "memory_peak_mib": 276.785,
+      "oom_kill": 0,
+      "restart_count": 0,
+      "throttle_periods_end": 0
+    },
+    "frontend": {
+      "avg_cpu_cores": 0.0006,
+      "avg_io_read_bps": 162.5,
+      "avg_io_write_bps": 0.0,
+      "max_cpu_cores": 0.0024,
+      "memory_limit_mib": 16.0,
+      "memory_peak_mib": 7.914,
+      "oom_kill": 0,
+      "restart_count": 0,
+      "throttle_periods_end": 0
+    },
+    "khitmee-edge": {
+      "avg_cpu_cores": 0.0039,
+      "avg_io_read_bps": 29725.3,
+      "avg_io_write_bps": 0.0,
+      "max_cpu_cores": 0.0233,
+      "memory_limit_mib": 128.0,
+      "memory_peak_mib": 30.355,
+      "oom_kill": 0,
+      "restart_count": 0,
+      "throttle_periods_end": 0
+    },
+    "redis-cache": {
+      "avg_cpu_cores": 0.0058,
+      "avg_io_read_bps": 0.0,
+      "avg_io_write_bps": 0.0,
+      "max_cpu_cores": 0.0281,
+      "memory_limit_mib": 40.0,
+      "memory_peak_mib": 21.125,
+      "oom_kill": 0,
+      "restart_count": 0,
+      "throttle_periods_end": 0
+    },
+    "redis-queue": {
+      "avg_cpu_cores": 0.0017,
+      "avg_io_read_bps": 941.4,
+      "avg_io_write_bps": 0.0,
+      "max_cpu_cores": 0.0085,
+      "memory_limit_mib": 24.0,
+      "memory_peak_mib": 18.926,
+      "oom_kill": 0,
+      "restart_count": 0,
+      "throttle_periods_end": 0
+    }
+  },
+  "db": {
+    "counter_delta": {
+      "Com_commit": 337.0,
+      "Com_rollback": 4.0,
+      "Connections": 1197.0,
+      "Innodb_buffer_pool_pages_dirty": 2569.0,
+      "Innodb_buffer_pool_pages_free": 69.0,
+      "Innodb_buffer_pool_pages_total": 0.0,
+      "Innodb_buffer_pool_read_requests": 2739293.0,
+      "Innodb_buffer_pool_reads": 40954.0,
+      "Innodb_data_fsyncs": 2666.0,
+      "Innodb_data_pending_fsyncs": 0.0,
+      "Innodb_deadlocks": 0.0,
+      "Innodb_log_waits": 0.0,
+      "Innodb_log_write_requests": 409340.0,
+      "Innodb_log_writes": 600.0,
+      "Innodb_os_log_written": 51574871.0,
+      "Innodb_row_lock_current_waits": 0.0,
+      "Innodb_row_lock_time": 17564.0,
+      "Innodb_row_lock_time_avg": 287.0,
+      "Innodb_row_lock_time_max": 1726.0,
+      "Innodb_row_lock_waits": 61.0,
+      "Queries": 105627.0,
+      "Questions": 104746.0,
+      "Threads_connected": 0.0,
+      "Threads_running": 0.0
+    },
+    "counter_rates": {
+      "Com_commit_per_s": 1.1309,
+      "Com_rollback_per_s": 0.0134,
+      "Connections_per_s": 4.0168,
+      "Innodb_buffer_pool_pages_dirty_per_s": 8.6208,
+      "Innodb_buffer_pool_pages_free_per_s": 0.2315,
+      "Innodb_buffer_pool_pages_total_per_s": 0.0,
+      "Innodb_buffer_pool_read_requests_per_s": 9192.2591,
+      "Innodb_buffer_pool_reads_per_s": 137.4295,
+      "Innodb_data_fsyncs_per_s": 8.9463,
+      "Innodb_data_pending_fsyncs_per_s": 0.0,
+      "Innodb_deadlocks_per_s": 0.0,
+      "Innodb_log_waits_per_s": 0.0,
+      "Innodb_log_write_requests_per_s": 1373.6243,
+      "Innodb_log_writes_per_s": 2.0134,
+      "Innodb_os_log_written_per_s": 173070.0502,
+      "Innodb_row_lock_current_waits_per_s": 0.0,
+      "Innodb_row_lock_time_avg_per_s": 0.9631,
+      "Innodb_row_lock_time_max_per_s": 5.7919,
+      "Innodb_row_lock_time_per_s": 58.9396,
+      "Innodb_row_lock_waits_per_s": 0.2047,
+      "Queries_per_s": 354.453,
+      "Questions_per_s": 351.4967,
+      "Threads_connected_per_s": 0.0,
+      "Threads_running_per_s": 0.0
+    },
+    "elapsed_seconds": 298.0,
+    "lock_groups_weighted": [
+      [
+        "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-00001'",
+        14
+      ],
+      [
+        "`_a540a3a0df36f60d`.`tabSeries` PRIMARY X 'MAT-PRE-2026-'",
+        2
+      ],
+      [
+        "`_a540a3a0df36f60d`.`tabStock Ledger Entry` creation X, 0x99BB9A425204BFA4, 'c751413f1a'",
+        2
+      ],
+      [
+        "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-01035'",
+        2
+      ],
+      [
+        "`_a540a3a0df36f60d`.`tabItem` PRIMARY X 'KM-01334'",
+        2
+      ]
+    ],
+    "lock_wait_samples": 11,
+    "max_lock_wait_trx": 2,
+    "max_waiting_lock_pairs": 3,
+    "sample_count": 150,
+    "trx_queries_seen": [
+      [
+        "(SELECT 22 AS `__rs`, `item_code`, `warehouse`, `qty_after_transaction`, `valuation_rate`, `stock_value`, `stock_queue`, `posting_datetime`, `is_adjustment_entr",
+        4
+      ],
+      [
+        "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_",
+        3
+      ],
+      [
+        "INSERT INTO `tabSales Invoice Item` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `parent`, `parentfield`, `parenttype`, `barcod",
+        2
+      ],
+      [
+        "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `pos",
+        2
+      ],
+      [
+        "SELECT `share_name` FROM `tabDocShare` WHERE `read`=1 AND `share_doctype`='Dashboard Chart' AND `share_name`='Budget Variance' AND (`user`='cashier@seasonal.inv",
+        1
+      ],
+      [
+        "SELECT 21 AS `__rs`, `item_code`, `uom`, `customer`, `packing_unit`, `price_list_rate`, `modified` FROM `tabItem Price` WHERE `price_list` = 'Standard Selling' ",
+        1
+      ],
+      [
+        "SELECT * FROM `tabItem Customer Detail`\\n\\t\\t\\tWHERE `parent`= 'KM-01638'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'customer_items'\\n\\t\\t\\t",
+        1
+      ],
+      [
+        "SELECT * FROM `tabUOM Conversion Detail`\\n\\t\\t\\tWHERE `parent`= 'KM-01814'\\n\\t\\t\\t\\tAND `parenttype`= 'Item'\\n\\t\\t\\t\\tAND `parentfield`= 'uoms'\\n\\t\\t\\tORDER BY ",
+        1
+      ],
+      [
+        "SELECT `current` FROM `tabSeries` WHERE `name`='ACC-PINV-2026-' FOR UPDATE",
+        1
+      ],
+      [
+        "INSERT INTO `tabStock Entry Detail` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `parent`, `parentfield`, `parenttype`, `barcod",
+        1
+      ]
+    ],
+    "wait_pair_examples": [
+      {
+        "blocking_host": "172.31.0.5:59606",
+        "blocking_query": "SELECT * FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00018' AND `warehouse`='Dist Hub 1 - KMD' AND `is_cancelled`=0 AND `posting_datetime`='2026-12-12 04:09:13.962384' AND `creation`='2026-12-13 04:09:15.909242' ORDER BY `creation` A",
+        "blocking_trx": "22975",
+        "lock_data": "'KM-00001'",
+        "lock_index": "PRIMARY",
+        "lock_mode": "X",
+        "lock_table": "`_a540a3a0df36f60d`.`tabItem`",
+        "requesting_host": "localhost",
+        "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`",
+        "requesting_trx": "23006"
+      },
+      {
+        "blocking_host": "172.31.0.5:34244",
+        "blocking_query": "",
+        "blocking_trx": "23192",
+        "lock_data": "'KM-00001'",
+        "lock_index": "PRIMARY",
+        "lock_mode": "X",
+        "lock_table": "`_a540a3a0df36f60d`.`tabItem`",
+        "requesting_host": "localhost",
+        "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`",
+        "requesting_trx": "23195"
+      },
+      {
+        "blocking_host": "localhost",
+        "blocking_query": "INSERT INTO `tabStock Entry Detail` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `parent`, `parentfield`, `parenttype`, `barcode`, `s_warehouse`, `t_warehouse`, `item_code`, `item_name`, `description`, `item",
+        "blocking_trx": "23326",
+        "lock_data": "'KM-00001'",
+        "lock_index": "PRIMARY",
+        "lock_mode": "X",
+        "lock_table": "`_a540a3a0df36f60d`.`tabItem`",
+        "requesting_host": "localhost",
+        "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `allow_negative_stock`",
+        "requesting_trx": "23330"
+      },
+      {
+        "blocking_host": "localhost",
+        "blocking_query": "INSERT INTO `tabSales Invoice Item` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `parent`, `parentfield`, `parenttype`, `barcode`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `qty`, `stoc",
+        "blocking_trx": "23500",
+        "lock_data": "'ACC-SINV-2026-'",
+        "lock_index": "PRIMARY",
+        "lock_mode": "X",
+        "lock_table": "`_a540a3a0df36f60d`.`tabSeries`",
+        "requesting_host": "localhost",
+        "requesting_query": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE",
+        "requesting_trx": "23505"
+      },
+      {
+        "blocking_host": "172.31.0.5:46120",
+        "blocking_query": "",
+        "blocking_trx": "23678",
+        "lock_data": "'KM-00001'",
+        "lock_index": "PRIMARY",
+        "lock_mode": "X",
+        "lock_table": "`_a540a3a0df36f60d`.`tabItem`",
+        "requesting_host": "172.31.0.5:46136",
+        "requesting_query": "SELECT name\\n\\t\\t\\tFROM `tabItem`\\n\\t\\t\\tWHERE name IN ('KM-00001', 'KM-00002', 'KM-00003', 'KM-00004', 'KM-00005', 'KM-00006', 'KM-00007', 'KM-00008', 'KM-00009', 'KM-00010', 'KM-00011', 'KM-00012', 'KM-00013', 'KM-00014', 'KM-00015', 'KM-",
+        "requesting_trx": "23682"
+      }
+    ]
+  },
+  "edge": {
+    "counters_delta": {
+      "direct_proxy_total": 0,
+      "errors_total": 0,
+      "fallback_proxy_total": 0,
+      "handled_fastpath_total": 567,
+      "requests_total": 567,
+      "scheduler_ticks_total": 5
+    },
+    "fallback_reasons_delta": {},
+    "final_avg_latency_ms": 650.92,
+    "final_in_flight": 2,
+    "handled_endpoints_delta": {
+      "purchase_recovery": 6,
+      "search_items": 259,
+      "submit_sale": 267,
+      "submit_transfer": 35
+    }
+  },
+  "host_cpu": {
+    "host_cpu_share": {
+      "idle": 0.7905,
+      "iowait": 0.08368,
+      "irq": 0.0,
+      "nice": 0.00101,
+      "softirq": 0.03718,
+      "steal": 0.0,
+      "system": 0.03152,
+      "user": 0.05612
+    },
+    "total_jiffies": 486142
+  },
+  "k6_summary": {},
+  "run_id": "w3t-p1v3scale-r70-20261212T223845Z",
+  "vouchers": {
+    "backlog_10s": [
+      {
+        "backlog": 1,
+        "t": 0.0
+      },
+      {
+        "backlog": 0,
+        "t": 10.0
+      },
+      {
+        "backlog": 1,
+        "t": 20.0
+      },
+      {
+        "backlog": 0,
+        "t": 30.0
+      },
+      {
+        "backlog": 1,
+        "t": 40.0
+      },
+      {
+        "backlog": 9,
+        "t": 50.0
+      },
+      {
+        "backlog": 0,
+        "t": 60.0
+      },
+      {
+        "backlog": 0,
+        "t": 70.0
+      },
+      {
+        "backlog": 0,
+        "t": 80.0
+      },
+      {
+        "backlog": 1,
+        "t": 90.0
+      },
+      {
+        "backlog": 0,
+        "t": 100.0
+      },
+      {
+        "backlog": 8,
+        "t": 110.0
+      },
+      {
+        "backlog": 0,
+        "t": 120.0
+      },
+      {
+        "backlog": 0,
+        "t": 130.0
+      },
+      {
+        "backlog": 1,
+        "t": 140.0
+      },
+      {
+        "backlog": 2,
+        "t": 150.0
+      },
+      {
+        "backlog": 0,
+        "t": 160.0
+      },
+      {
+        "backlog": 9,
+        "t": 170.0
+      },
+      {
+        "backlog": 0,
+        "t": 180.0
+      },
+      {
+        "backlog": 1,
+        "t": 190.0
+      },
+      {
+        "backlog": 0,
+        "t": 200.0
+      },
+      {
+        "backlog": 0,
+        "t": 210.0
+      },
+      {
+        "backlog": 0,
+        "t": 220.0
+      },
+      {
+        "backlog": 7,
+        "t": 230.0
+      },
+      {
+        "backlog": 0,
+        "t": 240.0
+      },
+      {
+        "backlog": 0,
+        "t": 250.0
+      },
+      {
+        "backlog": 1,
+        "t": 260.0
+      },
+      {
+        "backlog": 1,
+        "t": 270.0
+      },
+      {
+        "backlog": 0,
+        "t": 280.0
+      },
+      {
+        "backlog": 1,
+        "t": 290.0
+      }
+    ],
+    "by_minute": [
+      {
+        "completed_for_minute": 64,
+        "minute": 0,
+        "sale10_duration_ms": {
+          "max": 6127.0,
+          "mean": 690.263,
+          "n": 38,
+          "p50": 77.5,
+          "p95": 5196.0
+        },
+        "started": 64
+      },
+      {
+        "completed_for_minute": 73,
+        "minute": 1,
+        "sale10_duration_ms": {
+          "max": 9547.0,
+          "mean": 978.07,
+          "n": 43,
+          "p50": 75.0,
+          "p95": 7606.0
+        },
+        "started": 73
+      },
+      {
+        "completed_for_minute": 71,
+        "minute": 2,
+        "sale10_duration_ms": {
+          "max": 8194.0,
+          "mean": 878.295,
+          "n": 44,
+          "p50": 78.0,
+          "p95": 6361.0
+        },
+        "started": 71
+      },
+      {
+        "completed_for_minute": 66,
+        "minute": 3,
+        "sale10_duration_ms": {
+          "max": 4159.0,
+          "mean": 336.263,
+          "n": 38,
+          "p50": 74.5,
+          "p95": 2322.0
+        },
+        "started": 66
+      },
+      {
+        "completed_for_minute": 53,
+        "minute": 4,
+        "sale10_duration_ms": {
+          "max": 735.0,
+          "mean": 124.906,
+          "n": 32,
+          "p50": 78.0,
+          "p95": 352.0
+        },
+        "started": 54
+      },
+      {
+        "completed_for_minute": 7,
+        "minute": 5,
+        "sale10_duration_ms": {
+          "max": 269.0,
+          "mean": 125.0,
+          "n": 6,
+          "p50": 98.0,
+          "p95": 269.0
+        },
+        "started": 7
+      }
+    ],
+    "by_type": {
+      "purchase_invoice": {
+        "completed": 17,
+        "rejected": 0,
+        "started": 17,
+        "unknown": 0
+      },
+      "purchase_receipt": {
+        "completed": 17,
+        "rejected": 0,
+        "started": 17,
+        "unknown": 0
+      },
+      "sale": {
+        "completed": 266,
+        "rejected": 0,
+        "started": 267,
+        "unknown": 0
+      },
+      "transfer": {
+        "completed": 34,
+        "rejected": 0,
+        "started": 34,
+        "unknown": 0
+      }
+    },
+    "completed": 334,
+    "latency": {
+      "purchase_invoicex50": {
+        "duration_ms": {
+          "max": 2986.0,
+          "mean": 1363.118,
+          "n": 17,
+          "p50": 1057.0,
+          "p95": 2986.0
+        },
+        "http_submit_to_confirmation_ms": {
+          "max": 2935.0,
+          "mean": 1312.647,
+          "n": 17,
+          "p50": 1006.0,
+          "p95": 2935.0
+        },
+        "scheduled_to_confirmation_ms": {
+          "max": 6960.507,
+          "mean": 4048.188,
+          "n": 17,
+          "p50": 3678.091,
+          "p95": 6960.507
+        },
+        "server_duration_ms": {
+          "max": 2933.0,
+          "mean": 1288.399,
+          "n": 17,
+          "p50": 1003.0,
+          "p95": 2933.0
+        }
+      },
+      "purchase_receiptx50": {
+        "duration_ms": {
+          "max": 4151.0,
+          "mean": 2503.824,
+          "n": 17,
+          "p50": 2281.0,
+          "p95": 4151.0
+        },
+        "http_submit_to_confirmation_ms": {
+          "max": 4100.0,
+          "mean": 2453.118,
+          "n": 17,
+          "p50": 2231.0,
+          "p95": 4100.0
+        },
+        "scheduled_to_confirmation_ms": {
+          "max": 4225.507,
+          "mean": 2598.423,
+          "n": 17,
+          "p50": 2370.805,
+          "p95": 4225.507
+        },
+        "server_duration_ms": {
+          "max": 3741.063,
+          "mean": 2429.18,
+          "n": 17,
+          "p50": 2228.0,
+          "p95": 3741.063
+        }
+      },
+      "salex10": {
+        "duration_ms": {
+          "max": 9547.0,
+          "mean": 619.189,
+          "n": 201,
+          "p50": 77.0,
+          "p95": 4398.0
+        },
+        "http_submit_to_confirmation_ms": {
+          "max": 9496.0,
+          "mean": 568.562,
+          "n": 201,
+          "p50": 26.0,
+          "p95": 4347.0
+        },
+        "scheduled_to_confirmation_ms": {
+          "max": 9591.299,
+          "mean": 733.504,
+          "n": 201,
+          "p50": 148.117,
+          "p95": 4477.558
+        },
+        "server_duration_ms": {
+          "max": 9496.0,
+          "mean": 568.292,
+          "n": 201,
+          "p50": 26.0,
+          "p95": 4347.0
+        }
+      },
+      "salex200": {
+        "duration_ms": {
+          "max": 8945.0,
+          "mean": 1185.25,
+          "n": 12,
+          "p50": 287.0,
+          "p95": 8945.0
+        },
+        "http_submit_to_confirmation_ms": {
+          "max": 8895.0,
+          "mean": 1134.667,
+          "n": 12,
+          "p50": 236.5,
+          "p95": 8895.0
+        },
+        "scheduled_to_confirmation_ms": {
+          "max": 9057.078,
+          "mean": 1287.645,
+          "n": 12,
+          "p50": 385.532,
+          "p95": 9057.078
+        },
+        "server_duration_ms": {
+          "max": 8890.0,
+          "mean": 1129.833,
+          "n": 12,
+          "p50": 232.0,
+          "p95": 8890.0
+        }
+      },
+      "salex50": {
+        "duration_ms": {
+          "max": 9271.0,
+          "mean": 1129.019,
+          "n": 53,
+          "p50": 125.0,
+          "p95": 7170.0
+        },
+        "http_submit_to_confirmation_ms": {
+          "max": 9221.0,
+          "mean": 1078.453,
+          "n": 53,
+          "p50": 74.0,
+          "p95": 7119.0
+        },
+        "scheduled_to_confirmation_ms": {
+          "max": 9312.688,
+          "mean": 1187.994,
+          "n": 53,
+          "p50": 187.831,
+          "p95": 7208.831
+        },
+        "server_duration_ms": {
+          "max": 9220.0,
+          "mean": 1077.321,
+          "n": 53,
+          "p50": 73.0,
+          "p95": 7118.0
+        }
+      },
+      "transferx50": {
+        "duration_ms": {
+          "max": 10013.0,
+          "mean": 595.588,
+          "n": 34,
+          "p50": 154.5,
+          "p95": 4884.0
+        },
+        "http_submit_to_confirmation_ms": {
+          "max": 9962.0,
+          "mean": 544.853,
+          "n": 34,
+          "p50": 104.0,
+          "p95": 4833.0
+        },
+        "scheduled_to_confirmation_ms": {
+          "max": 10085.909,
+          "mean": 730.913,
+          "n": 34,
+          "p50": 243.435,
+          "p95": 4964.169
+        },
+        "server_duration_ms": {
+          "max": 9961.0,
+          "mean": 547.326,
+          "n": 34,
+          "p50": 103.0,
+          "p95": 4832.0
+        }
+      }
+    },
+    "max_observed_backlog": 10,
+    "rejected": 0,
+    "search_count": 259,
+    "search_duration_ms": {
+      "max": 9069.0,
+      "mean": 692.266,
+      "n": 259,
+      "p50": 55.0,
+      "p95": 6032.0
+    },
+    "span_seconds": 281.491,
+    "started": 335,
+    "unknown": 0
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "active_binary": "/srv/khitmee-w5-ceiling/bin/khitmee-edge-active",
+  "active_binary_sha256": "fdbcc71a93781e3636744c69bb3ce07f2db016813cb8e6d6adbe098013b12706",
+  "khitmee_edge_fastpath_bin_first": "1"
+}

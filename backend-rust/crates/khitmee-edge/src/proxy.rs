@@ -5,14 +5,37 @@
 //! `X-K6-Request-Id`, `X-K6-Endpoint-Class`), and exact buffered body, streaming back the
 //! exact upstream status, headers (`Set-Cookie`, `Cache-Control`, etc.), and response body.
 
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use axum::body::Body;
 use axum::response::Response;
 use bytes::Bytes;
-use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use futures_core::Stream;
+use http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
+use tokio::sync::OwnedSemaphorePermit;
+
+struct PermitGuardedOracleStream {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Stream for PermitGuardedOracleStream {
+    type Item = Result<Bytes, reqwest::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.as_mut().get_mut();
+        let next = this.inner.as_mut().poll_next(cx);
+        if matches!(next, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
+            this.permit = None;
+        }
+        next
+    }
+}
 
 fn is_hop_by_hop(name: &HeaderName) -> bool {
     matches!(
-        name.as_str().to_ascii_lowercase().as_str(),
+        name.as_str(),
         "connection"
             | "keep-alive"
             | "proxy-authenticate"
@@ -33,16 +56,14 @@ pub async fn forward_to_oracle(
     uri: &Uri,
     headers: &HeaderMap,
     body: Bytes,
+    response_permit: Option<OwnedSemaphorePermit>,
 ) -> Response {
-    let path_and_query = uri
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or("/");
-    let target_url = format!("{oracle_base_url}{path_and_query}");
+    let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
+    let mut target_url = String::with_capacity(oracle_base_url.len() + path_and_query.len());
+    target_url.push_str(oracle_base_url);
+    target_url.push_str(path_and_query);
 
-    let req_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
-        .unwrap_or(reqwest::Method::GET);
-    let mut req_builder = client.request(req_method, &target_url);
+    let mut req_builder = client.request(method, &target_url);
 
     let mut has_site_header = false;
     for (name, value) in headers {
@@ -52,16 +73,9 @@ pub async fn forward_to_oracle(
         if name.as_str().eq_ignore_ascii_case("x-frappe-site-name") {
             has_site_header = true;
         }
-        if let (Ok(rn), Ok(rv)) = (
-            reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes()),
-            reqwest::header::HeaderValue::from_bytes(value.as_bytes()),
-        ) {
-            req_builder = req_builder.header(rn, rv);
-        }
+        req_builder = req_builder.header(name.clone(), value.clone());
     }
-    if !has_site_header
-        && let Ok(rv) = reqwest::header::HeaderValue::from_str(site_name)
-    {
+    if !has_site_header && let Ok(rv) = reqwest::header::HeaderValue::from_str(site_name) {
         req_builder = req_builder.header("X-Frappe-Site-Name", rv);
     }
 
@@ -71,21 +85,21 @@ pub async fn forward_to_oracle(
 
     match req_builder.send().await {
         Ok(upstream) => {
-            let status = StatusCode::from_u16(upstream.status().as_u16())
-                .unwrap_or(StatusCode::BAD_GATEWAY);
+            let status =
+                StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             let mut resp_builder = Response::builder().status(status);
             for (name, value) in upstream.headers() {
-                if let Ok(hn) = HeaderName::from_bytes(name.as_str().as_bytes())
-                    && !is_hop_by_hop(&hn)
-                    && let Ok(hv) = HeaderValue::from_bytes(value.as_bytes())
-                {
-                    resp_builder = resp_builder.header(hn, hv);
+                if !is_hop_by_hop(name) {
+                    resp_builder = resp_builder.header(name.clone(), value.clone());
                 }
             }
             resp_builder = resp_builder
                 .header("X-Khitmee-Handled-By", "oracle-proxy")
                 .header("X-Khitmee-Edge-Handler", "fallback");
-            let stream = upstream.bytes_stream();
+            let stream = PermitGuardedOracleStream {
+                inner: Box::pin(upstream.bytes_stream()),
+                permit: response_permit,
+            };
             resp_builder
                 .body(Body::from_stream(stream))
                 .unwrap_or_else(|_| {

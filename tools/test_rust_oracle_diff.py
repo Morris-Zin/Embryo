@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+import io
+import json
 import os
 import sys
+import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +17,27 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
 	sys.path.insert(0, str(TOOLS_DIR))
 
+import perf_parity
 import rust_oracle_diff as rod
+
+
+@contextmanager
+def _diff_oracle_cache(cache_dir, *, manifest_path=None, manifest_sha256=None, fingerprint="dbfp-test", precision=None):
+	precision = precision or {"currency_precision": 3, "float_precision": 2, "rounding_method": "Banker's Rounding (legacy)"}
+	with mock.patch.object(perf_parity, "capture_db_fingerprint", return_value=fingerprint), mock.patch.object(
+		perf_parity, "capture_precision_settings", return_value=precision
+	), mock.patch.object(perf_parity, "capture_erpnext_gp_source_sha256", return_value="gp-source-sha"), mock.patch.object(
+		perf_parity, "capture_erpnext_stock_balance_source_sha256", return_value="sb-source-sha"
+	):
+		yield rod.DiffOracleReportCache(
+			perf_parity,
+			object(),
+			cache_dir=cache_dir,
+			manifest_path=manifest_path,
+			manifest_sha256=manifest_sha256,
+			site="bench-loadtest.localhost",
+			user="Administrator",
+		)
 
 
 def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.18", sle_queue="[[10.0, 26.46]]"):
@@ -193,6 +218,123 @@ def _sample_sale_snapshot(*, voucher_no="ACC-SINV-2026-317830", grand_total="76.
 	}
 
 
+def _transfer_gl_row(account, debit, credit, against):
+	return {
+		"account": account,
+		"party_type": None,
+		"party": None,
+		"debit": debit,
+		"credit": credit,
+		"debit_in_account_currency": debit,
+		"credit_in_account_currency": credit,
+		"account_currency": "USD",
+		"against": against,
+		"against_voucher_type": None,
+		"cost_center": "Main - KMD",
+		"fiscal_year": "2026",
+		"is_opening": "No",
+		"is_advance": "No",
+		"is_cancelled": 0,
+	}
+
+
+def _sample_transfer_snapshot(
+	*,
+	voucher_no="MAT-STE-2026-00001",
+	residual="credit",
+	adjustment_against="Stock - Dist Hub 1 - KMD",
+):
+	source = "Stock - Dist Hub 1 - KMD"
+	target = "Stock - Shop 2 - KMD"
+	adjustment = "Stock Adjustment - KMD"
+	if residual == "credit":
+		gl_rows = [
+			_transfer_gl_row(target, "0.75", "0", adjustment),
+			_transfer_gl_row(source, "0", "0.74", adjustment),
+			_transfer_gl_row(adjustment, "0", "0.01", adjustment_against),
+		]
+	elif residual == "debit":
+		gl_rows = [
+			_transfer_gl_row(target, "0.74", "0", adjustment),
+			_transfer_gl_row(source, "0", "0.75", adjustment),
+			_transfer_gl_row(adjustment, "0.01", "0", adjustment_against),
+		]
+	elif residual == "zero":
+		gl_rows = [
+			_transfer_gl_row(target, "0.74", "0", adjustment),
+			_transfer_gl_row(source, "0", "0.74", adjustment),
+		]
+	else:
+		raise ValueError(residual)
+	return {
+		"tables": {
+			"stock_entry": {
+				"stock_entry_type": "Material Transfer",
+				"purpose": "Material Transfer",
+				"company": "Khit Me Distribution",
+				"posting_date": "2026-12-05",
+				"from_warehouse": "Dist Hub 1 - KMD",
+				"to_warehouse": "Shop 2 - KMD",
+				"add_to_transit": 0,
+				"total_outgoing_value": "0.74",
+				"total_incoming_value": "0.74",
+				"value_difference": "0",
+				"total_amount": "0.74",
+				"docstatus": 1,
+			},
+			"stock_entry_details": [
+				{
+					"idx": 1,
+					"item_code": "KM-00001",
+					"s_warehouse": "Dist Hub 1 - KMD",
+					"t_warehouse": "Shop 2 - KMD",
+					"qty": "1",
+					"transfer_qty": "1",
+					"uom": "Nos",
+					"stock_uom": "Nos",
+					"conversion_factor": "1",
+					"basic_rate": "0.74",
+					"valuation_rate": "0.74",
+					"basic_amount": "0.74",
+					"amount": "0.74",
+					"expense_account": adjustment,
+					"cost_center": "Main - KMD",
+				}
+			],
+			"transfer_context": {
+				"source_warehouse": "Dist Hub 1 - KMD",
+				"target_warehouse": "Shop 2 - KMD",
+				"source_stock_account": source,
+				"target_stock_account": target,
+				"stock_adjustment_account": adjustment,
+				"item_wise_inventory_account": False,
+			},
+			"stock_ledger_entries": [],
+			"bin_deltas": {},
+			"gl_entries": gl_rows,
+			"payment_ledger_entries": [],
+			"series_deltas": {},
+			"idempotency_log": {
+				"idempotency_key": "Administrator:transfer:v1",
+				"reference_doctype": "Stock Entry",
+				"reference_name": voucher_no,
+				"request_fingerprint": "abc",
+			},
+			"profit_dirty_range_added": 0,
+		},
+		"http": {
+			"status_code": 200,
+			"body": {
+				"message": {
+					"voucher_no": voucher_no,
+					"doctype": "Stock Entry",
+					"receipt_payload": {"voucher_no": voucher_no},
+				}
+			},
+		},
+	}
+
+
 class TestRustOracleDiff(unittest.TestCase):
 	def test_refuses_live_stack_urls_and_sites(self):
 		for bad_url in ("http://khitmee.localhost:8080", "http://127.0.0.1:18085"):
@@ -207,11 +349,125 @@ class TestRustOracleDiff(unittest.TestCase):
 		with self.assertRaises(SystemExit):
 			rod.main(["--edge-url", "http://127.0.0.1:18088", "--mode", "live-http"])
 
+	def test_live_http_refuses_oracle_cache(self):
+		with self.assertRaises(SystemExit) as raised:
+			rod.main(["--edge-url", "http://127.0.0.1:18088", "--mode", "live-http", "--allow-writes", "--oracle-cache-dir", "/nonexistent-cache"])
+		self.assertIn("--oracle-cache-dir", str(raised.exception))
+
 	def test_identical_sale_snapshots_pass_even_with_different_voucher_no(self):
 		rust = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317830", sle_queue="[[10, 26.46000000]]")
 		oracle = _sample_sale_snapshot(voucher_no="ACC-SINV-2026-317831", sle_queue="[[10.0, 26.46]]")
 		diffs = rod.diff_voucher_snapshots(rust, oracle, voucher_kind="sale")
 		self.assertEqual(diffs, [])
+
+	def test_transfer_against_equivalence_accepts_pair_for_both_residual_signs(self):
+		source = "Stock - Dist Hub 1 - KMD"
+		target = "Stock - Shop 2 - KMD"
+		for residual in ("credit", "debit"):
+			for rust_against, oracle_against in ((source, source), (source, target), (target, source), (target, target)):
+				with self.subTest(residual=residual, rust_against=rust_against, oracle_against=oracle_against):
+					rust = _sample_transfer_snapshot(residual=residual, adjustment_against=rust_against)
+					oracle = _sample_transfer_snapshot(residual=residual, adjustment_against=oracle_against)
+					events = []
+					diffs = rod.diff_voucher_snapshots(
+						rust,
+						oracle,
+						voucher_kind="transfer",
+						against_equivalence_events=events,
+					)
+					self.assertEqual(diffs, [])
+					self.assertEqual(len(events), 1)
+					self.assertEqual(events[0]["kind"], "against_equivalence")
+					self.assertEqual(rust["tables"]["gl_entries"][2]["against"], rust_against)
+					self.assertEqual(oracle["tables"]["gl_entries"][2]["against"], oracle_against)
+
+	def test_transfer_against_negative_mutations_still_reject(self):
+		oracle = _sample_transfer_snapshot(adjustment_against="Stock - Shop 2 - KMD")
+
+		def wrong_counterpart(snap):
+			snap["tables"]["gl_entries"][2]["against"] = "Sales - KMD"
+
+		def wrong_amount(snap):
+			snap["tables"]["gl_entries"][2]["credit"] = "0.02"
+
+		def wrong_account(snap):
+			snap["tables"]["gl_entries"][2]["account"] = "Stock Expenses - KMD"
+
+		def wrong_cost_center(snap):
+			snap["tables"]["gl_entries"][2]["cost_center"] = "Other - KMD"
+
+		def wrong_row_count(snap):
+			snap["tables"]["gl_entries"].append(dict(snap["tables"]["gl_entries"][0]))
+
+		def unrelated_voucher(snap):
+			snap["tables"]["stock_entry"]["purpose"] = "Material Issue"
+			snap["tables"]["stock_entry"]["stock_entry_type"] = "Material Issue"
+
+		for label, mutate in (
+			("wrong_counterpart", wrong_counterpart),
+			("wrong_amount", wrong_amount),
+			("wrong_account", wrong_account),
+			("wrong_cost_center", wrong_cost_center),
+			("wrong_row_count", wrong_row_count),
+			("unrelated_voucher", unrelated_voucher),
+		):
+			with self.subTest(label=label):
+				rust = _sample_transfer_snapshot()
+				mutate(rust)
+				events = []
+				diffs = rod.diff_voucher_snapshots(
+					rust,
+					oracle,
+					voucher_kind="transfer",
+					against_equivalence_events=events,
+				)
+				self.assertTrue(diffs, label)
+
+		for mutate_side in ("rust", "oracle"):
+			with self.subTest(mutate_side=mutate_side):
+				rust = _sample_transfer_snapshot()
+				oracle_snap = copy.deepcopy(oracle)
+				(wrong_counterpart(rust) if mutate_side == "rust" else wrong_counterpart(oracle_snap))
+				self.assertTrue(rod.diff_voucher_snapshots(rust, oracle_snap, voucher_kind="transfer"))
+
+	def test_transfer_exact_shape_outside_equivalence_stays_exact(self):
+		zero_rust = _sample_transfer_snapshot(residual="zero")
+		zero_oracle = _sample_transfer_snapshot(residual="zero")
+		events = []
+		self.assertEqual(
+			rod.diff_voucher_snapshots(
+				zero_rust,
+				zero_oracle,
+				voucher_kind="transfer",
+				against_equivalence_events=events,
+			),
+			[],
+		)
+		self.assertEqual(events, [])
+
+		source = "Stock In Hand - KMD"
+		adjustment = "Stock Adjustment - KMD"
+		same_account = _sample_transfer_snapshot()
+		same_account["tables"]["transfer_context"]["source_stock_account"] = source
+		same_account["tables"]["transfer_context"]["target_stock_account"] = source
+		same_account["tables"]["gl_entries"] = [
+			_transfer_gl_row(source, "0.01", "0", adjustment),
+			_transfer_gl_row(adjustment, "0", "0.01", source),
+		]
+		self.assertEqual(
+			rod.diff_voucher_snapshots(
+				copy.deepcopy(same_account),
+				same_account,
+				voucher_kind="transfer",
+				against_equivalence_events=events,
+			),
+			[],
+		)
+		self.assertEqual(events, [])
+
+		mismatched_zero = copy.deepcopy(zero_oracle)
+		mismatched_zero["tables"]["gl_entries"][0]["against"] = "Sales - KMD"
+		self.assertTrue(rod.diff_voucher_snapshots(zero_rust, mismatched_zero, voucher_kind="transfer"))
 
 	def test_detects_exact_decimal_stock_queue_and_gl_imbalance(self):
 		rust = _sample_sale_snapshot(grand_total="76.19", sle_queue="[[9.0, 26.46]]")
@@ -389,6 +645,180 @@ class TestRustOracleDiff(unittest.TestCase):
 		# Wrong row count fails closed
 		cnt_diffs = rod.diff_paginated_invoice_page(cols, [hdr, bnd], cols, oracle_rows, page_size=4)
 		self.assertEqual(cnt_diffs[0]["kind"], "row_count")
+
+	def test_diff_oracle_cache_hit_miss_type_identity_and_key_fields(self):
+		from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
+		from decimal import Decimal as _Decimal
+
+		filters = {
+			"company": "Khit Me Distribution",
+			"from_date": "2026-10-27",
+			"to_date": "2026-11-26",
+			"group_by": "Warehouse",
+			"include_returned_invoices": 0,
+		}
+		cols = [{"fieldname": "posting_date", "fieldtype": "Date"}, {"fieldname": "amount", "fieldtype": "Currency"}]
+		rows = [
+			{
+				"posting_date": _date(2026, 11, 26),
+				"modified": _datetime(2026, 11, 26, 1, 2, 3, 4),
+				"duration": _timedelta(seconds=3723, microseconds=5),
+				"amount": _Decimal("1.230"),
+				"qty": 2.5,
+				"pair": (1, "a"),
+			}
+		]
+		with tempfile.TemporaryDirectory() as tmpdir:
+			with _diff_oracle_cache(tmpdir) as cache:
+				live_calls = []
+
+				def live_oracle():
+					live_calls.append(filters.copy())
+					return copy.deepcopy(cols), copy.deepcopy(rows)
+
+				miss_cols, miss_rows, miss_hit = cache.get_or_run("Gross Profit", filters, live_oracle)
+				self.assertFalse(miss_hit)
+				self.assertEqual(len(live_calls), 1)
+				hit_cols, hit_rows, hit = cache.get_or_run("Gross Profit", filters, live_oracle)
+				self.assertTrue(hit)
+				self.assertEqual(len(live_calls), 1)
+				self.assertEqual(hit_cols, miss_cols)
+				self.assertEqual(hit_rows, miss_rows)
+				for field, expected in rows[0].items():
+					self.assertIs(type(hit_rows[0][field]), type(expected), field)
+				self.assertIs(type(hit_rows[0]["posting_date"]), _date)
+				self.assertIs(type(hit_rows[0]["modified"]), _datetime)
+				self.assertIs(type(hit_rows[0]["amount"]), _Decimal)
+				self.assertIs(type(hit_rows[0]["pair"]), tuple)
+
+				key = cache.key("Gross Profit", filters)
+				self.assertEqual(key["db_fingerprint"], "dbfp-test")
+				self.assertEqual(key["erpnext_source_sha256"], "gp-source-sha")
+				self.assertEqual(key["report"], "Gross Profit")
+				self.assertEqual(key["filters"], filters)
+				self.assertEqual(key["user"], "Administrator")
+				self.assertEqual(key["precision_settings"]["currency_precision"], 3)
+				sb_key = cache.key("Stock Balance", filters)
+				self.assertEqual(sb_key["erpnext_source_sha256"], "sb-source-sha")
+				self.assertNotEqual(sb_key["erpnext_source_sha256"], key["erpnext_source_sha256"])
+				with self.assertRaises(perf_parity.OracleCacheDriftError):
+					cache.key("search_items", {})
+
+				manifest = json.loads((Path(tmpdir) / "manifest.json").read_text(encoding="utf-8"))
+				self.assertEqual(len(manifest["entries"]), 1)
+				self.assertEqual(next(iter(manifest["entries"].values()))["key"], key)
+
+	def test_diff_oracle_cache_fails_closed_on_drift_and_tampered_payload(self):
+		filters = {"company": "Khit Me Distribution", "from_date": "2026-11-26", "to_date": "2026-11-26"}
+		cols = [{"fieldname": "amount", "fieldtype": "Currency"}]
+		rows = [{"amount": 100.0}]
+		with tempfile.TemporaryDirectory() as tmpdir:
+			with _diff_oracle_cache(tmpdir) as cache:
+				cache.get_or_run("Gross Profit", filters, lambda: (cols, rows))
+				key = cache.key("Gross Profit", filters)
+				with self.assertRaises(perf_parity.OracleCacheDriftError):
+					cache.cache.get(key, expected_db_fingerprint="dbfp-different")
+				with self.assertRaises(perf_parity.OracleCacheDriftError):
+					cache.cache.get(key, expected_source_sha256="gp-source-sha-different")
+				drifted_precision = dict(cache.precision_settings)
+				drifted_precision["currency_precision"] = 2
+				with self.assertRaises(perf_parity.OracleCacheDriftError):
+					cache.cache.get(key, expected_precision=drifted_precision)
+
+				manifest = json.loads((Path(tmpdir) / "manifest.json").read_text(encoding="utf-8"))
+				entry = next(iter(manifest["entries"].values()))
+				payload_path = Path(tmpdir) / entry["payload_path"]
+				payload_path.write_text(payload_path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+				with self.assertRaises(perf_parity.OracleCacheDriftError):
+					cache.cache.get(key)
+
+	def test_diff_oracle_cache_pinned_replay_refuses_to_extend(self):
+		import hashlib
+
+		filters = {"company": "Khit Me Distribution", "group_by": "Warehouse"}
+		cols = [{"fieldname": "qty", "fieldtype": "Float"}]
+		rows = [{"qty": 2.5}]
+		with tempfile.TemporaryDirectory() as tmpdir:
+			cache_dir = Path(tmpdir) / "cache"
+			manifest_path = Path(tmpdir) / "trust" / "manifest.json"
+			with _diff_oracle_cache(cache_dir, manifest_path=manifest_path) as writer:
+				_, _, hit = writer.get_or_run("Gross Profit", filters, lambda: (copy.deepcopy(cols), copy.deepcopy(rows)))
+				self.assertFalse(hit)
+			pin = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+			pinned_manifest_bytes = manifest_path.read_bytes()
+
+			with _diff_oracle_cache(cache_dir, manifest_path=manifest_path, manifest_sha256=pin) as reader:
+				live_calls = []
+
+				def unexpected_live():
+					live_calls.append("unexpected")
+					return cols, rows
+
+				_, _, hit = reader.get_or_run("Gross Profit", filters, unexpected_live)
+				self.assertTrue(hit)
+				self.assertEqual(live_calls, [])
+				missed_filters = dict(filters, include_returned_invoices=1)
+				_, _, miss_hit = reader.get_or_run("Gross Profit", missed_filters, unexpected_live)
+				self.assertFalse(miss_hit)
+				self.assertEqual(live_calls, ["unexpected"])
+				with self.assertRaises(perf_parity.OracleCacheDriftError):
+					reader.cache.put(reader.key("Gross Profit", missed_filters), cols, rows)
+				self.assertEqual(manifest_path.read_bytes(), pinned_manifest_bytes)
+				manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+				self.assertEqual(len(manifest["entries"]), 1)
+
+	def test_oracle_cache_cli_flags_and_validation(self):
+		args = rod.parse_args([])
+		self.assertIsNone(args.oracle_cache_dir)
+		self.assertIsNone(args.oracle_manifest)
+		self.assertIsNone(args.oracle_manifest_sha256)
+		args = rod.parse_args(["--oracle-cache-dir", "cache", "--oracle-manifest", "trust/manifest.json", "--oracle-manifest-sha256", "a" * 64])
+		self.assertEqual(args.oracle_cache_dir, "cache")
+		self.assertEqual(args.oracle_manifest, "trust/manifest.json")
+		self.assertEqual(args.oracle_manifest_sha256, "a" * 64)
+		for argv in (
+			["--oracle-manifest-sha256", "a" * 64],
+			["--oracle-manifest", "trust/manifest.json"],
+		):
+			with self.subTest(argv=argv), mock.patch("sys.stderr", new=io.StringIO()):
+				with self.assertRaises(SystemExit):
+					rod.parse_args(argv)
+
+	def test_launch_sidecar_mounts_oracle_cache_and_rewrites_inner_paths(self):
+		import types
+
+		with tempfile.TemporaryDirectory() as tmpdir:
+			cache_dir = Path(tmpdir) / "cache"
+			manifest = Path(tmpdir) / "trust" / "manifest.json"
+			args = rod.parse_args(
+				[
+					"--sections",
+					"gp",
+					"sb",
+					"--oracle-cache-dir",
+					str(cache_dir),
+					"--oracle-manifest",
+					str(manifest),
+					"--oracle-manifest-sha256",
+					"a" * 64,
+				]
+			)
+			completed = types.SimpleNamespace(returncode=0)
+			with mock.patch.object(rod, "_read_perf_env", return_value={}), mock.patch.object(
+				perf_parity, "prepare_sidecar_oracle_cache_dir", return_value=str(cache_dir)
+			) as cache_prep, mock.patch.object(
+				perf_parity, "prepare_sidecar_oracle_manifest_dir", return_value=(str(manifest.parent), manifest.name)
+			) as manifest_prep, mock.patch.object(rod.subprocess, "run", return_value=completed) as run:
+				self.assertEqual(rod.launch_in_sidecar(args), 0)
+			cache_prep.assert_called_once_with(str(cache_dir))
+			manifest_prep.assert_called_once_with(str(manifest), str(cache_dir))
+			cmd = run.call_args.args[0]
+			mounts = [cmd[idx + 1] for idx, token in enumerate(cmd[:-1]) if token == "-v"]
+			self.assertTrue(any(mount.endswith(":/tmp/khitmee-oracle-cache") for mount in mounts), mounts)
+			self.assertTrue(any(mount.endswith(":/tmp/khitmee-oracle-manifest") for mount in mounts), mounts)
+			self.assertEqual(cmd[cmd.index("--oracle-cache-dir") + 1], "/tmp/khitmee-oracle-cache")
+			self.assertEqual(cmd[cmd.index("--oracle-manifest") + 1], "/tmp/khitmee-oracle-manifest/manifest.json")
+			self.assertEqual(cmd[cmd.index("--oracle-manifest-sha256") + 1], "a" * 64)
 
 
 if __name__ == "__main__":

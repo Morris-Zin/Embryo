@@ -1,0 +1,1018 @@
+{
+  "source": "/srv/khitmee-w2-throughput/runs/r100-lockprobe.jsonl",
+  "analysis_window_utc": [
+    "2026-12-11T06:08:32Z",
+    "2026-12-11T06:12:20Z"
+  ],
+  "poll_interval_seconds": 0.2,
+  "samples_in_window": 1127,
+  "samples_with_any_wait": 132,
+  "wait_rows": 268,
+  "object_sample_counts": [
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "samples": 182,
+      "estimated_wait_seconds": 36.4
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "samples": 42,
+      "estimated_wait_seconds": 8.4
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "samples": 38,
+      "estimated_wait_seconds": 7.6
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X"
+      ],
+      "samples": 6,
+      "estimated_wait_seconds": 1.2
+    }
+  ],
+  "object_requester_blocker_sample_counts": [
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 107,
+      "estimated_wait_seconds": 21.4
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 38,
+      "estimated_wait_seconds": 7.6
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 29,
+      "estimated_wait_seconds": 5.8
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 29,
+      "estimated_wait_seconds": 5.8
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "unknown",
+      "samples": 17,
+      "estimated_wait_seconds": 3.4
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "rust_edge",
+      "samples": 12,
+      "estimated_wait_seconds": 2.4
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 11,
+      "estimated_wait_seconds": 2.2
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 6,
+      "estimated_wait_seconds": 1.2
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "unknown",
+      "blocker": "rust_edge",
+      "samples": 5,
+      "estimated_wait_seconds": 1.0
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 4,
+      "estimated_wait_seconds": 0.8
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "unknown",
+      "samples": 1,
+      "estimated_wait_seconds": 0.2
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "unknown",
+      "samples": 1,
+      "estimated_wait_seconds": 0.2
+    }
+  ],
+  "lock_data_top": [
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 68,
+      "estimated_wait_seconds": 13.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 29,
+      "estimated_wait_seconds": 5.8
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'ACC-SINV-2026-'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 23,
+      "estimated_wait_seconds": 4.6
+    },
+    {
+      "table": "`tabStock Ledger Entry`",
+      "data": "0x99BB96BA27033A7A, '65d7da2d36'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 14,
+      "estimated_wait_seconds": 2.8
+    },
+    {
+      "table": "`tabStock Ledger Entry`",
+      "data": "0x99BB96B9B401C393, '4c2dad854b'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 12,
+      "estimated_wait_seconds": 2.4
+    },
+    {
+      "table": "`tabStock Ledger Entry`",
+      "data": "0x99BB96B9E70309A6, '3a43a65b45'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 12,
+      "estimated_wait_seconds": 2.4
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 11,
+      "estimated_wait_seconds": 2.2
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00010'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 11,
+      "estimated_wait_seconds": 2.2
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00044'",
+      "requester": "python_backend",
+      "blocker": "rust_edge",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00001'",
+      "requester": "rust_edge",
+      "blocker": "unknown",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00072'",
+      "requester": "rust_edge",
+      "blocker": "unknown",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'MAT-STE-2026-'",
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "samples": 8,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00004'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 7,
+      "estimated_wait_seconds": 1.4
+    },
+    {
+      "table": "`tabStock Ledger Entry`",
+      "data": "supremum pseudo-record",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 6,
+      "estimated_wait_seconds": 1.2
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'MAT-STE-2026-'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 6,
+      "estimated_wait_seconds": 1.2
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00072'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 5,
+      "estimated_wait_seconds": 1.0
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00044'",
+      "requester": "unknown",
+      "blocker": "rust_edge",
+      "samples": 5,
+      "estimated_wait_seconds": 1.0
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-00028'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 5,
+      "estimated_wait_seconds": 1.0
+    },
+    {
+      "table": "`tabItem`",
+      "data": "'KM-02349'",
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "samples": 5,
+      "estimated_wait_seconds": 1.0
+    },
+    {
+      "table": "`tabSeries`",
+      "data": "'ACC-SINV-2026-'",
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "samples": 4,
+      "estimated_wait_seconds": 0.8
+    }
+  ],
+  "episodes": [
+    {
+      "count": 18,
+      "first": 1796969423.005883,
+      "last": 1796969426.431665,
+      "obj": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT `current` FROM `tabSeries` WHERE `name` = 'ACC-SINV-2026-' FOR UPDATE",
+      "blocking_query": "",
+      "data": "'ACC-SINV-2026-'",
+      "estimated_wait_seconds": 3.6,
+      "observed_span_seconds": 3.63
+    },
+    {
+      "count": 15,
+      "first": 1796969423.609242,
+      "last": 1796969426.431665,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "SELECT * FROM `tabUOM Conversion Detail` WHERE `parent`= 'KM-02326' AND `parenttype`= 'Item' AND `parentfield`= 'uoms' ORDER BY `idx` ASC",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 3.0,
+      "observed_span_seconds": 3.02
+    },
+    {
+      "count": 14,
+      "first": 1796969439.324338,
+      "last": 1796969440.535758,
+      "obj": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `vouc",
+      "blocking_query": "",
+      "data": "0x99BB96BA27033A7A, '65d7da2d36'",
+      "estimated_wait_seconds": 2.8,
+      "observed_span_seconds": 1.41
+    },
+    {
+      "count": 12,
+      "first": 1796969332.154099,
+      "last": 1796969333.161948,
+      "obj": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `vouc",
+      "blocking_query": "",
+      "data": "0x99BB96B9B401C393, '4c2dad854b'",
+      "estimated_wait_seconds": 2.4,
+      "observed_span_seconds": 1.21
+    },
+    {
+      "count": 12,
+      "first": 1796969379.290045,
+      "last": 1796969380.297284,
+      "obj": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "INSERT INTO `tabStock Ledger Entry` ( `name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `vouc",
+      "blocking_query": "",
+      "data": "0x99BB96B9E70309A6, '3a43a65b45'",
+      "estimated_wait_seconds": 2.4,
+      "observed_span_seconds": 1.21
+    },
+    {
+      "count": 11,
+      "first": 1796969424.415067,
+      "last": 1796969426.431665,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "SELECT * FROM `tabStock Ledger Entry` WHERE `item_code`='KM-00019' AND `warehouse`='Dist Hub 1 - KMD' AND `is_cancelled`=0 AND (`posting_datetime`<'2026-12-11 11:40:22.391336' OR (`posting_datetime`='2026-12-11 11:40:22.",
+      "data": "'KM-00010'",
+      "estimated_wait_seconds": 2.2,
+      "observed_span_seconds": 2.22
+    },
+    {
+      "count": 9,
+      "first": 1796969425.019133,
+      "last": 1796969426.633231,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "rust_edge",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.8,
+      "observed_span_seconds": 1.81
+    },
+    {
+      "count": 9,
+      "first": 1796969467.584082,
+      "last": 1796969469.19549,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "python_backend",
+      "br": "python_backend",
+      "requesting_query": "SELECT name FROM `tabItem` WHERE name IN ('KM-00001', 'KM-00002', 'KM-00003', 'KM-00004', 'KM-00005', 'KM-00006', 'KM-00114', 'KM-00115', 'KM-00120', 'KM-00121', 'KM-00122', 'KM-00123', 'KM-00125', 'KM-00412', 'KM-00763'",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.8,
+      "observed_span_seconds": 1.81
+    },
+    {
+      "count": 8,
+      "first": 1796969357.728616,
+      "last": 1796969359.139484,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "python_backend",
+      "br": "rust_edge",
+      "requesting_query": "SELECT name FROM `tabItem` WHERE name IN ('KM-00020', 'KM-00021', 'KM-00022', 'KM-00023', 'KM-00024', 'KM-00026', 'KM-00027', 'KM-00040', 'KM-00044', 'KM-00045', 'KM-00046', 'KM-00047', 'KM-00056', 'KM-00057', 'KM-00070'",
+      "blocking_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "data": "'KM-00044'",
+      "estimated_wait_seconds": 1.6,
+      "observed_span_seconds": 1.61
+    },
+    {
+      "count": 8,
+      "first": 1796969358.735976,
+      "last": 1796969360.146426,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "unknown",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.6,
+      "observed_span_seconds": 1.61
+    },
+    {
+      "count": 8,
+      "first": 1796969358.735976,
+      "last": 1796969360.146426,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "unknown",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00072'",
+      "estimated_wait_seconds": 1.6,
+      "observed_span_seconds": 1.61
+    },
+    {
+      "count": 8,
+      "first": 1796969425.019133,
+      "last": 1796969426.431665,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.6,
+      "observed_span_seconds": 1.61
+    },
+    {
+      "count": 7,
+      "first": 1796969464.551198,
+      "last": 1796969465.759563,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00004'",
+      "estimated_wait_seconds": 1.4,
+      "observed_span_seconds": 1.41
+    },
+    {
+      "count": 7,
+      "first": 1796969465.961143,
+      "last": 1796969467.17949,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "rust_edge",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "(SELECT 22 AS `__rs`, `item_code`, `warehouse`, `qty_after_transaction`, `valuation_rate`, `stock_value`, `stock_queue`, `posting_datetime`, `is_adjustment_entry` FROM `tabStock Ledger Entry` FORCE INDEX (`item_code_ware",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.4,
+      "observed_span_seconds": 1.42
+    },
+    {
+      "count": 6,
+      "first": 1796969392.177272,
+      "last": 1796969393.185937,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.2,
+      "observed_span_seconds": 1.21
+    },
+    {
+      "count": 6,
+      "first": 1796969466.163057,
+      "last": 1796969467.17949,
+      "obj": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT `current` FROM `tabSeries` WHERE `name` = 'MAT-STE-2026-' FOR UPDATE",
+      "blocking_query": "",
+      "data": "'MAT-STE-2026-'",
+      "estimated_wait_seconds": 1.2,
+      "observed_span_seconds": 1.22
+    },
+    {
+      "count": 6,
+      "first": 1796969469.597959,
+      "last": 1796969470.604775,
+      "obj": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "python_backend",
+      "br": "python_backend",
+      "requesting_query": "SELECT `current` FROM `tabSeries` WHERE `name`='MAT-STE-2026-' FOR UPDATE",
+      "blocking_query": "",
+      "data": "'MAT-STE-2026-'",
+      "estimated_wait_seconds": 1.2,
+      "observed_span_seconds": 1.21
+    },
+    {
+      "count": 5,
+      "first": 1796969357.728616,
+      "last": 1796969358.534708,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.0,
+      "observed_span_seconds": 1.01
+    },
+    {
+      "count": 5,
+      "first": 1796969357.728616,
+      "last": 1796969358.534708,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00072'",
+      "estimated_wait_seconds": 1.0,
+      "observed_span_seconds": 1.01
+    },
+    {
+      "count": 5,
+      "first": 1796969359.340835,
+      "last": 1796969360.146426,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "unknown",
+      "br": "rust_edge",
+      "requesting_query": "SELECT name FROM `tabItem` WHERE name IN ('KM-00020', 'KM-00021', 'KM-00022', 'KM-00023', 'KM-00024', 'KM-00026', 'KM-00027', 'KM-00040', 'KM-00044', 'KM-00045', 'KM-00046', 'KM-00047', 'KM-00056', 'KM-00057', 'KM-00070'",
+      "blocking_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "data": "'KM-00044'",
+      "estimated_wait_seconds": 1.0,
+      "observed_span_seconds": 1.01
+    },
+    {
+      "count": 5,
+      "first": 1796969387.547894,
+      "last": 1796969388.352675,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00028'",
+      "estimated_wait_seconds": 1.0,
+      "observed_span_seconds": 1.0
+    },
+    {
+      "count": 5,
+      "first": 1796969425.623514,
+      "last": 1796969426.431665,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-02349'",
+      "estimated_wait_seconds": 1.0,
+      "observed_span_seconds": 1.01
+    },
+    {
+      "count": 5,
+      "first": 1796969428.444577,
+      "last": 1796969429.251312,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 1.0,
+      "observed_span_seconds": 1.01
+    },
+    {
+      "count": 4,
+      "first": 1796969416.540223,
+      "last": 1796969417.144704,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 0.8,
+      "observed_span_seconds": 0.8
+    },
+    {
+      "count": 4,
+      "first": 1796969417.547202,
+      "last": 1796969418.153095,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 0.8,
+      "observed_span_seconds": 0.81
+    },
+    {
+      "count": 4,
+      "first": 1796969439.928419,
+      "last": 1796969440.535758,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 0.8,
+      "observed_span_seconds": 0.81
+    },
+    {
+      "count": 4,
+      "first": 1796969448.220542,
+      "last": 1796969448.826438,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00054'",
+      "estimated_wait_seconds": 0.8,
+      "observed_span_seconds": 0.81
+    },
+    {
+      "count": 3,
+      "first": 1796969328.130192,
+      "last": 1796969328.532838,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "INSERT INTO `tabStock Ledger Entry` (`name`, `owner`, `creation`, `modified`, `modified_by`, `docstatus`, `idx`, `item_code`, `warehouse`, `posting_date`, `posting_time`, `posting_datetime`, `is_adjustment_entry`, `auto_",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 0.6,
+      "observed_span_seconds": 0.6
+    },
+    {
+      "count": 3,
+      "first": 1796969415.5324,
+      "last": 1796969415.936536,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "rust_edge",
+      "br": "python_backend",
+      "requesting_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "blocking_query": "",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 0.6,
+      "observed_span_seconds": 0.6
+    },
+    {
+      "count": 3,
+      "first": 1796969415.734289,
+      "last": 1796969416.137867,
+      "obj": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "rr": "python_backend",
+      "br": "rust_edge",
+      "requesting_query": "SELECT name FROM `tabItem` WHERE name IN ('KM-00001', 'KM-00002', 'KM-00003', 'KM-00008', 'KM-00009', 'KM-00010', 'KM-00011', 'KM-00012', 'KM-00013', 'KM-00018', 'KM-00019', 'KM-00080', 'KM-00081', 'KM-00082', 'KM-00083'",
+      "blocking_query": "SELECT 1 AS `__rs`, `name`, `item_code`, `item_name`, `description`, `item_group`, `brand`, `stock_uom`, `disabled`, `has_variants`, `is_stock_item`, `is_sales_item`, `is_fixed_asset`, `has_serial_no`, `has_batch_no`, `a",
+      "data": "'KM-00001'",
+      "estimated_wait_seconds": 0.6,
+      "observed_span_seconds": 0.6
+    }
+  ],
+  "episode_count_by_object_requester_blocker": [
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "episodes": 24,
+      "estimated_wait_seconds": 21.4
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X,GAP"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "episodes": 3,
+      "estimated_wait_seconds": 7.6
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "episodes": 11,
+      "estimated_wait_seconds": 5.8
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "episodes": 4,
+      "estimated_wait_seconds": 5.8
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "unknown",
+      "episodes": 3,
+      "estimated_wait_seconds": 3.4
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "rust_edge",
+      "episodes": 3,
+      "estimated_wait_seconds": 2.4
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "episodes": 2,
+      "estimated_wait_seconds": 2.2
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "python_backend",
+      "episodes": 2,
+      "estimated_wait_seconds": 1.6
+    },
+    {
+      "object": [
+        "`tabStock Ledger Entry`",
+        "creation",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "python_backend",
+      "episodes": 3,
+      "estimated_wait_seconds": 1.2
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "unknown",
+      "blocker": "rust_edge",
+      "episodes": 1,
+      "estimated_wait_seconds": 1.0
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "rust_edge",
+      "blocker": "rust_edge",
+      "episodes": 2,
+      "estimated_wait_seconds": 0.8
+    },
+    {
+      "object": [
+        "`tabItem`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "unknown",
+      "episodes": 1,
+      "estimated_wait_seconds": 0.2
+    },
+    {
+      "object": [
+        "`tabSeries`",
+        "PRIMARY",
+        "X"
+      ],
+      "requester": "python_backend",
+      "blocker": "unknown",
+      "episodes": 1,
+      "estimated_wait_seconds": 0.2
+    }
+  ],
+  "notes": [
+    "Each row is an instantaneous poll, so samples times 0.2 s approximate observed wait occupancy; very short waits can be missed.",
+    "localhost is the Rust Edge because it uses the MariaDB unix socket; 172.31.0.5 was the Python backend container address during this run.",
+    "Empty blocking_host occurs when the blocking transaction/connection disappears between polls; unknown rows are conservative."
+  ]
+}

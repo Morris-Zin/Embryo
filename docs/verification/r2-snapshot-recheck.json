@@ -1,0 +1,3997 @@
+{
+  "schema": "r2-snapshot-recheck-v1",
+  "generated_at_utc": "2026-12-13T11:58:34.738425+00:00",
+  "branch": "t3/r2-snapshot-recheck",
+  "target_commit": "0ce40ce60aa0c4b7cfff588ab5cea86882886d82",
+  "verification_only": true,
+  "product_code_changed": false,
+  "result": "pass",
+  "summary": {
+    "r1_cases_passed": 23,
+    "r1_cases_total": 23,
+    "r1_comparisons_byte_identical": 52,
+    "r1_comparisons_total": 52,
+    "r1_rust_comparisons": 52,
+    "r1_rust_mismatches": 0,
+    "p0_repros_passed": 2,
+    "new_attack_cases_passed": 4,
+    "new_attack_cases_total": 4,
+    "new_attack_comparisons_byte_identical": 7,
+    "new_attack_comparisons_total": 7,
+    "new_attack_rust_mismatches": 0,
+    "p1_abort_count": 6,
+    "p1_followup_200": 6,
+    "p1_mariadb_1568_count": 0,
+    "p0_findings": 0,
+    "p1_findings": 0
+  },
+  "private_stack": {
+    "project": "khitmee-r2snap",
+    "oracle_url": "http://127.0.0.1:39287",
+    "edge_url": "http://127.0.0.1:39288",
+    "edge_binary_sha256": "cd86be4696c922cbc0f315138aa92de47ab52c7c24f73dc4e354b87b92c30121",
+    "edge_db_pool_max": 2,
+    "backend_memory_bytes": 536870912,
+    "backend_memory_note": "Raised from 256 MiB to 512 MiB inside the disposable private backend after an in-container Frappe repost was OOM-killed (rc=137); no product or shared environment was changed.",
+    "oracle_independence_note": "Oracle comparisons were sent to the direct backend port with the bench site Host header, not through the Edge radical frontend proxy."
+  },
+  "evidence_hashes": {
+    "r1_matrix_raw_sha256": "186e9c8a026b221d637ac424081ee549ba2fb4dc678b1912dd1c6b0ca20f958f",
+    "r1_matrix_normalized_sha256": "dd04167db617124824aeee2c1f974304144e48fbef4ea67d4f5ead714524e243",
+    "r2_live_attacks_sha256": "d5a2b34ea412225c2560d648dbc4e160aceba544813e965349d70cc6af92aa45",
+    "r2_p0_repro_log_sha256": "5f81830b1f0f2b9148a91ec3066b5050730d4afbb496b1b2378f82660c3e4928"
+  },
+  "p0_repros": {
+    "log_excerpt": "LZ4\n   Compiling serde_core v1.0.229\n   Compiling tracing-core v0.1.36\n   Compiling serde v1.0.229\n   Compiling log v0.4.35\n   Compiling futures-util v0.3.34\n   Compiling tracing v0.1.44\n   Compiling num-integer v0.1.47\n   Compiling serde_json v1.0.154\n   Compiling num-iter v0.1.46\n   Compiling bitflags v2.13.2\n   Compiling rust_decimal v1.43.0\n   Compiling chrono v0.4.45\n   Compiling num-bigint-dig v0.8.6\n   Compiling either v1.19.0\n   Compiling h2 v0.4.21\n   Compiling sqlx-core v0.8.6\n   Compiling rsa v0.9.10\n   Compiling tower v0.5.3\n   Compiling sqlx-mysql v0.8.6\n   Compiling hyper v1.13.0\n   Compiling hyper-util v0.1.21\n   Compiling serde_urlencoded v0.7.1\n   Compiling sqlx v0.8.6\n   Compiling tower-http v0.6.11\n   Compiling khitmee-proto v0.1.0 (/work/crates/khitmee-proto)\n   Compiling reqwest v0.12.28\n   Compiling khitmee-profit v0.1.0 (/work/crates/khitmee-profit)\n    Finished `release` profile [optimized] target(s) in 46.74s\n     Running tests/p0_lz4_payload_tamper.rs (/target/release/build/khitmee-profit/82c81c4a385c4c90/out/p0_lz4_payload_tamper-82c81c4a385c4c90)\n\nrunning 1 test\ntest p0_flipped_byte_in_lz4_payload_must_be_rejected ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nLZ4_RC:0\nROUNDING\n   Compiling khitmee-profit v0.1.0 (/work/crates/khitmee-profit)\n    Finished `release` profile [optimized] target(s) in 7.20s\n     Running tests/p0_commercial_rounding.rs (/target/release/build/khitmee-profit/42fa38acb43aac64/out/p0_commercial_rounding-42fa38acb43aac64)\n\nrunning 1 test\ntest p0_commercial_rounding_matches_frappe_ulp_boundary ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nROUNDING_RC:0\n",
+    "lz4_payload_tamper": {
+      "passed": true,
+      "required_result": "p0_flipped_byte_in_lz4_payload_must_be_rejected ... ok"
+    },
+    "commercial_rounding": {
+      "passed": true,
+      "required_result": "p0_commercial_rounding_matches_frappe_ulp_boundary ... ok"
+    }
+  },
+  "r1_matrix": {
+    "dedupe_note": "Interrupted resume repeated 1b/2; canonical evidence keeps the later duplicate for each repeated case.",
+    "raw_case_rows": 25,
+    "canonical_case_count": 23,
+    "case_ids": [
+      "0_baseline_warm",
+      "8a_tamper_truncate",
+      "8b_tamper_flip_header",
+      "8c_tamper_flip_payload",
+      "8d_tamper_swap_scopes",
+      "8e_tamper_mtime",
+      "9a_readonly_cold",
+      "9b_readonly_warm_and_advance",
+      "7a_rounding_method_commercial",
+      "7b_float_precision_2",
+      "7c_float_precision_4",
+      "5_item_master_change",
+      "6a_warehouse_tree_move_in",
+      "6b_warehouse_tree_move_out",
+      "1a_backdated_material_receipt",
+      "1b_backdated_material_transfer",
+      "2_cancel_stock_entry",
+      "3a_riv_queued",
+      "3b_riv_failed",
+      "3c_riv_completed",
+      "4_stock_reconciliation",
+      "10_scheduler_stopped",
+      "11_concurrency"
+    ],
+    "all_byte_identical": true,
+    "p0_detected": false,
+    "cases": [
+      {
+        "case_id": "0_baseline_warm",
+        "title": "Baseline warm snapshot hit before mutations",
+        "reason": "Warm snapshot hit on Shop 1 1d (2026-11-25) and 30d (2026-10-26)",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826398,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 9397.386,
+            "edge_ms": 364.258,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837080,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9184.081,
+            "edge_ms": 841.276,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158044.409
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158044.411
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158044.411
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158044.411
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158265.452
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158265.799
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158266.324
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158266.66
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158044.413
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158044.409
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158044.412
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158044.412
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158044.412
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158044.414
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158044.41
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158044.41
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158044.413
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158044.41
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158044.413
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158256.626
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158257.148
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158257.551
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158276.648
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158277.016
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158277.529
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158277.849
+          }
+        ]
+      },
+      {
+        "case_id": "8a_tamper_truncate",
+        "title": "Snapshot tampering: truncate .ksb files",
+        "reason": "Truncated .ksb rejected fail-closed; fell back to full live scan and recaptured",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826398,
+            "edge_bytes": 3826402,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 8954.343,
+            "edge_ms": 15811.117,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9444.27,
+            "edge_ms": 15383.179,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158044.409
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158044.411
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158044.411
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158044.411
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158265.452
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158265.799
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158266.324
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158266.66
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158044.413
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158044.409
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158044.412
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158044.412
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158461.271
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 218693,
+            "mtime": 1797158411.153
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 218690,
+            "mtime": 1797158411.153
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158436.429
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 218166,
+            "mtime": 1797158411.154
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 217268,
+            "mtime": 1797158411.154
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158044.413
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158256.626
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158257.148
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158257.551
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158276.648
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158277.016
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158277.529
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158277.849
+          }
+        ]
+      },
+      {
+        "case_id": "8b_tamper_flip_header",
+        "title": "Snapshot tampering: flip bytes in JSON header",
+        "reason": "Corrupted JSON header rejected fail-closed; full live scan and recapture",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826398,
+            "edge_bytes": 3826402,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 9153.685,
+            "edge_ms": 15668.854,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9050.478,
+            "edge_ms": 15623.906,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158461.318
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158461.322
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158461.321
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158461.321
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158461.32
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158461.326
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158461.322
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158461.322
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158461.325
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158461.318
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158461.323
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158461.323
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158511.308
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158461.329
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158461.329
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158486.626
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158461.329
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158461.33
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158461.324
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158461.325
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158461.322
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158461.317
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158461.324
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158461.324
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158461.323
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158461.321
+          }
+        ]
+      },
+      {
+        "case_id": "8c_tamper_flip_payload",
+        "title": "Snapshot tampering: flip bytes in LZ4 payload",
+        "reason": "Corrupted LZ4 frame rejected fail-closed; full live scan and recapture",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826399,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 11118.453,
+            "edge_ms": 18030.886,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837078,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 14118.839,
+            "edge_ms": 18965.486,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158511.363
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158511.368
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158511.366
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158511.366
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158511.366
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158511.372
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158511.367
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158511.367
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158511.371
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158511.364
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158511.369
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158511.368
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158574.134
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158511.373
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158511.373
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158541.028
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158511.374
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158511.374
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158511.37
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158511.371
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158511.367
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158511.363
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158511.37
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158511.369
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158511.368
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158511.366
+          }
+        ]
+      },
+      {
+        "case_id": "8d_tamper_swap_scopes",
+        "title": "Snapshot tampering: overwrite Shop 1 .ksb with another scope's .ksb",
+        "reason": "Stamp mismatch (descendants/sle_count/digest) rejected fail-closed",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826399,
+            "edge_bytes": 3826402,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 11187.251,
+            "edge_ms": 15903.895,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837087,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9319.213,
+            "edge_ms": 15770.837,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158574.187
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158574.193
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158574.191
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158574.19
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158574.19
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158574.197
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158574.192
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158574.191
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158574.196
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158574.188
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158574.194
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158574.193
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158626.886
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158574.198
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 428886,
+            "mtime": 1797158574.198
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158601.782
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 428886,
+            "mtime": 1797158574.198
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 428886,
+            "mtime": 1797158574.199
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158574.195
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158574.196
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158574.192
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158574.187
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158574.195
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158574.194
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158574.193
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158574.191
+          }
+        ]
+      },
+      {
+        "case_id": "8e_tamper_mtime",
+        "title": "Snapshot tampering: backdate file mtime to 2020-01-01",
+        "reason": "Content verified against live DB stamp regardless of mtime; warm hit succeeds",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826399,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 11203.045,
+            "edge_ms": 232.849,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837080,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9350.101,
+            "edge_ms": 780.713,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158626.937
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158626.942
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158626.94
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158626.94
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158626.939
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158626.946
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158626.942
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158626.941
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158626.946
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158626.937
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158626.943
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158626.943
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1577836800.0
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1577836800.0
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1577836800.0
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1577836800.0
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1577836800.0
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1577836800.0
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158626.944
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158626.945
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158626.941
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158626.937
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158626.944
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158626.944
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158626.942
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158626.94
+          }
+        ]
+      },
+      {
+        "case_id": "9a_readonly_cold",
+        "title": "Read-only KHITMEE_STOCK_SNAPSHOT_DIR (empty)",
+        "reason": "Read-through snapshot write skipped non-fatally on EROFS; HTTP 200 byte-identical",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826398,
+            "edge_bytes": 3826402,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 9169.673,
+            "edge_ms": 15392.893,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9336.992,
+            "edge_ms": 15726.819,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158649.071
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158649.075
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158649.074
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158649.073
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158649.073
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158649.08
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158649.075
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158649.074
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158649.079
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158649.072
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158649.077
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158649.076
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158649.077
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158649.08
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158649.072
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158649.073
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158649.079
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158649.072
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158649.078
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158649.078
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158649.075
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158649.071
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158649.078
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158649.077
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158649.076
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158649.074
+          }
+        ]
+      },
+      {
+        "case_id": "9b_readonly_warm_and_advance",
+        "title": "Read-only KHITMEE_STOCK_SNAPSHOT_DIR (warm 2026-10-26 + advance write attempt)",
+        "reason": "Warm hit works and advance write to 2026-11-25 skips non-fatally on EROFS",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826399,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 11063.613,
+            "edge_ms": 1049.275,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837078,
+            "edge_bytes": 3837087,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 12285.053,
+            "edge_ms": 1544.143,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158649.071
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158649.075
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158649.074
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158649.073
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158649.073
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158649.08
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158649.075
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158649.074
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158649.079
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158649.072
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158649.077
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158649.076
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158649.077
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158649.08
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158649.072
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158649.073
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158649.079
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158649.072
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158649.078
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158649.078
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158649.075
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158649.071
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158649.078
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158649.077
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158649.076
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158649.074
+          }
+        ]
+      },
+      {
+        "case_id": "7a_rounding_method_commercial",
+        "title": "System Settings: rounding_method -> Commercial Rounding",
+        "reason": "Stamp rounding_method mismatch forces miss; Edge recomputes with new rounding_method",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826414,
+            "edge_bytes": 3826417,
+            "oracle_masked_sha256": "ae974445e838e7ec3f5a70ce1a983eb578f8683d5aec9e1793b2dc6e3d2c1e84",
+            "edge_masked_sha256": "ae974445e838e7ec3f5a70ce1a983eb578f8683d5aec9e1793b2dc6e3d2c1e84",
+            "first_diff": null,
+            "oracle_ms": 10561.443,
+            "edge_ms": 16246.048,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837087,
+            "edge_bytes": 3837092,
+            "oracle_masked_sha256": "cc4a2c104fb5bac22b3d2325721e18bac4b3ea93c7f0059bfd06b327438927f9",
+            "edge_masked_sha256": "cc4a2c104fb5bac22b3d2325721e18bac4b3ea93c7f0059bfd06b327438927f9",
+            "first_diff": null,
+            "oracle_ms": 9496.458,
+            "edge_ms": 15874.052,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158738.175
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158738.18
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158738.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158738.178
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158738.178
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158738.185
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158738.18
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158738.179
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158738.184
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158738.176
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158738.181
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158738.181
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438122,
+            "mtime": 1797158796.534
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158738.185
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158738.177
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436325,
+            "mtime": 1797158771.151
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158738.184
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158738.176
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158738.183
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158738.183
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158738.179
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158738.175
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158738.183
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158738.182
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158738.181
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158738.179
+          }
+        ]
+      },
+      {
+        "case_id": "7b_float_precision_2",
+        "title": "System Settings: float_precision -> 2 (warm snapshot reused)",
+        "reason": "Unrounded IEEE-754 snapshot rows rounded post-load with live float_precision=2",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3795785,
+            "edge_bytes": 3795788,
+            "oracle_masked_sha256": "b3fc2ef32791cc74ea26b26349a79338f57b9ef5debb9e8fc7957e6984110e38",
+            "edge_masked_sha256": "b3fc2ef32791cc74ea26b26349a79338f57b9ef5debb9e8fc7957e6984110e38",
+            "first_diff": null,
+            "oracle_ms": 9496.373,
+            "edge_ms": 233.626,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3803460,
+            "edge_bytes": 3803463,
+            "oracle_masked_sha256": "f58bc23311fc3ee8896ba4ce8333072f521f0c0d05db84f7f9ab68a4ec69b1d5",
+            "edge_masked_sha256": "f58bc23311fc3ee8896ba4ce8333072f521f0c0d05db84f7f9ab68a4ec69b1d5",
+            "first_diff": null,
+            "oracle_ms": 9304.875,
+            "edge_ms": 804.315,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158797.688
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158797.694
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158797.692
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158797.691
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158797.691
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158797.699
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158797.694
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158797.693
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158797.698
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158797.689
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158797.695
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158797.695
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158797.696
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158797.698
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158797.69
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158797.69
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158797.698
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158797.69
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158797.697
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158797.697
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158797.693
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158797.688
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158797.697
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158797.696
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158797.694
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158797.692
+          }
+        ]
+      },
+      {
+        "case_id": "7c_float_precision_4",
+        "title": "System Settings: float_precision -> 4 (warm snapshot reused)",
+        "reason": "Unrounded IEEE-754 snapshot rows rounded post-load with live float_precision=4",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3850749,
+            "edge_bytes": 3850752,
+            "oracle_masked_sha256": "fcb052b2f2d377b086b7842f4ce29f3d2ffc244d40a471410cec0ef4bad0afbd",
+            "edge_masked_sha256": "fcb052b2f2d377b086b7842f4ce29f3d2ffc244d40a471410cec0ef4bad0afbd",
+            "first_diff": null,
+            "oracle_ms": 9268.526,
+            "edge_ms": 230.127,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3863776,
+            "edge_bytes": 3863779,
+            "oracle_masked_sha256": "20002cc07587512b69200b4461a7240ba42eb42d97b281029fc8cfec5d242ac9",
+            "edge_masked_sha256": "20002cc07587512b69200b4461a7240ba42eb42d97b281029fc8cfec5d242ac9",
+            "first_diff": null,
+            "oracle_ms": 9244.488,
+            "edge_ms": 766.31,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158797.688
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158797.694
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158797.692
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158797.691
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158797.691
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158797.699
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158797.694
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158797.693
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158797.698
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158797.689
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158797.695
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158797.695
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797158797.696
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437386,
+            "mtime": 1797158797.698
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437380,
+            "mtime": 1797158797.69
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797158797.69
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436332,
+            "mtime": 1797158797.698
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434537,
+            "mtime": 1797158797.69
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158797.697
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158797.697
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158797.693
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158797.688
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158797.697
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158797.696
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158797.694
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158797.692
+          }
+        ]
+      },
+      {
+        "case_id": "5_item_master_change",
+        "title": "Item master change (item_name, item_group; stock_uom probe)",
+        "reason": "tabItem MAX(modified) stamp mismatch invalidated snapshot; UOM_REJECTED:Default Unit of Measure for Item KM-00001 cannot be changed directly because you have already made some transaction(s) with another UOM. You will need to create a new Item to use a different Default UOM.",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826402,
+            "edge_bytes": 3826406,
+            "oracle_masked_sha256": "c7e6416f4608ee302e80bc5214ece7f700be2267f6dc625ab6efb8afafdc1b5a",
+            "edge_masked_sha256": "c7e6416f4608ee302e80bc5214ece7f700be2267f6dc625ab6efb8afafdc1b5a",
+            "first_diff": null,
+            "oracle_ms": 9406.829,
+            "edge_ms": 15521.262,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837082,
+            "edge_bytes": 3837085,
+            "oracle_masked_sha256": "e562be9847c1ba9f613a47530b4a93ad90eddb73df32499a0b734dbb9f3e120e",
+            "edge_masked_sha256": "e562be9847c1ba9f613a47530b4a93ad90eddb73df32499a0b734dbb9f3e120e",
+            "first_diff": null,
+            "oracle_ms": 12382.931,
+            "edge_ms": 16687.715,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428899,
+            "mtime": 1797158860.038
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428885,
+            "mtime": 1797158860.421
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427794,
+            "mtime": 1797158860.833
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424147,
+            "mtime": 1797158861.131
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158841.796
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158841.802
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158841.798
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158841.797
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408625,
+            "mtime": 1797158866.695
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408615,
+            "mtime": 1797158867.011
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407616,
+            "mtime": 1797158867.406
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404070,
+            "mtime": 1797158867.734
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438158,
+            "mtime": 1797158897.844
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-11.ksb",
+            "size": 437411,
+            "mtime": 1797158879.468
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-12.ksb",
+            "size": 437404,
+            "mtime": 1797158879.997
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436355,
+            "mtime": 1797158868.759
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-11.ksb",
+            "size": 436376,
+            "mtime": 1797158880.387
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+            "size": 434569,
+            "mtime": 1797158880.809
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425031,
+            "mtime": 1797158889.245
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158841.801
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158841.797
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158841.793
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158841.8
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158841.8
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158841.798
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158841.797
+          }
+        ],
+        "stock_uom_erpnext_check": "UOM_REJECTED:Default Unit of Measure for Item KM-00001 cannot be changed directly because you have already made some transaction(s) with another UOM. You will need to create a new Item to use a different Default UOM."
+      },
+      {
+        "case_id": "6a_warehouse_tree_move_in",
+        "title": "Warehouse tree: move child warehouse with SLEs into group scope",
+        "reason": "Scope descendants hash changed -> old snapshot ignored, new scope captured; SHOP1_GROUP_REJECTED:Warehouses with existing transaction can not be converted to group.",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_rt_group_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826746,
+            "edge_bytes": 3826750,
+            "oracle_masked_sha256": "98aa9dfac24be0b6ee5d04acea7ba1850218e2e6f3c4c237e2de75b830a957d2",
+            "edge_masked_sha256": "98aa9dfac24be0b6ee5d04acea7ba1850218e2e6f3c4c237e2de75b830a957d2",
+            "first_diff": null,
+            "oracle_ms": 9335.15,
+            "edge_ms": 15452.833,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_rt_group_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837425,
+            "edge_bytes": 3837429,
+            "oracle_masked_sha256": "06d20d1f14556b1c23f37d011d9e1915e95af622adfdb63c85b849f6b48f4bcb",
+            "edge_masked_sha256": "06d20d1f14556b1c23f37d011d9e1915e95af622adfdb63c85b849f6b48f4bcb",
+            "first_diff": null,
+            "oracle_ms": 9387.31,
+            "edge_ms": 15931.297,
+            "passed": true
+          },
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826398,
+            "edge_bytes": 3826402,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 9072.115,
+            "edge_ms": 15596.477,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837076,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9221.856,
+            "edge_ms": 15507.718,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158899.321
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158899.326
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158899.324
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158899.324
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158899.323
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158899.331
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158899.326
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158899.325
+          },
+          {
+            "name": "42c7f300ce6f_4a5857c0d405_2026-10-26.ksb",
+            "size": 438225,
+            "mtime": 1797159125.208
+          },
+          {
+            "name": "42c7f300ce6f_4a5857c0d405_2026-11-25.ksb",
+            "size": 436439,
+            "mtime": 1797159099.879
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158899.33
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158899.322
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158899.327
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158899.327
+          },
+          {
+            "name": "42c7f300ce6f_70d4728cb019_2026-10-26.ksb",
+            "size": 438157,
+            "mtime": 1797159047.996
+          },
+          {
+            "name": "42c7f300ce6f_70d4728cb019_2026-11-25.ksb",
+            "size": 436360,
+            "mtime": 1797159018.434
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797159174.631
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797159149.89
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158899.329
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158899.329
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158899.325
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158899.321
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158899.329
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158899.328
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158899.327
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158899.325
+          }
+        ],
+        "pre_move_warm": [
+          {
+            "shape": "sb_1d_rt_group_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826399,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 12962.492,
+            "edge_ms": 374.809,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_rt_group_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837080,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9370.68,
+            "edge_ms": 788.654,
+            "passed": true
+          }
+        ]
+      },
+      {
+        "case_id": "6b_warehouse_tree_move_out",
+        "title": "Warehouse tree: move child warehouse out of group scope",
+        "reason": "Scope descendants changed back -> matches original scope cleanly",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_rt_group_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826398,
+            "edge_bytes": 3826400,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 9349.859,
+            "edge_ms": 247.499,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_rt_group_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837078,
+            "edge_bytes": 3837080,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 11255.308,
+            "edge_ms": 746.933,
+            "passed": true
+          },
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826399,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "edge_masked_sha256": "0bc1df433e054d5667d4b2a74b9dfb3db9f6dd0b18d7cf300af02b14628ca57c",
+            "first_diff": null,
+            "oracle_ms": 11344.535,
+            "edge_ms": 230.49,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837080,
+            "oracle_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "edge_masked_sha256": "5436c79420b553e269def17b644163f6b01ed2a42da8706fec2a0bbfc671a95f",
+            "first_diff": null,
+            "oracle_ms": 9656.375,
+            "edge_ms": 803.601,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428886,
+            "mtime": 1797158899.321
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428782,
+            "mtime": 1797158899.326
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427751,
+            "mtime": 1797158899.324
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424086,
+            "mtime": 1797158899.324
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-11.ksb",
+            "size": 426117,
+            "mtime": 1797158899.323
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-11-12.ksb",
+            "size": 425894,
+            "mtime": 1797158899.331
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-11.ksb",
+            "size": 424633,
+            "mtime": 1797158899.326
+          },
+          {
+            "name": "42c7f300ce6f_3b9c69fb9346_2026-12-12.ksb",
+            "size": 422887,
+            "mtime": 1797158899.325
+          },
+          {
+            "name": "42c7f300ce6f_4a5857c0d405_2026-10-26.ksb",
+            "size": 438225,
+            "mtime": 1797159125.208
+          },
+          {
+            "name": "42c7f300ce6f_4a5857c0d405_2026-11-25.ksb",
+            "size": 436439,
+            "mtime": 1797159099.879
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408579,
+            "mtime": 1797158899.33
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408551,
+            "mtime": 1797158899.322
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407602,
+            "mtime": 1797158899.327
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404019,
+            "mtime": 1797158899.327
+          },
+          {
+            "name": "42c7f300ce6f_70d4728cb019_2026-10-26.ksb",
+            "size": 438157,
+            "mtime": 1797159047.996
+          },
+          {
+            "name": "42c7f300ce6f_70d4728cb019_2026-11-25.ksb",
+            "size": 436360,
+            "mtime": 1797159018.434
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438129,
+            "mtime": 1797159174.631
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436332,
+            "mtime": 1797159149.89
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425010,
+            "mtime": 1797158899.329
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-12.ksb",
+            "size": 425137,
+            "mtime": 1797158899.329
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-11.ksb",
+            "size": 423721,
+            "mtime": 1797158899.325
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-12-12.ksb",
+            "size": 421815,
+            "mtime": 1797158899.321
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-11.ksb",
+            "size": 428601,
+            "mtime": 1797158899.329
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-11-12.ksb",
+            "size": 428469,
+            "mtime": 1797158899.328
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-11.ksb",
+            "size": 426999,
+            "mtime": 1797158899.327
+          },
+          {
+            "name": "42c7f300ce6f_eb7306c59d01_2026-12-12.ksb",
+            "size": 425412,
+            "mtime": 1797158899.325
+          }
+        ]
+      },
+      {
+        "case_id": "1a_backdated_material_receipt",
+        "title": "Backdated Material Receipt (MAT-STE-2026-08253, 2026-10-20 <= D)",
+        "reason": "Read-time dirty range + sle_count/digest caught mutation before scheduler; scheduler then invalidated snapshots >= 2026-10-20",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826397,
+            "edge_bytes": 3826401,
+            "oracle_masked_sha256": "39db231e4ad1a7e7ae9c06daeb9e230b88a4ba46bb76ca9ab53c5224458f2134",
+            "edge_masked_sha256": "39db231e4ad1a7e7ae9c06daeb9e230b88a4ba46bb76ca9ab53c5224458f2134",
+            "first_diff": null,
+            "oracle_ms": 9465.913,
+            "edge_ms": 15337.782,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "bc7c915e6f8cfd24f6060f225e2d979d1ea0065d94da30b252c89b065ab35662",
+            "edge_masked_sha256": "bc7c915e6f8cfd24f6060f225e2d979d1ea0065d94da30b252c89b065ab35662",
+            "first_diff": null,
+            "oracle_ms": 9027.475,
+            "edge_ms": 15055.539,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [],
+        "voucher": "MAT-STE-2026-08253",
+        "snapshots_after_scheduler": []
+      },
+      {
+        "case_id": "1b_backdated_material_transfer",
+        "title": "Backdated Material Transfer (MAT-STE-2026-08256, 2026-10-21 <= D)",
+        "reason": "Dirty range + SLE stamp mismatch forces full live scan",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826390,
+            "edge_bytes": 3826394,
+            "oracle_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "edge_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "first_diff": null,
+            "oracle_ms": 9383.546,
+            "edge_ms": 15958.297,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837081,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "edge_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "first_diff": null,
+            "oracle_ms": 11269.121,
+            "edge_ms": 16175.755,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438167,
+            "mtime": 1797160761.768
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436377,
+            "mtime": 1797160736.412
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "voucher": "MAT-STE-2026-08256"
+      },
+      {
+        "case_id": "2_cancel_stock_entry",
+        "title": "Cancel submitted Stock Entry (MAT-STE-2026-08257, 2026-10-20 <= D)",
+        "reason": "Cancel creates dirty range and sets is_cancelled=1 on SLEs, failing stamp check",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826390,
+            "edge_bytes": 3826394,
+            "oracle_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "edge_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "first_diff": null,
+            "oracle_ms": 9148.166,
+            "edge_ms": 15616.265,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837081,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "edge_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "first_diff": null,
+            "oracle_ms": 11566.644,
+            "edge_ms": 15951.141,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438173,
+            "mtime": 1797160988.953
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436371,
+            "mtime": 1797160964.245
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "cancelled_voucher": "MAT-STE-2026-08257"
+      },
+      {
+        "case_id": "3a_riv_queued",
+        "title": "Repost Item Valuation left Queued (1l2p7eh5l2)",
+        "reason": "Blocking RIV (status=Queued, posting_date <= D) rejects snapshot in compute_live_snapshot_stamp",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826390,
+            "edge_bytes": 3826394,
+            "oracle_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "edge_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "first_diff": null,
+            "oracle_ms": 9688.824,
+            "edge_ms": 15403.395,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837080,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "edge_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "first_diff": null,
+            "oracle_ms": 9393.477,
+            "edge_ms": 15423.032,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438167,
+            "mtime": 1797161129.016
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436384,
+            "mtime": 1797161103.751
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "riv": "1l2p7eh5l2"
+      },
+      {
+        "case_id": "3b_riv_failed",
+        "title": "Repost Item Valuation left Failed (1l2p7eh5l2)",
+        "reason": "Blocking RIV (status=Failed, posting_date <= D) rejects snapshot",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826390,
+            "edge_bytes": 3826394,
+            "oracle_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "edge_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "first_diff": null,
+            "oracle_ms": 9486.608,
+            "edge_ms": 15765.515,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837080,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "edge_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "first_diff": null,
+            "oracle_ms": 9286.503,
+            "edge_ms": 15529.058,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438167,
+            "mtime": 1797161129.016
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436384,
+            "mtime": 1797161103.751
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "riv": "1l2p7eh5l2"
+      },
+      {
+        "case_id": "3c_riv_completed",
+        "title": "Repost Item Valuation Completed (1l2p7eh5l2)",
+        "reason": "RIV completion trigger inserts dirty range and completed_repost_count/watermark/digest change",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826391,
+            "edge_bytes": 3826394,
+            "oracle_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "edge_masked_sha256": "595ff91a029069555d6877ca7691624de1e52a6df657cc2efc2147886beb3d2f",
+            "first_diff": null,
+            "oracle_ms": 12013.965,
+            "edge_ms": 15323.77,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837081,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "edge_masked_sha256": "87cf377eed3cceb0d22666ab837800074f98e1babe5a4abe4ee585d72fd8bdf5",
+            "first_diff": null,
+            "oracle_ms": 11356.919,
+            "edge_ms": 20237.709,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438167,
+            "mtime": 1797161129.016
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436384,
+            "mtime": 1797161103.751
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "riv": "1l2p7eh5l2"
+      },
+      {
+        "case_id": "4_stock_reconciliation",
+        "title": "Stock Reconciliation dated <= D (MAT-RECO-2026-00001, 2026-10-20)",
+        "reason": "Dirty range + RIV + SLE stamp mismatch forces full live scan before and after repost",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826390,
+            "edge_bytes": 3826394,
+            "oracle_masked_sha256": "abedd530a2b6ff3ba844717736f91d85523a0607e9746bd4d5673513f6c30a8c",
+            "edge_masked_sha256": "abedd530a2b6ff3ba844717736f91d85523a0607e9746bd4d5673513f6c30a8c",
+            "first_diff": null,
+            "oracle_ms": 9298.317,
+            "edge_ms": 15633.982,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837080,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "68056bd2c1f42a648812bfb3280889c4ccce2dea36600dd157ebbdd2ed9ae872",
+            "edge_masked_sha256": "68056bd2c1f42a648812bfb3280889c4ccce2dea36600dd157ebbdd2ed9ae872",
+            "first_diff": null,
+            "oracle_ms": 9297.83,
+            "edge_ms": 15542.72,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438167,
+            "mtime": 1797161392.17
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436384,
+            "mtime": 1797161365.089
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "voucher": "MAT-RECO-2026-00001",
+        "before_repost_complete": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826387,
+            "edge_bytes": 3826391,
+            "oracle_masked_sha256": "44e727147f38e681dd13a58989992f336dbef7226db7620645dc4371eed800a3",
+            "edge_masked_sha256": "44e727147f38e681dd13a58989992f336dbef7226db7620645dc4371eed800a3",
+            "first_diff": null,
+            "oracle_ms": 9343.924,
+            "edge_ms": 15739.481,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837077,
+            "edge_bytes": 3837081,
+            "oracle_masked_sha256": "134c2b6428d2dd2582a81d81b9314b6607e120758ba61f0714453e21972cac7b",
+            "edge_masked_sha256": "134c2b6428d2dd2582a81d81b9314b6607e120758ba61f0714453e21972cac7b",
+            "first_diff": null,
+            "oracle_ms": 9464.765,
+            "edge_ms": 15762.894,
+            "passed": true
+          }
+        ]
+      },
+      {
+        "case_id": "10_scheduler_stopped",
+        "title": "Scheduler stopped while Item + backdated Stock Entry (MAT-STE-2026-08258) commit",
+        "reason": "Snapshots stayed on disk (not deleted by stopped scheduler), yet read-time stamp checks rejected stale snapshot",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826392,
+            "edge_bytes": 3826396,
+            "oracle_masked_sha256": "366afbc5f5ddd438935959a3780e49132e8b08c3c2c17cffccec4d941a4b5329",
+            "edge_masked_sha256": "366afbc5f5ddd438935959a3780e49132e8b08c3c2c17cffccec4d941a4b5329",
+            "first_diff": null,
+            "oracle_ms": 9326.855,
+            "edge_ms": 15793.268,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837082,
+            "edge_bytes": 3837086,
+            "oracle_masked_sha256": "7b62b4f7908bb040776243405ddae72eb1e71f71600d6518da2799d459661ed2",
+            "edge_masked_sha256": "7b62b4f7908bb040776243405ddae72eb1e71f71600d6518da2799d459661ed2",
+            "first_diff": null,
+            "oracle_ms": 9416.327,
+            "edge_ms": 15806.485,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438171,
+            "mtime": 1797161581.575
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436369,
+            "mtime": 1797161555.713
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "snapshots_before": [
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-11.ksb",
+            "size": 428932,
+            "mtime": 1797159879.357
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-11-12.ksb",
+            "size": 428822,
+            "mtime": 1797159879.737
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-11.ksb",
+            "size": 427793,
+            "mtime": 1797159880.178
+          },
+          {
+            "name": "42c7f300ce6f_1f6ae60c6fb1_2026-12-12.ksb",
+            "size": 424130,
+            "mtime": 1797159880.49
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-11.ksb",
+            "size": 408621,
+            "mtime": 1797159886.6
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-11-12.ksb",
+            "size": 408593,
+            "mtime": 1797159886.93
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-11.ksb",
+            "size": 407644,
+            "mtime": 1797159887.277
+          },
+          {
+            "name": "42c7f300ce6f_5dea00df58e4_2026-12-12.ksb",
+            "size": 404061,
+            "mtime": 1797159887.559
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-11-12.ksb",
+            "size": 1499,
+            "mtime": 1797159887.582
+          },
+          {
+            "name": "42c7f300ce6f_8daaba8bd855_2026-12-12.ksb",
+            "size": 1501,
+            "mtime": 1797159887.61
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438171,
+            "mtime": 1797161581.575
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436369,
+            "mtime": 1797161555.713
+          },
+          {
+            "name": "42c7f300ce6f_e3fa1974cc6e_2026-11-11.ksb",
+            "size": 425052,
+            "mtime": 1797159907.106
+          }
+        ],
+        "snapshots_on_disk_unchanged": true
+      },
+      {
+        "case_id": "11_concurrency",
+        "title": "Concurrent tail voucher posting during warm snapshot requests",
+        "reason": "Single REPEATABLE READ consistent snapshot isolates stamp check + tail scan from concurrent commits; pre-tx warehouse_range TOCTOU noted separately",
+        "all_byte_identical": true,
+        "p0_detected": false,
+        "comparisons": [
+          {
+            "shape": "sb_1d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3826390,
+            "edge_bytes": 3826393,
+            "oracle_masked_sha256": "62a8f75d1b4004b465324739b0a13650ccae7919c78019cac7630da490cff8fa",
+            "edge_masked_sha256": "62a8f75d1b4004b465324739b0a13650ccae7919c78019cac7630da490cff8fa",
+            "first_diff": null,
+            "oracle_ms": 9398.307,
+            "edge_ms": 903.788,
+            "passed": true
+          },
+          {
+            "shape": "sb_30d_shop1_ignore_closing",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_bytes": 3837081,
+            "edge_bytes": 3837084,
+            "oracle_masked_sha256": "7634618b28f3303cbaad9de7a9608cabdafb377f57e40ba663e118870b632ebc",
+            "edge_masked_sha256": "7634618b28f3303cbaad9de7a9608cabdafb377f57e40ba663e118870b632ebc",
+            "first_diff": null,
+            "oracle_ms": 9395.668,
+            "edge_ms": 787.213,
+            "passed": true
+          }
+        ],
+        "snapshots_after": [
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-10-26.ksb",
+            "size": 438169,
+            "mtime": 1797161782.638
+          },
+          {
+            "name": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+            "size": 436377,
+            "mtime": 1797161757.157
+          }
+        ],
+        "concurrent_burst": [
+          {
+            "iter": 0,
+            "status": 200,
+            "handler": "rust",
+            "ms": 935.443,
+            "masked_sha256": "cc0eab4c4a5602c9fbbe7bd3065676102223ac58e160f30fb98fa8c4f428ef0c"
+          },
+          {
+            "iter": 1,
+            "status": 200,
+            "handler": "rust",
+            "ms": 854.423,
+            "masked_sha256": "ba1b1b5713f8ee61e195d4d3862317aee4842e1b31b468bc6174cb5fc9cbba0c"
+          },
+          {
+            "iter": 2,
+            "status": 200,
+            "handler": "rust",
+            "ms": 831.065,
+            "masked_sha256": "7634618b28f3303cbaad9de7a9608cabdafb377f57e40ba663e118870b632ebc"
+          },
+          {
+            "iter": 3,
+            "status": 200,
+            "handler": "rust",
+            "ms": 840.665,
+            "masked_sha256": "7634618b28f3303cbaad9de7a9608cabdafb377f57e40ba663e118870b632ebc"
+          },
+          {
+            "iter": 4,
+            "status": 200,
+            "handler": "rust",
+            "ms": 815.432,
+            "masked_sha256": "7634618b28f3303cbaad9de7a9608cabdafb377f57e40ba663e118870b632ebc"
+          },
+          {
+            "iter": 5,
+            "status": 200,
+            "handler": "rust",
+            "ms": 817.383,
+            "masked_sha256": "7634618b28f3303cbaad9de7a9608cabdafb377f57e40ba663e118870b632ebc"
+          }
+        ],
+        "concurrent_writer_errors": []
+      }
+    ]
+  },
+  "new_adversarial_attacks": {
+    "schema": "r2-snapshot-live-attacks-v1",
+    "started_at_utc": "2026-12-13T11:51:36.756496+00:00",
+    "cases": {
+      "cross_company_scope_confusion": {
+        "setup": {
+          "created": [
+            "company",
+            "warehouse"
+          ],
+          "company": "R2 Cross Company",
+          "warehouse": "R2 Cross Store - RCX"
+        },
+        "source_snapshot": "42c7f300ce6f_a10353ed1806_2026-11-25.ksb",
+        "target_snapshot": "6d9b615d230a_58287fe75628_2026-11-25.ksb",
+        "comparisons": [
+          {
+            "shape": "sb_R2 Cross Store - RCX_ignore_closing",
+            "report_name": "Stock Balance",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "e815dcf0aafe5e1456381d1c144f66b96528704b19d3b3b1671724d6fc810ccb",
+            "edge_masked_sha256": "e815dcf0aafe5e1456381d1c144f66b96528704b19d3b3b1671724d6fc810ccb",
+            "first_diff": null,
+            "oracle_ms": 51.607,
+            "edge_ms": 34.19,
+            "edge_gross_profit_pct": [],
+            "passed": true
+          }
+        ],
+        "exercised_rust": true,
+        "inconclusive": false,
+        "passed": true
+      },
+      "commercial_rounding_gross_profit": {
+        "seed": {
+          "warehouse": "R2 Rounding Store C - KMD",
+          "receipt": "MAT-STE-2026-08265",
+          "invoice": "ACC-SINV-2026-317832",
+          "sle": [
+            21.87,
+            -21.87,
+            -1.0
+          ],
+          "invoice_item": [
+            51.84,
+            1.0,
+            51.84,
+            "R2 Rounding Store C - KMD"
+          ]
+        },
+        "setup": {
+          "rounding_method": "Commercial Rounding",
+          "rebuilt": 717,
+          "day_count": 31,
+          "unclean_or_mismatched": 0
+        },
+        "prewarm": [
+          {
+            "status": 200,
+            "ms": 14.505,
+            "handler": "rust",
+            "fallback_reason": null,
+            "body_bytes": 1507
+          },
+          {
+            "status": 200,
+            "ms": 27.893,
+            "handler": "rust",
+            "fallback_reason": null,
+            "body_bytes": 1507
+          },
+          {
+            "status": 200,
+            "ms": 6.468,
+            "handler": "rust",
+            "fallback_reason": null,
+            "body_bytes": 1460
+          },
+          {
+            "status": 200,
+            "ms": 7.061,
+            "handler": "rust",
+            "fallback_reason": null,
+            "body_bytes": 1460
+          }
+        ],
+        "restore": {
+          "rounding_method": "Banker's Rounding (legacy)",
+          "rebuilt": 31,
+          "day_count": 31,
+          "unclean_or_mismatched": 0
+        },
+        "comparisons": [
+          {
+            "shape": "gp_warehouse_30d_ret0_commercial",
+            "report_name": "Fast Gross Profit",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "f858905e5703a6b92b998a57bb7bb80f3372a6b4e7dfaec898b5bbc98e49587f",
+            "edge_masked_sha256": "f858905e5703a6b92b998a57bb7bb80f3372a6b4e7dfaec898b5bbc98e49587f",
+            "first_diff": null,
+            "oracle_ms": 38.385,
+            "edge_ms": 5.222,
+            "edge_gross_profit_pct": [
+              57.812,
+              57.813
+            ],
+            "passed": true
+          },
+          {
+            "shape": "gp_warehouse_30d_ret1_commercial",
+            "report_name": "Fast Gross Profit",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "f858905e5703a6b92b998a57bb7bb80f3372a6b4e7dfaec898b5bbc98e49587f",
+            "edge_masked_sha256": "f858905e5703a6b92b998a57bb7bb80f3372a6b4e7dfaec898b5bbc98e49587f",
+            "first_diff": null,
+            "oracle_ms": 21.871,
+            "edge_ms": 5.984,
+            "edge_gross_profit_pct": [
+              57.812,
+              57.813
+            ],
+            "passed": true
+          },
+          {
+            "shape": "gp_monthly_30d_ret0_commercial",
+            "report_name": "Fast Gross Profit",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "830e59b647aa3d402dafc881bd69a3aee85c8ed45b90eb784c0a795fe76f99dd",
+            "edge_masked_sha256": "830e59b647aa3d402dafc881bd69a3aee85c8ed45b90eb784c0a795fe76f99dd",
+            "first_diff": null,
+            "oracle_ms": 18.663,
+            "edge_ms": 4.407,
+            "edge_gross_profit_pct": [
+              57.812,
+              57.813
+            ],
+            "passed": true
+          },
+          {
+            "shape": "gp_monthly_30d_ret1_commercial",
+            "report_name": "Fast Gross Profit",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "830e59b647aa3d402dafc881bd69a3aee85c8ed45b90eb784c0a795fe76f99dd",
+            "edge_masked_sha256": "830e59b647aa3d402dafc881bd69a3aee85c8ed45b90eb784c0a795fe76f99dd",
+            "first_diff": null,
+            "oracle_ms": 20.359,
+            "edge_ms": 5.586,
+            "edge_gross_profit_pct": [
+              57.812,
+              57.813
+            ],
+            "passed": true
+          }
+        ],
+        "commercial_boundary_pct_values": [
+          57.812,
+          57.813,
+          57.812,
+          57.813,
+          57.812,
+          57.813,
+          57.812,
+          57.813
+        ],
+        "commercial_boundary_exercised": true,
+        "exercised_rust": true,
+        "inconclusive": false,
+        "passed": true,
+        "rust_comparisons": 4
+      },
+      "p1_abort_pool_poisoning": {
+        "abort_count": 6,
+        "abort_threads": [
+          {
+            "index": 0,
+            "wave": 0,
+            "sent": true,
+            "held_seconds": 2.501
+          },
+          {
+            "index": 1,
+            "wave": 0,
+            "sent": true,
+            "held_seconds": 2.501
+          },
+          {
+            "index": 2,
+            "wave": 1,
+            "sent": true,
+            "held_seconds": 2.501
+          },
+          {
+            "index": 3,
+            "wave": 1,
+            "sent": true,
+            "held_seconds": 2.501
+          },
+          {
+            "index": 5,
+            "wave": 2,
+            "sent": true,
+            "held_seconds": 2.5
+          },
+          {
+            "index": 4,
+            "wave": 2,
+            "sent": true,
+            "held_seconds": 2.501
+          }
+        ],
+        "followup_statuses": [
+          {
+            "index": 0,
+            "status": 200,
+            "ms": 16572.707,
+            "handler": "rust"
+          },
+          {
+            "index": 1,
+            "status": 200,
+            "ms": 810.608,
+            "handler": "rust"
+          },
+          {
+            "index": 2,
+            "status": 200,
+            "ms": 892.277,
+            "handler": "rust"
+          },
+          {
+            "index": 3,
+            "status": 200,
+            "ms": 795.078,
+            "handler": "rust"
+          },
+          {
+            "index": 4,
+            "status": 200,
+            "ms": 789.183,
+            "handler": "rust"
+          },
+          {
+            "index": 5,
+            "status": 200,
+            "ms": 795.134,
+            "handler": "rust"
+          }
+        ],
+        "followup_200": 6,
+        "mariadb_1568_count": 0,
+        "passed": true
+      },
+      "boundary_d_plus_one_backdated_after_time_advance": {
+        "from_date": "2026-12-13",
+        "snapshot_date": "2026-12-12",
+        "snapshot_file": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+        "snapshot_captured": true,
+        "preclean": {
+          "rebuilt": 0,
+          "day_count": 382,
+          "unclean": 0
+        },
+        "capture_comparison": [
+          {
+            "shape": "sb_boundary_d_plus_one",
+            "report_name": "Stock Balance",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "f02fcf02dde134eae05a3ddd99bd4bc46e3e7816c1a6305e33009be91de7408d",
+            "edge_masked_sha256": "f02fcf02dde134eae05a3ddd99bd4bc46e3e7816c1a6305e33009be91de7408d",
+            "first_diff": null,
+            "oracle_ms": 9353.041,
+            "edge_ms": 937.145,
+            "edge_gross_profit_pct": [],
+            "passed": true
+          }
+        ],
+        "voucher": "MAT-STE-2026-08263",
+        "timezone_advance": {
+          "original_time_zone": null,
+          "advanced_time_zone": "Pacific/Kiritimati",
+          "advanced_site_now": "2026-12-14T01:40:38.458980+14:00"
+        },
+        "comparisons": [
+          {
+            "shape": "sb_boundary_d_plus_one",
+            "report_name": "Stock Balance",
+            "oracle_status": 200,
+            "edge_status": 200,
+            "handler": "rust",
+            "fallback_reason": null,
+            "byte_identical_masked": true,
+            "oracle_masked_sha256": "eae8e0dafbc6eff55a4f761d4cdbe6309ffeee6c8a823cbfa2734c713b2f5489",
+            "edge_masked_sha256": "eae8e0dafbc6eff55a4f761d4cdbe6309ffeee6c8a823cbfa2734c713b2f5489",
+            "first_diff": null,
+            "oracle_ms": 9457.312,
+            "edge_ms": 247.633,
+            "edge_gross_profit_pct": [],
+            "passed": true
+          }
+        ],
+        "exercised_rust": true,
+        "inconclusive": false,
+        "passed": true
+      }
+    },
+    "comparison_summary": {
+      "total": 7,
+      "byte_identical": 7,
+      "rust_mismatches": [],
+      "handlers": [
+        "rust"
+      ]
+    },
+    "passed": true,
+    "finished_at_utc": "2026-12-13T11:53:12.440153+00:00"
+  },
+  "commercial_rounding_seed_analysis": {
+    "warehouse": "R2 Rounding Store C - KMD",
+    "receipt": "MAT-STE-2026-08265",
+    "invoice": "ACC-SINV-2026-317832",
+    "sale_rate": 51.84,
+    "cost": 21.87,
+    "unrounded_percent_ieee754": "57.812499999999986",
+    "exact_distance_below_tie_in_ulp": 2.0,
+    "frappe_commercial_expected": 57.812,
+    "bankers_legacy_contrast": 57.813,
+    "observed_edge_percent_values": [
+      57.812,
+      57.813,
+      57.812,
+      57.813,
+      57.812,
+      57.813,
+      57.812,
+      57.813
+    ],
+    "note": "Each shape contains the isolated group row at 57.812 and the separately computed total row at 57.813; Edge and Oracle were byte-identical for every shape."
+  },
+  "boundary_attack_analysis": {
+    "snapshot_file": "42c7f300ce6f_a10353ed1806_2026-12-12.ksb",
+    "snapshot_date": "2026-12-12",
+    "entry_date": "2026-12-13",
+    "voucher": "MAT-STE-2026-08263",
+    "timezone_advance": {
+      "original_time_zone": null,
+      "advanced_time_zone": "Pacific/Kiritimati",
+      "advanced_site_now": "2026-12-14T01:40:38.458980+14:00"
+    },
+    "capture_edge_ms": 937.145,
+    "after_edge_ms": 247.633
+  },
+  "operational_notes": [
+    "The first resumed matrix process was externally interrupted after starting case 3a; the queued RIV it created was left in the disposable fixture and the matrix was resumed from 1b. The resume repeated 1b/2, so the canonical matrix keeps the later duplicate for those two cases.",
+    "Two early Commercial Gross Profit harness seeds were calibration failures, not product mismatches: one seed was cent-incompatible with ERPNext stock-value rounding and one was only 0.8 ULP below the tie. The final isolated warehouse C seed is exactly 2 ULP below the tie and is the result recorded here.",
+    "No product source file was modified on this branch; changes are limited to verification tooling, imported red-team evidence, offline repro tests, and this receipt."
+  ],
+  "findings": []
+}
