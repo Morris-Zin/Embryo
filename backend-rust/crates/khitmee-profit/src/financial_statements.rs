@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use chrono::{Datelike, Days, NaiveDate};
+use futures_util::TryStreamExt;
 use khitmee_proto::wire::{QueryReportRequest, QueryReportResponse};
 use khitmee_proto::{
     AuthContext, EngineError, EngineOutcome, EngineResult, FallbackReason, RoundingMethod,
@@ -10,13 +11,13 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde_json::{Map, Value};
 use sqlx::mysql::MySqlRow;
-use sqlx::{MySql, MySqlConnection, Pool, Row};
+use sqlx::{Executor, MySql, MySqlConnection, Pool, Row};
 
 use crate::rounding::flt;
 use crate::sql_batch::{raw_fetch_all_conn, row_i64, sql_quote, sql_quote_date};
 use crate::stock_balance::{
-    begin_repeatable_read_ro, doctype_grants, filter_string, json_float,
-    link_titles_may_apply, parse_cint, py_truthy, string_opt, string_val,
+    begin_repeatable_read_ro, doctype_grants, filter_string, json_float, link_titles_may_apply,
+    parse_cint, py_truthy, string_opt, string_val,
 };
 
 pub const PNL_REPORT_NAME: &str = "Profit and Loss Statement";
@@ -165,8 +166,8 @@ struct AccountRow {
     account_type: Option<String>,
     is_group: i64,
     indent: usize,
-    period_values: HashMap<String, Decimal>,
-    opening_balance: Decimal,
+    period_values: HashMap<String, f64>,
+    opening_balance: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +180,12 @@ struct GlBucketRow {
     open_state: i64,
     sum_debit: Decimal,
     sum_credit: Decimal,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FsAccountAccum {
+    period_values: HashMap<String, f64>,
+    opening_balance: f64,
 }
 
 fn decimal_exact_val(row: &MySqlRow, col: &str) -> Decimal {
@@ -246,7 +253,8 @@ fn parse_fs_filters(kind: StatementKind, filter_map: &Map<String, Value>) -> Opt
                 | "include_default_book_entries"
                 | "selected_view"
                 | "show_zero_values"
-        ) || (kind == StatementKind::BalanceSheet && key == "ignore_account_closing_balance")
+        ) || (kind == StatementKind::BalanceSheet
+            && key == "ignore_account_closing_balance")
             || (kind == StatementKind::CashFlow && key == "show_opening_and_closing_balance")
             || UNSUPPORTED_FILTER_KEYS.contains(&key.as_str());
         if !known && py_truthy(Some(value)) {
@@ -575,7 +583,13 @@ fn ordered_dfs_accounts(
         }
     }
 
-    dfs(None, 0, &parent_children_names, &mut accounts_by_name, &mut filtered);
+    dfs(
+        None,
+        0,
+        &parent_children_names,
+        &mut accounts_by_name,
+        &mut filtered,
+    );
     if !accounts_by_name.is_empty() {
         return None;
     }
@@ -600,18 +614,45 @@ fn build_bucket_case_sql(period_list: &[PeriodBucket], include_pre_start: bool) 
     parts.join(" ")
 }
 
+fn apply_fs_gl_row(
+    accums: &mut HashMap<String, FsAccountAccum>,
+    account: &str,
+    posting_date: NaiveDate,
+    fiscal_year: &str,
+    debit: f64,
+    credit: f64,
+    period_list: &[PeriodBucket],
+    accumulated_values: bool,
+    ignore_accumulated_values_for_fy: bool,
+) {
+    let accum = accums.entry(account.to_owned()).or_default();
+    for period in period_list {
+        if posting_date <= period.to_date
+            && (accumulated_values || posting_date >= period.from_date)
+            && (!(accumulated_values && ignore_accumulated_values_for_fy)
+                || fiscal_year == period.to_date_fiscal_year)
+        {
+            let current = accum.period_values.get(&period.key).copied().unwrap_or(0.0);
+            accum
+                .period_values
+                .insert(period.key.clone(), (current + debit) - credit);
+        }
+    }
+    if posting_date < period_list[0].year_start_date {
+        accum.opening_balance = (accum.opening_balance + debit) - credit;
+    }
+}
+
 fn compute_root_type_data(
     raw_accounts: Vec<AccountRow>,
     roots: &[(i64, i64)],
     root_type: &str,
     balance_must_be: &str,
     period_list: &[PeriodBucket],
-    gl_rows: &[GlBucketRow],
+    gl_accums: &HashMap<String, FsAccountAccum>,
     company_currency: &str,
     zero_cutoff: f64,
     accumulated_values: bool,
-    only_current_fiscal_year: bool,
-    ignore_accumulated_values_for_fy: bool,
     show_zero_values: bool,
     rounding_method: RoundingMethod,
 ) -> Option<Vec<Value>> {
@@ -621,65 +662,17 @@ fn compute_root_type_data(
 
     let (mut accounts, child_to_parent) = ordered_dfs_accounts(raw_accounts)?;
     let mut index_by_name: HashMap<String, usize> = HashMap::with_capacity(accounts.len());
-    let mut leaf_in_roots: HashSet<String> = HashSet::new();
 
-    for (idx, acc) in accounts.iter().enumerate() {
+    for (idx, acc) in accounts.iter_mut().enumerate() {
         index_by_name.insert(acc.name.clone(), idx);
-        if acc.is_group == 0 && roots.iter().any(|&(lft, rgt)| acc.lft >= lft && acc.rgt <= rgt) {
-            leaf_in_roots.insert(acc.name.clone());
-        }
-    }
-
-    for row in gl_rows {
-        if !leaf_in_roots.contains(&row.account) {
-            continue;
-        }
-        if only_current_fiscal_year && row.bucket <= 0 {
-            continue;
-        }
-        if row.bucket < 0 {
-            continue;
-        }
-        let Some(&idx) = index_by_name.get(&row.account) else {
-            return None;
-        };
-        let delta = row.sum_debit - row.sum_credit;
-        let acc = &mut accounts[idx];
-
-        if row.bucket == 0 {
-            acc.opening_balance += delta;
-            if accumulated_values {
-                for period in period_list {
-                    if !ignore_accumulated_values_for_fy
-                        || row.fiscal_year == period.to_date_fiscal_year
-                    {
-                        *acc.period_values
-                            .entry(period.key.clone())
-                            .or_insert(Decimal::ZERO) += delta;
-                    }
-                }
-            }
-        } else {
-            let bucket_idx = (row.bucket - 1) as usize;
-            if bucket_idx >= period_list.len() {
-                continue;
-            }
-            if accumulated_values {
-                for period in &period_list[bucket_idx..] {
-                    if !ignore_accumulated_values_for_fy
-                        || row.fiscal_year == period.to_date_fiscal_year
-                    {
-                        *acc.period_values
-                            .entry(period.key.clone())
-                            .or_insert(Decimal::ZERO) += delta;
-                    }
-                }
-            } else {
-                let period = &period_list[bucket_idx];
-                *acc.period_values
-                    .entry(period.key.clone())
-                    .or_insert(Decimal::ZERO) += delta;
-            }
+        if acc.is_group == 0
+            && roots
+                .iter()
+                .any(|&(lft, rgt)| acc.lft >= lft && acc.rgt <= rgt)
+            && let Some(src) = gl_accums.get(&acc.name)
+        {
+            acc.period_values = src.period_values.clone();
+            acc.opening_balance = src.opening_balance;
         }
     }
 
@@ -696,7 +689,7 @@ fn compute_root_type_data(
             return None;
         };
         let child_ob = accounts[idx].opening_balance;
-        let child_vals: Vec<(String, Decimal)> = period_list
+        let child_vals: Vec<(String, f64)> = period_list
             .iter()
             .map(|p| {
                 (
@@ -705,26 +698,30 @@ fn compute_root_type_data(
                         .period_values
                         .get(&p.key)
                         .copied()
-                        .unwrap_or(Decimal::ZERO),
+                        .unwrap_or(0.0),
                 )
             })
             .collect();
         accounts[pidx].opening_balance += child_ob;
         for (k, v) in child_vals {
-            *accounts[pidx]
-                .period_values
-                .entry(k)
-                .or_insert(Decimal::ZERO) += v;
+            *accounts[pidx].period_values.entry(k).or_insert(0.0) += v;
         }
     }
 
-    let year_start_str = period_list[0].year_start_date.format("%Y-%m-%d").to_string();
+    let year_start_str = period_list[0]
+        .year_start_date
+        .format("%Y-%m-%d")
+        .to_string();
     let year_end_str = period_list[period_list.len() - 1]
         .year_end_date
         .format("%Y-%m-%d")
         .to_string();
     let total_keys = period_keys_for_total(period_list, accumulated_values);
-    let sign = if balance_must_be == "Debit" { 1.0 } else { -1.0 };
+    let sign = if balance_must_be == "Debit" {
+        1.0
+    } else {
+        -1.0
+    };
 
     let mut prepared: Vec<(String, bool, Value)> = Vec::with_capacity(accounts.len());
     for acc in &accounts {
@@ -736,9 +733,15 @@ fn compute_root_type_data(
             Value::String(acc.parent_account.clone().unwrap_or_default()),
         );
         row.insert("indent".into(), json_float(acc.indent as f64));
-        row.insert("year_start_date".into(), Value::String(year_start_str.clone()));
+        row.insert(
+            "year_start_date".into(),
+            Value::String(year_start_str.clone()),
+        );
         row.insert("year_end_date".into(), Value::String(year_end_str.clone()));
-        row.insert("currency".into(), Value::String(company_currency.to_owned()));
+        row.insert(
+            "currency".into(),
+            Value::String(company_currency.to_owned()),
+        );
         row.insert("include_in_gross".into(), Value::from(acc.include_in_gross));
         row.insert(
             "account_type".into(),
@@ -748,9 +751,10 @@ fn compute_root_type_data(
                 .unwrap_or(Value::Null),
         );
         row.insert("is_group".into(), Value::from(acc.is_group));
-        let ob_f64 = acc.opening_balance.to_f64().unwrap_or(0.0);
-        let ob = if ob_f64 != 0.0 { ob_f64 * sign } else { 0.0 };
-        row.insert("opening_balance".into(), json_float(ob));
+        row.insert(
+            "opening_balance".into(),
+            json_float(acc.opening_balance * sign),
+        );
         let display_name = match acc.account_number.as_deref().filter(|s| !s.is_empty()) {
             Some(num) => format!("{num} - {}", acc.account_name),
             None => acc.account_name.clone(),
@@ -767,13 +771,7 @@ fn compute_root_type_data(
 
         let mut rounded_by_key: HashMap<String, f64> = HashMap::with_capacity(period_list.len());
         for period in period_list {
-            let raw = acc
-                .period_values
-                .get(&period.key)
-                .copied()
-                .unwrap_or(Decimal::ZERO)
-                .to_f64()
-                .unwrap_or(0.0);
+            let raw = acc.period_values.get(&period.key).copied().unwrap_or(0.0);
             let signed = if raw != 0.0 && balance_must_be == "Credit" {
                 -raw
             } else {
@@ -822,7 +820,10 @@ fn compute_root_type_data(
         let mut total_row = Map::new();
         total_row.insert("account_name".into(), Value::String(total_label.clone()));
         total_row.insert("account".into(), Value::String(total_label));
-        total_row.insert("currency".into(), Value::String(company_currency.to_owned()));
+        total_row.insert(
+            "currency".into(),
+            Value::String(company_currency.to_owned()),
+        );
         total_row.insert("opening_balance".into(), json_float(0.0));
 
         let mut has_root = false;
@@ -882,7 +883,12 @@ fn py_float_sum<I: IntoIterator<Item = f64>>(values: I) -> f64 {
 }
 
 fn section_total_row(rows: &[Value]) -> Option<&Map<String, Value>> {
-    if rows.len() >= 2 && rows.last().and_then(Value::as_object).is_some_and(Map::is_empty) {
+    if rows.len() >= 2
+        && rows
+            .last()
+            .and_then(Value::as_object)
+            .is_some_and(Map::is_empty)
+    {
         rows[rows.len() - 2].as_object()
     } else {
         rows.last().and_then(Value::as_object)
@@ -890,7 +896,11 @@ fn section_total_row(rows: &[Value]) -> Option<&Map<String, Value>> {
 }
 
 fn section_has_blank_tail(rows: &[Value]) -> bool {
-    rows.len() >= 2 && rows.last().and_then(Value::as_object).is_some_and(Map::is_empty)
+    rows.len() >= 2
+        && rows
+            .last()
+            .and_then(Value::as_object)
+            .is_some_and(Map::is_empty)
 }
 
 fn build_columns(
@@ -1122,12 +1132,14 @@ fn build_pnl_response(
     chart.insert("data".into(), Value::Object(chart_data));
     chart.insert(
         "type".into(),
-        Value::String(if !filters.accumulated_values {
-            "bar"
-        } else {
-            "line"
-        }
-        .to_owned()),
+        Value::String(
+            if !filters.accumulated_values {
+                "bar"
+            } else {
+                "line"
+            }
+            .to_owned(),
+        ),
     );
     chart.insert("fieldtype".into(), Value::String("Currency".to_owned()));
     chart.insert("options".into(), Value::String("currency".to_owned()));
@@ -1323,21 +1335,27 @@ fn build_balance_sheet_response(
     let mut ob = 0.0;
     if let Some(m) = section_total_row(&asset) {
         ob = flt(
-            m.get("opening_balance").and_then(Value::as_f64).unwrap_or(0.0),
+            m.get("opening_balance")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
             Some(ob_prec),
             settings.rounding_method,
         );
     }
     if let Some(m) = section_total_row(&liability) {
         ob -= flt(
-            m.get("opening_balance").and_then(Value::as_f64).unwrap_or(0.0),
+            m.get("opening_balance")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
             Some(ob_prec),
             settings.rounding_method,
         );
     }
     if let Some(m) = section_total_row(&equity) {
         ob -= flt(
-            m.get("opening_balance").and_then(Value::as_f64).unwrap_or(0.0),
+            m.get("opening_balance")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
             Some(ob_prec),
             settings.rounding_method,
         );
@@ -1475,12 +1493,14 @@ fn build_balance_sheet_response(
     chart.insert("data".into(), Value::Object(chart_data));
     chart.insert(
         "type".into(),
-        Value::String(if !filters.accumulated_values {
-            "bar"
-        } else {
-            "line"
-        }
-        .to_owned()),
+        Value::String(
+            if !filters.accumulated_values {
+                "bar"
+            } else {
+                "line"
+            }
+            .to_owned(),
+        ),
     );
     chart.insert("fieldtype".into(), Value::String("Currency".to_owned()));
     chart.insert("options".into(), Value::String("currency".to_owned()));
@@ -1630,9 +1650,7 @@ fn cf_validate_bucket_alignment(
     let mut start_indices = Vec::with_capacity(period_list.len());
     for (idx, period) in period_list.iter().enumerate() {
         let start_date = cf_period_start_date(period, accumulated_values, fiscal_years)?;
-        let start_idx = period_list
-            .iter()
-            .position(|p| p.from_date == start_date)?;
+        let start_idx = period_list.iter().position(|p| p.from_date == start_date)?;
         if start_idx > idx {
             return None;
         }
@@ -1828,11 +1846,13 @@ fn build_cash_flow_response(
             let any_float = total_keys
                 .iter()
                 .any(|k| matches!(amounts_by_key.get(k), Some(CfAmount::Float(_))));
-            let total_sum = py_float_sum(
-                total_keys
-                    .iter()
-                    .map(|k| amounts_by_key.get(k).copied().unwrap_or(CfAmount::Zero).as_f64()),
-            );
+            let total_sum = py_float_sum(total_keys.iter().map(|k| {
+                amounts_by_key
+                    .get(k)
+                    .copied()
+                    .unwrap_or(CfAmount::Zero)
+                    .as_f64()
+            }));
             row_map.insert(
                 "total".into(),
                 if any_float {
@@ -1919,7 +1939,8 @@ fn build_cash_flow_response(
         let mut first_opening = opening;
         let mut last_closing = closing;
         for (idx, period) in period_list.iter().enumerate() {
-            let start_date = cf_period_start_date(period, filters.accumulated_values, fiscal_years)?;
+            let start_date =
+                cf_period_start_date(period, filters.accumulated_values, fiscal_years)?;
             if movement_start != Some(start_date) {
                 opening = closing;
                 movement_start = Some(start_date);
@@ -2351,12 +2372,13 @@ async fn resolve_fiscal_year_range_on_conn(
     from_fy: &str,
     to_fy: &str,
 ) -> Result<Option<(NaiveDate, NaiveDate)>, EngineError> {
-    let from_start: Option<NaiveDate> =
-        sqlx::query_scalar("SELECT `year_start_date` FROM `tabFiscal Year` WHERE `name` = ? LIMIT 1")
-            .bind(from_fy)
-            .fetch_optional(&mut *conn)
-            .await?
-            .flatten();
+    let from_start: Option<NaiveDate> = sqlx::query_scalar(
+        "SELECT `year_start_date` FROM `tabFiscal Year` WHERE `name` = ? LIMIT 1",
+    )
+    .bind(from_fy)
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
     let to_end: Option<NaiveDate> =
         sqlx::query_scalar("SELECT `year_end_date` FROM `tabFiscal Year` WHERE `name` = ? LIMIT 1")
             .bind(to_fy)
@@ -2374,8 +2396,14 @@ async fn resolve_fiscal_year_range_on_conn(
     .bind(end)
     .fetch_one(conn)
     .await?;
-    let min_start = row.try_get::<Option<NaiveDate>, _>("min_start").ok().flatten();
-    let max_end = row.try_get::<Option<NaiveDate>, _>("max_end").ok().flatten();
+    let min_start = row
+        .try_get::<Option<NaiveDate>, _>("min_start")
+        .ok()
+        .flatten();
+    let max_end = row
+        .try_get::<Option<NaiveDate>, _>("max_end")
+        .ok()
+        .flatten();
     match (min_start, max_end) {
         (Some(s), Some(e)) if e >= s => Ok(Some((s, e))),
         _ => Ok(None),
@@ -2413,7 +2441,7 @@ async fn load_accounts_on_conn(
             is_group: row_i64(&r, "is_group"),
             indent: 0,
             period_values: HashMap::new(),
-            opening_balance: Decimal::ZERO,
+            opening_balance: 0.0,
         })
         .collect())
 }
@@ -2507,94 +2535,129 @@ async fn load_cash_bank_accounts_on_conn(
     Ok(names.into_iter().collect())
 }
 
-fn build_pnl_gl_sql(company: &str, period_list: &[PeriodBucket]) -> String {
-    let case_sql = build_bucket_case_sql(period_list, false);
+fn build_fs_gl_scan_sql(
+    company: &str,
+    period_list: &[PeriodBucket],
+    from_date: Option<NaiveDate>,
+    ignore_closing_entries: bool,
+) -> String {
     let company_sql = sql_quote(company);
-    let start_date = period_list[0].year_start_date;
-    let end_date = period_list[period_list.len() - 1].to_date;
-    let start_sql = sql_quote_date(start_date);
-    let end_sql = sql_quote_date(end_date);
-    let index_hint = if (end_date - start_date).num_days() <= SHORT_WINDOW_INDEX_MAX_DAYS {
-        " FORCE INDEX (`posting_date_company_index`)"
+    let end_sql = sql_quote_date(period_list[period_list.len() - 1].to_date);
+    let start_clause = from_date
+        .map(|d| format!("AND `posting_date` >= {}\n          ", sql_quote_date(d)))
+        .unwrap_or_default();
+    let closing_clause = if ignore_closing_entries {
+        "AND `voucher_type` != 'Period Closing Voucher'\n          "
     } else {
         ""
     };
     format!(
-        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, \
-                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
-         FROM `tabGL Entry`{index_hint} \
-         WHERE `company` = {company_sql} \
-           AND `is_cancelled` = 0 \
-           AND `posting_date` >= {start_sql} \
-           AND `posting_date` <= {end_sql} \
-           AND `voucher_type` != 'Period Closing Voucher' \
-           AND (`finance_book` = '' OR `finance_book` IS NULL) \
-         GROUP BY `account`, `bucket`, `fiscal_year` \
-         ORDER BY NULL"
-    )
-}
-
-async fn load_gl_buckets_pnl_on_conn(
-    conn: &mut MySqlConnection,
-    company: &str,
-    period_list: &[PeriodBucket],
-) -> Result<Vec<GlBucketRow>, EngineError> {
-    let sql = build_pnl_gl_sql(company, period_list);
-    let rows = raw_fetch_all_conn(conn, &sql).await?;
-
-    Ok(rows
-        .into_iter()
-        .map(|r| GlBucketRow {
-            account: string_val(&r, "account"),
-            bucket: row_i64(&r, "bucket") as i32,
-            fiscal_year: string_val(&r, "fiscal_year"),
-            is_cancelled: 0,
-            is_pcv: 0,
-            open_state: 0,
-            sum_debit: decimal_exact_val(&r, "sum_debit"),
-            sum_credit: decimal_exact_val(&r, "sum_credit"),
-        })
-        .collect())
-}
-
-fn build_bs_gl_sql(company: &str, period_list: &[PeriodBucket]) -> String {
-    let case_sql = build_bucket_case_sql(period_list, true);
-    let company_sql = sql_quote(company);
-    let end_sql = sql_quote_date(period_list[period_list.len() - 1].to_date);
-    format!(
-        "SELECT `account`, {case_sql} AS `bucket`, `fiscal_year`, \
-                SUM(`debit`) AS `sum_debit`, SUM(`credit`) AS `sum_credit` \
-         FROM `tabGL Entry` \
+        "SELECT `account`, `posting_date`, `debit`, `credit`, `fiscal_year` \
+         FROM `tabGL Entry` FORCE INDEX (`posting_date_company_index`) \
          WHERE `company` = {company_sql} \
            AND `is_cancelled` = 0 \
            AND `posting_date` <= {end_sql} \
-           AND (`finance_book` = '' OR `finance_book` IS NULL) \
-         GROUP BY `account`, `bucket`, `fiscal_year` \
-         ORDER BY NULL"
+           {start_clause}{closing_clause}AND (`finance_book` = '' OR `finance_book` IS NULL)"
     )
 }
 
-async fn load_gl_buckets_bs_on_conn(
+fn explain_string(row: &MySqlRow, col: &str) -> String {
+    string_opt(row, col)
+        .or_else(|| string_opt(row, &col.to_ascii_uppercase()))
+        .unwrap_or_default()
+}
+
+async fn fs_gl_scan_order_proven_on_conn(
+    conn: &mut MySqlConnection,
+    sql: &str,
+) -> Result<bool, EngineError> {
+    let rows = raw_fetch_all_conn(conn, &format!("EXPLAIN {sql}")).await?;
+    if rows.len() != 1 {
+        return Ok(false);
+    }
+    let row = &rows[0];
+    let key = explain_string(row, "key");
+    let access = explain_string(row, "type");
+    let extra = explain_string(row, "Extra");
+    Ok(key == "posting_date_company_index"
+        && matches!(access.as_str(), "range" | "index" | "ref")
+        && !extra.contains("Using filesort"))
+}
+
+fn decimal_py_float(value: Decimal) -> f64 {
+    value
+        .to_string()
+        .parse::<f64>()
+        .unwrap_or_else(|_| value.to_f64().unwrap_or(0.0))
+}
+
+fn decimal_py_float_val(row: &MySqlRow, col: &str) -> f64 {
+    if let Ok(Some(value)) = row.try_get::<Option<Decimal>, _>(col) {
+        return decimal_py_float(value);
+    }
+    if let Ok(Some(value)) = row.try_get::<Option<f64>, _>(col) {
+        return value;
+    }
+    row.try_get::<Option<String>, _>(col)
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0)
+}
+
+async fn scan_fs_gl_accumulators_on_conn(
     conn: &mut MySqlConnection,
     company: &str,
     period_list: &[PeriodBucket],
-) -> Result<Vec<GlBucketRow>, EngineError> {
-    let sql = build_bs_gl_sql(company, period_list);
-    let rows = raw_fetch_all_conn(conn, &sql).await?;
+    target_accounts: &HashSet<String>,
+    from_date: Option<NaiveDate>,
+    ignore_closing_entries: bool,
+    accumulated_values: bool,
+    ignore_accumulated_values_for_fy: bool,
+) -> Result<Option<HashMap<String, FsAccountAccum>>, EngineError> {
+    let sql = build_fs_gl_scan_sql(company, period_list, from_date, ignore_closing_entries);
+    if !fs_gl_scan_order_proven_on_conn(&mut *conn, &sql).await? {
+        return Ok(None);
+    }
 
-    Ok(rows
-        .into_iter()
-        .map(|r| GlBucketRow {
-            account: string_val(&r, "account"),
-            bucket: row_i64(&r, "bucket") as i32,
-            fiscal_year: string_val(&r, "fiscal_year"),
-            is_cancelled: 0,
-            is_pcv: 0,
-            open_state: 0,
-            sum_debit: decimal_exact_val(&r, "sum_debit"),
-            sum_credit: decimal_exact_val(&r, "sum_credit"),
+    let mut accums = HashMap::with_capacity(target_accounts.len());
+    let mut stream = conn.fetch(sqlx::raw_sql(sql.as_str()));
+    while let Some(row) = stream.try_next().await? {
+        let account = string_val(&row, "account");
+        if !target_accounts.contains(&account) {
+            continue;
+        }
+        let posting_date = row.try_get::<NaiveDate, _>("posting_date")?;
+        let fiscal_year = string_val(&row, "fiscal_year");
+        let debit = decimal_py_float_val(&row, "debit");
+        let credit = decimal_py_float_val(&row, "credit");
+        apply_fs_gl_row(
+            &mut accums,
+            &account,
+            posting_date,
+            &fiscal_year,
+            debit,
+            credit,
+            period_list,
+            accumulated_values,
+            ignore_accumulated_values_for_fy,
+        );
+    }
+    drop(stream);
+    Ok(Some(accums))
+}
+
+fn leaf_names_under_roots(accounts: &[AccountRow], roots: &[(i64, i64)]) -> HashSet<String> {
+    accounts
+        .iter()
+        .filter(|acc| {
+            acc.is_group == 0
+                && roots
+                    .iter()
+                    .any(|&(lft, rgt)| acc.lft >= lft && acc.rgt <= rgt)
         })
-        .collect())
+        .map(|acc| acc.name.clone())
+        .collect()
 }
 
 fn build_cf_gl_sql(
@@ -2789,7 +2852,8 @@ pub async fn run_financial_statement_report(
 
     let response = match kind {
         StatementKind::ProfitAndLoss => {
-            let income_accounts = load_accounts_on_conn(&mut *tx, &filters.company, "Income").await?;
+            let income_accounts =
+                load_accounts_on_conn(&mut *tx, &filters.company, "Income").await?;
             let expense_accounts =
                 load_accounts_on_conn(&mut *tx, &filters.company, "Expense").await?;
             let income_roots = load_roots_on_conn(&mut *tx, "Income").await?;
@@ -2818,8 +2882,23 @@ pub async fn run_financial_statement_report(
                 tx.rollback().await?;
                 return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
             }
-            let gl_rows =
-                load_gl_buckets_pnl_on_conn(&mut *tx, &filters.company, &period_list).await?;
+            let mut scan_targets = leaf_names_under_roots(&income_accounts, &income_roots);
+            scan_targets.extend(leaf_names_under_roots(&expense_accounts, &expense_roots));
+            let Some(gl_accums) = scan_fs_gl_accumulators_on_conn(
+                &mut *tx,
+                &filters.company,
+                &period_list,
+                &scan_targets,
+                Some(period_list[0].year_start_date),
+                true,
+                filters.accumulated_values,
+                false,
+            )
+            .await?
+            else {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+            };
             tx.rollback().await?;
 
             let Some(income) = compute_root_type_data(
@@ -2828,12 +2907,10 @@ pub async fn run_financial_statement_report(
                 "Income",
                 "Credit",
                 &period_list,
-                &gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                true,
-                false,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -2845,12 +2922,10 @@ pub async fn run_financial_statement_report(
                 "Expense",
                 "Debit",
                 &period_list,
-                &gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                true,
-                false,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -2909,8 +2984,27 @@ pub async fn run_financial_statement_report(
                 tx.rollback().await?;
                 return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
             }
-            let gl_rows =
-                load_gl_buckets_bs_on_conn(&mut *tx, &filters.company, &period_list).await?;
+            let mut scan_targets = leaf_names_under_roots(&asset_accounts, &asset_roots);
+            scan_targets.extend(leaf_names_under_roots(
+                &liability_accounts,
+                &liability_roots,
+            ));
+            scan_targets.extend(leaf_names_under_roots(&equity_accounts, &equity_roots));
+            let Some(gl_accums) = scan_fs_gl_accumulators_on_conn(
+                &mut *tx,
+                &filters.company,
+                &period_list,
+                &scan_targets,
+                None,
+                false,
+                filters.accumulated_values,
+                false,
+            )
+            .await?
+            else {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+            };
             tx.rollback().await?;
 
             let Some(asset) = compute_root_type_data(
@@ -2919,12 +3013,10 @@ pub async fn run_financial_statement_report(
                 "Asset",
                 "Debit",
                 &period_list,
-                &gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                false,
-                false,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -2936,12 +3028,10 @@ pub async fn run_financial_statement_report(
                 "Liability",
                 "Credit",
                 &period_list,
-                &gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                false,
-                false,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -2953,12 +3043,10 @@ pub async fn run_financial_statement_report(
                 "Equity",
                 "Credit",
                 &period_list,
-                &gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                false,
-                false,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -2982,7 +3070,8 @@ pub async fn run_financial_statement_report(
                 tx.rollback().await?;
                 return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
             }
-            let income_accounts = load_accounts_on_conn(&mut *tx, &filters.company, "Income").await?;
+            let income_accounts =
+                load_accounts_on_conn(&mut *tx, &filters.company, "Income").await?;
             let expense_accounts =
                 load_accounts_on_conn(&mut *tx, &filters.company, "Expense").await?;
             let income_roots = load_roots_on_conn(&mut *tx, "Income").await?;
@@ -3011,6 +3100,23 @@ pub async fn run_financial_statement_report(
                 tx.rollback().await?;
                 return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
             }
+            let mut scan_targets = leaf_names_under_roots(&income_accounts, &income_roots);
+            scan_targets.extend(leaf_names_under_roots(&expense_accounts, &expense_roots));
+            let Some(gl_accums) = scan_fs_gl_accumulators_on_conn(
+                &mut *tx,
+                &filters.company,
+                &period_list,
+                &scan_targets,
+                Some(period_list[0].year_start_date),
+                true,
+                filters.accumulated_values,
+                true,
+            )
+            .await?
+            else {
+                tx.rollback().await?;
+                return Ok(EngineOutcome::fallback(FallbackReason::UnsupportedEndpoint));
+            };
             let row_accounts = load_cf_row_accounts_on_conn(&mut *tx, &filters.company).await?;
             let cash_bank_accounts = if filters.show_opening_and_closing_balance {
                 load_cash_bank_accounts_on_conn(&mut *tx, &filters.company).await?
@@ -3027,23 +3133,16 @@ pub async fn run_financial_statement_report(
             .await?;
             tx.rollback().await?;
 
-            let pnl_gl_rows: Vec<GlBucketRow> = gl_rows
-                .iter()
-                .filter(|r| r.bucket >= 1 && r.is_cancelled == 0 && r.is_pcv == 0)
-                .cloned()
-                .collect();
             let Some(income) = compute_root_type_data(
                 income_accounts,
                 &income_roots,
                 "Income",
                 "Credit",
                 &period_list,
-                &pnl_gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                true,
-                true,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -3055,12 +3154,10 @@ pub async fn run_financial_statement_report(
                 "Expense",
                 "Debit",
                 &period_list,
-                &pnl_gl_rows,
+                &gl_accums,
                 &currency,
                 zero_cutoff,
                 filters.accumulated_values,
-                true,
-                true,
                 filters.show_zero_values,
                 settings.rounding_method,
             ) else {
@@ -3131,8 +3228,31 @@ mod tests {
             is_group,
             indent: 0,
             period_values: HashMap::new(),
-            opening_balance: Decimal::ZERO,
+            opening_balance: 0.0,
         }
+    }
+
+    fn test_gl_accums(
+        rows: &[(&str, NaiveDate, &str, f64, f64)],
+        periods: &[PeriodBucket],
+        accumulated_values: bool,
+        ignore_accumulated_values_for_fy: bool,
+    ) -> HashMap<String, FsAccountAccum> {
+        let mut out = HashMap::new();
+        for &(account, posting_date, fiscal_year, debit, credit) in rows {
+            apply_fs_gl_row(
+                &mut out,
+                account,
+                posting_date,
+                fiscal_year,
+                debit,
+                credit,
+                periods,
+                accumulated_values,
+                ignore_accumulated_values_for_fy,
+            );
+        }
+        out
     }
 
     #[test]
@@ -3147,7 +3267,9 @@ mod tests {
             "include_default_book_entries": 1,
             "selected_view": "Report"
         });
-        assert!(parse_fs_filters(StatementKind::ProfitAndLoss, ok_pnl.as_object().unwrap()).is_some());
+        assert!(
+            parse_fs_filters(StatementKind::ProfitAndLoss, ok_pnl.as_object().unwrap()).is_some()
+        );
 
         for (key, val) in [
             ("cost_center", json!(["Main - KMD"])),
@@ -3232,35 +3354,70 @@ mod tests {
         .unwrap();
 
         let income_accs = vec![
-            make_acc("Income - KMD", None, 1, 4, "Income", "Profit and Loss", 1, None),
-            make_acc("Sales - KMD", Some("Income - KMD"), 2, 3, "Income", "Profit and Loss", 0, Some("Income Account")),
+            make_acc(
+                "Income - KMD",
+                None,
+                1,
+                4,
+                "Income",
+                "Profit and Loss",
+                1,
+                None,
+            ),
+            make_acc(
+                "Sales - KMD",
+                Some("Income - KMD"),
+                2,
+                3,
+                "Income",
+                "Profit and Loss",
+                0,
+                Some("Income Account"),
+            ),
         ];
         let expense_accs = vec![
-            make_acc("Expenses - KMD", None, 5, 8, "Expense", "Profit and Loss", 1, None),
-            make_acc("COGS - KMD", Some("Expenses - KMD"), 6, 7, "Expense", "Profit and Loss", 0, Some("Cost of Goods Sold")),
+            make_acc(
+                "Expenses - KMD",
+                None,
+                5,
+                8,
+                "Expense",
+                "Profit and Loss",
+                1,
+                None,
+            ),
+            make_acc(
+                "COGS - KMD",
+                Some("Expenses - KMD"),
+                6,
+                7,
+                "Expense",
+                "Profit and Loss",
+                0,
+                Some("Cost of Goods Sold"),
+            ),
         ];
-        let gl = vec![
-            GlBucketRow {
-                account: "Sales - KMD".to_owned(),
-                bucket: 1,
-                fiscal_year: "2026".to_owned(),
-                is_cancelled: 0,
-                is_pcv: 0,
-                open_state: 0,
-                sum_debit: Decimal::ZERO,
-                sum_credit: Decimal::new(100000, 2),
-            },
-            GlBucketRow {
-                account: "COGS - KMD".to_owned(),
-                bucket: 1,
-                fiscal_year: "2026".to_owned(),
-                is_cancelled: 0,
-                is_pcv: 0,
-                open_state: 0,
-                sum_debit: Decimal::new(65025, 2),
-                sum_credit: Decimal::ZERO,
-            },
-        ];
+        let gl_accums = test_gl_accums(
+            &[
+                (
+                    "Sales - KMD",
+                    NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+                    "2026",
+                    0.0,
+                    1000.0,
+                ),
+                (
+                    "COGS - KMD",
+                    NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+                    "2026",
+                    650.25,
+                    0.0,
+                ),
+            ],
+            &periods,
+            false,
+            false,
+        );
 
         let income = compute_root_type_data(
             income_accs,
@@ -3268,11 +3425,9 @@ mod tests {
             "Income",
             "Credit",
             &periods,
-            &gl,
+            &gl_accums,
             "USD",
             0.005,
-            false,
-            true,
             false,
             false,
             RoundingMethod::BankersLegacy,
@@ -3284,11 +3439,9 @@ mod tests {
             "Expense",
             "Debit",
             &periods,
-            &gl,
+            &gl_accums,
             "USD",
             0.005,
-            false,
-            true,
             false,
             false,
             RoundingMethod::BankersLegacy,
@@ -3320,8 +3473,14 @@ mod tests {
         assert_eq!(resp.result.len(), 9);
         assert_eq!(resp.result[8]["account"], "'Profit for the year'");
         assert_eq!(resp.result[8]["dec_2026"], 349.75);
-        assert_eq!(resp.report_summary.as_ref().unwrap()[2]["label"], "Profit This Year");
-        assert_eq!(resp.report_summary.as_ref().unwrap()[2]["indicator"], "Green");
+        assert_eq!(
+            resp.report_summary.as_ref().unwrap()[2]["label"],
+            "Profit This Year"
+        );
+        assert_eq!(
+            resp.report_summary.as_ref().unwrap()[2]["indicator"],
+            "Green"
+        );
     }
 
     #[test]
@@ -3337,46 +3496,87 @@ mod tests {
         )
         .unwrap();
         let assets = vec![
-            make_acc("Assets - KMD", None, 1, 4, "Asset", "Balance Sheet", 1, None),
-            make_acc("Cash - KMD", Some("Assets - KMD"), 2, 3, "Asset", "Balance Sheet", 0, Some("Cash")),
+            make_acc(
+                "Assets - KMD",
+                None,
+                1,
+                4,
+                "Asset",
+                "Balance Sheet",
+                1,
+                None,
+            ),
+            make_acc(
+                "Cash - KMD",
+                Some("Assets - KMD"),
+                2,
+                3,
+                "Asset",
+                "Balance Sheet",
+                0,
+                Some("Cash"),
+            ),
         ];
         let liabs = vec![
-            make_acc("Liabilities - KMD", None, 5, 8, "Liability", "Balance Sheet", 1, None),
-            make_acc("Creditors - KMD", Some("Liabilities - KMD"), 6, 7, "Liability", "Balance Sheet", 0, Some("Payable")),
+            make_acc(
+                "Liabilities - KMD",
+                None,
+                5,
+                8,
+                "Liability",
+                "Balance Sheet",
+                1,
+                None,
+            ),
+            make_acc(
+                "Creditors - KMD",
+                Some("Liabilities - KMD"),
+                6,
+                7,
+                "Liability",
+                "Balance Sheet",
+                0,
+                Some("Payable"),
+            ),
         ];
-        let eqs = vec![make_acc("Equity - KMD", None, 9, 10, "Equity", "Balance Sheet", 1, None)];
-        let gl = vec![
-            GlBucketRow {
-                account: "Cash - KMD".to_owned(),
-                bucket: 0,
-                fiscal_year: "2025".to_owned(),
-                is_cancelled: 0,
-                is_pcv: 0,
-                open_state: 0,
-                sum_debit: Decimal::new(20000, 2),
-                sum_credit: Decimal::ZERO,
-            },
-            GlBucketRow {
-                account: "Cash - KMD".to_owned(),
-                bucket: 1,
-                fiscal_year: "2026".to_owned(),
-                is_cancelled: 0,
-                is_pcv: 0,
-                open_state: 0,
-                sum_debit: Decimal::new(30000, 2),
-                sum_credit: Decimal::ZERO,
-            },
-            GlBucketRow {
-                account: "Creditors - KMD".to_owned(),
-                bucket: 0,
-                fiscal_year: "2025".to_owned(),
-                is_cancelled: 0,
-                is_pcv: 0,
-                open_state: 0,
-                sum_debit: Decimal::ZERO,
-                sum_credit: Decimal::new(5000, 2),
-            },
-        ];
+        let eqs = vec![make_acc(
+            "Equity - KMD",
+            None,
+            9,
+            10,
+            "Equity",
+            "Balance Sheet",
+            1,
+            None,
+        )];
+        let gl_accums = test_gl_accums(
+            &[
+                (
+                    "Cash - KMD",
+                    NaiveDate::from_ymd_opt(2025, 6, 1).unwrap(),
+                    "2025",
+                    200.0,
+                    0.0,
+                ),
+                (
+                    "Cash - KMD",
+                    NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+                    "2026",
+                    300.0,
+                    0.0,
+                ),
+                (
+                    "Creditors - KMD",
+                    NaiveDate::from_ymd_opt(2025, 6, 1).unwrap(),
+                    "2025",
+                    0.0,
+                    50.0,
+                ),
+            ],
+            &periods,
+            true,
+            false,
+        );
 
         let asset_rows = compute_root_type_data(
             assets,
@@ -3384,12 +3584,10 @@ mod tests {
             "Asset",
             "Debit",
             &periods,
-            &gl,
+            &gl_accums,
             "USD",
             0.005,
             true,
-            false,
-            false,
             false,
             RoundingMethod::BankersLegacy,
         )
@@ -3400,12 +3598,10 @@ mod tests {
             "Liability",
             "Credit",
             &periods,
-            &gl,
+            &gl_accums,
             "USD",
             0.005,
             true,
-            false,
-            false,
             false,
             RoundingMethod::BankersLegacy,
         )
@@ -3416,12 +3612,10 @@ mod tests {
             "Equity",
             "Credit",
             &periods,
-            &gl,
+            &gl_accums,
             "USD",
             0.005,
             true,
-            false,
-            false,
             false,
             RoundingMethod::BankersLegacy,
         )
@@ -3452,7 +3646,10 @@ mod tests {
             Instant::now(),
         );
 
-        assert_eq!(resp.message, Some(json!("Previous Financial Year is not closed")));
+        assert_eq!(
+            resp.message,
+            Some(json!("Previous Financial Year is not closed"))
+        );
         assert_eq!(resp.report_summary.as_ref().unwrap()[3]["value"], 300.0);
         assert_eq!(resp.skip_total_row, json!(450.0));
         assert!(resp.result.iter().any(|r| {
@@ -3546,7 +3743,9 @@ mod tests {
         let other_row = resp
             .result
             .iter()
-            .find(|r| r.get("section") == Some(&json!("Net Change in Other Balance Sheet Accounts")))
+            .find(|r| {
+                r.get("section") == Some(&json!("Net Change in Other Balance Sheet Accounts"))
+            })
             .unwrap();
         assert_eq!(other_row["oct_2026"], -25.0);
         let payable_row = resp
@@ -3566,7 +3765,7 @@ mod tests {
     }
 
     #[test]
-    fn bucket_case_sql_uses_no_index_hints_and_clean_date_bounds() {
+    fn fs_scan_sql_forces_index_and_clean_date_bounds() {
         let fys = sample_fiscal_years();
         let periods = build_period_list(
             NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
@@ -3583,14 +3782,16 @@ mod tests {
         assert!(sql.contains("WHEN `posting_date` <= '2026-02-28' THEN 2"));
         assert!(sql.contains("WHEN `posting_date` <= '2026-03-31' THEN 3"));
 
-        let pnl_sql = build_pnl_gl_sql("Khit Me Distribution", &periods);
-        assert!(pnl_sql.contains("`posting_date` >= '2026-01-01'"));
-        assert!(pnl_sql.contains("`posting_date` <= '2026-03-31'"));
-        assert!(!pnl_sql.contains("FORCE INDEX"));
-
-        let bs_sql = build_bs_gl_sql("Khit Me Distribution", &periods);
-        assert!(bs_sql.contains("`posting_date` <= '2026-03-31'"));
-        assert!(!bs_sql.contains("FORCE INDEX"));
+        let scan_sql = build_fs_gl_scan_sql(
+            "Khit Me Distribution",
+            &periods,
+            Some(periods[0].year_start_date),
+            true,
+        );
+        assert!(scan_sql.contains("`posting_date` >= '2026-01-01'"));
+        assert!(scan_sql.contains("`posting_date` <= '2026-03-31'"));
+        assert!(scan_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
+        assert!(!scan_sql.contains("ORDER BY"));
 
         let cf_sql = build_cf_gl_sql("Khit Me Distribution", &periods, false, false);
         assert!(cf_sql.contains("`posting_date` >= '2026-01-01'"));
@@ -3606,12 +3807,47 @@ mod tests {
             &fys,
         )
         .unwrap();
-        let short_pnl_sql = build_pnl_gl_sql("Khit Me Distribution", &short_periods);
-        assert!(short_pnl_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
+        let short_scan_sql = build_fs_gl_scan_sql(
+            "Khit Me Distribution",
+            &short_periods,
+            Some(short_periods[0].year_start_date),
+            true,
+        );
+        assert!(short_scan_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
         let short_cf_sql = build_cf_gl_sql("Khit Me Distribution", &short_periods, false, false);
         assert!(short_cf_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
-        let short_cf_open_sql = build_cf_gl_sql("Khit Me Distribution", &short_periods, true, false);
+        let short_cf_open_sql =
+            build_cf_gl_sql("Khit Me Distribution", &short_periods, true, false);
         assert!(!short_cf_open_sql.contains("FORCE INDEX"));
+    }
+
+    #[test]
+    fn opening_balance_uses_left_to_right_row_float_accumulation() {
+        let fys = sample_fiscal_years();
+        let periods = build_period_list(
+            NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+            FilterBasedOn::FiscalYear,
+            Periodicity::Yearly,
+            false,
+            &fys,
+        )
+        .unwrap();
+        let pre_fy = NaiveDate::from_ymd_opt(2025, 6, 1).unwrap();
+        let accums = test_gl_accums(
+            &[
+                ("Cash - KMD", pre_fy, "2025", 1.0, 0.0),
+                ("Cash - KMD", pre_fy, "2025", 1.0e16, 0.0),
+                ("Cash - KMD", pre_fy, "2025", 0.0, 1.0e16),
+            ],
+            &periods,
+            false,
+            false,
+        );
+        assert_eq!(
+            accums["Cash - KMD"].opening_balance.to_bits(),
+            0.0_f64.to_bits()
+        );
     }
 
     #[test]
