@@ -137,6 +137,7 @@ export async function startCounterFixture({ appRoot = DEFAULT_APP_ROOT, itemCoun
       customer_name: `Khit Customer ${number}`,
       customer_group: "Retail",
       territory: "Fixture",
+      default_currency: "MMK",
     };
   }).sort((left, right) => left.customer_name.localeCompare(right.customer_name, "en"));
   const firstPage = customerPage(customers);
@@ -154,6 +155,21 @@ export async function startCounterFixture({ appRoot = DEFAULT_APP_ROOT, itemCoun
     cashier_user: "Fixture Cashier",
     background_sales_enabled: false,
     default_price_list: PRICE_LIST,
+    sale_terms: {
+      rounding_method: "Banker's Rounding (legacy)",
+      rounded_total_enabled: false,
+      default_currency: "MMK",
+      company_currencies: { "Counter Fixture": "MMK" },
+      currencies: {
+        MMK: {
+          rate_precision: 2,
+          amount_precision: 2,
+          total_precision: 2,
+          rounded_total_precision: 2,
+          smallest_currency_fraction_value: null,
+        },
+      },
+    },
     customers: firstPage.customers,
     customers_next_start: firstPage.next_start,
     customers_have_more: firstPage.has_more,

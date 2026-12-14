@@ -7,7 +7,7 @@ from functools import lru_cache
 from itertools import islice
 
 import frappe
-from frappe import _
+from frappe import _, utils
 from frappe.utils import cint
 
 try:
@@ -188,7 +188,7 @@ def _fold_search_text(value):
 
 
 def _load_item_catalog_rows():
-	rows = frappe.db.sql(
+	item_rows = frappe.db.sql(
 		"""
 		SELECT
 			item.name,
@@ -196,19 +196,8 @@ def _load_item_catalog_rows():
 			item.item_name,
 			item.stock_uom,
 			item.item_group,
-			item.brand,
-			COALESCE(barcode.barcode, '') AS barcode,
-			COALESCE(barcode.barcode_text, '') AS barcode_text
+			item.brand
 		FROM `tabItem` AS item
-		LEFT JOIN (
-			SELECT
-				parent,
-				MIN(barcode) AS barcode,
-				GROUP_CONCAT(barcode ORDER BY barcode SEPARATOR ' ') AS barcode_text
-			FROM `tabItem Barcode`
-			WHERE parentfield = 'barcodes'
-			GROUP BY parent
-		) AS barcode ON barcode.parent = item.name
 		WHERE item.disabled = 0 AND item.has_variants = 0
 		ORDER BY item.name
 		""",
@@ -216,25 +205,42 @@ def _load_item_catalog_rows():
 	)
 	barcode_rows = frappe.db.sql(
 		"""
-		SELECT parent, barcode
-		FROM `tabItem Barcode`
-		WHERE parentfield = 'barcodes'
-		ORDER BY parent, barcode
+		SELECT barcode.parent, barcode.barcode
+		FROM `tabItem Barcode` AS barcode
+		INNER JOIN `tabItem` AS item ON item.name = barcode.parent
+		WHERE barcode.parentfield = 'barcodes'
+			AND item.disabled = 0 AND item.has_variants = 0
+		ORDER BY barcode.parent, barcode.barcode
 		""",
-		as_dict=False,
+		as_dict=True,
 	)
-	barcodes_by_parent = {}
-	for parent, barcode in barcode_rows:
+	barcodes_by_item = {}
+	for barcode_row in barcode_rows:
+		parent = str(barcode_row.get("parent") or "")
+		barcode = str(barcode_row.get("barcode") or "")
 		if parent and barcode:
-			barcodes_by_parent.setdefault(parent, []).append(barcode)
-	return [tuple(row) + (tuple(barcodes_by_parent.get(row[0], ())),) for row in rows]
+			barcodes_by_item.setdefault(parent, []).append(barcode)
+
+	rows = []
+	for source_row in item_rows:
+		values = tuple(source_row or ())
+		values = values + (None,) * (6 - len(values))
+		name = str(values[0] or values[1] or "")
+		barcodes = barcodes_by_item.get(name, [])
+		rows.append((
+			*values[:6],
+			barcodes[0] if barcodes else "",
+			" ".join(barcodes),
+			tuple(barcodes),
+		))
+	return rows
 
 
 def _catalog_row_values(source_row):
 	if hasattr(source_row, "get"):
 		return tuple(source_row.get(fieldname) for fieldname in (
-			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text", "barcodes"
-		))
+			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text"
+		)) + (source_row.get("barcodes"),)
 	values = tuple(source_row or ())
 	if len(values) < 9:
 		values = values + (None,) * (9 - len(values))
@@ -273,6 +279,8 @@ def _build_item_catalog(rows):
 		barcodes = [str(value or "") for value in (barcode_values or ()) if str(value or "")]
 		if barcode and barcode not in barcodes:
 			barcodes.insert(0, barcode)
+		if not barcode and barcodes:
+			barcode = barcodes[0]
 		for barcode_value in barcodes:
 			folded_barcode = fold_field(barcode_value)
 			if folded_barcode and folded_barcode not in exact_barcode_map:
@@ -607,17 +615,13 @@ def _permitted_item_codes(item_codes):
 	return [item_code for item_code in item_codes if item_code in permitted]
 
 
-def _pick_price(candidates, requested_uom, stock_uom, customer):
-	customer_specific = [row for row in candidates if customer and (row.customer or "") == customer]
-	general = [row for row in candidates if not (row.customer or "")]
-	pool = customer_specific or general
-
-	for uom in dict.fromkeys(uom for uom in (requested_uom, stock_uom) if uom):
-		match = next((row for row in pool if (row.uom or "") == uom), None)
-		if match:
-			return match
-	# Only a blank-UOM price is a valid last resort; never an arbitrary other-UOM price.
-	return next((row for row in pool if not (row.uom or "")), None)
+def _packing_price_rows(candidates):
+	rows = []
+	for row in candidates:
+		rows.append(row)
+		if not (row.packing_unit or 0):
+			break
+	return rows
 
 
 def _search_include_rates(value):
@@ -643,30 +647,60 @@ def _fetch_quantities(rows, warehouse):
 	return {row.item_code: row.actual_qty for row in bin_rows}
 
 
+def batched(values, size=500):
+	items = list(values or [])
+	for start in range(0, len(items), max(1, int(size))):
+		yield items[start : start + max(1, int(size))]
+
+
+def _fetch_uom_conversion_factors(item_codes):
+	if not item_codes:
+		return {}
+	factors = {}
+	for item_code_chunk in batched(item_codes, 500):
+		placeholders = ", ".join(["%s"] * len(item_code_chunk))
+		rows = frappe.db.sql(
+			f"""
+			SELECT parent, uom, conversion_factor
+			FROM `tabUOM Conversion Detail`
+			WHERE parent IN ({placeholders})
+			""",
+			item_code_chunk,
+			as_dict=True,
+		)
+		factors.update({(row.parent, row.uom): row.conversion_factor for row in rows})
+	return factors
+
+
 def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=None):
 	item_codes = [row.item_code for row in rows]
 	if not item_codes:
 		return rows
 
 	placeholders = ", ".join(["%s"] * len(item_codes))
+	posting_date = utils.nowdate()
 	combined_rows = frappe.db.sql(
 		f"""
 		SELECT
 			'price' AS row_kind,
 			item_code,
 			price_list_rate,
-			uom,
-			customer,
+			COALESCE(uom, '') AS uom,
+			COALESCE(customer, '') AS customer,
 			NULL AS actual_qty,
-			modified
+			valid_from,
+			packing_unit
 		FROM `tabItem Price`
 		WHERE price_list = %s
 			AND selling = 1
 			AND item_code IN ({placeholders})
-			AND (valid_from IS NULL OR valid_from <= CURDATE())
-			AND (valid_upto IS NULL OR valid_upto >= CURDATE())
+			AND (valid_from IS NULL OR valid_from <= %s)
+			AND (valid_upto IS NULL OR valid_upto >= %s)
 			AND (batch_no IS NULL OR batch_no = '')
-			AND (customer IS NULL OR customer = '' OR customer = %s)
+			AND (
+				(COALESCE(customer, '') = '' AND COALESCE(supplier, '') = '')
+				OR customer = NULLIF(%s, '')
+			)
 		UNION ALL
 		SELECT
 			'bin' AS row_kind,
@@ -675,12 +709,13 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 			NULL AS uom,
 			NULL AS customer,
 			actual_qty,
-			NULL AS modified
+			NULL AS valid_from,
+			NULL AS packing_unit
 		FROM `tabBin`
 		WHERE warehouse = %s AND item_code IN ({placeholders})
-		ORDER BY modified DESC
+		ORDER BY customer DESC, valid_from DESC, uom DESC, packing_unit DESC
 		""",
-		[price_list, *item_codes, customer or "", warehouse, *item_codes],
+		[price_list, *item_codes, posting_date, posting_date, customer or "", warehouse, *item_codes],
 		as_dict=True,
 	)
 	price_candidates = {}
@@ -691,9 +726,47 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 		else:
 			price_candidates.setdefault(entry.item_code, []).append(entry)
 
+	priced_rows = []
+	needs_conversion = False
 	for row in rows:
-		price = _pick_price(price_candidates.get(row.item_code) or [], uom, row.stock_uom, customer)
-		row.rate = price.price_list_rate if price else 0
+		candidates = price_candidates.get(row.item_code) or []
+		requested_uom = row.get("uom") or uom or row.stock_uom
+		initial_candidates = [
+			price for price in candidates if not (price.uom or "") or (price.uom or "") == requested_uom
+		]
+		price_rows = _packing_price_rows(initial_candidates)
+		if not initial_candidates and requested_uom != row.stock_uom:
+			stock_candidates = [
+				price for price in candidates if not (price.uom or "") or (price.uom or "") == row.stock_uom
+			]
+			price_rows = _packing_price_rows(stock_candidates)
+		scaled_rows = [
+			bool(requested_uom != row.stock_uom and (not (price.uom or "") or (price.uom or "") == row.stock_uom))
+			for price in price_rows
+		]
+		needs_conversion = needs_conversion or any(scaled_rows)
+		priced_rows.append((row, requested_uom, price_rows, scaled_rows))
+
+	price_not_uom_dependent = bool(
+		needs_conversion and frappe.get_cached_value("Price List", price_list, "price_not_uom_dependent")
+	)
+	conversion_factors = (
+		_fetch_uom_conversion_factors(item_codes) if needs_conversion and not price_not_uom_dependent else {}
+	)
+	for row, requested_uom, price_rows, scaled_rows in priced_rows:
+		rates = []
+		for price, scale_stock_rate in zip(price_rows, scaled_rows):
+			rate = price.price_list_rate
+			if scale_stock_rate and not price_not_uom_dependent:
+				factor = conversion_factors.get((row.item_code, requested_uom), 1)
+				try:
+					rate = rate * factor
+				except TypeError:
+					rate = float(rate) * float(factor)
+			rates.append({"packing_unit": price.packing_unit or 0, "rate": rate})
+		row.rate = next((price["rate"] for price in rates if 1 % (price["packing_unit"] or 1) == 0), 0)
+		if rates and rates[0]["packing_unit"]:
+			row.packing_rates = rates
 		row.actual_qty = quantities.get(row.item_code) or 0
 
 	return rows
@@ -774,14 +847,29 @@ def _rank_snapshot(catalog, folded_term, limit):
 
 
 @frappe.whitelist()
-def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=None, include_rates=True):
+def search_items(
+	q,
+	warehouse,
+	price_list=None,
+	limit=15,
+	customer=None,
+	uom=None,
+	include_rates=True,
+	include_packing_rates=None,
+	match_barcode_uom=False,
+):
 	"""Counter-safe item search.
 
 	The response is intentionally limited to public selling fields. Cost, valuation,
 	purchase-rate and supplier fields are never selected or returned.
+	With include_packing_rates=1, quantity-dependent items include eligible prices in
+	priority order. A packing unit of zero applies to any quantity.
 	"""
 	_require_counter_user()
-	if edge_bridge.edge_enabled_for("search"):
+	include_rates = _search_include_rates(include_rates)
+	include_packing_rates = include_rates and include_packing_rates in (1, "1")
+	match_barcode_uom = bool(cint(match_barcode_uom))
+	if not include_packing_rates and not match_barcode_uom and edge_bridge.edge_enabled_for("search"):
 		edge_payload = edge_bridge.dispatch_search_items(
 			frappe,
 			q=q,
@@ -790,14 +878,13 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 			limit=limit,
 			customer=customer,
 			uom=uom,
-			include_rates=_search_include_rates(include_rates),
+			include_rates=include_rates,
 		)
 		if edge_payload is not None:
 			return edge_payload
 	_validate_warehouse(warehouse)
 
 	term = str(q or "").strip()
-	include_rates = _search_include_rates(include_rates)
 	if include_rates:
 		_validate_price_list(price_list)
 	folded_term = _fold_search_text(term)
@@ -815,6 +902,15 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 		if _catalog_item_matches_term(catalog, code, folded_term)
 	)
 	metadata = _catalog_item_metadata(catalog, islice(visible, limit))
+	if match_barcode_uom and metadata and metadata[0].item_code == catalog["exact_barcode_map"].get(folded_term):
+		row = metadata[0]
+		barcode = frappe.db.get_value(
+			"Item Barcode", {"parent": row.item_code, "parentfield": "barcodes", "barcode": term},
+			["barcode", "uom"], as_dict=True,
+		)
+		if barcode:
+			row.barcode = barcode.barcode
+			row.uom = barcode.uom or row.stock_uom
 	if include_rates:
 		_fetch_rates_and_quantities(metadata, warehouse, price_list, customer=customer, uom=uom)
 	else:
@@ -823,7 +919,12 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 			row.rate = 0
 			row.actual_qty = quantities.get(row.item_code) or 0
 
-	return {"items": [public_item_row(row) for row in metadata]}
+	items = [public_item_row(row) for row in metadata]
+	if include_packing_rates:
+		for item, row in zip(items, metadata):
+			if row.get("packing_rates"):
+				item["packing_rates"] = row.packing_rates
+	return {"items": items}
 
 
 def _customer_page(query=None, start=0, page_length=CUSTOMER_PAGE_LENGTH):
@@ -836,7 +937,7 @@ def _customer_page(query=None, start=0, page_length=CUSTOMER_PAGE_LENGTH):
 	rows = frappe.get_list(
 		"Customer",
 		filters=customer_filters,
-		fields=["name", "customer_name", "customer_group", "territory"],
+		fields=["name", "customer_name", "customer_group", "territory", "default_currency"],
 		order_by="customer_name",
 		start=start,
 		limit_page_length=page_length + 1,
@@ -852,6 +953,103 @@ def search_customers(query=None, start=0, page_length=CUSTOMER_PAGE_LENGTH):
 	frappe.has_permission("Customer", ptype="read", throw=True)
 	customers, next_start, has_more = _customer_page(query, start, page_length)
 	return {"customers": customers, "next_start": next_start, "has_more": has_more}
+
+
+def _format_precision(number_format):
+	number_format = number_format or "#,###.##"
+	decimals = number_format.split(".", 1)[1] if "." in number_format else ""
+	return len(decimals.rstrip("#0")) or len(decimals) or 0
+
+
+def _counter_field_precision(field, currency):
+	try:
+		from frappe.model.meta import get_field_precision
+	except (ImportError, AttributeError):
+		get_field_precision = None
+	if get_field_precision:
+		return cint(get_field_precision(field, currency=currency))
+
+	explicit = cint(getattr(field, "precision", 0) or 0)
+	if explicit:
+		return explicit
+	default_precision = cint(frappe.db.get_default("currency_precision")) if hasattr(frappe.db, "get_default") else 0
+	if default_precision:
+		return default_precision
+	number_format = None
+	use_currency_format = frappe.get_system_settings("use_number_format_from_currency") if hasattr(frappe, "get_system_settings") else 0
+	if currency and use_currency_format:
+		number_format = frappe.db.get_value("Currency", currency, "number_format", cache=True)
+	if not number_format and hasattr(frappe.db, "get_default"):
+		number_format = frappe.db.get_default("number_format")
+	return _format_precision(number_format)
+
+
+def _counter_currency_terms(currency, invoice_meta=None, item_meta=None, currency_fractions=None):
+	invoice_meta = invoice_meta or frappe.get_meta("Sales Invoice")
+	item_meta = item_meta or frappe.get_meta("Sales Invoice Item")
+	fraction = (
+		currency_fractions[currency]
+		if currency_fractions is not None and currency in currency_fractions
+		else frappe.get_cached_value("Currency", currency, "smallest_currency_fraction_value")
+	)
+	return {
+		"rate_precision": _counter_field_precision(item_meta.get_field("rate"), currency),
+		"amount_precision": _counter_field_precision(item_meta.get_field("amount"), currency),
+		"total_precision": _counter_field_precision(invoice_meta.get_field("grand_total"), currency),
+		"rounded_total_precision": _counter_field_precision(invoice_meta.get_field("rounded_total"), currency),
+		"smallest_currency_fraction_value": fraction or None,
+	}
+
+
+def _sale_terms(warehouses, customers):
+	company_currencies = {}
+	for company in dict.fromkeys(row.get("company") for row in warehouses if row.get("company")):
+		currency = frappe.get_cached_value("Company", company, "default_currency")
+		if currency:
+			company_currencies[company] = currency
+
+	default_currency = frappe.db.get_single_value("Global Defaults", "default_currency") or ""
+	currency_names = {
+		row.get("default_currency") for row in customers if row.get("default_currency")
+	}
+	currency_names.update(company_currencies.values())
+	if default_currency:
+		currency_names.add(default_currency)
+	currency_fractions = {}
+	if hasattr(frappe, "get_all"):
+		currency_rows = frappe.get_all(
+			"Currency",
+			filters={"enabled": 1},
+			fields=["name", "smallest_currency_fraction_value"],
+		) or []
+		currency_names.update(row.get("name") for row in currency_rows if row.get("name"))
+		currency_fractions = {
+			row["name"]: row.get("smallest_currency_fraction_value")
+			for row in currency_rows
+			if row.get("name")
+		}
+
+	rounding_method = ""
+	if hasattr(frappe, "get_system_settings"):
+		rounding_method = frappe.get_system_settings("rounding_method") or ""
+	if not rounding_method:
+		rounding_method = frappe.db.get_single_value("System Settings", "rounding_method") or "Banker's Rounding (legacy)"
+
+	invoice_meta = frappe.get_meta("Sales Invoice")
+	item_meta = frappe.get_meta("Sales Invoice Item")
+
+	return {
+		"rounding_method": rounding_method,
+		"rounded_total_enabled": not bool(
+			cint(frappe.db.get_single_value("Global Defaults", "disable_rounded_total"))
+		),
+		"default_currency": default_currency,
+		"company_currencies": company_currencies,
+		"currencies": {
+			currency: _counter_currency_terms(currency, invoice_meta, item_meta, currency_fractions)
+			for currency in sorted(currency_names)
+		},
+	}
 
 
 @frappe.whitelist()
@@ -900,6 +1098,7 @@ def get_counter_context(mode="sales", customer_query=None, customer_start=0):
 			"cashier_user": frappe.session.user,
 			"background_sales_enabled": sale_posting.enabled(),
 			"default_price_list": default_price_list or "",
+			"sale_terms": _sale_terms(warehouses, customers),
 			"customers": customers,
 			"customers_next_start": next_start,
 			"customers_have_more": has_more,

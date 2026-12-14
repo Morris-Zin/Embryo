@@ -32,7 +32,8 @@
 					</label>
 					<label>Customer
 						<input id="customer-search" type="search" autocomplete="off" placeholder="Filter customers…">
-						<select id="customer" required autocomplete="off"></select>
+						<select id="customer" required autocomplete="off" aria-describedby="customer-reset-hint"></select>
+						<small id="customer-reset-hint" hidden>Clear the basket to change customers.</small>
 						<button type="button" id="customer-more" class="secondary-button" hidden>Load more customers</button>
 					</label>
 					<label>Payment mode

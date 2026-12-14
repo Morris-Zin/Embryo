@@ -369,7 +369,8 @@ class TestCatalogEndpoint(unittest.TestCase):
 					CREATE TABLE "tabItem Barcode" (parent TEXT, parentfield TEXT, barcode TEXT, modified TEXT);
 					CREATE TABLE "tabItem Price" (
 						item_code TEXT, price_list TEXT, price_list_rate REAL, uom TEXT, customer TEXT,
-						selling INTEGER, valid_from TEXT, valid_upto TEXT, batch_no TEXT, modified TEXT
+						selling INTEGER, valid_from TEXT, valid_upto TEXT, batch_no TEXT, packing_unit REAL,
+						supplier TEXT, modified TEXT
 					);
 					CREATE TABLE "tabBin" (item_code TEXT, warehouse TEXT, actual_qty REAL, modified TEXT);
 					CREATE TABLE "tabUser Permission" (user TEXT, allow TEXT, modified TEXT);
@@ -382,7 +383,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 					("Z-PEN", "Z-PEN", "Z Pen", "Nos", "Stationery", "", "2026-01-02 09:54:00.000000"),
 				)
 				reader.execute(
-					'INSERT INTO "tabItem Price" VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, ?)',
+					'INSERT INTO "tabItem Price" VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, NULL, NULL, ?)',
 					("Z-PEN", "Retail", 500.0, "Nos", None, "2026-01-02 09:54:00.000000"),
 				)
 				reader.execute(
