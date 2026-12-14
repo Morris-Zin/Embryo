@@ -14,6 +14,12 @@ Run dirty-range scheduling in a dedicated scheduler-only Rust process with its o
 
 The radical profile therefore has a small low-priority `khitmee-scheduler` service with a 32 MiB memory ceiling, at most three database connections, and reduced CPU shares. Foreground database admission and background scheduler admission are isolated by process and pool rather than by increasing either pool.
 
+## Optional foreground reservation
+
+On a foreground Edge with embedded scheduling disabled, `KHITMEE_DB_COUNTER_RESERVE=1` and `KHITMEE_DB_POOL_MAX` of at least three reserve one connection for authentication, health and the read engine. Ledger and profit requests share the remaining connections. This bounds how much of the pool can wait on stock locks. Posting and native exports can wait longer when competing for fewer connections.
+
+The reservation defaults off. The two-connection radical profile, search-only processes and processes running the scheduler keep a shared pool. The scheduler needs its full budget for nested acquisitions.
+
 ## Consequences
 
 - Scheduler work can still consume MariaDB, CPU, and I/O capacity, but it cannot check out either foreground Edge connection or starve cashier requests merely by holding the scheduler single-flight lock connection.

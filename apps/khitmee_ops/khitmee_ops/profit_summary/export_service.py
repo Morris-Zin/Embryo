@@ -37,6 +37,10 @@ class ProfitExportBusyError(Exception):
 	http_status_code = 429
 
 
+class ProfitExportUnavailableError(Exception):
+	http_status_code = 503
+
+
 class ProfitExportHeartbeatError(Exception):
 	pass
 
@@ -790,6 +794,15 @@ def enqueue_profit_csv_export_for_user(
 		if _doc_get(existing, "permission_fingerprint") != permission_fingerprint:
 			raise frappe.PermissionError("Profit export permission fingerprint changed")
 		return _export_result(existing, deduplicated=True)
+
+	if source == "ui":
+		from frappe.utils.background_jobs import get_queue, get_workers
+
+		if not get_workers(get_queue("long")):
+			frappe.throw(
+				frappe._("Profit CSV export was not queued because no worker is available. Please try again later."),
+				ProfitExportUnavailableError,
+			)
 
 	export_uuid = str(uuid.uuid4())
 	expires_at = _now_datetime() + timedelta(hours=24)
