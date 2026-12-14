@@ -16,6 +16,8 @@ pub struct CatalogItem {
     #[serde(default)]
     pub barcode_text: Option<String>,
     #[serde(default)]
+    pub barcodes: Vec<String>,
+    #[serde(default)]
     pub rate: f64,
     #[serde(default)]
     pub actual_qty: f64,

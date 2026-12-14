@@ -1479,7 +1479,10 @@ impl DirectLedgerEngine {
             ReplayVerification::LegacyMatch => {
                 // Verify ordered items/rates match legacy invoice using resolved currency precision (#53 finding #2c).
                 let loaded = self.load_sale_response_from_db(&doc_name, req.printer_type).await?;
-                if let Some((resp, _docstatus, currency_precision)) = loaded {
+                if let Some((resp, docstatus, currency_precision)) = loaded {
+                    if docstatus != 1 {
+                        return Err(cancelled_voucher_error("Sales Invoice", &doc_name));
+                    }
                     if !legacy_sale_response_matches(&resp, req, currency_precision) {
                         return Err(replay_conflict_error(key));
                     }
@@ -1489,10 +1492,16 @@ impl DirectLedgerEngine {
             }
         }
 
-        Ok(self
+        let Some((resp, docstatus, _)) = self
             .load_sale_response_from_db(&doc_name, req.printer_type)
             .await?
-            .map(|(resp, _, _)| resp))
+        else {
+            return Ok(None);
+        };
+        if docstatus != 1 {
+            return Err(cancelled_voucher_error("Sales Invoice", &doc_name));
+        }
+        Ok(Some(resp))
     }
 
     async fn wait_and_replay_sale(
@@ -1680,7 +1689,7 @@ impl DirectLedgerEngine {
         printer_type: PrinterType,
     ) -> Result<Option<SubmitTransferResponse>, EngineError> {
         let se_sql = format!(
-            "SELECT `name`, `company`, `posting_date`, `from_warehouse`, `to_warehouse` \
+            "SELECT `name`, `company`, `posting_date`, `from_warehouse`, `to_warehouse`, `docstatus` \
              FROM `{TAB_STOCK_ENTRY}` WHERE `name` = ? LIMIT 1"
         );
         let Some(se_row) = sqlx::query(&se_sql)
@@ -1690,6 +1699,10 @@ impl DirectLedgerEngine {
         else {
             return Ok(None);
         };
+        let docstatus: i8 = se_row.try_get("docstatus")?;
+        if docstatus != 1 {
+            return Err(cancelled_voucher_error("Stock Entry", ste_name));
+        }
         let company: String = se_row.try_get("company")?;
         let posting_date: NaiveDate = se_row.try_get("posting_date")?;
         let from_wh: String = se_row.try_get::<Option<String>, _>("from_warehouse")?.unwrap_or_default();
@@ -1851,13 +1864,13 @@ impl DirectLedgerEngine {
                     self.load_sale_response_from_db(&inv_name, printer).await?
                 {
                     if docstatus != 1 {
-                        return Err(EngineError::Validation(
-                            "The posted invoice is no longer submitted. Ask a supervisor to review the sale."
-                                .to_string(),
-                        ));
+                        resp.status = "needs_review".to_string();
+                        resp.error =
+                            Some(cancelled_voucher_status_json("Sales Invoice", &inv_name));
+                    } else {
+                        resp.voucher_no = Some(inv_name);
+                        resp.receipt = Some(sale_resp);
                     }
-                    resp.voucher_no = Some(inv_name);
-                    resp.receipt = Some(sale_resp);
                 } else {
                     return Ok(EngineOutcome::Fallback(FallbackReason::UnknownEdgeCase(
                         "posted_invoice_missing".to_string(),
@@ -1869,7 +1882,6 @@ impl DirectLedgerEngine {
             return Ok(EngineOutcome::Handled(resp));
         }
 
-        // Fall back to synchronous `tabKhitmee Idempotency Log` lookup (only when docstatus == 1!)
         let idem_sql = format!(
             "SELECT `reference_doctype`, `reference_name` \
              FROM `{TAB_KHITMEE_IDEMPOTENCY_LOG}` WHERE `idempotency_key` = ? LIMIT 1"
@@ -1883,23 +1895,33 @@ impl DirectLedgerEngine {
             let name: Option<String> = row.try_get("reference_name")?;
             if dt.as_deref() == Some("Sales Invoice")
                 && let Some(inv_name) = name.filter(|s| !s.is_empty())
-                && let Some((sale_resp, docstatus, _)) = self
+            {
+                if let Some((sale_resp, docstatus, _)) = self
                     .load_sale_response_from_db(&inv_name, PrinterType::Voucher)
                     .await?
-                && docstatus == 1
-            {
-                return Ok(EngineOutcome::Handled(SaleStatusResponse {
-                    client_voucher_id: client_id.clone(),
-                    request_id: None,
-                    status: "posted".to_string(),
-                    accepted_at: None,
-                    pending_age_seconds: None,
-                    attempts: 0,
-                    status_url: format_status_url(&client_id),
-                    voucher_no: Some(inv_name),
-                    receipt: Some(sale_resp),
-                    error: None,
-                }));
+                {
+                    let mut response = SaleStatusResponse {
+                        client_voucher_id: client_id.clone(),
+                        request_id: None,
+                        status: "posted".to_string(),
+                        accepted_at: None,
+                        pending_age_seconds: None,
+                        attempts: 0,
+                        status_url: format_status_url(&client_id),
+                        voucher_no: None,
+                        receipt: None,
+                        error: None,
+                    };
+                    if docstatus == 1 {
+                        response.voucher_no = Some(inv_name);
+                        response.receipt = Some(sale_resp);
+                    } else {
+                        response.status = "needs_review".to_string();
+                        response.error =
+                            Some(cancelled_voucher_status_json("Sales Invoice", &inv_name));
+                    }
+                    return Ok(EngineOutcome::Handled(response));
+                }
             }
         }
 
@@ -2095,7 +2117,13 @@ fn build_rtt1_sql(
     let mut sql = String::with_capacity(2048 + item_codes.len() * 64 + bin_pairs.len() * 64);
 
     // 1. Atomic Idempotency Reservation FIRST (#22 §2)
-    append_reserve_idempotency(&mut sql, &generate_frappe_hash(), user, idem_key, fingerprint);
+    append_reserve_idempotency(
+        &mut sql,
+        &generate_frappe_hash(),
+        user,
+        idem_key,
+        fingerprint,
+    );
 
     if fastpath_bin_first {
         append_lock_and_load_bins(&mut sql, bin_pairs);
@@ -3876,6 +3904,23 @@ fn legacy_sale_response_matches(
     true
 }
 
+fn cancelled_voucher_message(doctype: &str, name: &str) -> String {
+    format!(
+        "The {doctype} {name} was cancelled. Ask a supervisor to reconcile it before accepting payment or releasing goods."
+    )
+}
+
+fn cancelled_voucher_error(doctype: &str, name: &str) -> EngineError {
+    EngineError::Validation(cancelled_voucher_message(doctype, name))
+}
+
+fn cancelled_voucher_status_json(doctype: &str, name: &str) -> Value {
+    json!({
+        "code": "cancelled",
+        "message": cancelled_voucher_message(doctype, name),
+    })
+}
+
 fn replay_conflict_error(key: &str) -> EngineError {
     EngineError::Validation(format!(
         "Idempotency key {key} was already used with a different request payload. \
@@ -4025,6 +4070,7 @@ mod tests {
         assert!(pos_singles < pos_def);
         assert!(pos_def < pos_wh);
 
+        assert!(!sql.contains("`printer_type`"));
         assert!(sql.contains("ORDER BY `name` LOCK IN SHARE MODE;"));
         assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
         assert!(sql.contains("UTC_TIMESTAMP(6)"));
@@ -4068,6 +4114,15 @@ mod tests {
         assert!(!item_statement.contains("FOR UPDATE"));
         assert!(!item_statement.contains("LOCK IN SHARE MODE"));
         assert!(sql.contains("ORDER BY `item_code`, `warehouse` FOR UPDATE;"));
+    }
+
+    #[test]
+    fn cancelled_voucher_status_is_explicit_and_contains_no_receipt() {
+        let error = cancelled_voucher_status_json("Sales Invoice", "SI-CANCELLED");
+
+        assert_eq!(error["code"], "cancelled");
+        assert!(error["message"].as_str().unwrap().contains("was cancelled"));
+        assert!(error["message"].as_str().unwrap().contains("supervisor"));
     }
 
     #[test]

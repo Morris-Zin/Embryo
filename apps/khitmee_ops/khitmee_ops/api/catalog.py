@@ -21,7 +21,7 @@ from khitmee_ops.api.search import (
 	_validate_warehouse,
 )
 
-SYNC_SCHEMA_VERSION = 1
+SYNC_SCHEMA_VERSION = 2
 SYNC_OVERLAP_SECONDS = 10
 SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS = 300
 MAX_DELTA_AGE = timedelta(hours=24)
@@ -279,6 +279,23 @@ def _fetch_catalog_rows(item_codes):
 			[*item_code_chunk, *item_code_chunk],
 			as_dict=True,
 		)
+		barcode_rows = frappe.db.sql(
+			f"""
+			SELECT parent, barcode
+			FROM `tabItem Barcode`
+			WHERE parent IN ({placeholders}) AND parentfield = 'barcodes'
+			ORDER BY parent, barcode
+			""",
+			[*item_code_chunk],
+			as_dict=True,
+		)
+		barcodes_by_item = {}
+		for barcode_row in barcode_rows:
+			barcode = str(barcode_row.get("barcode") or "")
+			if barcode:
+				barcodes_by_item.setdefault(barcode_row.get("parent"), []).append(barcode)
+		for row in rows:
+			row["barcodes"] = barcodes_by_item.get(row.item_code, [])
 		result.update({row.item_code: row for row in rows})
 	return result
 
@@ -297,6 +314,10 @@ def _catalog_public_rows(rows, warehouse, price_list, customer):
 		public["item_group"] = row.get("item_group") or ""
 		public["brand"] = row.get("brand") or ""
 		public["barcode_text"] = row.get("barcode_text") or ""
+		barcodes = row.get("barcodes")
+		if barcodes is None:
+			barcodes = [row.get("barcode")] if row.get("barcode") else []
+		public["barcodes"] = [str(barcode) for barcode in barcodes if str(barcode)]
 		public["modified"] = _format_datetime(row.get("modified"))
 		result.append(public)
 	return result

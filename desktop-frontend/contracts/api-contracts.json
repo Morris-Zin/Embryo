@@ -13,13 +13,13 @@
         "customer": "optional readable Customer for customer-specific pricing"
       },
       "response": {
-        "schema_version": 1,
+        "schema_version": 2,
         "reset": "boolean; true on schema/scope/permission/staleness/date boundary mismatch",
         "sync_token": "canonical JSON state token",
         "server_time": "server timestamp with microsecond precision",
         "stale_after_seconds": 120,
         "complete": "false when active catalog exceeds safety cap",
-        "items": "public catalog rows or tombstones {item_code,deleted:true}"
+        "items": "public catalog rows with boundary-preserving barcodes arrays, or tombstones {item_code,deleted:true}"
       },
       "securityInvariants": [
         "Only public counter fields are returned; supplier, purchase-rate, cost and valuation fields are excluded",

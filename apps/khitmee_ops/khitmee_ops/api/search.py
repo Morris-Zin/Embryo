@@ -188,7 +188,7 @@ def _fold_search_text(value):
 
 
 def _load_item_catalog_rows():
-	return frappe.db.sql(
+	rows = frappe.db.sql(
 		"""
 		SELECT
 			item.name,
@@ -214,17 +214,31 @@ def _load_item_catalog_rows():
 		""",
 		as_dict=False,
 	)
+	barcode_rows = frappe.db.sql(
+		"""
+		SELECT parent, barcode
+		FROM `tabItem Barcode`
+		WHERE parentfield = 'barcodes'
+		ORDER BY parent, barcode
+		""",
+		as_dict=False,
+	)
+	barcodes_by_parent = {}
+	for parent, barcode in barcode_rows:
+		if parent and barcode:
+			barcodes_by_parent.setdefault(parent, []).append(barcode)
+	return [tuple(row) + (tuple(barcodes_by_parent.get(row[0], ())),) for row in rows]
 
 
 def _catalog_row_values(source_row):
 	if hasattr(source_row, "get"):
 		return tuple(source_row.get(fieldname) for fieldname in (
-			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text"
+			"name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text", "barcodes"
 		))
 	values = tuple(source_row or ())
-	if len(values) < 8:
-		values = values + (None,) * (8 - len(values))
-	return values[:8]
+	if len(values) < 9:
+		values = values + (None,) * (9 - len(values))
+	return values[:9]
 
 
 def _build_item_catalog(rows):
@@ -243,7 +257,7 @@ def _build_item_catalog(rows):
 	prepared = []
 	exact_barcode_map = {}
 	for source_row in rows or []:
-		name_value, item_code, item_name, stock_uom, item_group, brand, barcode, barcode_text = _catalog_row_values(source_row)
+		name_value, item_code, item_name, stock_uom, item_group, brand, barcode, barcode_text, barcode_values = _catalog_row_values(source_row)
 		name = str(name_value or item_code or "")
 		if not name:
 			continue
@@ -256,7 +270,7 @@ def _build_item_catalog(rows):
 		barcode = str(barcode or "")
 		barcode_text = str(barcode_text or "")
 
-		barcodes = barcode_text.split()
+		barcodes = [str(value or "") for value in (barcode_values or ()) if str(value or "")]
 		if barcode and barcode not in barcodes:
 			barcodes.insert(0, barcode)
 		for barcode_value in barcodes:

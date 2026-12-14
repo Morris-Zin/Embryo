@@ -238,9 +238,17 @@ def _load_idempotent_document(existing, for_update=False):
 	return doc
 
 
+def _cancelled_voucher_message(doctype, name):
+	return _(
+		"The {0} {1} was cancelled. Ask a supervisor to reconcile it before accepting payment or releasing goods."
+	).format(doctype, name)
+
+
 def _load_replay_document(existing, fingerprint, key, legacy_fingerprint, sale, *, for_update=False):
 	legacy_match = _verify_replay(existing, fingerprint, key, legacy_fingerprint)
 	doc = _load_idempotent_document(existing, for_update=for_update)
+	if doc and cint(getattr(doc, "docstatus", 1)) != 1:
+		frappe.throw(_cancelled_voucher_message(doc.doctype, doc.name), frappe.ValidationError)
 	if legacy_match and doc and (sale is None or not _legacy_sale_matches(doc, sale)):
 		_throw_replay_conflict(key)
 	return doc
