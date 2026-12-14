@@ -393,14 +393,7 @@ pub(crate) fn edited_quantity(value: &str) -> Option<f64> {
 
 pub(crate) fn qty(value: f64) -> String {
     let value = if value == 0.0 { 0.0 } else { value };
-    if (value.fract()).abs() < f64::EPSILON {
-        format!("{value:.0}")
-    } else {
-        format!("{value:.3}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_string()
-    }
+    format!("{value}")
 }
 
 pub(crate) fn slint_model<T: 'static + Clone>(rows: Vec<T>) -> ModelRc<T> {

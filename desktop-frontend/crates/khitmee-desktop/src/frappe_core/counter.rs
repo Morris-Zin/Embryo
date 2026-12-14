@@ -36,6 +36,7 @@ pub(crate) fn seed_fixture_items() -> Vec<CatalogItem> {
             CatalogItem {
                 barcode: (!row.barcode.is_empty()).then(|| row.barcode.clone()),
                 barcode_text: (!row.barcode.is_empty()).then(|| row.barcode.clone()),
+                barcodes: (!row.barcode.is_empty()).then(|| vec![row.barcode.clone()]).unwrap_or_default(),
                 item_code: row.item_code,
                 item_name: Some(row.item_name),
                 stock_uom: Some(row.uom),
@@ -101,6 +102,7 @@ pub(crate) fn fixture_catalog(rows: usize) -> Vec<CatalogItem> {
                 brand: Some(if index % 3 == 0 { "Khitmee" } else { "House" }.into()),
                 barcode: (!barcode.is_empty()).then(|| barcode.clone()),
                 barcode_text: (!barcode.is_empty()).then(|| barcode.clone()),
+                barcodes: (!barcode.is_empty()).then(|| vec![barcode.clone()]).unwrap_or_default(),
                 rate: 250.0 + ((index * 37) % 4200) as f64 / 4.0,
                 actual_qty: ((index * 19) % 500) as f64,
                 modified: Some("2026-11-27 00:00:00.000000".into()),
@@ -2194,6 +2196,17 @@ mod tests {
         assert_ne!(next, posted);
         assert!(!state.finish_counter_submission(&posted, true));
         assert_eq!(state.counter_totals(false), (1.0, Some(12.50)));
+    }
+
+    #[test]
+    fn voucher_quantity_text_matches_the_accepted_fractional_quantity() {
+        let mut state = sale_with_priced_line();
+        let terms = state.counter_sale_terms();
+        for (accepted, expected) in [(0.0004, "0.0004"), (0.9999, "0.9999"), (0.005, "0.005")] {
+            state.lines[0].qty = accepted;
+            let row = voucher_model(&state.lines, false, &terms).row_data(0).unwrap();
+            assert_eq!(row.qty_text.as_str(), expected);
+        }
     }
 
     #[test]

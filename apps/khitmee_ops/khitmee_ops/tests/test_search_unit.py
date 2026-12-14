@@ -147,6 +147,8 @@ class TestItemCatalogCache(unittest.TestCase):
 		self.assertNotIn("GROUP_CONCAT", queries[0])
 		self.assertIn("parentfield = 'barcodes'", queries[1])
 		self.assertIn("item.disabled = 0 AND item.has_variants = 0", queries[0])
+		self.assertIn("SELECT barcode.parent, barcode.barcode", queries[1])
+		self.assertIn("ORDER BY barcode.parent, barcode.barcode", queries[1])
 
 	def test_catalog_loader_preserves_barcodes_containing_spaces(self):
 		def fake_sql(sql, params=None, **kwargs):
@@ -166,6 +168,25 @@ class TestItemCatalogCache(unittest.TestCase):
 		catalog = search._build_item_catalog(catalog_rows())
 		with patch.object(search, "_get_item_catalog", return_value=catalog):
 			self.assertEqual(search._ranked_item_codes("red", 10), ["C-EXACT", "A-PREFIX", "B-SUBSTRING"])
+
+	def test_barcode_containing_a_space_does_not_steal_another_items_exact_match(self):
+		rows = [
+			{
+				"name": "A-PAD", "item_code": "A-PAD", "item_name": "Pad", "stock_uom": "Nos",
+				"item_group": "Tools", "brand": "Brand", "barcode": "111 222",
+				"barcode_text": "111 222", "barcodes": ["111 222"],
+			},
+			{
+				"name": "Z-PEN", "item_code": "Z-PEN", "item_name": "Pen", "stock_uom": "Nos",
+				"item_group": "Tools", "brand": "Brand", "barcode": "222",
+				"barcode_text": "222", "barcodes": ["222"],
+			},
+		]
+
+		catalog = search._build_item_catalog(rows)
+
+		self.assertEqual(search._ranked_item_codes("222", 10, catalog=catalog)[0], "Z-PEN")
+		self.assertEqual(search._ranked_item_codes("111 222", 10, catalog=catalog), ["A-PAD"])
 
 	def test_like_wildcards_are_literal_in_memory_matching(self):
 		rows = [
@@ -286,7 +307,7 @@ class TestItemCatalogCache(unittest.TestCase):
 
 	def test_sales_barcode_search_prices_and_returns_the_matched_uom(self):
 		catalog = search._build_item_catalog([
-			("PEN", "PEN", "Pen", "Piece", "Stationery", "", "111", "111 222 333"),
+			("PEN", "PEN", "Pen", "Piece", "Stationery", "", "111", "111 222 333", ("111", "222", "333")),
 		])
 		assigned_units = {"111": "Piece", "222": "Box", "333": None}
 		prices = [
@@ -441,7 +462,7 @@ def legacy_ranked_item_codes(rows, term, limit):
 			row = dict(source_row)
 		else:
 			row = dict(zip(
-				("name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text"),
+				("name", "item_code", "item_name", "stock_uom", "item_group", "brand", "barcode", "barcode_text", "barcodes"),
 				source_row,
 			))
 		name = str(row.get("name") or row.get("item_code") or "")
@@ -449,7 +470,7 @@ def legacy_ranked_item_codes(rows, term, limit):
 			continue
 		row["name"] = name
 		barcode_text = str(row.get("barcode_text") or "")
-		barcodes = barcode_text.split()
+		barcodes = [str(value or "") for value in (row.get("barcodes") or ()) if str(value or "")]
 		if row.get("barcode") and row.get("barcode") not in barcodes:
 			barcodes.insert(0, row.get("barcode"))
 		for barcode in barcodes:
@@ -520,7 +541,8 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		self.assertNotIn("rows_by_name", catalog)
 		self.assertEqual(catalog["item_tuples"][0], ("T-1", "Tuple Item", "Nos", "123"))
 		self.assertEqual(catalog["index_by_name"]["T-1"], 0)
-		self.assertEqual(catalog["exact_barcode_map"]["456"], "T-1")
+		self.assertNotIn("456", catalog["exact_barcode_map"])
+		self.assertEqual(catalog["exact_barcode_map"]["123"], "T-1")
 		self.assertEqual(catalog["names"], ["T-1", "A-PREFIX"])
 
 	def test_flat_blob_ranking_matches_legacy_loop_on_differential_fuzz_corpus(self):

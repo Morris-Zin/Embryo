@@ -276,10 +276,7 @@ def _build_item_catalog(rows):
 		barcode = str(barcode or "")
 		barcode_text = str(barcode_text or "")
 
-		if barcode_values is None:
-			barcodes = barcode_text.split()
-		else:
-			barcodes = [str(value or "") for value in barcode_values if str(value or "")]
+		barcodes = [str(value or "") for value in (barcode_values or ()) if str(value or "")]
 		if barcode and barcode not in barcodes:
 			barcodes.insert(0, barcode)
 		if not barcode and barcodes:

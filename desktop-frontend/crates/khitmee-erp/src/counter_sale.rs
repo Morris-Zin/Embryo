@@ -360,6 +360,10 @@ impl SaleSubmission {
             payload,
         }
     }
+
+    pub fn printer_type(&self) -> &str {
+        self.payload["printer_type"].as_str().unwrap_or("voucher")
+    }
 }
 
 #[derive(Debug)]

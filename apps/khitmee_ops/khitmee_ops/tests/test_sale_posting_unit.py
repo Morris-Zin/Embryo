@@ -118,6 +118,61 @@ class TestSalePosting(unittest.TestCase):
 			)
 		prepare.assert_not_called()
 
+	def test_sync_status_reports_a_cancelled_invoice_without_a_receipt(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		binding = test_vouchers_unit.AttrDict(
+			reference_doctype="Sales Invoice", reference_name=doc.name
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting, "_verify_actor"),
+			patch.object(sale_posting, "request_for_key", return_value=None),
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(vouchers, "_lookup_idempotency", return_value=binding),
+			patch.object(vouchers, "_load_idempotent_document", return_value=doc),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting.status("CLIENT-CANCELLED")
+
+		self.assertEqual(result["status"], "needs_review")
+		self.assertEqual(result["error"]["code"], "cancelled")
+		self.assertIn("cancelled", result["error"]["message"])
+		self.assertNotIn("voucher_no", result)
+		self.assertNotIn("receipt", result)
+		receipt.assert_not_called()
+
+	def test_posted_queue_status_reports_cancellation_instead_of_a_receipt(self):
+		now = datetime(2026, 11, 29, 12, 0)
+		doc = SimpleNamespace(doctype="Sales Invoice", name="SI-CANCELLED", docstatus=2)
+		row = SimpleNamespace(
+			cashier=vouchers.frappe.session.user,
+			site="site1",
+			client_voucher_id="CLIENT-CANCELLED",
+			name="REQ-CANCELLED",
+			status="posted",
+			accepted_at=now,
+			attempts=1,
+			invoice=doc.name,
+			error_code=None,
+			payload=json.dumps({"printer_type": "a4"}),
+		)
+		local = SimpleNamespace(response_headers={}, site="site1")
+		with (
+			patch.object(sale_posting.frappe, "local", local, create=True),
+			patch.object(sale_posting.frappe, "get_doc", return_value=doc),
+			patch.object(sale_posting, "get_datetime", side_effect=lambda value: value),
+			patch.object(sale_posting, "now_datetime", return_value=now),
+			patch.object(vouchers, "_check_voucher_read_permission"),
+			patch.object(vouchers, "_sale_response") as receipt,
+		):
+			result = sale_posting._status(row)
+
+		self.assertEqual(result["status"], "needs_review")
+		self.assertEqual(result["error"]["code"], "cancelled")
+		self.assertNotIn("voucher_no", result)
+		self.assertNotIn("receipt", result)
+		receipt.assert_not_called()
+
 	def test_historical_sale_binding_replays_only_matching_invoice_lines(self):
 		first = {"item_code": "A", "qty": 0.005, "uom": "Kg", "rate": 10.1234}
 		second = {"item_code": "B", "qty": 2, "uom": None, "rate": None}
@@ -412,7 +467,7 @@ class TestSalePosting(unittest.TestCase):
 			patch.object(vouchers.frappe, "logger", create=True),
 			patch.object(vouchers.frappe, "has_permission", side_effect=has_permission),
 			patch.object(vouchers.frappe.db, "db_type", "mariadb", create=True),
-			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled),
+			patch.object(vouchers.frappe.db, "get_value", side_effect=user_enabled, create=True),
 			patch.object(vouchers.frappe.db, "rollback", side_effect=end_transaction, create=True),
 			patch.object(vouchers.frappe.db, "commit", side_effect=commit, create=True),
 			# Each scenario begins with a separate, already-durable worker claim.
@@ -833,11 +888,37 @@ async function queuedPrintScenario() {
 	assert.equal(screen.stored, null);
 }
 
+async function queuedPrinterRecoveryScenario() {
+	const a4Sale = { ...original, printer_type: "a4" };
+	let printed;
+	const screen = createCounter({
+		stored: { payload: a4Sale, accepted: true },
+		lookup: () => response(200, {
+			status: "posted",
+			client_voucher_id: a4Sale.client_voucher_id,
+			voucher_no: voucherNo,
+			receipt: {
+				voucher_no: voucherNo,
+				receipt_payload: { voucher_no: voucherNo, printer_type: "voucher" },
+			},
+		}),
+		submit: () => { throw new Error("confirmed background sale must not post again"); },
+		print: async payload => {
+			printed = payload;
+			return { transport: "companion" };
+		},
+	});
+	await flush();
+	assert.equal(printed.printer_type, "a4");
+	assert.equal(screen.stored, null);
+}
+
 async function main() {
 	if (scenario === "recovery") await recoveryScenario();
 	else if (scenario === "rejected-recovery") await rejectedRecoveryScenario();
 	else if (scenario === "sync-print") await syncPrintScenario();
 	else if (scenario === "queued-print") await queuedPrintScenario();
+	else if (scenario === "queued-printer-recovery") await queuedPrinterRecoveryScenario();
 	else throw new Error("unknown scenario: " + scenario);
 	console.log("PASS " + scenario);
 }
@@ -881,3 +962,6 @@ class TestCounterCoreRegression(unittest.TestCase):
 
 	def test_queued_print_rejection_keeps_recovery_entry_and_replays_sale_id(self):
 		self.run_counter_scenario("queued-print")
+
+	def test_recovered_receipt_uses_the_pending_sale_printer_type(self):
+		self.run_counter_scenario("queued-printer-recovery")

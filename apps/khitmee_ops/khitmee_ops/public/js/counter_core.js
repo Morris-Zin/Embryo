@@ -829,7 +829,12 @@
 			if (result.status !== "posted" || result.receipt?.voucher_no !== result.voucher_no) {
 				throw new Error("Could not confirm a committed sale. Check the posting status.");
 			}
-			return result.receipt;
+			const receipt = result.receipt;
+			const originalPrinterType = state.pending.payload.printer_type;
+			if (originalPrinterType && receipt.receipt_payload && typeof receipt.receipt_payload === "object") {
+				receipt.receipt_payload = { ...receipt.receipt_payload, printer_type: originalPrinterType };
+			}
+			return receipt;
 		}
 
 		function validateForm() {

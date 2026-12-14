@@ -203,6 +203,8 @@ pub enum CatalogSyncItem {
         item_group: String,
         brand: String,
         barcode_text: String,
+        #[serde(default)]
+        barcodes: Vec<String>,
         modified: String,
     },
     Tombstone {
