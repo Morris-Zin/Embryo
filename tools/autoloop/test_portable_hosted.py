@@ -31,6 +31,15 @@ RETRACT_TEMPLATE_PATH = ROOT / "tools/autoloop/portable/github/autoloop-status-r
 RETRACT_EMBRYO_PATH = ROOT / ".github/workflows/autoloop-status-retract.yml"
 
 
+def root_git_archive_args(revision: str, path: str) -> list[str]:
+    argv = ["git"]
+    git_dir = os.environ.get("KHITMEE_FAST_CHECK_GIT_DIR")
+    if git_dir and ROOT.as_posix() == os.environ.get("KHITMEE_FAST_CHECK_WORK_TREE"):
+        argv.extend((f"--git-dir={git_dir}", f"--work-tree={ROOT.as_posix()}"))
+    argv.extend(("archive", revision, path))
+    return argv
+
+
 def step_script(workflow: str, name: str) -> str:
     step = workflow.split(f"name: {name}\n", 1)[1]
     body = step.split("        run: |\n", 1)[1].splitlines()
@@ -118,9 +127,6 @@ class PortableHostedWorkflowTests(unittest.TestCase):
 
     @unittest.skipUnless(BASH_BIN, "requires native Bash (Git Bash on Windows)")
     def test_finalize_probe_adapts_publish_flag_to_checked_out_cli(self) -> None:
-        if shutil.which("python3") is None:
-            self.skipTest("requires a python3 command for the workflow python shim")
-
         script = step_script(self.original, "Finalize trusted integrity verification")
         script = script.replace("${{ github.repository }}", "${REPOSITORY}")
         legacy_revision = "4c958ed"  # Pre-publish-flag CLI oracle used by the integration suite.
@@ -132,7 +138,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
                 shutil.rmtree(repo / "tools/autoloop")
                 if cli_kind == "legacy":
                     archive = subprocess.check_output(
-                        ["git", "archive", legacy_revision, "tools/autoloop"], cwd=ROOT,
+                        root_git_archive_args(legacy_revision, "tools/autoloop"), cwd=ROOT,
                     )
                     with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
                         tree.extractall(repo, filter="data")
@@ -167,7 +173,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
                 fakebin.mkdir()
                 shim = fakebin / "python"
                 shim.write_text(
-                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${AUTOLOOP_PYTHON_LOG}\"\nexec python3 \"$@\"\n",
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${AUTOLOOP_PYTHON_LOG}\"\nexec \"${AUTOLOOP_REAL_PYTHON}\" \"$@\"\n",
                     encoding="utf-8",
                 )
                 shim.chmod(0o755)
@@ -180,6 +186,7 @@ class PortableHostedWorkflowTests(unittest.TestCase):
                         **os.environ,
                         "PATH": f"{fakebin}{os.pathsep}{os.environ.get('PATH', '')}",
                         "AUTOLOOP_PYTHON_LOG": str(log_path),
+                        "AUTOLOOP_REAL_PYTHON": sys.executable,
                         "ENROLLED": "false",
                         "CANDIDATE_CHECKS_RESULT": "success",
                         "SHARD_CHECKS_RESULT": "skipped",
