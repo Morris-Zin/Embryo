@@ -263,7 +263,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 		self.assertTrue(result["reset"])
 		changed.assert_not_called()
 
-	def test_uninspectable_open_transactions_force_reset(self):
+	def test_uninspectable_open_transactions_use_bounded_checkpoint_without_reset(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
 		previous = {
 			"schema": 1,
@@ -277,11 +277,15 @@ class TestCatalogEndpoint(unittest.TestCase):
 			patch.object(catalog, "_oldest_open_transaction_started", side_effect=Exception("inspection denied")),
 			patch.object(catalog, "_all_active_item_codes", return_value=[]),
 			patch.object(catalog, "_active_item_count", return_value=0),
-			patch.object(catalog, "_changed_item_codes") as changed,
+			patch.object(catalog, "_changed_item_codes", return_value=[]) as changed,
 		):
 			result = catalog.sync_catalog("Shop 1", "Retail", state=json.dumps(previous))
-		self.assertTrue(result["reset"])
-		changed.assert_not_called()
+		self.assertFalse(result["reset"])
+		self.assertEqual(
+			json.loads(result["sync_token"])["since"],
+			catalog._format_datetime(now - timedelta(seconds=catalog.SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)),
+		)
+		changed.assert_called_once_with(now - timedelta(minutes=2), "Shop 1")
 
 	def test_scope_or_permission_mismatch_forces_reset(self):
 		now = datetime(2026, 1, 2, 12, 0, 0)
@@ -313,7 +317,7 @@ class TestCatalogEndpoint(unittest.TestCase):
 			adapted = adapted.replace("CURDATE()", "date('now')")
 			return re.sub(r"%s", "?", adapted)
 
-		def run_repro(change_kind):
+		def run_repro(change_kind, inspectable):
 			with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as connections:
 				path = str(Path(directory) / "catalog.sqlite")
 				reader = sqlite3.connect(path, isolation_level=None, timeout=1)
@@ -339,20 +343,22 @@ class TestCatalogEndpoint(unittest.TestCase):
 				)
 				reader.execute(
 					'INSERT INTO "tabItem" VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)',
-					("Z-PEN", "Z-PEN", "Z Pen", "Nos", "Stationery", "", "2026-01-02 09:59:00.000000"),
+					("Z-PEN", "Z-PEN", "Z Pen", "Nos", "Stationery", "", "2026-01-02 09:54:00.000000"),
 				)
 				reader.execute(
 					'INSERT INTO "tabItem Price" VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, ?)',
-					("Z-PEN", "Retail", 500.0, "Nos", None, "2026-01-02 09:59:00.000000"),
+					("Z-PEN", "Retail", 500.0, "Nos", None, "2026-01-02 09:54:00.000000"),
 				)
 				reader.execute(
 					'INSERT INTO "tabBin" VALUES (?, ?, ?, ?)',
-					("Z-PEN", "Shop 1", 100.0, "2026-01-02 09:59:00.000000"),
+					("Z-PEN", "Shop 1", 100.0, "2026-01-02 09:54:00.000000"),
 				)
 				oldest_open = [None]
 
 				def sql(query, values=None, as_dict=False, **_kwargs):
 					if "INNODB_TRX" in query.upper():
+						if not inspectable:
+							raise Exception("inspection denied")
 						row = (oldest_open[0],)
 						return [AttrDict({"oldest_started": oldest_open[0], "MIN(TRX_STARTED)": oldest_open[0]})] if as_dict else [row]
 					cursor = reader.execute(adapt_sql(query), tuple(values or ()))
@@ -403,14 +409,20 @@ class TestCatalogEndpoint(unittest.TestCase):
 
 					server_now[0] = datetime(2026, 1, 2, 10, 1, 11)
 					converged = catalog.sync_catalog("Shop 1", "Retail", state=after_commit["sync_token"])
-					self.assertEqual(converged["items"], [])
+					if inspectable:
+						self.assertEqual(converged["items"], [])
+					else:
+						self.assertEqual(len(converged["items"]), 1)
+						self.assertEqual(converged["items"][0]["rate"], row["rate"])
+						self.assertEqual(converged["items"][0]["actual_qty"], row["actual_qty"])
 					full = catalog.sync_catalog("Shop 1", "Retail")
 					self.assertEqual(full["items"][0]["rate"], row["rate"])
 					self.assertEqual(full["items"][0]["actual_qty"], row["actual_qty"])
 
-		for change_kind in ("price", "bin"):
-			with self.subTest(change_kind=change_kind):
-				run_repro(change_kind)
+		for inspectable in (True, False):
+			for change_kind in ("price", "bin"):
+				with self.subTest(change_kind=change_kind, inspectable=inspectable):
+					run_repro(change_kind, inspectable)
 
 
 

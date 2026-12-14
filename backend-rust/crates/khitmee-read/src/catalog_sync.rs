@@ -18,6 +18,7 @@ use crate::pricing::fetch_live_rates_and_quantities;
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
 pub const SYNC_OVERLAP_SECONDS: i64 = 10;
+const SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS: i64 = 300;
 pub const MAX_DELTA_AGE_HOURS: i64 = 24;
 pub const MAX_CATALOG_ITEMS: usize = 20_000;
 pub const STALE_AFTER_SECONDS: u32 = 120;
@@ -130,6 +131,22 @@ pub fn transaction_safe_checkpoint(
     match oldest_started {
         Some(started) if started <= now - Duration::seconds(SYNC_OVERLAP_SECONDS) => started,
         _ => now,
+    }
+}
+
+pub enum TransactionVisibility {
+    Readable(Option<NaiveDateTime>),
+    Unobserved,
+}
+
+pub fn catalog_checkpoint(now: NaiveDateTime, visibility: TransactionVisibility) -> NaiveDateTime {
+    match visibility {
+        TransactionVisibility::Readable(oldest_started) => {
+            transaction_safe_checkpoint(now, oldest_started)
+        }
+        TransactionVisibility::Unobserved => {
+            now - Duration::seconds(SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
+        }
     }
 }
 
@@ -253,10 +270,11 @@ pub async fn handle_sync_catalog(
     )
     .fetch_one(pool)
     .await;
-    let checkpoint_safe = transaction_visibility.is_ok();
     let checkpoint = match transaction_visibility {
-        Ok(oldest_started) => transaction_safe_checkpoint(now, oldest_started),
-        Err(_) => now,
+        Ok(oldest_started) => {
+            catalog_checkpoint(now, TransactionVisibility::Readable(oldest_started))
+        }
+        Err(_) => catalog_checkpoint(now, TransactionVisibility::Unobserved),
     };
     let checkpoint_text = format_frappe_datetime(checkpoint);
 
@@ -278,7 +296,7 @@ pub async fn handle_sync_catalog(
     let permission_version = format!("plain:{}:{perm_modified}", perm_row.cnt);
 
     let incoming = parse_sync_state(req.state.as_ref());
-    let (mut reset, previous_since) = should_reset_catalog(
+    let (reset, previous_since) = should_reset_catalog(
         &incoming,
         &permission_version,
         warehouse,
@@ -286,7 +304,6 @@ pub async fn handle_sync_catalog(
         customer,
         now,
     );
-    reset = reset || !checkpoint_safe;
 
     let mut tombstoned_codes: Vec<String> = Vec::new();
     let mut complete = true;
@@ -617,6 +634,15 @@ mod tests {
             now
         );
         assert_eq!(transaction_safe_checkpoint(now, None), now);
+    }
+
+    #[test]
+    fn uninspectable_transactions_use_the_bounded_overlap_checkpoint() {
+        let now = parse_frappe_datetime("2026-01-02 10:00:11.000000").unwrap();
+        assert_eq!(
+            catalog_checkpoint(now, TransactionVisibility::Unobserved),
+            now - Duration::seconds(SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
+        );
     }
 
     #[test]

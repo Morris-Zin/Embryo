@@ -23,6 +23,7 @@ from khitmee_ops.api.search import (
 
 SYNC_SCHEMA_VERSION = 1
 SYNC_OVERLAP_SECONDS = 10
+SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS = 300
 MAX_DELTA_AGE = timedelta(hours=24)
 MAX_CATALOG_ITEMS = 20000
 PERMISSION_BATCH_SIZE = 500
@@ -68,14 +69,14 @@ def _oldest_open_transaction_started():
 
 def _catalog_checkpoint(now):
 	if now is None:
-		return None, False
+		return None
 	try:
 		oldest_started = _oldest_open_transaction_started()
 	except Exception:
-		return now, False
+		return now - timedelta(seconds=SYNC_UNOBSERVED_TRX_OVERLAP_SECONDS)
 	if oldest_started is not None and oldest_started <= now - timedelta(seconds=SYNC_OVERLAP_SECONDS):
-		return oldest_started, True
-	return now, True
+		return oldest_started
+	return now
 
 
 def _json_state(value):
@@ -324,7 +325,7 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 
 	now_text = _server_now()
 	now = _parse_datetime(now_text)
-	checkpoint, checkpoint_safe = _catalog_checkpoint(now)
+	checkpoint = _catalog_checkpoint(now)
 	checkpoint_text = _format_datetime(checkpoint)
 	incoming = _json_state(state)
 	permission_version = _permission_version(frappe.session.user)
@@ -332,8 +333,7 @@ def sync_catalog(warehouse, price_list, state=None, customer=None):
 	previous_since = _parse_datetime(incoming.get("since"))
 	permissioned_reset = _item_permission_restrictions_active()
 	reset = (
-		not checkpoint_safe
-		or permissioned_reset
+		permissioned_reset
 		or cint(incoming.get("schema")) != SYNC_SCHEMA_VERSION
 		or incoming.get("permission") != permission_version
 		or incoming.get("scope") != scope
