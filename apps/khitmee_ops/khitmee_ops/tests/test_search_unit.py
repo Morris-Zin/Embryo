@@ -1,9 +1,11 @@
 import random
+import sqlite3
 import sys
 import threading
 import time
 import types
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -293,6 +295,64 @@ class TestItemCatalogCache(unittest.TestCase):
 		self.assertEqual([row["item_code"] for row in result["items"]], ["C-EXACT", "A-PREFIX"])
 		self.assertEqual(result["items"][0]["rate"], 0)
 		self.assertEqual(result["items"][0]["actual_qty"], 7)
+
+	def test_sales_search_quotes_eligible_item_prices(self):
+		fixtures = [("INK", "444", "Bob", 600), ("CLIP", "555", "Ann", 125), ("BAG", "666", "Bob", 800)]
+		catalog = search._build_item_catalog([
+			{
+				"name": code, "item_code": code, "item_name": code, "stock_uom": "Piece",
+				"barcode": barcode, "barcode_text": barcode,
+			}
+			for code, barcode, _, _ in fixtures
+		])
+		with closing(sqlite3.connect(":memory:")) as db:
+			db.row_factory = sqlite3.Row
+			db.executescript("""
+				CREATE TABLE `tabItem Price` (
+					item_code TEXT, price_list_rate NUMERIC, uom TEXT, customer TEXT, supplier TEXT,
+					valid_from TEXT, valid_upto TEXT, packing_unit INTEGER, modified TEXT,
+					price_list TEXT DEFAULT 'PL', selling INTEGER DEFAULT 1, batch_no TEXT
+				);
+				CREATE TABLE `tabBin` (item_code TEXT, actual_qty NUMERIC, warehouse TEXT);
+				INSERT INTO `tabItem Price`
+					(item_code, price_list_rate, uom, customer, supplier, valid_from, valid_upto, packing_unit, modified)
+				VALUES
+					('INK', 600, 'Piece', NULL, NULL, NULL, NULL, 0, '2026-01-01'),
+					('INK', 5000, 'Box', 'Bob', NULL, NULL, NULL, 0, '2026-01-02'),
+					('CLIP', 100, 'Piece', '', NULL, '2026-01-01', NULL, 0, '2026-10-01'),
+					('CLIP', 125, 'Piece', NULL, NULL, '2026-06-01', NULL, 0, '2026-06-01'),
+					('CLIP', 140, 'Piece', 'Ann', NULL, '2026-12-02', NULL, 0, '2026-10-01'),
+					('CLIP', 150, 'Piece', 'Ann', NULL, '2026-11-01', '2026-11-30', 0, '2026-11-01'),
+					('BAG', 900, 'Piece', NULL, NULL, NULL, NULL, NULL, '2026-01-01'),
+					('BAG', 800, 'Piece', 'Bob', NULL, NULL, NULL, 0, '2026-01-03'),
+					('BAG', 750, 'Piece', 'Bob', NULL, NULL, NULL, 10, '2026-01-02'),
+					('BAG', 700, 'Piece', 'Ann', NULL, '2026-11-01', NULL, 10, '2026-11-01');
+			""")
+
+			def sqlite_query(query, params, *, as_dict):
+				self.assertTrue(as_dict)
+				return [AttrDict(row) for row in db.execute(query.replace("%s", "?"), params)]
+
+			with (
+				patch.object(search, "_get_item_catalog", return_value=catalog),
+				patch.object(search, "_validate_warehouse", return_value="W"),
+				patch.object(search, "_validate_price_list", return_value="PL"),
+				patch.object(search, "_item_permission_restrictions_active", return_value=False),
+				patch.object(search.utils, "nowdate", return_value="2026-12-01", create=True),
+				patch.object(search.edge_bridge, "edge_enabled_for", return_value=True),
+				patch.object(search.edge_bridge, "dispatch_search_items", side_effect=AssertionError("packing rates require Frappe")),
+				patch.object(search.frappe.db, "sql", side_effect=sqlite_query),
+			):
+				for code, barcode, customer, expected_rate in fixtures:
+					with self.subTest(item=code):
+						[item] = search.search_items(barcode, "W", "PL", customer=customer, include_packing_rates="1")["items"]
+						self.assertEqual((item["item_code"], item["rate"]), (code, expected_rate))
+						if code == "BAG":
+							self.assertEqual(item["packing_rates"], [
+								{"packing_unit": 10, "rate": 750}, {"packing_unit": 0, "rate": 800},
+							])
+						else:
+							self.assertNotIn("packing_rates", item)
 
 
 def legacy_ranked_item_codes(rows, term, limit):
@@ -617,7 +677,10 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 				AttrDict(row_kind="bin", item_code="ITEM-2", actual_qty=4),
 			]
 
-		with patch.object(search.frappe.db, "sql", side_effect=fake_sql):
+		with (
+			patch.object(search.frappe.db, "sql", side_effect=fake_sql),
+			patch.object(search.utils, "nowdate", return_value="2026-12-01", create=True),
+		):
 			result = search._fetch_rates_and_quantities(rows, "WH-1", "Standard Selling")
 
 		self.assertEqual(len(queries), 1)

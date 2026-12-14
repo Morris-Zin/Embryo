@@ -7,7 +7,7 @@ from functools import lru_cache
 from itertools import islice
 
 import frappe
-from frappe import _
+from frappe import _, utils
 from frappe.utils import cint
 
 try:
@@ -593,17 +593,19 @@ def _permitted_item_codes(item_codes):
 	return [item_code for item_code in item_codes if item_code in permitted]
 
 
-def _pick_price(candidates, requested_uom, stock_uom, customer):
-	customer_specific = [row for row in candidates if customer and (row.customer or "") == customer]
-	general = [row for row in candidates if not (row.customer or "")]
-	pool = customer_specific or general
+def _packing_rates(candidates, requested_uom, stock_uom):
+	sale_uom = requested_uom or stock_uom
+	matching = [row for row in candidates if not row.uom or row.uom == sale_uom]
+	if not matching and requested_uom and requested_uom != stock_uom:
+		matching = [row for row in candidates if row.uom == stock_uom]
 
-	for uom in dict.fromkeys(uom for uom in (requested_uom, stock_uom) if uom):
-		match = next((row for row in pool if (row.uom or "") == uom), None)
-		if match:
-			return match
-	# Only a blank-UOM price is a valid last resort; never an arbitrary other-UOM price.
-	return next((row for row in pool if not (row.uom or "")), None)
+	rates = []
+	for row in matching:
+		packing_unit = row.packing_unit or 0
+		rates.append({"packing_unit": packing_unit, "rate": row.price_list_rate})
+		if not packing_unit:
+			break
+	return rates
 
 
 def _search_include_rates(value):
@@ -635,24 +637,29 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 		return rows
 
 	placeholders = ", ".join(["%s"] * len(item_codes))
+	posting_date = utils.nowdate()
 	combined_rows = frappe.db.sql(
 		f"""
 		SELECT
 			'price' AS row_kind,
 			item_code,
 			price_list_rate,
-			uom,
-			customer,
+			COALESCE(uom, '') AS uom,
+			COALESCE(customer, '') AS customer,
 			NULL AS actual_qty,
-			modified
+			valid_from,
+			packing_unit
 		FROM `tabItem Price`
 		WHERE price_list = %s
 			AND selling = 1
 			AND item_code IN ({placeholders})
-			AND (valid_from IS NULL OR valid_from <= CURDATE())
-			AND (valid_upto IS NULL OR valid_upto >= CURDATE())
+			AND (valid_from IS NULL OR valid_from <= %s)
+			AND (valid_upto IS NULL OR valid_upto >= %s)
 			AND (batch_no IS NULL OR batch_no = '')
-			AND (customer IS NULL OR customer = '' OR customer = %s)
+			AND (
+				(COALESCE(customer, '') = '' AND COALESCE(supplier, '') = '')
+				OR customer = NULLIF(%s, '')
+			)
 		UNION ALL
 		SELECT
 			'bin' AS row_kind,
@@ -661,12 +668,13 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 			NULL AS uom,
 			NULL AS customer,
 			actual_qty,
-			NULL AS modified
+			NULL AS valid_from,
+			NULL AS packing_unit
 		FROM `tabBin`
 		WHERE warehouse = %s AND item_code IN ({placeholders})
-		ORDER BY modified DESC
+		ORDER BY customer DESC, valid_from DESC, uom DESC, packing_unit DESC
 		""",
-		[price_list, *item_codes, customer or "", warehouse, *item_codes],
+		[price_list, *item_codes, posting_date, posting_date, customer or "", warehouse, *item_codes],
 		as_dict=True,
 	)
 	price_candidates = {}
@@ -678,8 +686,10 @@ def _fetch_rates_and_quantities(rows, warehouse, price_list, customer=None, uom=
 			price_candidates.setdefault(entry.item_code, []).append(entry)
 
 	for row in rows:
-		price = _pick_price(price_candidates.get(row.item_code) or [], uom, row.stock_uom, customer)
-		row.rate = price.price_list_rate if price else 0
+		rates = _packing_rates(price_candidates.get(row.item_code, ()), uom, row.stock_uom)
+		row.rate = next((price["rate"] for price in rates if 1 % (price["packing_unit"] or 1) == 0), 0)
+		if rates and rates[0]["packing_unit"]:
+			row.packing_rates = rates
 		row.actual_qty = quantities.get(row.item_code) or 0
 
 	return rows
@@ -760,14 +770,27 @@ def _rank_snapshot(catalog, folded_term, limit):
 
 
 @frappe.whitelist()
-def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=None, include_rates=True):
+def search_items(
+	q,
+	warehouse,
+	price_list=None,
+	limit=15,
+	customer=None,
+	uom=None,
+	include_rates=True,
+	include_packing_rates=None,
+):
 	"""Counter-safe item search.
 
 	The response is intentionally limited to public selling fields. Cost, valuation,
 	purchase-rate and supplier fields are never selected or returned.
+	With include_packing_rates=1, quantity-dependent items include eligible prices in
+	priority order. A packing unit of zero applies to any quantity.
 	"""
 	_require_counter_user()
-	if edge_bridge.edge_enabled_for("search"):
+	include_rates = _search_include_rates(include_rates)
+	include_packing_rates = include_rates and include_packing_rates in (1, "1")
+	if not include_packing_rates and edge_bridge.edge_enabled_for("search"):
 		edge_payload = edge_bridge.dispatch_search_items(
 			frappe,
 			q=q,
@@ -776,14 +799,13 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 			limit=limit,
 			customer=customer,
 			uom=uom,
-			include_rates=_search_include_rates(include_rates),
+			include_rates=include_rates,
 		)
 		if edge_payload is not None:
 			return edge_payload
 	_validate_warehouse(warehouse)
 
 	term = str(q or "").strip()
-	include_rates = _search_include_rates(include_rates)
 	if include_rates:
 		_validate_price_list(price_list)
 	folded_term = _fold_search_text(term)
@@ -809,7 +831,12 @@ def search_items(q, warehouse, price_list=None, limit=15, customer=None, uom=Non
 			row.rate = 0
 			row.actual_qty = quantities.get(row.item_code) or 0
 
-	return {"items": [public_item_row(row) for row in metadata]}
+	items = [public_item_row(row) for row in metadata]
+	if include_packing_rates:
+		for item, row in zip(items, metadata):
+			if row.get("packing_rates"):
+				item["packing_rates"] = row.packing_rates
+	return {"items": items}
 
 
 def _customer_page(query=None, start=0, page_length=CUSTOMER_PAGE_LENGTH):

@@ -358,6 +358,7 @@
 					customer: customer || null,
 					limit: 10,
 					include_rates: config.showRates ? 1 : 0,
+					include_packing_rates: config.showRates ? 1 : null,
 				});
 				flight = { requestId: requestId, promise: requestPromise, render: shouldRender };
 				state.inflightSearches.set(searchKey, flight);
@@ -428,6 +429,7 @@
 					uom: item.stock_uom,
 					qty: 1,
 					rate: Number(item.rate || 0),
+					packing_rates: item.packing_rates,
 					actual_qty: Number(item.actual_qty || 0),
 				};
 				state.lines.push(line);
@@ -503,6 +505,12 @@
 
 		function updateLineRow(tr, line, index) {
 			if (!tr) return;
+			if (line.packing_rates) {
+				const price = line.packing_rates.find(function (price) {
+					return !price.packing_unit || line.qty % price.packing_unit === 0;
+				});
+				line.rate = Number(price?.rate ?? 0);
+			}
 			tr.dataset.index = index;
 			const itemCode = tr.querySelector("strong");
 			const itemName = tr.querySelector(".line-item span");
