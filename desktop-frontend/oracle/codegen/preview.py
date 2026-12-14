@@ -66,6 +66,7 @@ def preview_source() -> str:
         "        state: root.visual-state;",
         "        dark: root.dark;",
         "        text: root.text;",
+        "        label: root.label;",
         "        adjustment: root.adjustment;",
         "    }",
     ]
