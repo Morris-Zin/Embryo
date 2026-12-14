@@ -2286,7 +2286,7 @@ pub(super) struct FormExtras {
     hide_empty_read_only_fields: bool,
     company_currency: Option<(String, String)>,
     connection_counts: HashMap<(String, String), i64>,
-    connection_activity: Option<serde_json::Value>,
+    pub(super) connection_activity: Option<serde_json::Value>,
     link_titles: HashMap<String, (String, String)>,
     timeline: Vec<(String, String)>,
     avatar_bytes: Vec<u8>,
@@ -3809,7 +3809,12 @@ fn apply_frappe_form(
                         let fieldname = group.get("fieldnames")
                             .and_then(|value| value.get(target))
                             .and_then(|value| value.as_str())
-                            .or_else(|| dashboard["non_standard_fieldnames"][target].as_str())
+                            .or_else(|| {
+                                dashboard
+                                    .get("non_standard_fieldnames")
+                                    .and_then(|value| value.get(target))
+                                    .and_then(serde_json::Value::as_str)
+                            })
                             .or_else(|| group.get("fieldname").and_then(|value| value.as_str()))
                             .or_else(|| dashboard.get("fieldname").and_then(|value| value.as_str()))
                             .unwrap_or_default()
