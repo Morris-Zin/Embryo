@@ -787,10 +787,11 @@ fn compute_root_type_data(
             }
         }
         row.insert("has_value".into(), Value::Bool(has_value));
-        let total_sum: f64 = total_keys
-            .iter()
-            .map(|k| rounded_by_key.get(k).copied().unwrap_or(0.0))
-            .sum();
+        let total_sum = py_float_sum(
+            total_keys
+                .iter()
+                .map(|k| rounded_by_key.get(k).copied().unwrap_or(0.0)),
+        );
         row.insert(
             "total".into(),
             json_float(flt(total_sum, Some(3), rounding_method)),
@@ -863,6 +864,21 @@ fn compute_root_type_data(
     }
 
     Some(out)
+}
+
+fn py_float_sum<I: IntoIterator<Item = f64>>(values: I) -> f64 {
+    let mut total = 0.0_f64;
+    let mut comp = 0.0_f64;
+    for x in values {
+        let next = total + x;
+        if total.abs() >= x.abs() {
+            comp += (total - next) + x;
+        } else {
+            comp += (x - next) + total;
+        }
+        total = next;
+    }
+    total + comp
 }
 
 fn section_total_row(rows: &[Value]) -> Option<&Map<String, Value>> {
@@ -1002,10 +1018,11 @@ fn build_net_profit_loss(
     }
 
     let total_keys = period_keys_for_total(period_list, accumulated_values);
-    let total_val: f64 = total_keys
-        .iter()
-        .map(|k| values_by_key.get(k).copied().unwrap_or(0.0))
-        .sum();
+    let total_val = py_float_sum(
+        total_keys
+            .iter()
+            .map(|k| values_by_key.get(k).copied().unwrap_or(0.0)),
+    );
     row.insert(
         "total".into(),
         json_float(flt(total_val, None, rounding_method)),
@@ -1274,14 +1291,16 @@ fn build_balance_sheet_response(
         }
 
         let total_keys = period_keys_for_total(period_list, filters.accumulated_values);
-        let prov_total: f64 = total_keys
-            .iter()
-            .map(|k| prov_vals.get(k).copied().unwrap_or(0.0))
-            .sum();
-        let credit_total: f64 = total_keys
-            .iter()
-            .map(|k| tot_vals.get(k).copied().unwrap_or(0.0))
-            .sum();
+        let prov_total = py_float_sum(
+            total_keys
+                .iter()
+                .map(|k| prov_vals.get(k).copied().unwrap_or(0.0)),
+        );
+        let credit_total = py_float_sum(
+            total_keys
+                .iter()
+                .map(|k| tot_vals.get(k).copied().unwrap_or(0.0)),
+        );
         provisional_profit_loss.insert(
             "total".into(),
             json_float(flt(prov_total, None, settings.rounding_method)),
@@ -1668,10 +1687,11 @@ fn add_cf_total_row(
     }
 
     let summary_keys = cf_total_keys(period_list, accumulated_values);
-    let summary_sum: f64 = summary_keys
-        .iter()
-        .map(|k| total_row.get(k).and_then(Value::as_f64).unwrap_or(0.0))
-        .sum();
+    let summary_sum = py_float_sum(
+        summary_keys
+            .iter()
+            .map(|k| total_row.get(k).and_then(Value::as_f64).unwrap_or(0.0)),
+    );
     summary_data.push((label.to_owned(), summary_sum));
 
     out.push(Value::Object(total_row.clone()));
@@ -1708,10 +1728,11 @@ fn build_cash_flow_response(
         rounding_method,
     );
     if let Some(ref mut npl) = net_profit_loss {
-        let total_sum: f64 = total_keys
-            .iter()
-            .map(|k| npl.get(k).and_then(Value::as_f64).unwrap_or(0.0))
-            .sum();
+        let total_sum = py_float_sum(
+            total_keys
+                .iter()
+                .map(|k| npl.get(k).and_then(Value::as_f64).unwrap_or(0.0)),
+        );
         npl.insert("total".into(), json_float(total_sum));
     }
 
@@ -1807,10 +1828,11 @@ fn build_cash_flow_response(
             let any_float = total_keys
                 .iter()
                 .any(|k| matches!(amounts_by_key.get(k), Some(CfAmount::Float(_))));
-            let total_sum: f64 = total_keys
-                .iter()
-                .map(|k| amounts_by_key.get(k).copied().unwrap_or(CfAmount::Zero).as_f64())
-                .sum();
+            let total_sum = py_float_sum(
+                total_keys
+                    .iter()
+                    .map(|k| amounts_by_key.get(k).copied().unwrap_or(CfAmount::Zero).as_f64()),
+            );
             row_map.insert(
                 "total".into(),
                 if any_float {
@@ -3590,5 +3612,28 @@ mod tests {
         assert!(short_cf_sql.contains("FORCE INDEX (`posting_date_company_index`)"));
         let short_cf_open_sql = build_cf_gl_sql("Khit Me Distribution", &short_periods, true, false);
         assert!(!short_cf_open_sql.contains("FORCE INDEX"));
+    }
+
+    #[test]
+    fn py_float_sum_matches_cpython_compensated_sum() {
+        let monthly_net_profits = [
+            3_821_424.88_f64,
+            3_699_113.37_f64,
+            3_919_449.769_999_999_6_f64,
+            3_901_466.54_f64,
+            4_056_827.71_f64,
+            4_064_555.77_f64,
+            3_981_103.690_000_000_4_f64,
+            3_900_545.33_f64,
+            3_834_187.949_999_999_7_f64,
+            3_767_207.7_f64,
+            7_602_412.379_999_999_f64,
+        ];
+        let naive: f64 = monthly_net_profits.iter().copied().sum();
+        assert_eq!(naive.to_bits(), 46_548_295.09_f64.to_bits());
+        assert_eq!(
+            py_float_sum(monthly_net_profits).to_bits(),
+            46_548_295.089_999_996_f64.to_bits()
+        );
     }
 }
