@@ -1,5 +1,5 @@
 use crate::*;
-use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission};
+use khitmee_erp::counter_sale::{SaleRequestError, SaleSubmission, SaleTerms};
 use serde_json::Value;
 
 pub(crate) struct PendingSale {
@@ -23,6 +23,7 @@ enum Progress {
     Posted(Value),
     Failed(String),
     Rejected(String),
+    Conflict(String),
     Review(String),
 }
 
@@ -41,8 +42,15 @@ impl PendingSale {
             {
                 return Progress::Replay;
             }
-            Err(SaleRequestError::Rejected(message)) if operation == Operation::Submit => {
+            Err(SaleRequestError::Rejected(message))
+                if operation != Operation::Check && self.request_id.is_none() =>
+            {
                 return Progress::Rejected(message);
+            }
+            Err(SaleRequestError::Conflict(message))
+                if operation != Operation::Check && self.request_id.is_none() =>
+            {
+                return Progress::Conflict(message);
             }
             Err(SaleRequestError::Retry {
                 message,
@@ -210,6 +218,11 @@ fn dispatch_sale(
                     }
                     finish_counter_post(&app, &mut state, &id, Ok(receipt), endpoint, token);
                 }
+                Progress::Conflict(message) => {
+                    state.pending_sale = None;
+                    state.client_voucher_id = new_client_voucher_id();
+                    finish_counter_post(&app, &mut state, &id, Err(khitmee_erp::ErpError(message).into()), String::new(), String::new());
+                }
                 Progress::Failed(message) | Progress::Rejected(message) => {
                     let failed = matches!(pending.request_id, Some(_));
                     state.pending_sale = None;
@@ -272,6 +285,7 @@ mod tests {
                 None,
                 printer_type,
                 None,
+                &SaleTerms::fallback(),
             ),
             request_id: None,
             replay_allowed: true,
@@ -364,5 +378,53 @@ mod tests {
             Progress::Failed("Prices changed.".into())
         );
         assert_eq!(sale.request_id.as_deref(), Some("REQ-1"));
+    }
+
+    #[test]
+    fn needs_review_409_and_unstructured_4xx_keep_pending_sale_for_review() {
+        let mut sale = pending();
+        let review = SaleRequestError::Review(
+            "Ask a supervisor to reconcile this request before accepting payment or releasing goods.".into(),
+        );
+        assert_eq!(
+            sale.advance(Operation::Submit, Err(review)),
+            Progress::Review(
+                "Ask a supervisor to reconcile this request before accepting payment or releasing goods.".into()
+            )
+        );
+
+        let mut replay_sale = pending();
+        assert_eq!(
+            replay_sale.advance(
+                Operation::Replay,
+                Err(SaleRequestError::Review("Ask a supervisor.".into()))
+            ),
+            Progress::Review("Ask a supervisor.".into())
+        );
+    }
+
+    #[test]
+    fn replay_rejection_and_idempotency_conflict_unlock_instead_of_freezing() {
+        let mut replay_sale = pending();
+        assert_eq!(
+            replay_sale.advance(
+                Operation::Replay,
+                Err(SaleRequestError::Rejected(
+                    "Warehouse access revoked.".into()
+                )),
+            ),
+            Progress::Rejected("Warehouse access revoked.".into())
+        );
+
+        let mut conflict_sale = pending();
+        assert_eq!(
+            conflict_sale.advance(
+                Operation::Submit,
+                Err(SaleRequestError::Conflict(
+                    "Use a new client voucher ID.".into()
+                )),
+            ),
+            Progress::Conflict("Use a new client voucher ID.".into())
+        );
     }
 }

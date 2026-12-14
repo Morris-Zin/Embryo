@@ -475,16 +475,16 @@ def _validate_terms(doc, payload):
 			line.item_code != source["item_code"]
 			or (source["uom"] and line.uom != source["uom"])
 			or _decimal(line.qty) != _decimal(source["qty"])
-			or _decimal(line.rate) != terms["rates"][index]
-			or _decimal(line.amount) != terms["amounts"][index]
+			or _decimal(line.rate) != _decimal(terms["rates"][index])
+			or _decimal(line.amount) != _decimal(terms["amounts"][index])
 		):
 			raise PostingFailed("terms_changed")
-	if _decimal(vouchers._sales_invoice_payable_total(doc)) != terms["total"]:
+	if _decimal(vouchers._sales_invoice_payable_total(doc)) != _decimal(terms["total"]):
 		raise PostingFailed("terms_changed")
 	if payload["payment_mode"] and (
 		len(doc.payments) != 1
 		or doc.payments[0].mode_of_payment != payload["payment_mode"]
-		or _decimal(doc.payments[0].amount) != terms["total"]
+		or _decimal(doc.payments[0].amount) != _decimal(terms["total"])
 	):
 		raise PostingFailed("terms_changed")
 
