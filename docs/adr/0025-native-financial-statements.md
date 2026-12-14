@@ -1,4 +1,4 @@
-# ADR 0024 — Native Financial Statements (P&L, Balance Sheet, Cash Flow)
+# ADR-0025 — Native Financial Statements (P&L, Balance Sheet, Cash Flow)
 
 Status: Accepted
 

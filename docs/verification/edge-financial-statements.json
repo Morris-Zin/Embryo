@@ -2,7 +2,7 @@
   "schema": "edge-financial-statements-final-v1",
   "generated_at_utc": "2026-12-14T17:01:00Z",
   "candidate_commit": "e351f674",
-  "adr": "docs/adr/0024-native-financial-statements.md",
+  "adr": "docs/adr/0025-native-financial-statements.md",
   "bottleneck_evidence": "docs/verification/edge-financial-statements-bottleneck.json",
   "edge_runtime": {
     "memory_limit_mib": 128,
