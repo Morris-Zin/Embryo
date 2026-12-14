@@ -87,8 +87,44 @@ fn date_filter_default(default: &str, today: NaiveDate) -> String {
     date.map(|value| value.to_string()).unwrap_or_default()
 }
 
-fn required_filter_needs_value(filter: &FilterState) -> bool {
-    filter.def.mandatory && filter.def.fieldtype != "Check" && filter.value.trim().is_empty()
+fn report_filter_doc(filters: &[FilterState]) -> Value {
+    filters
+        .iter()
+        .map(|filter| {
+            let value = if filter.def.fieldtype == "Check" {
+                json!(if filter.checked { 1 } else { 0 })
+            } else {
+                json!(filter.value)
+            };
+            (filter.def.fieldname.clone(), value)
+        })
+        .collect::<Map<String, Value>>()
+        .into()
+}
+
+fn report_filter_dependency_value(expression: &str, doc: &Value) -> bool {
+    let expression = expression.trim().trim_start_matches("eval:").trim();
+    !expression.is_empty()
+        && crate::frappe_core::form::frappe_eval_condition_expression(expression, doc)
+}
+
+fn report_filter_visible(filter: &FilterState, doc: &Value) -> bool {
+    !filter.def.hidden
+        && (filter.def.depends_on.trim().is_empty()
+            || report_filter_dependency_value(&filter.def.depends_on, doc))
+}
+
+fn report_filter_required(filter: &FilterState, doc: &Value) -> bool {
+    if !filter.def.mandatory_depends_on.trim().is_empty() {
+        return report_filter_dependency_value(&filter.def.mandatory_depends_on, doc);
+    }
+    filter.def.mandatory
+}
+
+fn required_filter_needs_value(filter: &FilterState, doc: &Value) -> bool {
+    report_filter_required(filter, doc)
+        && filter.def.fieldtype != "Check"
+        && filter.value.trim().is_empty()
 }
 
 fn report_filter_env_overrides() -> Option<Map<String, Value>> {
@@ -565,6 +601,8 @@ impl ReportController {
                         hidden: false,
                         link_search_filters: Vec::new(),
                         fieldname, label, fieldtype, options, default_value, mandatory: false,
+                        depends_on: String::new(),
+                        mandatory_depends_on: String::new(),
                     })
                 }).collect();
             self.builder_group_options = GroupOptions::new(&request.doctype, &metadata, bundle);
@@ -854,10 +892,11 @@ impl ReportController {
 
     /// Returns labels of mandatory filters that currently have no value.
     pub fn missing_mandatory_filters(&self) -> Vec<String> {
+        let doc = report_filter_doc(&self.state.filters);
         self.state
             .filters
             .iter()
-            .filter(|f| required_filter_needs_value(f))
+            .filter(|f| required_filter_needs_value(f, &doc))
             .map(|f| f.def.label.clone())
             .collect()
     }
@@ -1040,22 +1079,28 @@ impl ReportController {
     }
 
     pub fn project_filters(&self) -> Vec<FilterRowDto> {
-        self
-            .state
+        let doc = report_filter_doc(&self.state.filters);
+        self.state
             .filters
             .iter()
-            .filter(|f| !f.def.hidden)
+            .filter(|f| report_filter_visible(f, &doc))
             .map(|f| FilterRowDto {
                 fieldname: f.def.fieldname.clone(),
                 label: f.def.label.clone(),
                 fieldtype: f.def.fieldtype.clone(),
                 value: f.value.clone(),
                 checked: f.checked,
-                mandatory: f.def.mandatory,
+                mandatory: report_filter_required(f, &doc),
                 options: f.select_options.clone(),
-                selected_index: f.select_options.iter().position(|value| value == &f.value).map_or(-1, |i| i as i32),
-                link_picker: matches!(f.def.fieldtype.as_str(), "Link" | "Dynamic Link" | "MultiSelectList")
-                    && !f.def.options.is_empty(),
+                selected_index: f
+                    .select_options
+                    .iter()
+                    .position(|value| value == &f.value)
+                    .map_or(-1, |i| i as i32),
+                link_picker: matches!(
+                    f.def.fieldtype.as_str(),
+                    "Link" | "Dynamic Link" | "MultiSelectList"
+                ) && !f.def.options.is_empty(),
                 options_text: if f.def.fieldtype == "Link" && !f.def.options.is_empty() {
                     format!("Select {}", f.def.options)
                 } else if !f.select_options.is_empty() {
@@ -1393,6 +1438,8 @@ mod tests {
                     options: "Company".to_owned(),
                     default_value: "Khitmee Co".to_owned(),
                     mandatory: true,
+                    depends_on: String::new(),
+                    mandatory_depends_on: String::new(),
                     wildcard_filter: false,
                     hidden: false,
                     link_search_filters: Vec::new(),
@@ -1404,6 +1451,8 @@ mod tests {
                     options: "Monthly\nQuarterly\nYearly".to_owned(),
                     default_value: "Monthly".to_owned(),
                     mandatory: false,
+                    depends_on: String::new(),
+                    mandatory_depends_on: String::new(),
                     wildcard_filter: false,
                     hidden: false,
                     link_search_filters: Vec::new(),
@@ -1415,12 +1464,102 @@ mod tests {
                     options: String::new(),
                     default_value: String::new(),
                     mandatory: false,
+                    depends_on: String::new(),
+                    mandatory_depends_on: String::new(),
                     wildcard_filter: false,
                     hidden: false,
                     link_search_filters: Vec::new(),
                 },
             ],
         }
+    }
+
+    #[test]
+    fn financial_statement_filter_dependencies_follow_filter_based_on() {
+        let def = |fieldname: &str, label: &str, fieldtype: &str, default: &str, depends: &str| {
+            ReportFilterDef {
+                fieldname: fieldname.to_owned(),
+                label: label.to_owned(),
+                fieldtype: fieldtype.to_owned(),
+                options: if fieldname.ends_with("fiscal_year") {
+                    "Fiscal Year".to_owned()
+                } else {
+                    String::new()
+                },
+                default_value: default.to_owned(),
+                mandatory: false,
+                depends_on: depends.to_owned(),
+                mandatory_depends_on: depends.to_owned(),
+                wildcard_filter: false,
+                hidden: false,
+                link_search_filters: Vec::new(),
+            }
+        };
+        let mut ctrl = ReportController::new("MMK");
+        ctrl.state.filters = vec![
+            FilterState::from_def(def(
+                "filter_based_on",
+                "Filter Based On",
+                "Select",
+                "Fiscal Year",
+                "",
+            )),
+            FilterState::from_def(def(
+                "period_start_date",
+                "Start Date",
+                "Date",
+                "",
+                "eval:doc.filter_based_on == 'Date Range'",
+            )),
+            FilterState::from_def(def(
+                "period_end_date",
+                "End Date",
+                "Date",
+                "",
+                "eval:doc.filter_based_on == 'Date Range'",
+            )),
+            FilterState::from_def(def(
+                "from_fiscal_year",
+                "Start Year",
+                "Link",
+                "2026",
+                "eval:doc.filter_based_on == 'Fiscal Year'",
+            )),
+            FilterState::from_def(def(
+                "to_fiscal_year",
+                "End Year",
+                "Link",
+                "2026",
+                "eval:doc.filter_based_on == 'Fiscal Year'",
+            )),
+        ];
+
+        let visible: Vec<_> = ctrl
+            .project_filters()
+            .into_iter()
+            .map(|filter| filter.fieldname)
+            .collect();
+        assert_eq!(
+            visible.join(","),
+            "filter_based_on,from_fiscal_year,to_fiscal_year"
+        );
+        assert!(ctrl.missing_mandatory_filters().is_empty());
+
+        ctrl.set_filter_value("filter_based_on", "Date Range");
+        let visible: Vec<_> = ctrl
+            .project_filters()
+            .into_iter()
+            .map(|filter| filter.fieldname)
+            .collect();
+        assert_eq!(
+            visible.join(","),
+            "filter_based_on,period_start_date,period_end_date"
+        );
+        assert_eq!(ctrl.missing_mandatory_filters().join(","), "Start Date,End Date");
+
+        ctrl.set_filter_value("period_start_date", "2026-01-01");
+        ctrl.set_filter_value("period_end_date", "2026-12-31");
+        assert!(ctrl.missing_mandatory_filters().is_empty());
     }
 
     #[test]
@@ -1436,6 +1575,8 @@ mod tests {
             options: "Warehouse".into(),
             default_value: String::new(),
             mandatory: false,
+            depends_on: String::new(),
+            mandatory_depends_on: String::new(),
             wildcard_filter: false,
             hidden: false,
             link_search_filters: vec![ReportLinkFilter {
@@ -1470,6 +1611,8 @@ mod tests {
                 options: String::new(),
                 default_value: "2026-01-01".to_owned(),
                 mandatory: true,
+                depends_on: String::new(),
+                mandatory_depends_on: String::new(),
                 wildcard_filter: false,
                 hidden: false,
                 link_search_filters: Vec::new(),
@@ -1481,6 +1624,8 @@ mod tests {
                 options: String::new(),
                 default_value: String::new(),
                 mandatory: false,
+                depends_on: String::new(),
+                mandatory_depends_on: String::new(),
                 wildcard_filter: false,
                 hidden: false,
                 link_search_filters: Vec::new(),
@@ -1511,6 +1656,8 @@ mod tests {
             options: "Warehouse".to_owned(),
             default_value: String::new(),
             mandatory: false,
+            depends_on: String::new(),
+            mandatory_depends_on: String::new(),
             wildcard_filter: false,
             hidden: false,
             link_search_filters: Vec::new(),

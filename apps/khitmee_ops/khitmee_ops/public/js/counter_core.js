@@ -211,6 +211,8 @@
 			search: document.getElementById("item-search"),
 			results: document.getElementById("search-results"),
 			linesBody: document.getElementById("lines-body"),
+			lineCount: document.getElementById("line-count"),
+			cashier: document.getElementById("cashier-user"),
 			subtotal: document.getElementById("subtotal"),
 			totalQty: document.getElementById("total-qty"),
 			submit: document.getElementById("submit-print"),
@@ -312,6 +314,7 @@
 
 		async function loadContext() {
 			state.context = await apiGet("khitmee_ops.api.search.get_counter_context", { mode: mode });
+			if (els.cashier) els.cashier.textContent = state.context.cashier_user || "";
 			if (els.priceList) els.priceList.value = state.context.default_price_list || "";
 			fillSelect(
 				els.warehouse,
@@ -561,6 +564,10 @@
 				els.search.focus();
 			}
 			renderTotals();
+			if (mode === "sales") {
+				const row = els.linesBody.children[existingIndex >= 0 ? existingIndex : state.lines.length - 1];
+				row.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+			}
 		}
 
 		function removeLine(index) {
@@ -679,8 +686,11 @@
 
 		function createLineRow(line, index) {
 			const tr = document.createElement("tr");
+			const itemCells = mode === "sales"
+				? "<td class='line-number'></td><td><strong></strong></td><td class='line-item'><span></span></td>"
+				: "<td class='line-item'><strong></strong><span></span></td>";
 			tr.innerHTML =
-				"<td class='line-item'><strong></strong><span></span></td>" +
+				itemCells +
 				"<td class='line-qty'><div class='qty-stepper'>" +
 				"<button type='button' data-action='dec' aria-label='Decrease quantity'>−</button>" +
 				"<input inputmode='decimal' data-action='qty' aria-label='Quantity' />" +
@@ -748,6 +758,7 @@
 				totalQty += line.qty;
 			});
 			const totals = saleTotals(state.lines);
+			if (els.lineCount) els.lineCount.textContent = String(state.lines.length);
 			els.totalQty.textContent = formatQty(totalQty);
 			els.subtotal.textContent = config.showRates
 				? counterMoney(

@@ -55,6 +55,10 @@ install_frappe_stub()
 from khitmee_ops.api import search
 
 
+def setUpModule():
+	unittest.enterModuleContext(patch.object(search.utils, "nowdate", return_value="2026-12-01", create=True))
+
+
 class FakeCache:
 	def __init__(self):
 		self.values = {search.ITEM_SEARCH_VERSION_KEY: "1"}
@@ -550,7 +554,8 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 		alphabet = ["a", "b", "red", " hammer", "%", "_", "é", "ß", "𝄞", "\x1f", "\x1e", ""]
 		for case in range(18):
 			rows = []
-			for index in range(rng.randrange(1, 12)):
+			size = 513 if case % 6 == 0 else rng.randrange(1, 12)
+			for index in range(size):
 				def value():
 					return rng.choice(alphabet) + (str(index) if rng.random() < 0.35 else "")
 
@@ -574,6 +579,25 @@ class TestPass3SearchOptimizations(unittest.TestCase):
 						legacy_ranked_item_codes(rows, term, limit),
 						f"case={case} term={term!r} limit={limit}",
 					)
+
+	def test_indexed_ranking_preserves_tiers_across_blocks_and_partial_tail(self):
+		rows = [
+			{"name": f"KM-{idx:05}", "item_name": "လက်ဖက် Tea", "item_group": "Food"}
+			for idx in range(1025)
+		]
+		rows[31]["item_name"] = "Green လက်ဖက်\nStraße"
+		rows[32]["brand"] = "Straße"
+		rows[64]["item_code"] = "A" * 40 + "X"
+		rows[96]["item_code"] = "A" * 40 + "Y"
+		rows[1024].update(barcode="STRASSE", barcode_text="STRASSE BOX 222")
+		catalog = search._build_item_catalog(rows)
+		self.assertIsNotNone(catalog["blocks"])
+		for term in ("straße", "က်\nStr", "box 222", "KM-01024", "လက်ဖက်", "unknown", "00", "A" * 40 + "Y"):
+			for limit in (1, 15):
+				self.assertEqual(
+					search._ranked_item_codes(term, limit, catalog=catalog),
+					legacy_ranked_item_codes(rows, term, limit),
+				)
 
 	def test_all_separator_chars_use_fallback_loop_with_legacy_parity(self):
 		all_separators = "".join(("\x1f", "\x1e", "\x1d", "\x1c", "\ufdd0", "\ufdd1"))
