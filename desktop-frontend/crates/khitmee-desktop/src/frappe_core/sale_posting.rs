@@ -310,9 +310,11 @@ mod tests {
         posted["voucher_no"] = json!("INV-1");
         let receipt = json!({"voucher_no": "INV-1", "receipt_payload": {}});
         posted["receipt"] = receipt.clone();
+        let mut expected = receipt;
+        expected["receipt_payload"]["printer_type"] = json!("voucher");
         assert_eq!(
             sale.advance(Operation::Check, Ok(posted)),
-            Progress::Posted(receipt)
+            Progress::Posted(expected)
         );
     }
 
