@@ -765,6 +765,7 @@ class ProfileBudgetTest(unittest.TestCase):
         self.assertIsNotNone(block_match)
         body = block_match.group("body")
         self.assertIn("limit_conn rad_oracle_savedocs 3;", body)
+        self.assertIn("client_max_body_size 16m;", body)
         self.assertIn("proxy_pass http://edge-server;", body)
 
     def test_radical_frontend_bounds_client_socket_memory_for_export_downloads(self):
