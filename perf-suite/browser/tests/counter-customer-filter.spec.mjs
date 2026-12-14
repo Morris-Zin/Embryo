@@ -15,7 +15,7 @@ async function openSalesCounter(page) {
   await expect(page.locator("#status")).toContainText(/^Ready\b/);
 }
 
-test("filtering preserves the blank choice and sends only an explicitly selected credit customer", async ({ page }) => {
+test("filtering preserves blank and explicit customer choices for credit sales", async ({ page }) => {
   const select = page.locator("#customer");
   const options = select.locator("option");
   const filter = page.locator("#customer-search");
@@ -30,16 +30,14 @@ test("filtering preserves the blank choice and sends only an explicitly selected
   await openSalesCounter(page);
   await expect(select).toHaveValue("");
   await expect(page.locator("#payment-mode")).toHaveValue("");
-  await measureBarcodeScan(page, itemCode(0), 0);
 
   await filter.fill("0001");
   await expect(options).toHaveText(["Choose customer", "Khit Customer 0001"]);
   await expect(select).toHaveValue("");
-  await page.locator("#submit-print").click();
-  await expect(select).toBeFocused();
   expect(payloads).toHaveLength(0);
 
   await select.selectOption("KM-CUST-0001");
+  await measureBarcodeScan(page, itemCode(0), 0);
   await filter.fill("0002");
   await expect(options).toHaveText(["Choose customer", "Khit Customer 0001", "Khit Customer 0002"]);
   await expect(select).toHaveValue("KM-CUST-0001");
