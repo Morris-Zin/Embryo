@@ -24,7 +24,7 @@ import verify_run
 ROOT = Path(__file__).resolve().parents[2]
 SERIES_SCOPE = 'ten-restored-steady-hours'
 SERIES_SCHEMA = 'seasonal-steady-series-v1'
-PLAN_SCHEMA = 'seasonal-steady-series-plan-v1'
+PLAN_SCHEMA = 'seasonal-steady-series-plan-v2'
 PLAN_FILE = 'steady-series-plan.json'
 RUN_SCHEMA = 'seasonal-steady-run-closure-v1'
 RUN_ID = re.compile(r'qualify-adr-2gb-guest-cap([23])-(100|125)-[0-9]{8}T[0-9]{6}Z')
@@ -153,10 +153,11 @@ def read_plan(root, source):
     path = file_path(root, PLAN_FILE)
     plan = read_object(path)
     require(set(plan) == {'schema_version', 'harness_commit', 'candidate_commit_sha', 'rates',
-                          'seed_manifest_sha256', 'fixture_manifest_sha256'}
+                          'seed_manifest_sha256', 'fixture_manifest_sha256', 'workload_seed'}
             and plan['schema_version'] == PLAN_SCHEMA and plan['harness_commit'] == source['commit']
             and hex_id(plan['candidate_commit_sha'], 40)
-            and all(hex_id(plan[key]) for key in ('seed_manifest_sha256', 'fixture_manifest_sha256')),
+            and all(hex_id(plan[key]) for key in ('seed_manifest_sha256', 'fixture_manifest_sha256'))
+            and isinstance(plan['workload_seed'], str) and bool(plan['workload_seed']),
             'invalid protected series plan')
     rates = plan['rates']
     require(isinstance(rates, list) and len(rates) == 10 and all(type(rate) is int for rate in rates)
@@ -172,7 +173,7 @@ def reserved_slot(artifact, source, slot):
     app = read_object(file_path(artifact, 'app-tree.json'))
     require(app.get('app_commit_sha') == plan['candidate_commit_sha'], 'app does not match the planned candidate')
     reservation = {'slot': slot, 'run_id': artifact.name, 'plan_sha256': plan_sha256,
-                   **{key: plan[key] for key in ('seed_manifest_sha256', 'fixture_manifest_sha256')}}
+                   **{key: plan[key] for key in ('seed_manifest_sha256', 'fixture_manifest_sha256', 'workload_seed')}}
     directory = artifact.parent / 'steady-series-reservations'
     path = directory / f'{slot:02d}.json'
     return reservation, path
@@ -373,6 +374,8 @@ def checked_run(artifact, entry, source, decide, workload_judge):
             and isinstance(phases[0], dict) and phases[0].get('name') == phases[0].get('phase') == 'baseline'
             and phases[0].get('start_seconds') == 0 and phases[0].get('duration_seconds') == 3600,
             'raw workload is not the exact single-rate hour')
+    require(config.get('workload_seed') == reservation['workload_seed'],
+            'run did not use the planned workload seed')
     measured_window = measured_hour(events['events'])
     histories = lease_histories(artifact)
     acquisitions = lease_acquisitions(histories)
@@ -422,7 +425,7 @@ def checked_run(artifact, entry, source, decide, workload_judge):
             'sealed raw evidence changed during replay')
     cohort = (RUN_ID.fullmatch(run_id)[1], replayed['app_commit_sha'], replayed['app_tree_hash'],
               replayed['fixture_sha256'], restore.get('fixture_manifest_sha256'), inputs['seed_manifest_sha256'],
-              guest['host_identity'], guest['vm_identity'], *daemon_ids, daemon_scope,
+              config['workload_seed'], guest['host_identity'], guest['vm_identity'], *daemon_ids, daemon_scope,
               canonical(config.get('actors')), canonical(config.get('report_windows')), geometry, generator_scope)
     return {
         'run_id': run_id, 'rate': rate, 'slot': entry['slot'], 'seal_sha256': entry['seal_sha256'], 'cohort': cohort,
