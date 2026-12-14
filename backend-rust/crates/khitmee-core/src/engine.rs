@@ -3258,10 +3258,10 @@ fn build_transfer_response(
 ) -> SubmitTransferResponse {
     let mut resp_items = Vec::with_capacity(items.len());
     let mut receipt_lines = Vec::with_capacity(items.len());
-    let mut total_qty = Decimal::ZERO;
+    let mut total_qty_f64 = 0.0_f64;
     let mut uoms = BTreeSet::new();
     for item in items {
-        total_qty += item.qty;
+        total_qty_f64 += decimal_to_clean_f64(item.qty);
         uoms.insert(item.uom.clone());
         receipt_lines.push(json!({
             "name": if item.item_name.is_empty() { item.item_code.clone() } else { item.item_name.clone() },
@@ -3277,7 +3277,6 @@ fn build_transfer_response(
         });
     }
 
-    let total_qty_f64 = decimal_to_clean_f64(total_qty);
     let receipt_total = if uoms.len() == 1 && !uoms.iter().next().unwrap().is_empty() {
         Value::from(total_qty_f64)
     } else {
@@ -3938,6 +3937,50 @@ async fn sleep_deadlock_backoff(attempt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transfer_line(idx: i32, qty: &str, uom: &str) -> StockEntryDetailInsert {
+        let qty = Decimal::from_str_exact(qty).unwrap();
+        StockEntryDetailInsert {
+            name: format!("row-{idx}"),
+            parent: "MAT-STE-1".to_owned(),
+            idx,
+            barcode: None,
+            s_warehouse: "Stores - K".to_owned(),
+            t_warehouse: "Shop 1 - K".to_owned(),
+            item_code: format!("ITEM-{idx}"),
+            item_name: format!("Item {idx}"),
+            description: String::new(),
+            item_group: None,
+            qty,
+            transfer_qty: qty,
+            uom: uom.to_owned(),
+            stock_uom: uom.to_owned(),
+            conversion_factor: Decimal::ONE,
+            basic_rate: Decimal::ZERO,
+            valuation_rate: Decimal::ZERO,
+            basic_amount: Decimal::ZERO,
+            amount: Decimal::ZERO,
+            expense_account: String::new(),
+            cost_center: String::new(),
+        }
+    }
+
+    #[test]
+    fn transfer_total_qty_matches_python_float_summation() {
+        let items = [transfer_line(1, "0.1", "Kg"), transfer_line(2, "0.2", "Kg")];
+        let response = build_transfer_response(
+            "MAT-STE-1",
+            "K",
+            NaiveDate::from_ymd_opt(2026, 12, 14).unwrap(),
+            "Stores - K",
+            "Shop 1 - K",
+            PrinterType::Voucher,
+            &items,
+        );
+        assert_eq!(response.total_qty, 0.1_f64 + 0.2_f64);
+        assert_eq!(response.total_qty.to_string(), "0.30000000000000004");
+        assert_eq!(response.receipt_payload["total"], serde_json::json!(0.1_f64 + 0.2_f64));
+    }
 
     #[test]
     fn repeatable_read_normalizer_accepts_mariadb_variants() {
