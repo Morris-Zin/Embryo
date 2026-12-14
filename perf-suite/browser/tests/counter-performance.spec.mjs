@@ -10,7 +10,6 @@ import {
   loginContext,
   measureBarcodeRepeat,
   measureBarcodeScan,
-  measureBarcodeRepeat,
   openCounter,
   probeSummary,
   readEnvFile,
@@ -167,7 +166,7 @@ test.describe("cashier counter performance regressions", () => {
     });
     await page.locator("#item-search").fill("KM-000");
     await expect(page.locator("#search-results li").first()).toBeVisible();
-    await expect(page.locator("#search-results li .rate").first()).toHaveText("—");
+    await expect(page.locator("#search-results li .rate").first()).toHaveText("â€”");
     await page.keyboard.press("Escape");
     await page.locator("#item-search").fill("");
     apiRequests.length = 0;
@@ -623,7 +622,7 @@ test.describe("cashier counter performance regressions", () => {
     await submissions[1].fulfill({
       json: { message: { voucher_no: "SINV-FIXTURE", receipt_payload: {} } },
     });
-    await expect(status).toHaveText("Submitted SINV-FIXTURE. Printing…");
+    await expect(status).toHaveText("Submitted SINV-FIXTURE. Printingâ€¦");
     await expectFrozenBasket();
     await page.evaluate(() => window.finishCounterPrint());
     await expect(status).toHaveText("Submitted SINV-FIXTURE and sent to printer.");
