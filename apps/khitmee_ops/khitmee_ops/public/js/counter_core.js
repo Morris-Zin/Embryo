@@ -127,6 +127,7 @@
 			searchKey: "",
 			searchAt: 0,
 			searchRequestId: 0,
+			searchInputRevision: 0,
 			searchCache: new Map(),
 			inflightSearches: new Map(),
 			clientVoucherId: null,
@@ -306,25 +307,36 @@
 			}
 		}
 
+		function itemSearchContext(term) {
+			const warehouse = searchWarehouse();
+			const customer = els.customer?.value || "";
+			const priceList = els.priceList?.value || state.context?.default_price_list;
+			const key = [term, warehouse, priceList, customer, config.showRates ? "rates" : "no-rates"].join("\u001f");
+			return { warehouse, customer, priceList, key };
+		}
+
 		async function searchItems(options) {
 			const term = els.search.value.trim();
-			if (!term || !searchWarehouse()) {
+			const inputRevision = state.searchInputRevision;
+			const { warehouse, customer, priceList, key: searchKey } = itemSearchContext(term);
+			if (!term || !warehouse) {
 				hideResults();
 				return;
 			}
-			const customer = els.customer && els.customer.value ? els.customer.value : "";
-			const priceList = els.priceList && els.priceList.value ? els.priceList.value : state.context.default_price_list;
-			const searchKey = [term, searchWarehouse(), priceList, customer, config.showRates ? "rates" : "no-rates"].join("\u001f");
 			const selectedItemCode = options?.itemCode ||
 				(state.searchKey === searchKey ? state.searchItems[state.activeIndex]?.item_code : "");
+			const selectionIndex = function (items) {
+				if (!selectedItemCode) return items.length ? 0 : -1;
+				return items.findIndex(function (item) {
+					return item.item_code === selectedItemCode;
+				});
+			};
 			if (state.searchKey === searchKey && state.searchItems.length && Date.now() - state.searchAt < SEARCH_RESULT_TTL_MS) {
-				return options?.itemCode
-					? state.searchItems.find(function (item) { return item.item_code === selectedItemCode; })
-					: state.searchItems[state.activeIndex];
+				return state.searchItems[selectionIndex(state.searchItems)];
 			}
 			const useCache = !!(options && options.cache);
 			const shouldRender = !options || options.render !== false;
-			if (useCache && !selectedItemCode) {
+			if (useCache) {
 				const cached = state.searchCache.get(searchKey);
 				if (cached && Date.now() - cached.at < SEARCH_RESULT_TTL_MS) {
 					state.searchCache.delete(searchKey);
@@ -332,9 +344,9 @@
 					state.searchKey = searchKey;
 					state.searchAt = cached.at;
 					state.searchItems = cached.items;
-					state.activeIndex = state.searchItems.length ? 0 : -1;
+					state.activeIndex = selectionIndex(cached.items);
 					if (shouldRender) renderResults();
-					return state.searchItems[state.activeIndex];
+					return cached.items[state.activeIndex];
 				}
 			}
 			let requestId;
@@ -349,7 +361,7 @@
 				requestId = ++state.searchRequestId;
 				requestPromise = apiGet("khitmee_ops.api.search.search_items", {
 					q: term,
-					warehouse: searchWarehouse(),
+					warehouse: warehouse,
 					price_list: priceList,
 					customer: customer || null,
 					limit: 10,
@@ -361,26 +373,27 @@
 			}
 			try {
 				const result = await requestPromise;
-				if (requestId !== state.searchRequestId || els.search.value.trim() !== term) return;
+				if (itemSearchContext(term).key !== searchKey) {
+					if (!shouldRender) setStatus("Search context changed. Confirm the item again.", "error");
+					return;
+				}
+				const items = result.items || [];
+				const selectedIndex = selectionIndex(items);
+				if (selectedItemCode && selectedIndex < 0) {
+					els.search.removeAttribute("aria-activedescendant");
+					setStatus(selectedItemCode + " is no longer available in the current search results.", "error");
+				}
+				const isCurrent = requestId === state.searchRequestId &&
+					inputRevision === state.searchInputRevision && els.search.value.trim() === term;
+				if (!isCurrent) {
+					if (shouldRender) return;
+					return items[selectedIndex];
+				}
 				const now = Date.now();
 				state.searchKey = searchKey;
 				state.searchAt = now;
-				state.searchItems = result.items || [];
-				let selectedIndex = -1;
-				if (selectedItemCode) {
-					selectedIndex = state.searchItems.findIndex(function (item) {
-						return item.item_code === selectedItemCode;
-					});
-				}
-				if (selectedIndex >= 0) {
-					state.activeIndex = selectedIndex;
-				} else if (selectedItemCode) {
-					state.activeIndex = -1;
-					els.search.removeAttribute("aria-activedescendant");
-					setStatus(selectedItemCode + " is no longer available in the current search results.", "error");
-				} else {
-					state.activeIndex = state.searchItems.length ? 0 : -1;
-				}
+				state.searchItems = items;
+				state.activeIndex = selectedIndex;
 				if (useCache && state.searchItems.length) {
 					state.searchCache.delete(searchKey);
 					state.searchCache.set(searchKey, { at: now, items: state.searchItems });
@@ -389,7 +402,7 @@
 					}
 				}
 				if ((shouldRender && flight.render) || (selectedItemCode && selectedIndex < 0)) renderResults();
-				return state.searchItems[state.activeIndex];
+				return items[selectedIndex];
 			} catch (error) {
 				setStatus(error.message, "error");
 			} finally {
@@ -400,13 +413,20 @@
 
 		const searchDebouncer = createDebouncer(searchItems, 100);
 
-		async function selectSearchItem(itemCode) {
+		async function selectSearchItem(itemCode, confirmation) {
 			searchDebouncer.cancel();
 			const item = await searchItems({ cache: true, render: false, itemCode: itemCode });
-			if (item && state.searchItems.includes(item)) addItem(item);
+			if (!item) return;
+			if (confirmation) {
+				if (confirmation.lines === state.lines) {
+					addItem(item, confirmation.inputRevision === state.searchInputRevision);
+				}
+			} else if (state.searchItems.includes(item)) {
+				addItem(item);
+			}
 		}
 
-		function addItem(item) {
+		function addItem(item, resetSearch = true) {
 			if (state.pending || state.submitting) return;
 			if (els.customer && !els.customer.value) {
 				els.customer.reportValidity();
@@ -431,10 +451,12 @@
 				state.lines.push(line);
 				els.linesBody.appendChild(createLineRow(line, state.lines.length - 1));
 			}
-			els.search.value = "";
-			hideResults();
+			if (resetSearch) {
+				els.search.value = "";
+				hideResults();
+				els.search.focus();
+			}
 			renderTotals();
-			els.search.focus();
 		}
 
 		function removeLine(index) {
@@ -772,6 +794,7 @@
 			if (item) selectSearchItem(item.item_code);
 		});
 		els.search.addEventListener("input", function () {
+			state.searchInputRevision += 1;
 			// Any typed change invalidates the currently displayed results immediately;
 			// a fresh debounced search repopulates them.
 			state.searchKey = "";
@@ -791,9 +814,13 @@
 				updateResultSelection();
 			} else if (event.key === "Enter") {
 				event.preventDefault();
+				if (event.repeat) return;
 				// Hardware scanners type and hit Enter faster than the debounce; cancel
 				// any pending search and resolve the current input, reusing only a bounded fresh scan cache entry.
-				selectSearchItem();
+				selectSearchItem(undefined, {
+					inputRevision: state.searchInputRevision,
+					lines: state.lines,
+				});
 			} else if (event.key === "Escape") {
 				hideResults();
 			}

@@ -328,6 +328,132 @@ test.describe("cashier counter performance regressions", () => {
     await expect(page.locator("#lines-body tr")).toHaveCount(0);
   });
 
+  test.describe("overlapping barcode confirmations", () => {
+    async function holdSearches(page) {
+      const pending = [];
+      await page.route("**/api/method/khitmee_ops.api.search.search_items?*", (route) => {
+        pending.push(route);
+      });
+      return pending;
+    }
+
+    async function releaseSearch(route) {
+      const isPen = new URL(route.request().url()).searchParams.get("q") === "111";
+      const code = isPen ? "PEN" : "PAD";
+      await route.fulfill({ json: { message: { items: [{
+        item_code: code, item_name: code, stock_uom: "Nos", rate: 10, actual_qty: 8,
+      }] } } });
+    }
+
+    for (const newestFirst of [false, true]) {
+      for (const confirmSecond of [false, true]) {
+        const order = newestFirst ? "newest first" : "oldest first";
+        const second = confirmSecond ? "confirmed second scan" : "unconfirmed second term";
+        test(`${second}, responses released ${order}`, async ({ page }) => {
+          await openAuthenticatedCounter(page);
+          const pending = await holdSearches(page);
+          const input = page.locator("#item-search");
+          const rows = page.locator("#lines-body tr strong");
+          await input.fill("333");
+          await input.press("Enter");
+          await expect.poll(() => pending.length).toBe(1);
+          await input.fill("111");
+          if (confirmSecond) await input.press("Enter");
+          await expect.poll(() => pending.length).toBe(2);
+
+          await releaseSearch(pending[newestFirst ? 1 : 0]);
+          if (newestFirst && !confirmSecond) {
+            await expect(page.locator("#search-results li strong")).toHaveText("PEN");
+          } else {
+            await expect(rows).toHaveText(newestFirst ? "PEN" : "PAD");
+          }
+          await releaseSearch(pending[newestFirst ? 0 : 1]);
+
+          if (confirmSecond) {
+            await expect(rows).toHaveText(newestFirst ? ["PEN", "PAD"] : ["PAD", "PEN"]);
+            await expect(page.locator("#total-qty")).toHaveText("2");
+          } else {
+            await expect(rows).toHaveText("PAD");
+            await expect(input).toHaveValue("111");
+            await expect(page.locator("#search-results li strong")).toHaveText("PEN");
+          }
+        });
+      }
+    }
+
+    test("two repeat scans share one pending lookup and each adds a unit", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const pending = await holdSearches(page);
+      const input = page.locator("#item-search");
+      await input.fill("111");
+      await input.press("Enter");
+      await expect.poll(() => pending.length).toBe(1);
+      await input.press("F2");
+      await input.pressSequentially("111");
+      await input.press("Enter");
+      await releaseSearch(pending[0]);
+
+      await expect(page.locator("#lines-body tr strong")).toHaveText("PEN");
+      await expect(page.locator('#lines-body input[data-action="qty"]')).toHaveValue("2");
+      expect(pending).toHaveLength(1);
+    });
+
+    test("holding Enter during a pending lookup adds one unit", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const pending = await holdSearches(page);
+      await page.locator("#item-search").fill("111");
+      await page.keyboard.down("Enter");
+      await expect.poll(() => pending.length).toBe(1);
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await releaseSearch(pending[0]);
+
+      await expect(page.locator("#lines-body tr strong")).toHaveText("PEN");
+      await expect(page.locator('#lines-body input[data-action="qty"]')).toHaveValue("1");
+    });
+
+    test("a scan pending when the basket is cleared does not join the next basket", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const pending = await holdSearches(page);
+      const input = page.locator("#item-search");
+      await input.fill("333");
+      await input.press("Enter");
+      await expect.poll(() => pending.length).toBe(1);
+      await input.fill("111");
+      await input.press("Enter");
+      await expect.poll(() => pending.length).toBe(2);
+      await releaseSearch(pending[1]);
+      await expect(page.locator("#lines-body tr strong")).toHaveText("PEN");
+      await page.locator("#clear-lines").click();
+      await expect(page.locator("#lines-body tr")).toHaveCount(0);
+      await releaseSearch(pending[0]);
+      await page.waitForTimeout(200);
+
+      await expect(page.locator("#lines-body tr")).toHaveCount(0);
+    });
+
+    test("a scan confirmed for a previous warehouse does not carry over", async ({ page }) => {
+      await openAuthenticatedCounter(page);
+      const pending = await holdSearches(page);
+      const input = page.locator("#item-search");
+      const warehouse = page.locator("#warehouse");
+      const original = await warehouse.inputValue();
+      const other = await warehouse.locator("option").evaluateAll((options, current) =>
+        options.find((option) => option.value && option.value !== current)?.value, original);
+      expect(other, "seed data must provide a distinct warehouse").toBeTruthy();
+      await input.fill("333");
+      await input.press("Enter");
+      await expect.poll(() => pending.length).toBe(1);
+      await warehouse.selectOption(other);
+      await releaseSearch(pending[0]);
+
+      await expect(page.locator("#status")).toContainText("Search context changed");
+      await expect(page.locator("#lines-body tr")).toHaveCount(0);
+      await expect(input).toHaveValue("333");
+    });
+  });
+
   test("quantity changes update one row without rebuilding unaffected invoice rows", async ({ page }) => {
     await openAuthenticatedCounter(page);
     await measureBarcodeScan(page, itemCode(0), 0);
