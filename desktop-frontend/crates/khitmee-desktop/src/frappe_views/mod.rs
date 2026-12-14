@@ -221,13 +221,13 @@ impl FrappeViewsController {
     ) -> Result<i32, String> {
         self.active_doctype = doctype.to_owned();
         self.active_view = FrappeViewMode::PrintPreview;
-        // Keep a requested format: the route sets it just before opening, and the
-        // web keeps the selection while the DocType still offers it.
         let requested = std::mem::take(&mut self.print_preview.active_print_format);
         let user_language = std::mem::take(&mut self.print_preview.user_language);
+        let boot_print_settings = self.print_preview.take_boot_print_settings();
         self.print_preview = PrintPreviewState::new(doctype, document_name);
         self.print_preview.active_print_format = requested;
         self.print_preview.user_language = user_language;
+        self.print_preview.restore_boot_print_settings(boot_print_settings);
         if let Some(client) = client {
             self.print_preview.load_from_erp(client)?;
         }
