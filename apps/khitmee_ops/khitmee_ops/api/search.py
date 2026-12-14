@@ -940,7 +940,7 @@ def _customer_page(query=None, start=0, page_length=CUSTOMER_PAGE_LENGTH):
 	rows = frappe.get_list(
 		"Customer",
 		filters=customer_filters,
-		fields=["name", "customer_name", "customer_group", "territory"],
+		fields=["name", "customer_name", "customer_group", "territory", "default_currency"],
 		order_by="customer_name",
 		start=start,
 		limit_page_length=page_length + 1,
@@ -956,6 +956,84 @@ def search_customers(query=None, start=0, page_length=CUSTOMER_PAGE_LENGTH):
 	frappe.has_permission("Customer", ptype="read", throw=True)
 	customers, next_start, has_more = _customer_page(query, start, page_length)
 	return {"customers": customers, "next_start": next_start, "has_more": has_more}
+
+
+def _format_precision(number_format):
+	number_format = number_format or "#,###.##"
+	decimals = number_format.split(".", 1)[1] if "." in number_format else ""
+	return len(decimals.rstrip("#0")) or len(decimals) or 0
+
+
+def _counter_field_precision(field, currency):
+	try:
+		from frappe.model.meta import get_field_precision
+	except (ImportError, AttributeError):
+		get_field_precision = None
+	if get_field_precision:
+		return cint(get_field_precision(field, currency=currency))
+
+	explicit = cint(getattr(field, "precision", 0) or 0)
+	if explicit:
+		return explicit
+	default_precision = cint(frappe.db.get_default("currency_precision")) if hasattr(frappe.db, "get_default") else 0
+	if default_precision:
+		return default_precision
+	number_format = None
+	use_currency_format = frappe.get_system_settings("use_number_format_from_currency") if hasattr(frappe, "get_system_settings") else 0
+	if currency and use_currency_format:
+		number_format = frappe.db.get_value("Currency", currency, "number_format", cache=True)
+	if not number_format and hasattr(frappe.db, "get_default"):
+		number_format = frappe.db.get_default("number_format")
+	return _format_precision(number_format)
+
+
+def _counter_currency_terms(currency):
+	invoice_meta = frappe.get_meta("Sales Invoice")
+	item_meta = frappe.get_meta("Sales Invoice Item")
+	return {
+		"rate_precision": _counter_field_precision(item_meta.get_field("rate"), currency),
+		"amount_precision": _counter_field_precision(item_meta.get_field("amount"), currency),
+		"total_precision": _counter_field_precision(invoice_meta.get_field("grand_total"), currency),
+		"rounded_total_precision": _counter_field_precision(invoice_meta.get_field("rounded_total"), currency),
+		"smallest_currency_fraction_value": frappe.get_cached_value(
+			"Currency", currency, "smallest_currency_fraction_value"
+		)
+		or None,
+	}
+
+
+def _sale_terms(warehouses, customers):
+	company_currencies = {}
+	for company in dict.fromkeys(row.get("company") for row in warehouses if row.get("company")):
+		currency = frappe.get_cached_value("Company", company, "default_currency")
+		if currency:
+			company_currencies[company] = currency
+
+	default_currency = frappe.db.get_single_value("Global Defaults", "default_currency") or ""
+	currency_names = {
+		row.get("default_currency") for row in customers if row.get("default_currency")
+	}
+	currency_names.update(company_currencies.values())
+	if default_currency:
+		currency_names.add(default_currency)
+
+	rounding_method = ""
+	if hasattr(frappe, "get_system_settings"):
+		rounding_method = frappe.get_system_settings("rounding_method") or ""
+	if not rounding_method:
+		rounding_method = frappe.db.get_single_value("System Settings", "rounding_method") or "Banker's Rounding (legacy)"
+
+	return {
+		"rounding_method": rounding_method,
+		"rounded_total_enabled": not bool(
+			cint(frappe.db.get_single_value("Global Defaults", "disable_rounded_total"))
+		),
+		"default_currency": default_currency,
+		"company_currencies": company_currencies,
+		"currencies": {
+			currency: _counter_currency_terms(currency) for currency in sorted(currency_names)
+		},
+	}
 
 
 @frappe.whitelist()
@@ -1004,6 +1082,7 @@ def get_counter_context(mode="sales", customer_query=None, customer_start=0):
 			"cashier_user": frappe.session.user,
 			"background_sales_enabled": sale_posting.enabled(),
 			"default_price_list": default_price_list or "",
+			"sale_terms": _sale_terms(warehouses, customers),
 			"customers": customers,
 			"customers_next_start": next_start,
 			"customers_have_more": has_more,

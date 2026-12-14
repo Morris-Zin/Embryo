@@ -19,18 +19,74 @@
 		};
 	}
 
-	const moneyFormatter = new Intl.NumberFormat(undefined, {
-		minimumFractionDigits: 2,
-		maximumFractionDigits: 2,
-	});
+	const moneyFormatters = new Map();
 	const qtyFormatter = new Intl.NumberFormat(undefined, {
 		minimumFractionDigits: 0,
 		maximumFractionDigits: 3,
 	});
 	const SEARCH_RESULT_TTL_MS = 30000;
 
-	function formatMoney(value) {
-		return moneyFormatter.format(Number(value || 0));
+	function formatMoney(value, precision = 2) {
+		const digits = Math.max(0, Number.parseInt(precision, 10) || 0);
+		if (!moneyFormatters.has(digits)) {
+			moneyFormatters.set(digits, new Intl.NumberFormat(undefined, {
+				minimumFractionDigits: digits,
+				maximumFractionDigits: digits,
+			}));
+		}
+		return moneyFormatters.get(digits).format(Number(value || 0));
+	}
+
+	function roundHalfEven(value) {
+		const floor = Math.floor(value);
+		const fraction = value - floor;
+		if (fraction < 0.5) return floor;
+		if (fraction > 0.5) return floor + 1;
+		return floor % 2 === 0 ? floor : floor + 1;
+	}
+
+	function scaleByPrecision(value, precision) {
+		if (!precision) return value;
+		return precision > 0 ? value * Math.pow(10, precision) : value / Math.pow(10, -precision);
+	}
+
+	function unscaleByPrecision(value, precision) {
+		if (!precision) return value;
+		return precision > 0 ? value / Math.pow(10, precision) : value * Math.pow(10, -precision);
+	}
+
+	function bankersLegacyRounding(value, precision) {
+		const scaled = roundHalfEven(scaleByPrecision(value, precision) * 100000000) / 100000000;
+		const floor = Math.floor(scaled);
+		const fraction = scaled - floor;
+		let rounded;
+		if (!precision && fraction === 0.5) {
+			rounded = floor % 2 === 0 ? floor : floor + 1;
+		} else if (fraction === 0.5) {
+			rounded = floor + 1;
+		} else {
+			rounded = roundHalfEven(scaled);
+		}
+		return unscaleByPrecision(rounded, precision);
+	}
+
+	function bankersRounding(value, precision) {
+		const scaled = scaleByPrecision(Math.abs(value), precision);
+		const rounded = roundHalfEven(scaled);
+		return Math.sign(value || 1) * unscaleByPrecision(rounded, precision);
+	}
+
+	function commercialRounding(value, precision) {
+		const scaled = scaleByPrecision(Math.abs(value), precision);
+		return Math.sign(value || 1) * unscaleByPrecision(Math.round(scaled), precision);
+	}
+
+	function roundMoney(value, precision, method) {
+		const number = Number(value || 0);
+		if (!Number.isFinite(number) || !number) return 0;
+		if (method === "Commercial Rounding") return commercialRounding(number, precision);
+		if (method === "Banker's Rounding") return bankersRounding(number, precision);
+		return bankersLegacyRounding(number, precision);
 	}
 
 	function formatQty(value) {
@@ -179,7 +235,9 @@
 			const values = new Set(Array.from(els.customer.options, (choice) => choice.value));
 			rows.forEach(function (row) {
 				if (values.has(row.name)) return;
-				els.customer.appendChild(option(row.customer_name || row.name, row.name));
+				const choice = option(row.customer_name || row.name, row.name);
+				choice.dataset.defaultCurrency = row.default_currency || "";
+				els.customer.appendChild(choice);
 				values.add(row.name);
 			});
 			if (selected?.value && !values.has(selected.value)) {
@@ -297,7 +355,7 @@
 				button.querySelector(".search-item-main span").textContent = item.item_name || "";
 				button.querySelector(".qty").textContent = "Stock " + formatQty(item.actual_qty);
 				button.querySelector(".rate").textContent = config.showRates
-					? formatMoney(item.rate) + (item.uom ? " / " + item.uom : "") : "—";
+					? counterMoney(item.rate, activeSaleTerms().ratePrecision) + (item.uom ? " / " + item.uom : "") : "—";
 				li.appendChild(button);
 				fragment.appendChild(li);
 			});
@@ -503,8 +561,77 @@
 			renderTotals();
 		}
 
-		function lineTotal(line) {
-			return line.qty * line.rate;
+		function activeSaleTerms() {
+			const policy = state.context?.sale_terms || {};
+			const warehouse = (state.context?.warehouses || []).find(function (row) {
+				return row.name === els.warehouse?.value;
+			});
+			const customerCurrency = els.customer?.selectedOptions?.[0]?.dataset?.defaultCurrency || "";
+			const currency = customerCurrency || policy.company_currencies?.[warehouse?.company] || policy.default_currency || "";
+			const currencyTerms = policy.currencies?.[currency] || {};
+			const precision = function (value) {
+				const parsed = Number.parseInt(value, 10);
+				return Number.isInteger(parsed) && parsed >= 0 && parsed <= 8 ? parsed : 2;
+			};
+			return {
+				roundingMethod: policy.rounding_method || "Banker's Rounding (legacy)",
+				roundedTotalEnabled: policy.rounded_total_enabled === true,
+				ratePrecision: precision(currencyTerms.rate_precision),
+				amountPrecision: precision(currencyTerms.amount_precision),
+				totalPrecision: precision(currencyTerms.total_precision),
+				roundedTotalPrecision: precision(currencyTerms.rounded_total_precision),
+				smallestCurrencyFractionValue: Number(currencyTerms.smallest_currency_fraction_value || 0),
+			};
+		}
+
+		function roundedLineRate(line, terms) {
+			return roundMoney(line.rate, terms.ratePrecision, terms.roundingMethod);
+		}
+
+		function lineTotal(line, terms = activeSaleTerms()) {
+			return roundMoney(line.qty * roundedLineRate(line, terms), terms.amountPrecision, terms.roundingMethod);
+		}
+
+		function roundedPayableTotal(grandTotal, terms) {
+			let adjusted;
+			if (terms.smallestCurrencyFractionValue > 0) {
+				const fraction = terms.smallestCurrencyFractionValue;
+				const half = fraction / 2;
+				const remainder = roundMoney(grandTotal % fraction, terms.roundedTotalPrecision, terms.roundingMethod);
+				adjusted = remainder > half ? grandTotal + fraction - remainder : grandTotal - remainder;
+			} else {
+				adjusted = roundMoney(grandTotal, 0, terms.roundingMethod);
+			}
+			return roundMoney(adjusted, terms.roundedTotalPrecision, terms.roundingMethod);
+		}
+
+		function saleTotals(lines) {
+			const terms = activeSaleTerms();
+			const amounts = lines.map(function (line) {
+				return lineTotal(line, terms);
+			});
+			const grandTotal = roundMoney(
+				amounts.reduce(function (sum, amount) {
+					return sum + amount;
+				}, 0),
+				terms.totalPrecision,
+				terms.roundingMethod
+			);
+			return {
+				terms,
+				amounts,
+				grandTotal,
+				payableTotal: terms.roundedTotalEnabled ? roundedPayableTotal(grandTotal, terms) : grandTotal,
+			};
+		}
+
+		function fixedMoney(value, precision, terms = activeSaleTerms()) {
+			return roundMoney(value, precision, terms.roundingMethod).toFixed(precision);
+		}
+
+		function counterMoney(value, precision) {
+			const terms = activeSaleTerms();
+			return formatMoney(roundMoney(value, precision, terms.roundingMethod), precision);
 		}
 
 		function createLineRow(line, index) {
@@ -541,8 +668,9 @@
 			const amount = tr.querySelector(".line-amount");
 			const qtyText = String(line.qty);
 			const uomText = line.uom || "";
-			const rateText = config.showRates ? formatMoney(line.rate) : "—";
-			const amountText = config.showRates ? formatMoney(lineTotal(line)) : "—";
+			const terms = activeSaleTerms();
+			const rateText = config.showRates ? counterMoney(roundedLineRate(line, terms), terms.ratePrecision) : "—";
+			const amountText = config.showRates ? counterMoney(lineTotal(line, terms), terms.amountPrecision) : "—";
 			if (itemCode.textContent !== line.item_code) itemCode.textContent = line.item_code;
 			if (itemName.textContent !== (line.item_name || "")) itemName.textContent = line.item_name || "";
 			if (qtyInput.value !== qtyText) qtyInput.value = qtyText;
@@ -573,13 +701,17 @@
 
 		function renderTotals() {
 			let totalQty = 0;
-			let subtotal = 0;
 			state.lines.forEach(function (line) {
 				totalQty += line.qty;
-				subtotal += lineTotal(line);
 			});
+			const totals = saleTotals(state.lines);
 			els.totalQty.textContent = formatQty(totalQty);
-			els.subtotal.textContent = config.showRates ? formatMoney(subtotal) : formatQty(totalQty);
+			els.subtotal.textContent = config.showRates
+				? counterMoney(
+					totals.payableTotal,
+					totals.terms.roundedTotalEnabled ? totals.terms.roundedTotalPrecision : totals.terms.totalPrecision
+				)
+				: formatQty(totalQty);
 			if (els.customer) {
 				const hasLines = state.lines.length > 0;
 				els.customer.toggleAttribute("disabled", hasLines || Boolean(state.pending));
@@ -735,12 +867,19 @@
 				);
 
 				if (!isResume && mode === "sales" && state.context.background_sales_enabled && state.lines.length >= 100) {
-					const display = new Intl.NumberFormat("en-US", { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 });
-					const amounts = state.lines.map(lineTotal);
+					const totals = saleTotals(state.lines);
 					payload.displayed_terms = {
-						rates: state.lines.map(function (line) { return display.format(line.rate); }),
-						amounts: amounts.map(function (amount) { return display.format(amount); }),
-						total: display.format(amounts.reduce(function (total, amount) { return total + amount; }, 0)),
+						rates: state.lines.map(function (line) {
+							return fixedMoney(roundedLineRate(line, totals.terms), totals.terms.ratePrecision, totals.terms);
+						}),
+						amounts: totals.amounts.map(function (amount) {
+							return fixedMoney(amount, totals.terms.amountPrecision, totals.terms);
+						}),
+						total: fixedMoney(
+							totals.payableTotal,
+							totals.terms.roundedTotalEnabled ? totals.terms.roundedTotalPrecision : totals.terms.totalPrecision,
+							totals.terms
+						),
 					};
 					if (state.correctsClientVoucherId) payload.corrects_client_voucher_id = state.correctsClientVoucherId;
 					rememberPosting({ payload, accepted: false });

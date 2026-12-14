@@ -785,6 +785,104 @@ test.describe("cashier counter performance regressions", () => {
     }
   });
 
+
+  for (const scenario of [
+    {
+      name: "sums ERPNext-rounded rows before the payable total",
+      count: 100, rate: 1.24, qty: 0.1, precision: 2, roundedTotalEnabled: false,
+      expectedRate: "1.24", expectedAmount: "0.12", expectedTotal: "12.00",
+    },
+    {
+      name: "quotes ERPNext rounded payable totals",
+      count: 101, rate: 333, qty: 0.5, precision: 2, roundedTotalEnabled: true,
+      expectedRate: "333.00", expectedAmount: "166.50", expectedTotal: "16816.00",
+    },
+    {
+      name: "preserves three-decimal currency precision",
+      count: 100, rate: 1.234, qty: 1, precision: 3, roundedTotalEnabled: false,
+      expectedRate: "1.234", expectedAmount: "1.234", expectedTotal: "123.400",
+    },
+  ]) {
+    test(`background sale terms ${scenario.name}`, async ({ page }) => {
+      test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+      await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.background_sales_enabled = true;
+        body.message.sale_terms = {
+          rounding_method: "Banker's Rounding (legacy)",
+          rounded_total_enabled: scenario.roundedTotalEnabled,
+          default_currency: "MMK",
+          company_currencies: { "Counter Fixture": "MMK" },
+          currencies: {
+            MMK: {
+              rate_precision: scenario.precision,
+              amount_precision: scenario.precision,
+              total_precision: scenario.precision,
+              rounded_total_precision: scenario.precision,
+              smallest_currency_fraction_value: null,
+            },
+          },
+        };
+        await route.fulfill({ response, json: body });
+      });
+      await page.route("**/api/method/khitmee_ops.api.search.search_items?*", async (route) => {
+        const code = new URL(route.request().url()).searchParams.get("q");
+        await route.fulfill({ json: { message: { items: [{
+          item_code: code,
+          item_name: code + " name",
+          stock_uom: "Kg",
+          actual_qty: 100,
+          rate: scenario.rate,
+        }] } } });
+      });
+      let payload;
+      await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", async (route) => {
+        payload = route.request().postDataJSON();
+        await route.fulfill({
+          status: 422,
+          json: { exc_type: "ValidationError", message: { error: { message: "Captured by test" } } },
+        });
+      });
+      await openAuthenticatedCounter(page);
+
+      const codes = Array.from({ length: scenario.count }, (_, index) => itemCode(index));
+      await page.evaluate(async (itemCodes) => {
+        const input = document.getElementById("item-search");
+        const lines = document.getElementById("lines-body");
+        for (const code of itemCodes) {
+          await new Promise((resolve) => {
+            const observer = new MutationObserver(() => {
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(lines, { childList: true });
+            input.value = code;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          });
+        }
+      }, codes);
+      const rows = page.locator("#lines-body tr");
+      await expect(rows).toHaveCount(scenario.count);
+      await page.evaluate((qty) => {
+        for (const input of document.querySelectorAll('#lines-body input[data-action="qty"]')) {
+          input.value = String(qty);
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }, scenario.qty);
+
+      await page.keyboard.press("F9");
+      await expect(page.locator("#status")).toContainText("Captured by test");
+      expect(payload.items).toHaveLength(scenario.count);
+      expect(payload.displayed_terms.rates).toHaveLength(scenario.count);
+      expect(payload.displayed_terms.amounts).toHaveLength(scenario.count);
+      expect(new Set(payload.displayed_terms.rates)).toEqual(new Set([scenario.expectedRate]));
+      expect(new Set(payload.displayed_terms.amounts)).toEqual(new Set([scenario.expectedAmount]));
+      expect(payload.displayed_terms.total).toBe(scenario.expectedTotal);
+    });
+  }
+
   test("deleting an early line preserves the amounts and controls of the remaining rows", async ({ page }) => {
     await openAuthenticatedCounter(page);
     const rates = { "TEST-A": 12.34, "TEST-B": 0.105, "TEST-C": 1.005 };

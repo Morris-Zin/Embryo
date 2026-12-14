@@ -32,8 +32,10 @@ def install_frappe_stub():
 	frappe.get_list = lambda *args, **kwargs: []
 	frappe.log_error = lambda *args, **kwargs: None
 	frappe._dict = AttrDict
-	frappe.db = SimpleNamespace(sql=lambda *args, **kwargs: [], get_single_value=lambda *args: None, get_value=lambda *args: None)
+	frappe.db = SimpleNamespace(sql=lambda *args, **kwargs: [], get_single_value=lambda *args: None, get_value=lambda *args: None, get_default=lambda *args: None)
 	frappe.local = SimpleNamespace(site="test-site")
+	frappe.defaults = SimpleNamespace(get_user_default=lambda *args, **kwargs: None)
+	frappe.conf = SimpleNamespace(get=lambda key=None, default=None, *args, **kwargs: default)
 
 	def whitelist(*args, **kwargs):
 		if args and callable(args[0]):
@@ -879,6 +881,69 @@ class TestRankCache(unittest.TestCase):
 		self.assertNotIn("A-PREFIX", [row["item_code"] for row in second["items"]])
 		self.assertEqual([row["item_code"] for row in second["items"]], ["C-EXACT", "B-SUBSTRING"])
 
+
+
+
+class TestCounterContextTerms(unittest.TestCase):
+	def test_sales_context_exposes_erpnext_rounding_policy_and_currency_precision(self):
+		lists = {
+			"Warehouse": [AttrDict(name="Shop 1 - CF", warehouse_name="Shop 1", company="Counter Fixture")],
+			"Customer": [AttrDict(name="CUST-1", customer_name="Cash Customer", customer_group="Retail", territory="All", default_currency="MMK")],
+			"Mode of Payment": [AttrDict(name="Cash", type="Cash")],
+		}
+
+		def fake_get_list(doctype, **kwargs):
+			return list(lists.get(doctype, []))
+
+		def single_value(doctype, fieldname):
+			return {
+				("Selling Settings", "selling_price_list"): "Standard Selling",
+				("System Settings", "rounding_method"): "Banker's Rounding (legacy)",
+				("Global Defaults", "disable_rounded_total"): 0,
+				("Global Defaults", "default_currency"): "USD",
+			}.get((doctype, fieldname))
+
+		def db_value(doctype, name, fieldname=None, cache=False):
+			if doctype == "Company" and name == "Counter Fixture" and fieldname == "default_currency":
+				return "MMK"
+			return None
+
+		def cached_value(doctype, name, fieldname=None, as_dict=False):
+			if doctype == "Company" and name == "Counter Fixture" and fieldname == "default_currency":
+				return "MMK"
+			if doctype == "Currency" and name == "MMK" and fieldname == "smallest_currency_fraction_value":
+				return 0.5
+			return None
+
+		class FakeMeta:
+			def get_field(self, fieldname):
+				return AttrDict(fieldname=fieldname, fieldtype="Currency", precision="")
+
+		with (
+			patch.object(search.frappe, "get_list", side_effect=fake_get_list),
+			patch.object(search.frappe.db, "get_single_value", side_effect=single_value),
+			patch.object(search.frappe.db, "get_value", side_effect=db_value),
+			patch.object(search.frappe.db, "get_default", side_effect=lambda key: 3 if key == "currency_precision" else None),
+			patch.object(search.frappe, "get_cached_value", side_effect=cached_value),
+			patch.object(search.frappe, "get_meta", side_effect=lambda doctype: FakeMeta(), create=True),
+		):
+			context = search.get_counter_context(mode="sales")
+
+		self.assertEqual(context["sale_terms"]["rounding_method"], "Banker's Rounding (legacy)")
+		self.assertTrue(context["sale_terms"]["rounded_total_enabled"])
+		self.assertEqual(context["sale_terms"]["default_currency"], "USD")
+		self.assertEqual(context["sale_terms"]["company_currencies"], {"Counter Fixture": "MMK"})
+		self.assertEqual(
+			context["sale_terms"]["currencies"]["MMK"],
+			{
+				"rate_precision": 3,
+				"amount_precision": 3,
+				"total_precision": 3,
+				"rounded_total_precision": 3,
+				"smallest_currency_fraction_value": 0.5,
+			},
+		)
+		self.assertEqual(context["customers"][0]["default_currency"], "MMK")
 
 
 if __name__ == "__main__":
