@@ -73,6 +73,30 @@ def read_json(path: str | Path) -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def capture_processlist(frappe) -> list[dict[str, Any]]:
+    rows = frappe.db.sql(
+        """
+        SELECT ID, HOST, COMMAND, TIME, STATE, LEFT(INFO, 2000) AS info
+        FROM information_schema.PROCESSLIST
+        WHERE COMMAND <> 'Sleep'
+        ORDER BY TIME DESC
+        """,
+        as_dict=True,
+    )
+    return [
+        {
+            "id": row.get("ID"),
+            "host": row.get("HOST"),
+            "command": row.get("COMMAND"),
+            "time": row.get("TIME"),
+            "state": row.get("STATE"),
+            "info": row.get("info"),
+        }
+        for row in rows
+        if "information_schema.PROCESSLIST" not in (row.get("info") or "")
+    ]
+
+
 class FrappeHttpClient:
     def __init__(self, base_url: str, site_name: str, *, timeout: float = 60.0):
         self.base_url = base_url.rstrip("/")
@@ -256,6 +280,25 @@ def ensure_item(frappe, item_code: str) -> None:
         }
     )
     doc.insert(ignore_permissions=True)
+    if not frappe.db.exists(
+        "Item Price",
+        {"item_code": item_code, "price_list": "Standard Selling", "selling": 1},
+    ):
+        price = frappe.get_doc(
+            {
+                "doctype": "Item Price",
+                "item_code": item_code,
+                "item_name": item_code,
+                "price_list": "Standard Selling",
+                "selling": 1,
+                "buying": 0,
+                "currency": "USD",
+                "uom": "Nos",
+                "price_list_rate": 50,
+                "valid_from": "2026-01-01",
+            }
+        )
+        price.insert(ignore_permissions=True)
     frappe.db.commit()
 
 
@@ -269,6 +312,7 @@ def stock_entry_doc(
     target: str | None,
     company: str,
     rate: float | None = None,
+    posting_at: datetime | None = None,
 ):
     expense, cost_center = company_accounts(frappe, company)
     row: dict[str, Any] = {
@@ -294,8 +338,12 @@ def stock_entry_doc(
             "stock_entry_type": entry_type,
             "purpose": entry_type,
             "company": company,
-            "posting_date": frappe.utils.nowdate(),
-            "posting_time": frappe.utils.nowtime(),
+            "posting_date": (posting_at or frappe.utils.now_datetime())
+            .date()
+            .isoformat(),
+            "posting_time": (posting_at or frappe.utils.now_datetime())
+            .time()
+            .isoformat(),
             "items": [row],
         }
     )
@@ -311,6 +359,7 @@ def submit_stock_entry(
     target: str | None,
     company: str,
     rate: float | None = None,
+    posting_at: datetime | None = None,
 ) -> str:
     doc = stock_entry_doc(
         frappe,
@@ -321,6 +370,7 @@ def submit_stock_entry(
         target=target,
         company=company,
         rate=rate,
+        posting_at=posting_at,
     )
     doc.insert(ignore_permissions=True)
     doc.submit()
@@ -337,6 +387,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
     ensure_item(frappe, item_code)
     frappe.db.rollback()
     seeds = []
+    posting_base = frappe.utils.now_datetime() - timedelta(minutes=10)
     seeds.append(
         submit_stock_entry(
             frappe,
@@ -347,6 +398,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
             target=source,
             company=company,
             rate=10,
+            posting_at=posting_base,
         )
     )
     seeds.append(
@@ -359,6 +411,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
             target=source,
             company=company,
             rate=20,
+            posting_at=posting_base + timedelta(seconds=1),
         )
     )
     seeds.append(
@@ -371,6 +424,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
             target=overflow,
             company=company,
             rate=30,
+            posting_at=posting_base + timedelta(seconds=2),
         )
     )
     if case == "submit":
@@ -384,6 +438,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
                 target=target,
                 company=company,
                 rate=5,
+                posting_at=posting_base + timedelta(seconds=3),
             )
         )
         seeds.append(
@@ -395,6 +450,7 @@ def prepare_fixture(frappe, case: str, run_token: str) -> dict[str, Any]:
                 source=target,
                 target=None,
                 company=company,
+                posting_at=posting_base + timedelta(seconds=4),
             )
         )
     frappe.db.rollback()
@@ -720,7 +776,7 @@ class EdgeCall:
     def _run(self) -> None:
         try:
             self.response = self.client.post_json(
-                "/api/method/khitmee_ops.api.vouchers.submit_transfer", self.payload
+                "/api/method/khitmee_ops.api.vouchers.submit_sale", self.payload
             )
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
@@ -835,27 +891,33 @@ def run_case(
         return finish_case(frappe, case_report, item, [source, target, overflow])
     held = read_json(held_path)
     case_report["lock_point"] = held
+    processlist_snapshots: dict[str, list[dict[str, Any]]] = {}
+    processlist_snapshots["at_lock_point"] = capture_processlist(frappe)
+    case_report["processlist_snapshots"] = processlist_snapshots
     held_wh = ((held.get("args") or {}).get("warehouse") or "").strip()
-    if held_wh == target:
-        edge_source, edge_target = overflow, target
-    else:
-        edge_source, edge_target = held_wh or source, overflow
+    edge_source = target if held_wh == target else held_wh or source
     edge_payload = {
         "client_voucher_id": f"s471-{case}-{token}",
-        "source_warehouse": edge_source,
-        "target_warehouse": edge_target,
-        "transfer_mode": "direct",
+        "warehouse": edge_source,
+        "customer": "KM-CUST-0001",
+        "price_list": "Standard Selling",
         "items": [{"item_code": item, "qty": 1}],
         "printer_type": "voucher",
+        "override_rate": False,
     }
     case_report["edge_request"] = edge_payload
     edge_call = EdgeCall(edge_client, edge_payload)
     edge_call.start()
-    edge_call.done.wait(args.edge_wait_seconds)
+    time.sleep(2.0)
+    processlist_snapshots["two_seconds_after_edge_start"] = capture_processlist(frappe)
+    remaining_wait = max(0.0, args.edge_wait_seconds - 2.0)
+    edge_call.done.wait(remaining_wait)
     completed_before_release = edge_call.done.is_set()
     case_report["edge_completed_before_release"] = completed_before_release
+    processlist_snapshots["before_release"] = capture_processlist(frappe)
     Path(release_path).write_text("release\n", encoding="utf-8")
     edge_call.done.wait(args.gate_timeout)
+    processlist_snapshots["after_gate_wait"] = capture_processlist(frappe)
     worker_rc = proc.wait(timeout=args.gate_timeout)
     case_report["worker"]["returncode"] = worker_rc
     if os.path.exists(done_path):
