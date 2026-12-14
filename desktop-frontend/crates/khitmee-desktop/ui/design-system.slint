@@ -1245,6 +1245,7 @@ export component DeskAlertHost inherits Rectangle {
         for entry in Theme.desk-alerts: DeskAlertToast {
             min-height: max(44px, message.preferred-height + 20px);
             dark: Theme.dark;
+            show-decorations: false;
             fill: Theme.desk-alert-surface;
             outline-width: 0px;
             shadow-color: Theme.shadow;
@@ -1309,6 +1310,7 @@ export component ToastHost inherits Rectangle {
         width: 328px;
         height: 52px;
         dark: Theme.dark;
+        show-decorations: false;
         outline: toast.kind == "success" ? Theme.success-border : (toast.kind == "error" ? Theme.danger-border : Theme.info-border);
         fill: toast.kind == "success" ? Theme.success-soft : (toast.kind == "error" ? Theme.danger-soft : Theme.info-soft);
         accessible-role: groupbox;

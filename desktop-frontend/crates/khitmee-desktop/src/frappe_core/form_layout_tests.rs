@@ -156,3 +156,79 @@ fn form_dashboard_columns_and_heatmap_fit_responsive_track_at_1024() {
         );
     });
 }
+
+#[test]
+fn form_side_panel_stays_visible_at_1280_with_wider_shell_sidebar() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        app.window().set_size(slint::LogicalSize::new(1280.0, 900.0));
+        {
+            let mut state = fixture.state.borrow_mut();
+            state.desk_loads.form_extras = Some(Default::default());
+            super::super::form::render_frappe_form(app, &mut state, false);
+        }
+        app.show().unwrap();
+        events.until_with_timers("form side panel controls", || {
+            visible_element(app, "Assign To").is_some() && visible_element(app, "Add Tags").is_some()
+        });
+        assert_eq!(app.get_content_left(), 281.0);
+        let assign = visible_element(app, "Assign To").unwrap();
+        let tags = visible_element(app, "Add Tags").unwrap();
+        assert!(assign.absolute_position().x >= 1280.0 - 278.0 - 10.0);
+        assert!(tags.absolute_position().x >= 1280.0 - 278.0 - 10.0);
+    });
+}
+
+#[test]
+fn custom_alert_toast_suppresses_sampled_success_check_decoration() {
+    run_ui(|events| {
+        let server = DeskServer::new(|_| DeskReply::json(json!({"message": {}})));
+        let fixture = DeskFixture::saved_form(&server.url);
+        let app = &fixture.app;
+        let width = 1024u32;
+        let height = 768u32;
+        app.window()
+            .set_size(slint::LogicalSize::new(width as f32, height as f32));
+        app.global::<crate::Theme>()
+            .set_desk_alerts(slint::ModelRc::new(slint::VecModel::from(vec![
+                crate::DeskAlertRow {
+                    id: 1,
+                    kind: "error".into(),
+                    text: "Validation failed".into(),
+                },
+            ])));
+        app.show().unwrap();
+        events.until_with_timers("error toast", || {
+            visible_element(app, "Validation failed").is_some()
+        });
+
+        let toast = visible_element(app, "Validation failed").unwrap();
+        let origin = toast.absolute_position();
+        let size = toast.size();
+        let pixels = render_headless_frame(width, height);
+        let x0 = (origin.x.max(0.0) as u32).min(width);
+        let y0 = (origin.y.max(0.0) as u32).min(height);
+        let x1 = ((origin.x + size.width).ceil().max(0.0) as u32).min(width);
+        let y1 = ((origin.y + size.height).ceil().max(0.0) as u32).min(height);
+        let mut green_pixels = 0usize;
+        let mut error_pixels = 0usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let px = pixels[(y * width + x) as usize];
+                if i32::from(px.g) > i32::from(px.r) + 30 && i32::from(px.g) > i32::from(px.b) + 30 {
+                    green_pixels += 1;
+                }
+                if i32::from(px.r) > i32::from(px.g) + 30 && i32::from(px.r) > i32::from(px.b) + 30 {
+                    error_pixels += 1;
+                }
+            }
+        }
+        assert!(error_pixels > 0, "expected custom error icon pixels inside error toast");
+        assert_eq!(
+            green_pixels, 0,
+            "sampled green check decoration leaked {green_pixels} green pixels into error toast"
+        );
+    });
+}
