@@ -337,6 +337,96 @@ test.describe("cashier counter performance regressions", () => {
       }
     });
   }
+  test("synchronous submission freezes basket edits until posting and printing finish", async ({ page }) => {
+    test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+    const submissions = [];
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", (route) => {
+      submissions.push(route);
+    });
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, ean13ForIndex(0), 0);
+    await page.evaluate(() => {
+      window.KhitmeePrintBridge.printReceipt = () => new Promise((resolve) => {
+        window.finishCounterPrint = () => resolve({ transport: "companion" });
+      });
+    });
+
+    const rows = page.locator("#lines-body tr");
+    const qty = rows.getByRole("textbox", { name: "Quantity" });
+    const increment = rows.getByRole("button", { name: "Increase quantity" });
+    const remove = rows.getByRole("button", { name: "Remove line" });
+    const clear = page.locator("#clear-lines");
+    const search = page.locator("#item-search");
+    const status = page.locator("#status");
+    const expectFrozenBasket = async () => {
+      for (const control of [increment, remove, clear, qty, search]) {
+        await expect(control).toBeDisabled();
+      }
+      for (const button of [increment, remove, clear]) {
+        await button.evaluate((element) => element.click());
+      }
+      await page.keyboard.press("F2");
+      await page.keyboard.type(ean13ForIndex(1));
+      await page.keyboard.press("Enter");
+      await expect(search).toHaveValue("");
+      await expect(rows).toHaveCount(1);
+      await expect(qty).toHaveValue("1");
+    };
+
+    await page.locator("#submit-print").click();
+    await expect.poll(() => submissions.length).toBe(1);
+    const firstPayload = submissions[0].request().postDataJSON();
+    expect(firstPayload.items).toMatchObject([{ item_code: itemCode(0), qty: 1 }]);
+    await expectFrozenBasket();
+    await submissions[0].fulfill({
+      status: 422,
+      json: { message: { error: { message: "Sale rejected by fixture" } } },
+    });
+    await expect(status).toHaveText("Sale rejected by fixture");
+    for (const control of [increment, remove, clear, qty, search]) {
+      await expect(control).toBeEnabled();
+    }
+    await increment.click();
+    await expect(qty).toHaveValue("2");
+    await rows.getByRole("button", { name: "Decrease quantity" }).click();
+
+    await page.locator("#submit-print").click();
+    await expect.poll(() => submissions.length).toBe(2);
+    expect(submissions[1].request().postDataJSON()).toEqual(firstPayload);
+    await submissions[1].fulfill({
+      json: { message: { voucher_no: "SINV-FIXTURE", receipt_payload: {} } },
+    });
+    await expect(status).toHaveText("Submitted SINV-FIXTURE. Printing…");
+    await expectFrozenBasket();
+    await page.evaluate(() => window.finishCounterPrint());
+    await expect(status).toHaveText("Submitted SINV-FIXTURE and sent to printer.");
+    await expect(rows).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await measureBarcodeScan(page, ean13ForIndex(1), 0);
+  });
+
+  test("synchronous submission returns scanner focus after browser print fallback closes", async ({ page }) => {
+    test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", (route) => route.fulfill({
+      json: { message: { voucher_no: "SINV-FIXTURE", receipt_payload: {} } },
+    }));
+    await page.route("**/fixture/print-disabled", (route) => route.fulfill({ status: 503 }));
+    await page.addInitScript(() => { window.print = () => {}; });
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, ean13ForIndex(0), 0);
+
+    const search = page.locator("#item-search");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("F9");
+    const dialog = page.locator("#print-fallback-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(search).toBeFocused();
+    await page.keyboard.type(ean13ForIndex(1));
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#lines-body tr strong")).toHaveText(itemCode(1));
+  });
 
   test("large invoice edits preserve displayed amounts and the ordered posting payload", async ({ page }) => {
     test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");

@@ -399,7 +399,7 @@
 		const searchDebouncer = createDebouncer(searchItems, 100);
 
 		function addItem(item) {
-			if (state.pending) return;
+			if (state.pending || state.submitting) return;
 			const existingIndex = state.lines.findIndex(function (line) {
 				return line.item_code === item.item_code;
 			});
@@ -558,7 +558,11 @@
 				if (pending) throw new Error("This browser cannot retain the sale ID. Enable session storage before submitting.");
 			}
 			state.pending = pending;
-			if (pending) {
+			updatePostingControls();
+		}
+
+		function updatePostingControls() {
+			if (state.pending || state.submitting) {
 				for (const control of els.form.querySelectorAll("input, select, button")) {
 					if (control === els.submit || frozenControls.has(control)) continue;
 					frozenControls.set(control, control.disabled);
@@ -642,11 +646,16 @@
 		async function submit() {
 			if (!state.context || state.submitting) return;
 			let postedVoucher;
+			let completed = false;
 			try {
 				const isResume = Boolean(state.pending);
 				const extra = isResume ? null : validateForm();
 				state.submitting = true;
 				els.submit.disabled = true;
+				searchDebouncer.cancel();
+				state.searchRequestId += 1;
+				hideResults();
+				updatePostingControls();
 				setStatus("Submitting voucher…", "busy");
 
 				const payload = Object.assign(
@@ -713,12 +722,21 @@
 				setStatus("Submitted " + result.voucher_no + printNote, "success");
 				if (state.pending) rememberPosting(null);
 				resetLines();
-				els.search.focus();
+				completed = true;
 			} catch (error) {
 				setStatus(postedVoucher ? "Voucher " + postedVoucher + " posted. Printing failed. Press Submit to retry printing." : error.message, "error");
 			} finally {
 				state.submitting = false;
+				updatePostingControls();
 				renderTotals();
+				if (completed) {
+					const printDialog = document.getElementById("print-fallback-dialog");
+					if (printDialog?.open) {
+						printDialog.addEventListener("close", function () { els.search.focus(); }, { once: true });
+					} else {
+						els.search.focus();
+					}
+				}
 			}
 		}
 
@@ -793,7 +811,7 @@
 			submit();
 		});
 		els.clear.addEventListener("click", function () {
-			if (state.pending) return;
+			if (state.pending || state.submitting) return;
 			resetLines();
 			els.search.focus();
 		});
