@@ -66,6 +66,15 @@ struct QueryReportJsonSpoolWriter {
     path: PathBuf,
     first_row: bool,
     rows_written: usize,
+    finished: bool,
+}
+
+impl Drop for QueryReportJsonSpoolWriter {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 impl QueryReportJsonSpoolWriter {
@@ -98,6 +107,7 @@ impl QueryReportJsonSpoolWriter {
             path,
             first_row: true,
             rows_written: 0,
+            finished: false,
         })
     }
 
@@ -142,20 +152,13 @@ impl QueryReportJsonSpoolWriter {
             })?;
             Ok(())
         })();
-        match result {
-            Ok(()) => Ok(path),
-            Err(error) => {
-                drop(self.writer);
-                let _ = std::fs::remove_file(&path);
-                Err(error)
-            }
-        }
+        result?;
+        self.finished = true;
+        Ok(path)
     }
 
     fn discard(self) {
-        let path = self.path.clone();
-        drop(self.writer);
-        let _ = std::fs::remove_file(path);
+        drop(self);
     }
 }
 
@@ -3251,6 +3254,16 @@ mod tests {
             "customer": "CUST",
         });
         assert!(parse_invoice_filters(clean.as_object().unwrap(), false).unwrap().is_ok());
+    }
+
+    #[test]
+    fn dropped_unfinished_spool_removes_its_file() {
+        let path = test_spool_path("dropped");
+        let mut writer = QueryReportJsonSpoolWriter::create_at_path(path.clone()).unwrap();
+        writer.write_result_row(&serde_json::json!({"a": 1})).unwrap();
+        assert!(path.exists());
+        drop(writer);
+        assert!(!path.exists());
     }
 
     #[test]

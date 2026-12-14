@@ -65,6 +65,14 @@ pub struct AdmissionLaneSnapshot {
     pub avg_wait_ms: f64,
 }
 
+struct WaiterSlot<'a>(&'a AtomicUsize);
+
+impl Drop for WaiterSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl AdmissionLane {
     fn new(permits: usize, max_waiters: usize, queue_timeout: Duration) -> Self {
         Self {
@@ -88,8 +96,9 @@ impl AdmissionLane {
         }
 
         let waiting = self.waiting.fetch_add(1, Ordering::AcqRel) + 1;
+        let waiter = WaiterSlot(&self.waiting);
         if waiting > self.max_waiters {
-            self.waiting.fetch_sub(1, Ordering::AcqRel);
+            drop(waiter);
             self.queue_full_total.fetch_add(1, Ordering::Relaxed);
             return Err(AdmissionRejection::QueueFull);
         }
@@ -99,7 +108,7 @@ impl AdmissionLane {
             self.semaphore.clone().acquire_owned(),
         )
         .await;
-        self.waiting.fetch_sub(1, Ordering::AcqRel);
+        drop(waiter);
         match acquired {
             Ok(Ok(permit)) => {
                 self.admitted_total.fetch_add(1, Ordering::Relaxed);
@@ -271,6 +280,17 @@ pub fn fallback_admission_class(path: &str, body: &[u8]) -> Option<OracleAdmissi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelled_waiter_releases_its_queue_slot() {
+        let lane = AdmissionLane::new(1, 1, Duration::from_secs(60));
+        let held = lane.acquire().await.unwrap();
+        let cancelled = tokio::time::timeout(Duration::from_millis(10), lane.acquire()).await;
+        assert!(cancelled.is_err());
+        assert_eq!(lane.waiting.load(Ordering::Acquire), 0);
+        drop(held);
+        assert!(lane.acquire().await.is_ok());
+    }
 
     #[test]
     fn admission_classifier_separates_report_and_stock_write_lanes() {
