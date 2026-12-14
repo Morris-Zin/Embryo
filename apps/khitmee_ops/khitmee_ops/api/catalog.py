@@ -67,7 +67,6 @@ def _oldest_open_transaction_started():
 
 
 def _catalog_checkpoint(now):
-	"""Return a watermark older than any write the standard overlap cannot prove visible."""
 	if now is None:
 		return None, False
 	try:
