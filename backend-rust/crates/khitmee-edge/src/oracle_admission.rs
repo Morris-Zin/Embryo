@@ -236,6 +236,7 @@ impl OracleAdmission {
     pub async fn acquire(
         &self,
         class: OracleAdmissionClass,
+        authenticated: impl Future<Output = bool>,
     ) -> Result<OraclePermit, AdmissionRejection> {
         let lane = match class {
             OracleAdmissionClass::PythonReport => &self.python_report,
@@ -243,7 +244,9 @@ impl OracleAdmission {
         };
         let permit = lane.acquire().await?;
         let turn = match (&self.stock_coordination, class) {
-            (Some(order), OracleAdmissionClass::PythonStockWrite) => order.python_turn().await,
+            (Some(order), OracleAdmissionClass::PythonStockWrite) if authenticated.await => {
+                order.python_turn().await
+            }
             _ => None,
         };
         Ok(OraclePermit {
@@ -356,9 +359,21 @@ mod tests {
             retry_after_seconds: 5,
         };
         let order = admission.stock_coordination.as_ref().unwrap();
-        let _report = admission.acquire(OracleAdmissionClass::PythonReport).await.unwrap();
+        let _report = admission
+            .acquire(OracleAdmissionClass::PythonReport, async { panic!("unexpected auth lookup") })
+            .await
+            .unwrap();
         assert!(order.turn.try_read().is_ok());
-        let stock = admission.acquire(OracleAdmissionClass::PythonStockWrite).await.unwrap();
+        let guest = admission
+            .acquire(OracleAdmissionClass::PythonStockWrite, async { false })
+            .await
+            .unwrap();
+        assert!(order.turn.try_read().is_ok());
+        drop(guest);
+        let stock = admission
+            .acquire(OracleAdmissionClass::PythonStockWrite, async { true })
+            .await
+            .unwrap();
         assert!(order.turn.try_read().is_err());
         drop(stock);
         assert!(order.turn.try_read().is_ok());

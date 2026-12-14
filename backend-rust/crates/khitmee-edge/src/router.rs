@@ -848,7 +848,8 @@ async fn dispatch_request(State(state): State<AppState>, req: Request) -> Respon
         if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
             && state.oracle_admission.is_enabled(class)
         {
-            match state.oracle_admission.acquire(class).await {
+            let authenticated = verified_stock_submission(&state, &method, &headers);
+            match state.oracle_admission.acquire(class, authenticated).await {
                 Ok(permit) => response_permit = Some(permit),
                 Err(rejection) => {
                     admission_rejection = Some((class, rejection));
@@ -1266,6 +1267,30 @@ where
     }
 }
 
+async fn verified_stock_submission(state: &AppState, method: &Method, headers: &HeaderMap) -> bool {
+    let site = &state.config.site_name;
+    if method != Method::POST
+        || headers.get("x-frappe-site-name").is_some_and(|value| {
+            !value.to_str().is_ok_and(|name| name.trim().eq_ignore_ascii_case(site))
+        })
+    {
+        return false;
+    }
+    matches!(
+        resolve_auth_context(
+            &state.pool,
+            headers,
+            method,
+            site,
+            None,
+            None,
+            state.config.ignore_csrf,
+        )
+        .await,
+        AuthResolution::Authenticated(_)
+    )
+}
+
 async fn proxy_fallback(
     state: &AppState,
     reason: FallbackReason,
@@ -1298,7 +1323,8 @@ async fn proxy_fallback(
     if let Some(class) = fallback_admission_class(uri.path(), &body_bytes)
         && state.oracle_admission.is_enabled(class)
     {
-        match state.oracle_admission.acquire(class).await {
+        let authenticated = verified_stock_submission(state, method, headers);
+        match state.oracle_admission.acquire(class, authenticated).await {
             Ok(permit) => response_permit = Some(permit),
             Err(rejection) => {
                 let resp = oracle_admission_rejection_response(
