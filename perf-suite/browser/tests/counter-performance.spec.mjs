@@ -1051,4 +1051,176 @@ test.describe("cashier counter performance regressions", () => {
       await expect(resetHint).toBeHidden();
     }
   });
+
+  test("HTTP 409 needs_review preserves recovery record, keeps basket frozen, and shows reconciliation message", async ({ page }) => {
+    test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+    const reconciliationMessage = "Ask a supervisor to reconcile this request before accepting payment or releasing goods.";
+    await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.message.background_sales_enabled = true;
+      await route.fulfill({ response, json: body });
+    });
+    await page.route("**/api/method/khitmee_ops.api.search.search_items?*", (route) => route.fulfill({
+      json: { message: { items: [{ item_code: "ITEM-409", item_name: "Item 409", stock_uom: "Nos", actual_qty: 50, rate: 10 }] } },
+    }));
+    const submittedIds = [];
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", async (route) => {
+      submittedIds.push(route.request().postDataJSON().client_voucher_id);
+      await route.fulfill({
+        status: 409,
+        json: { message: { error: { code: "needs_review", message: reconciliationMessage } } },
+      });
+    });
+    let reconciled = false;
+    await page.route("**/api/method/khitmee_ops.api.vouchers.get_sale_status?*", async (route) => {
+      const id = new URL(route.request().url()).searchParams.get("client_voucher_id");
+      if (!reconciled) {
+        return route.fulfill({ status: 404, json: { message: { error: { code: "not_found", message: "No sale was found for this request." } } } });
+      }
+      return route.fulfill({
+        json: {
+          message: {
+            status: "posted",
+            client_voucher_id: id,
+            voucher_no: "ACC-SINV-409-RECONCILED",
+            receipt: {
+              voucher_no: "ACC-SINV-409-RECONCILED",
+              receipt_payload: { voucher_no: "ACC-SINV-409-RECONCILED", printer_type: "voucher" },
+            },
+          },
+        },
+      });
+    });
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, "ITEM-409", 0);
+    await page.keyboard.press("F9");
+
+    await expect(page.locator("#status")).toContainText(reconciliationMessage);
+    await expect(page.locator("#clear-lines")).toBeDisabled();
+    await expect(page.locator("#item-search")).toBeDisabled();
+    await expect(page.locator("#warehouse")).toBeDisabled();
+    await expect(page.locator("#customer")).toBeDisabled();
+    await expect(page.locator("#submit-print")).toBeEnabled();
+
+    const storedAfter409 = await page.evaluate(() => sessionStorage.getItem("khitmee.counter.sale.Fixture Cashier"));
+    expect(storedAfter409).toBeTruthy();
+    const pendingId = JSON.parse(storedAfter409).payload.client_voucher_id;
+    expect(submittedIds).toEqual([pendingId]);
+
+    await page.reload();
+    await expect(page.locator("#status")).toContainText(reconciliationMessage);
+    await expect(page.locator("#clear-lines")).toBeDisabled();
+    await expect.poll(() => submittedIds.length).toBe(2);
+    expect(submittedIds).toEqual([pendingId, pendingId]);
+
+    reconciled = true;
+    await page.locator("#submit-print").click();
+    await expect(page.locator("#status")).toContainText("Submitted ACC-SINV-409-RECONCILED");
+    await expect(page.locator("#clear-lines")).toBeEnabled();
+    expect(await page.evaluate(() => sessionStorage.getItem("khitmee.counter.sale.Fixture Cashier"))).toBeNull();
+  });
+
+  test("HTTP 409 idempotency_conflict unlocks basket and rotates client_voucher_id", async ({ page }) => {
+    test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+    await page.route("**/api/method/khitmee_ops.api.search.search_items?*", (route) => route.fulfill({
+      json: { message: { items: [{ item_code: "ITEM-CONFLICT", item_name: "Conflict Item", stock_uom: "Nos", actual_qty: 50, rate: 10 }] } },
+    }));
+    const submittedIds = [];
+    await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", async (route) => {
+      const id = route.request().postDataJSON().client_voucher_id;
+      submittedIds.push(id);
+      if (submittedIds.length === 1) {
+        return route.fulfill({
+          status: 409,
+          json: { message: { error: { code: "idempotency_conflict", message: "Use a new client voucher ID for a different sale." } } },
+        });
+      }
+      return route.fulfill({
+        json: {
+          message: {
+            voucher_no: "ACC-SINV-409-NEW",
+            receipt_payload: { voucher_no: "ACC-SINV-409-NEW", printer_type: "voucher" },
+          },
+        },
+      });
+    });
+    await openAuthenticatedCounter(page);
+    await measureBarcodeScan(page, "ITEM-CONFLICT", 0);
+    await page.keyboard.press("F9");
+
+    await expect(page.locator("#status")).toContainText("Use a new client voucher ID for a different sale.");
+    await expect(page.locator("#clear-lines")).toBeEnabled();
+    await expect(page.locator("#item-search")).toBeEnabled();
+
+    await page.keyboard.press("F9");
+    await expect(page.locator("#status")).toContainText("Submitted ACC-SINV-409-NEW");
+    expect(submittedIds).toHaveLength(2);
+    expect(submittedIds[1]).not.toBe(submittedIds[0]);
+  });
+
+  for (const scenario of [
+    { method: "Banker's Rounding", rate: 76054837.835, expectedNumber: 76054837.84, expectedTerm: "76054837.84" },
+    { method: "Banker's Rounding (legacy)", rate: 76054837.835, expectedNumber: 76054837.83, expectedTerm: "76054837.83" },
+    { method: "Commercial Rounding", rate: 76054837.835, expectedNumber: 76054837.84, expectedTerm: "76054837.84" },
+  ]) {
+    test(`sales display and terms preserve large midpoint precision under ${scenario.method}`, async ({ page }) => {
+      test.skip(!fixtureMode, "The posting replay requires the read-only browser fixture");
+      await page.route("**/api/method/khitmee_ops.api.search.get_counter_context?*", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.background_sales_enabled = true;
+        body.message.sale_terms.rounding_method = scenario.method;
+        await route.fulfill({ response, json: body });
+      });
+      await page.route("**/api/method/khitmee_ops.api.search.search_items?*", async (route) => {
+        const code = new URL(route.request().url()).searchParams.get("q");
+        await route.fulfill({
+          json: {
+            message: {
+              items: [{
+                item_code: code, item_name: code + " name", stock_uom: "Nos", rate: scenario.rate, actual_qty: 100,
+              }],
+            },
+          },
+        });
+      });
+      let payload;
+      await page.route("**/api/method/khitmee_ops.api.vouchers.submit_sale", async (route) => {
+        payload = route.request().postDataJSON();
+        await route.fulfill({
+          status: 422,
+          json: { exc_type: "ValidationError", message: { error: { message: "Captured by test" } } },
+        });
+      });
+      await openAuthenticatedCounter(page);
+      await measureBarcodeScan(page, itemCode(0), 0);
+      const expectedDisplay = await page.evaluate((value) => window.KhitmeeCounterCore.formatMoney(value), scenario.expectedNumber);
+      await expect(page.locator('#lines-body tr[data-index="0"] .line-rate')).toHaveText(expectedDisplay);
+      await expect(page.locator('#lines-body tr[data-index="0"] .line-amount')).toHaveText(expectedDisplay);
+      await expect(page.locator("#subtotal")).toHaveText(expectedDisplay);
+
+      const remaining = Array.from({ length: 99 }, (_, index) => itemCode(index + 1));
+      await page.evaluate(async (itemCodes) => {
+        const input = document.getElementById("item-search");
+        const lines = document.getElementById("lines-body");
+        for (const code of itemCodes) {
+          await new Promise((resolve) => {
+            const observer = new MutationObserver(() => {
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(lines, { childList: true });
+            input.value = code;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          });
+        }
+      }, remaining);
+      await page.keyboard.press("F9");
+      await expect(page.locator("#status")).toContainText("Captured by test");
+      expect(payload.displayed_terms.rates[0]).toBe(scenario.expectedTerm);
+      expect(payload.displayed_terms.amounts[0]).toBe(scenario.expectedTerm);
+    });
+  }
 });

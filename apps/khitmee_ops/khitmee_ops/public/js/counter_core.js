@@ -37,69 +37,99 @@
 		return moneyFormatters.get(digits).format(Number(value || 0));
 	}
 
-	function roundHalfEven(value) {
-		const floor = Math.floor(value);
-		const fraction = value - floor;
-		if (fraction < 0.5) return floor;
-		if (fraction > 0.5) return floor + 1;
-		return floor % 2 === 0 ? floor : floor + 1;
+	const floatView = new DataView(new ArrayBuffer(8));
+
+	function floatUlp(x) {
+		if (!Number.isFinite(x)) return NaN;
+		if (x === 0) return Number.MIN_VALUE;
+		floatView.setFloat64(0, Math.abs(x), false);
+		const bits = floatView.getBigUint64(0, false);
+		const expBits = Number((bits >> 52n) & 0x7ffn);
+		return expBits <= 52 ? Number.MIN_VALUE : Math.pow(2, expBits - 1075);
 	}
 
-	function scaleByPrecision(value, precision) {
-		if (!precision) return value;
-		return precision > 0 ? value * Math.pow(10, precision) : value / Math.pow(10, -precision);
+	function cleanZero(value) {
+		return value === 0 ? 0 : value;
 	}
 
-	function unscaleByPrecision(value, precision) {
-		if (!precision) return value;
-		return precision > 0 ? value / Math.pow(10, precision) : value * Math.pow(10, -precision);
-	}
-
-	function roundHalfEvenAt(value, precision) {
-		const factor = Math.pow(10, precision);
-		return roundHalfEven(value * factor) / factor;
+	function roundExactDecimal(x, ndigits, halfAway) {
+		if (!Number.isFinite(x) || x === 0) return 0;
+		floatView.setFloat64(0, x, false);
+		const bits = floatView.getBigUint64(0, false);
+		const neg = (bits >> 63n) !== 0n;
+		const expBits = Number((bits >> 52n) & 0x7ffn);
+		const fracBits = bits & 0xfffffffffffffn;
+		const mantissa = expBits === 0 ? fracBits : (1n << 52n) | fracBits;
+		const exp = expBits === 0 ? -1074 : expBits - 1075;
+		if (exp >= 0 && ndigits >= 0) return x;
+		let num = mantissa;
+		let den = 1n;
+		if (exp >= 0) num <<= BigInt(exp);
+		else den <<= BigInt(-exp);
+		if (ndigits >= 0) num *= 10n ** BigInt(ndigits);
+		else den *= 10n ** BigInt(-ndigits);
+		let q = num / den;
+		const twiceRem = (num % den) << 1n;
+		if (twiceRem > den || (twiceRem === den && (halfAway || (q & 1n) === 1n))) {
+			q += 1n;
+		}
+		if (q === 0n) return neg ? -0 : 0;
+		let mag;
+		if (ndigits <= 0) {
+			mag = ndigits < 0 ? Number(q.toString() + "0".repeat(-ndigits)) : Number(q);
+		} else {
+			const digits = q.toString();
+			const text = digits.length <= ndigits
+				? "0." + "0".repeat(ndigits - digits.length) + digits
+				: digits.slice(0, digits.length - ndigits) + "." + digits.slice(digits.length - ndigits);
+			mag = Number(text);
+		}
+		return neg ? -mag : mag;
 	}
 
 	function bankersLegacyRounding(value, precision) {
-		const scaled = roundHalfEvenAt(scaleByPrecision(value, precision), 8);
-		const floor = Math.floor(scaled);
-		const fraction = scaled - floor;
-		let rounded;
-		if (!precision && fraction === 0.5) {
-			rounded = floor % 2 === 0 ? floor : floor + 1;
-		} else if (fraction === 0.5) {
-			rounded = floor + 1;
-		} else {
-			rounded = roundHalfEven(scaled);
+		const scale = Math.pow(10, precision);
+		const scaled = value * scale;
+		if (!Number.isFinite(scaled)) return value;
+		const units = roundExactDecimal(scaled, 8, false);
+		const lower = Math.floor(units);
+		if (precision && units - lower === 0.5) {
+			return cleanZero((lower + 1) / scale);
 		}
-		return unscaleByPrecision(rounded, precision);
+		return cleanZero(roundExactDecimal(units, 0, false) / scale);
 	}
 
 	function bankersRounding(value, precision) {
-		const scaled = roundHalfEvenAt(scaleByPrecision(Math.abs(value), precision), 12);
-		if (!scaled) return 0;
-		const floor = Math.floor(scaled);
-		const fraction = scaled - floor;
-		const epsilon = Math.pow(2, Math.log2(Math.abs(scaled)) - 52);
-		const rounded = Math.abs(fraction - 0.5) < epsilon
-			? (floor % 2 === 0 ? floor : floor + 1)
-			: roundHalfEven(scaled);
-		return Math.sign(value || 1) * unscaleByPrecision(rounded, precision);
+		const scale = Math.pow(10, precision);
+		const scaled = Math.abs(value) * scale;
+		if (!Number.isFinite(scaled)) return value;
+		let units = roundExactDecimal(scaled, 12, false);
+		if (!units) return 0;
+		const lower = Math.floor(units);
+		const epsilon = Math.pow(2, Math.log(units) / Math.LN2 - 52);
+		if (epsilon < 0.5 && Math.abs(units - (lower + 0.5)) < epsilon) {
+			units = lower + (lower % 2);
+		}
+		const result = roundExactDecimal(units, 0, false) / scale;
+		return result === 0 ? 0 : (value < 0 ? -result : result);
 	}
 
 	function commercialRounding(value, precision) {
-		const magnitude = Math.abs(value);
-		const epsilon = Math.pow(2, Math.log2(magnitude) - 52);
-		const scaled = scaleByPrecision(magnitude + epsilon, precision);
-		return Math.sign(value || 1) * unscaleByPrecision(Math.floor(scaled + 0.5), precision);
+		const ulp = floatUlp(value);
+		if (ulp >= Math.pow(10, -precision) / 4) {
+			return cleanZero(roundExactDecimal(value, precision, true));
+		}
+		return cleanZero(roundExactDecimal(value + (value < 0 ? -ulp : ulp), precision, false));
 	}
 
 	function roundMoney(value, precision, method) {
 		const number = Number(value || 0);
 		if (!Number.isFinite(number) || !number) return 0;
-		if (method === "Commercial Rounding") return commercialRounding(number, precision);
-		if (method === "Banker's Rounding") return bankersRounding(number, precision);
-		return bankersLegacyRounding(number, precision);
+		if (precision === undefined || precision === null) return number;
+		const digits = Math.trunc(Number(precision));
+		if (method === "Commercial Rounding") return commercialRounding(number, digits);
+		if (method === "Banker's Rounding") return bankersRounding(number, digits);
+		return bankersLegacyRounding(number, digits);
 	}
 
 	function formatQty(value) {
@@ -122,9 +152,9 @@
 			const message = data.message?.error?.message || data.exception || data.message || response.statusText || "Request failed";
 			const error = new Error(Array.isArray(message) ? message.join("\n") : message);
 			error.status = response.status;
-			error.code = data.message?.error?.code;
+			error.code = data.message?.error?.code || data.error?.code;
 			error.retryAfter = response.headers.get("Retry-After");
-			error.serverRejected = Boolean(data.exc_type || data.exception);
+			error.serverRejected = Boolean(data.exc_type || data.exception || data._server_messages);
 			throw error;
 		}
 		return data.message !== undefined ? data.message : data;
@@ -756,8 +786,10 @@
 		}
 
 		function forgetDefinitiveRejection(error) {
+			const conflict = error.status === 409 && error.code === "idempotency_conflict";
 			const serverRejected = error.serverRejected && [400, 403, 417, 422].includes(error.status);
-			if (state.pending && (serverRejected || error.status === 409)) rememberPosting(null);
+			if (conflict) state.clientVoucherId = null;
+			if (state.pending && (serverRejected || conflict)) rememberPosting(null);
 		}
 
 		function updatePostingControls() {
@@ -780,7 +812,7 @@
 						client_voucher_id: state.pending.payload.client_voucher_id,
 					});
 				} catch (error) {
-					const transient = !error.status || error.status === 429 || error.status >= 500;
+					const transient = !error.status || error.status === 408 || error.status === 429 || error.status >= 500;
 					if (!transient) throw error;
 					if (attempt === 3) throw new Error("Sale status is unavailable. Press Submit to check this sale again.");
 					const header = error.retryAfter || "";
@@ -911,6 +943,9 @@
 					} catch (error) {
 						// Only a definitive rejection of the original POST permits editing a new attempt.
 						forgetDefinitiveRejection(error);
+						if (!state.pending && mode === "sales" && error.status === 409 && error.code === "needs_review") {
+							rememberPosting({ payload, accepted: false });
+						}
 						throw error;
 					}
 				}
@@ -1081,5 +1116,6 @@
 		createCounter: createCounter,
 		formatMoney: function (value) { return formatMoney(value, 2); },
 		formatQty: formatQty,
+		roundMoney: roundMoney,
 	};
 })();

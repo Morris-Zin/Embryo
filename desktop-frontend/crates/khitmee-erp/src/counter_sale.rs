@@ -1,6 +1,6 @@
 use crate::{compact_error, ErpClient, SaleItem};
 use rust_decimal::prelude::*;
-use rust_decimal::{Decimal, RoundingStrategy};
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -25,93 +25,142 @@ impl RoundingMethod {
     }
 }
 
-fn pow10(exp: u32) -> Decimal {
-    Decimal::from_i128_with_scale(10_i128.pow(exp), 0)
+fn float_ulp(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return f64::from_bits(1);
+    }
+    let exp_bits = ((x.abs().to_bits() >> 52) & 0x7ff) as i32;
+    if exp_bits <= 52 {
+        f64::from_bits(1)
+    } else {
+        2_f64.powi(exp_bits - 1075)
+    }
 }
 
-fn clean_zero(value: Decimal) -> Decimal {
-    if value.is_zero() {
-        Decimal::ZERO
+fn clean_zero_f64(value: f64) -> f64 {
+    if value == 0.0 {
+        0.0
     } else {
         value
     }
 }
 
-fn scale_by_precision(value: Decimal, precision: i32) -> Decimal {
-    if precision == 0 {
-        value
-    } else if precision > 0 {
-        value * pow10(precision as u32)
-    } else {
-        value / pow10(precision.unsigned_abs())
+fn round_exact_decimal(x: f64, ndigits: u32, half_away: bool) -> f64 {
+    if !x.is_finite() || x == 0.0 {
+        return 0.0;
     }
-}
-
-fn unscale_by_precision(value: Decimal, precision: i32) -> Decimal {
-    if precision == 0 {
-        value
-    } else if precision > 0 {
-        value / pow10(precision as u32)
+    let bits = x.to_bits();
+    let neg = (bits >> 63) != 0;
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac_bits = bits & 0x000f_ffff_ffff_ffff;
+    let mantissa = if exp_bits == 0 {
+        frac_bits
     } else {
-        value * pow10(precision.unsigned_abs())
+        (1_u64 << 52) | frac_bits
+    };
+    let exp = if exp_bits == 0 {
+        -1074
+    } else {
+        exp_bits - 1075
+    };
+    if exp >= 0 {
+        return x;
     }
-}
-
-fn bankers_rounding_legacy(value: Decimal, precision: i32) -> Decimal {
-    let scaled = scale_by_precision(value, precision)
-        .round_dp_with_strategy(8, RoundingStrategy::MidpointNearestEven);
-    let floor = scaled.floor();
-    let fraction = scaled - floor;
-    let half = Decimal::new(5, 1);
-    let rounded = if precision == 0 && fraction == half {
-        if (floor % Decimal::from(2)).is_zero() {
-            floor
+    let k = (-exp) as u32;
+    let pow10 = 10_u128.pow(ndigits);
+    let num = (mantissa as u128) * pow10;
+    if k >= 104 {
+        return if neg { -0.0 } else { 0.0 };
+    }
+    let den = 1_u128 << k;
+    let mut q = num / den;
+    let twice_rem = (num % den) << 1;
+    if twice_rem > den || (twice_rem == den && (half_away || (q & 1) == 1)) {
+        q += 1;
+    }
+    if q == 0 {
+        return if neg { -0.0 } else { 0.0 };
+    }
+    let mag = if ndigits == 0 {
+        q as f64
+    } else {
+        let digits = q.to_string();
+        let text = if digits.len() <= ndigits as usize {
+            format!("0.{}{digits}", "0".repeat(ndigits as usize - digits.len()))
         } else {
-            floor + Decimal::ONE
+            let split = digits.len() - ndigits as usize;
+            format!("{}.{}", &digits[..split], &digits[split..])
+        };
+        text.parse::<f64>().unwrap_or(0.0)
+    };
+    if neg {
+        -mag
+    } else {
+        mag
+    }
+}
+
+pub fn frappe_flt(value: f64, precision: u32, method: RoundingMethod) -> f64 {
+    if !value.is_finite() || value == 0.0 {
+        return 0.0;
+    }
+    let precision = precision.min(15);
+    match method {
+        RoundingMethod::Commercial => {
+            let ulp = float_ulp(value);
+            if ulp >= 10_f64.powi(-(precision as i32)) / 4.0 {
+                clean_zero_f64(round_exact_decimal(value, precision, true))
+            } else {
+                let bumped = value + if value < 0.0 { -ulp } else { ulp };
+                clean_zero_f64(round_exact_decimal(bumped, precision, false))
+            }
         }
-    } else if fraction == half {
-        floor + Decimal::ONE
-    } else {
-        scaled.round_dp_with_strategy(0, RoundingStrategy::MidpointNearestEven)
-    };
-    unscale_by_precision(rounded, precision)
-}
-
-fn bankers_rounding(value: Decimal, precision: i32) -> Decimal {
-    let sign = if value.is_sign_negative() {
-        -Decimal::ONE
-    } else {
-        Decimal::ONE
-    };
-    let scaled = scale_by_precision(value.abs(), precision)
-        .round_dp_with_strategy(12, RoundingStrategy::MidpointNearestEven);
-    let rounded = scaled.round_dp_with_strategy(0, RoundingStrategy::MidpointNearestEven);
-    sign * unscale_by_precision(rounded, precision)
-}
-
-fn commercial_rounding(value: Decimal, precision: i32) -> Decimal {
-    if precision >= 0 {
-        value.round_dp_with_strategy(precision as u32, RoundingStrategy::MidpointAwayFromZero)
-    } else {
-        let scaled = scale_by_precision(value, precision);
-        let rounded = scaled.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-        unscale_by_precision(rounded, precision)
+        RoundingMethod::Bankers => {
+            let scale = 10_f64.powi(precision as i32);
+            let scaled = value.abs() * scale;
+            if !scaled.is_finite() {
+                return value;
+            }
+            let mut units = round_exact_decimal(scaled, 12, false);
+            if units == 0.0 {
+                return 0.0;
+            }
+            let lower = units.floor();
+            let epsilon = 2_f64.powf(units.log2() - 52.0);
+            if epsilon < 0.5 && (units - (lower + 0.5)).abs() < epsilon {
+                units = lower + (lower % 2.0);
+            }
+            let result = round_exact_decimal(units, 0, false) / scale;
+            if result == 0.0 {
+                0.0
+            } else if value < 0.0 {
+                -result
+            } else {
+                result
+            }
+        }
+        RoundingMethod::BankersLegacy => {
+            let scale = 10_f64.powi(precision as i32);
+            let scaled = value * scale;
+            if !scaled.is_finite() {
+                return value;
+            }
+            let units = round_exact_decimal(scaled, 8, false);
+            let lower = units.floor();
+            if precision != 0 && units - lower == 0.5 {
+                clean_zero_f64((lower + 1.0) / scale)
+            } else {
+                clean_zero_f64(round_exact_decimal(units, 0, false) / scale)
+            }
+        }
     }
-}
-
-fn rounded(value: Decimal, precision: i32, method: RoundingMethod) -> Decimal {
-    if value.is_zero() {
-        return Decimal::ZERO;
-    }
-    clean_zero(match method {
-        RoundingMethod::BankersLegacy => bankers_rounding_legacy(value, precision),
-        RoundingMethod::Bankers => bankers_rounding(value, precision),
-        RoundingMethod::Commercial => commercial_rounding(value, precision),
-    })
 }
 
 fn decimal(value: f64) -> Decimal {
-    Decimal::from_f64(value).unwrap_or(Decimal::ZERO)
+    Decimal::from_f64(if value == 0.0 { 0.0 } else { value }).unwrap_or(Decimal::ZERO)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,7 +204,11 @@ impl SaleTerms {
     }
 
     fn precision(value: Option<&Value>) -> u32 {
-        value.and_then(Value::as_u64).filter(|value| *value <= 9).map(|value| value as u32).unwrap_or(2)
+        value
+            .and_then(Value::as_u64)
+            .filter(|value| *value <= 9)
+            .map(|value| value as u32)
+            .unwrap_or(2)
     }
 
     fn from_context(value: &Value, rounded_total_enabled: bool, method: RoundingMethod) -> Self {
@@ -175,8 +228,12 @@ impl SaleTerms {
         .with_rounded_total_precision(Self::precision(value.get("rounded_total_precision")))
     }
 
+    fn round_f64(&self, value: f64, precision: u32) -> f64 {
+        frappe_flt(value, precision, self.rounding_method)
+    }
+
     fn round(&self, value: Decimal, precision: u32) -> Decimal {
-        rounded(value, precision as i32, self.rounding_method)
+        decimal(self.round_f64(value.to_f64().unwrap_or(0.0), precision))
     }
 
     pub fn rate_precision(&self) -> u32 {
@@ -196,11 +253,12 @@ impl SaleTerms {
     }
 
     pub fn line_rate(&self, rate: f64) -> Decimal {
-        self.round(decimal(rate), self.rate_precision)
+        decimal(self.round_f64(rate, self.rate_precision))
     }
 
     pub fn line_amount(&self, qty: f64, rate: f64) -> Decimal {
-        self.round(decimal(qty) * self.line_rate(rate), self.amount_precision)
+        let rounded_rate = self.round_f64(rate, self.rate_precision);
+        decimal(self.round_f64(qty * rounded_rate, self.amount_precision))
     }
 
     pub fn value_as_f64(value: Decimal) -> f64 {
@@ -208,11 +266,12 @@ impl SaleTerms {
     }
 
     pub fn line_rate_f64(&self, rate: f64) -> f64 {
-        Self::value_as_f64(self.line_rate(rate))
+        self.round_f64(rate, self.rate_precision)
     }
 
     pub fn line_amount_f64(&self, qty: f64, rate: f64) -> f64 {
-        Self::value_as_f64(self.line_amount(qty, rate))
+        let rounded_rate = self.round_f64(rate, self.rate_precision);
+        self.round_f64(qty * rounded_rate, self.amount_precision)
     }
 
     pub fn total_as_f64(&self, grand_total: Decimal) -> f64 {
@@ -220,7 +279,8 @@ impl SaleTerms {
     }
 
     pub fn grand_total(&self, amounts: &[Decimal]) -> Decimal {
-        self.round(amounts.iter().copied().sum(), self.total_precision)
+        let sum: f64 = amounts.iter().filter_map(Decimal::to_f64).sum();
+        decimal(self.round_f64(sum, self.total_precision))
     }
 
     pub fn payable_total(&self, grand_total: Decimal) -> Decimal {
@@ -240,7 +300,7 @@ impl SaleTerms {
                 grand_total - remainder
             }
         } else {
-            rounded(grand_total, 0, self.rounding_method)
+            self.round(grand_total, 0)
         };
         self.round(adjusted, self.rounded_total_precision)
     }
@@ -259,8 +319,7 @@ impl SaleTerms {
             .collect();
         let amounts: Vec<_> = items
             .iter()
-            .zip(&rates)
-            .map(|(item, rate)| self.round(decimal(item.qty) * *rate, self.amount_precision))
+            .map(|item| self.line_amount(item.qty, item.rate.unwrap_or_default()))
             .collect();
         let grand_total = self.grand_total(&amounts);
         let payable_total = self.payable_total(grand_total);
@@ -286,15 +345,25 @@ pub struct SaleTermSettings {
 
 impl SaleTermSettings {
     pub fn from_counter_context(context: &Value) -> Self {
-        let sale_terms = context.get("sale_terms").cloned().unwrap_or_else(|| json!({}));
-        let method = RoundingMethod::from_label(sale_terms["rounding_method"].as_str().unwrap_or(""));
-        let rounded_total_enabled = sale_terms["rounded_total_enabled"].as_bool().unwrap_or(false);
+        let sale_terms = context
+            .get("sale_terms")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let method =
+            RoundingMethod::from_label(sale_terms["rounding_method"].as_str().unwrap_or(""));
+        let rounded_total_enabled = sale_terms["rounded_total_enabled"]
+            .as_bool()
+            .unwrap_or(false);
         let company_currencies = sale_terms
             .get("company_currencies")
             .and_then(Value::as_object)
             .map(|rows| {
                 rows.iter()
-                    .filter_map(|(company, currency)| currency.as_str().map(|currency| (company.clone(), currency.to_owned())))
+                    .filter_map(|(company, currency)| {
+                        currency
+                            .as_str()
+                            .map(|currency| (company.clone(), currency.to_owned()))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -304,20 +373,29 @@ impl SaleTermSettings {
             .map(|rows| {
                 rows.iter()
                     .map(|(currency, terms)| {
-                        (currency.clone(), SaleTerms::from_context(terms, rounded_total_enabled, method))
+                        (
+                            currency.clone(),
+                            SaleTerms::from_context(terms, rounded_total_enabled, method),
+                        )
                     })
                     .collect()
             })
             .unwrap_or_default();
         Self {
-            default_currency: sale_terms["default_currency"].as_str().unwrap_or_default().to_owned(),
+            default_currency: sale_terms["default_currency"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             company_currencies,
             currencies,
         }
     }
 
     pub fn terms_for(&self, currency: &str) -> SaleTerms {
-        self.currencies.get(currency).cloned().unwrap_or_else(SaleTerms::fallback)
+        self.currencies
+            .get(currency)
+            .cloned()
+            .unwrap_or_else(SaleTerms::fallback)
     }
 }
 
@@ -366,10 +444,11 @@ impl SaleSubmission {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum SaleRequestError {
     NotFound,
     Rejected(String),
+    Conflict(String),
     Retry { message: String, after_secs: u64 },
     Review(String),
 }
@@ -378,14 +457,41 @@ impl std::fmt::Display for SaleRequestError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound => f.write_str("No sale was found for this request."),
-            Self::Rejected(message) | Self::Retry { message, .. } | Self::Review(message) => {
-                f.write_str(message)
-            }
+            Self::Rejected(message)
+            | Self::Conflict(message)
+            | Self::Retry { message, .. }
+            | Self::Review(message) => f.write_str(message),
         }
     }
 }
 
 impl std::error::Error for SaleRequestError {}
+
+fn classify_sale_error(status: u16, body: &Value, retry_after: u64) -> SaleRequestError {
+    let message = body.get("message").unwrap_or(body);
+    let error = message["error"]["message"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| compact_error(body));
+    match status {
+        404 if message["error"]["code"] == "not_found" => SaleRequestError::NotFound,
+        409 if message["error"]["code"] == "idempotency_conflict" => {
+            SaleRequestError::Conflict(error)
+        }
+        400 | 403 | 417 | 422
+            if body.get("exc_type").is_some()
+                || body.get("exception").is_some()
+                || body.get("_server_messages").is_some() =>
+        {
+            SaleRequestError::Rejected(error)
+        }
+        408 | 429 | 500..=599 => SaleRequestError::Retry {
+            message: error,
+            after_secs: retry_after,
+        },
+        _ => SaleRequestError::Review(error),
+    }
+}
 
 impl ErpClient {
     pub fn send_counter_sale(&self, sale: &SaleSubmission) -> Result<Value, SaleRequestError> {
@@ -433,23 +539,7 @@ impl ErpClient {
         if status.is_success() {
             return Ok(message.clone());
         }
-        let error = message["error"]["message"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| compact_error(&body));
-        Err(match status.as_u16() {
-            404 if message["error"]["code"] == "not_found" => SaleRequestError::NotFound,
-            400 | 403 | 417 | 422
-                if body.get("exc_type").is_some() || body.get("_server_messages").is_some() =>
-            {
-                SaleRequestError::Rejected(error)
-            }
-            408 | 429 | 500..=599 => SaleRequestError::Retry {
-                message: error,
-                after_secs: retry_after,
-            },
-            _ => SaleRequestError::Review(error),
-        })
+        Err(classify_sale_error(status.as_u16(), &body, retry_after))
     }
 }
 
@@ -544,5 +634,89 @@ mod tests {
         assert_eq!(displayed["rates"], json!(vec!["1.234"; 100]));
         assert_eq!(displayed["amounts"], json!(vec!["1.234"; 100]));
         assert_eq!(displayed["total"], "123.400");
+    }
+
+    #[test]
+    fn frappe_flt_matches_erpnext_large_values_and_midpoints() {
+        let cases = [
+            (76054837.835, 2, RoundingMethod::BankersLegacy, 76054837.83),
+            (76054837.835, 2, RoundingMethod::Bankers, 76054837.84),
+            (76054837.835, 2, RoundingMethod::Commercial, 76054837.84),
+            (
+                -76054837.835,
+                2,
+                RoundingMethod::BankersLegacy,
+                -76054837.83,
+            ),
+            (-76054837.835, 2, RoundingMethod::Bankers, -76054837.84),
+            (-76054837.835, 2, RoundingMethod::Commercial, -76054837.84),
+            (1.005, 2, RoundingMethod::BankersLegacy, 1.01),
+            (1.005, 2, RoundingMethod::Bankers, 1.0),
+            (1.005, 2, RoundingMethod::Commercial, 1.01),
+            (-1.005, 2, RoundingMethod::BankersLegacy, -1.0),
+            (-1.005, 2, RoundingMethod::Bankers, -1.0),
+            (-1.005, 2, RoundingMethod::Commercial, -1.01),
+            (1.00499999999, 2, RoundingMethod::BankersLegacy, 1.01),
+            (1.00499999999, 2, RoundingMethod::Bankers, 1.0),
+            (1.00499999999, 2, RoundingMethod::Commercial, 1.0),
+            (1e13 + 0.125, 3, RoundingMethod::Bankers, 10000000000000.123),
+            (
+                1e13 + 0.125,
+                3,
+                RoundingMethod::Commercial,
+                10000000000000.125,
+            ),
+        ];
+        for (value, precision, method, expected) in cases {
+            assert_eq!(
+                frappe_flt(value, precision, method),
+                expected,
+                "{method:?}({value}, {precision})"
+            );
+        }
+        let terms = SaleTerms::new(2, 2, 2, false, None, RoundingMethod::Bankers);
+        assert_eq!(terms.line_rate_f64(76054837.835), 76054837.84);
+        assert_eq!(terms.line_amount_f64(1.0, 76054837.835), 76054837.84);
+    }
+
+    #[test]
+    fn http_4xx_and_409_classification_separates_review_from_definitive_rejection() {
+        let needs_review = json!({
+            "message": { "error": { "code": "needs_review", "message": "Ask a supervisor to reconcile." } }
+        });
+        assert_eq!(
+            classify_sale_error(409, &needs_review, 0),
+            SaleRequestError::Review("Ask a supervisor to reconcile.".into())
+        );
+
+        let conflict = json!({
+            "message": { "error": { "code": "idempotency_conflict", "message": "Use a new ID." } }
+        });
+        assert_eq!(
+            classify_sale_error(409, &conflict, 0),
+            SaleRequestError::Conflict("Use a new ID.".into())
+        );
+
+        let unknown_409 =
+            json!({ "message": { "error": { "code": "other", "message": "Other" } } });
+        assert_eq!(
+            classify_sale_error(409, &unknown_409, 0),
+            SaleRequestError::Review("Other".into())
+        );
+
+        let server_rejected = json!({
+            "exc_type": "PermissionError",
+            "message": { "error": { "message": "Access denied." } }
+        });
+        assert_eq!(
+            classify_sale_error(403, &server_rejected, 0),
+            SaleRequestError::Rejected("Access denied.".into())
+        );
+
+        let proxy_403 = json!({ "message": { "error": { "message": "Proxy forbidden." } } });
+        assert_eq!(
+            classify_sale_error(403, &proxy_403, 0),
+            SaleRequestError::Review("Proxy forbidden.".into())
+        );
     }
 }

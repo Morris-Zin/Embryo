@@ -1,4 +1,7 @@
+import importlib.util
 import json
+import math
+import random
 import shutil
 import subprocess
 import tempfile
@@ -782,6 +785,9 @@ function createCounter({ stored = null, background = true, lookup, submit, print
 		get status() { return document.getElementById("status").textContent; },
 		get rowCount() { return document.getElementById("lines-body").children.length; },
 		get clearDisabled() { return document.getElementById("clear-lines").disabled; },
+		get searchDisabled() { return document.getElementById("item-search").disabled; },
+		get warehouseDisabled() { return document.getElementById("warehouse").disabled; },
+		get submitDisabled() { return document.getElementById("submit-print").disabled; },
 		submitForm() { document.getElementById("counter-form").dispatchEvent(new FakeEvent("submit", { cancelable: true })); },
 		async scan(code) {
 			const search = document.getElementById("item-search");
@@ -913,9 +919,109 @@ async function queuedPrinterRecoveryScenario() {
 	assert.equal(screen.stored, null);
 }
 
+async function needsReview409Scenario() {
+	let phase = "review";
+	const reconciliationMessage = "Ask a supervisor to reconcile this request before accepting payment or releasing goods.";
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: () => phase === "posted"
+			? posted()
+			: response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+		submit: payload => {
+			assert.equal(payload.client_voucher_id, original.client_voucher_id);
+			return response(409, { error: { code: "needs_review", message: reconciliationMessage } });
+		},
+	});
+	await flush();
+	assert.deepEqual(screen.stored, { payload: original, accepted: false });
+	assert.equal(screen.clearDisabled, true);
+	assert.equal(screen.searchDisabled, true);
+	assert.equal(screen.warehouseDisabled, true);
+	assert.equal(screen.submitDisabled, false);
+	assert.equal(screen.idCount, 0);
+	assert.equal(screen.status, reconciliationMessage);
+
+	screen.submitForm();
+	await flush();
+	assert.deepEqual(screen.stored, { payload: original, accepted: false });
+	assert.equal(screen.clearDisabled, true);
+	assert.equal(screen.idCount, 0);
+
+	phase = "posted";
+	screen.submitForm();
+	await flush();
+	assert.equal(screen.stored, null);
+	assert.equal(screen.clearDisabled, false);
+	assert.equal(screen.searchDisabled, false);
+	assert.match(screen.status, new RegExp("^Submitted " + voucherNo));
+}
+
+async function idempotencyConflict409Scenario() {
+	const posts = [];
+	const conflictMessage = "Use a new client voucher ID for a different sale.";
+	const screen = createCounter({
+		stored: { payload: original, accepted: false },
+		lookup: () => response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+		submit: payload => {
+			posts.push(payload.client_voucher_id);
+			if (posts.length === 1) {
+				return response(409, { error: { code: "idempotency_conflict", message: conflictMessage } });
+			}
+			return response(200, receipt);
+		},
+	});
+	await flush();
+	assert.equal(screen.stored, null);
+	assert.equal(screen.clearDisabled, false);
+	assert.equal(screen.searchDisabled, false);
+	assert.equal(screen.status, conflictMessage);
+
+	await screen.scan("SKU");
+	screen.submitForm();
+	await flush();
+	assert.deepEqual(posts, [original.client_voucher_id, "generated-1"]);
+	assert.equal(screen.stored, null);
+	assert.match(screen.status, new RegExp("^Submitted " + voucherNo));
+}
+
+async function unstructured4xxScenario() {
+	for (const reply of [
+		response(403, { error: { message: "Proxy blocked request." } }),
+		response(409, { error: { code: "unexpected_conflict", message: "Unexpected 409 state." } }),
+	]) {
+		const screen = createCounter({
+			stored: { payload: original, accepted: false },
+			lookup: () => response(404, { error: { code: "not_found", message: "No sale was found for this request." } }),
+			submit: () => reply,
+		});
+		await flush();
+		assert.deepEqual(screen.stored, { payload: original, accepted: false });
+		assert.equal(screen.clearDisabled, true);
+		assert.equal(screen.searchDisabled, true);
+		assert.equal(screen.idCount, 0);
+	}
+}
+
+function roundMoneyBatch() {
+	const document = new FakeDocument();
+	const window = {
+		crypto: { randomUUID: () => "generated-1" },
+		clearTimeout() {},
+		setTimeout() {},
+	};
+	vm.runInNewContext(source, { window, document, sessionStorage: {}, fetch: async () => response(200, {}), URLSearchParams, Date }, { filename: sourcePath });
+	const cases = JSON.parse(fs.readFileSync(0, "utf8"));
+	const results = cases.map(([value, precision, method]) => window.KhitmeeCounterCore.roundMoney(value, precision, method));
+	process.stdout.write(JSON.stringify(results));
+}
+
 async function main() {
 	if (scenario === "recovery") await recoveryScenario();
 	else if (scenario === "rejected-recovery") await rejectedRecoveryScenario();
+	else if (scenario === "needs-review-409") await needsReview409Scenario();
+	else if (scenario === "idempotency-conflict-409") await idempotencyConflict409Scenario();
+	else if (scenario === "unstructured-4xx") await unstructured4xxScenario();
+	else if (scenario === "round-money") roundMoneyBatch();
 	else if (scenario === "sync-print") await syncPrintScenario();
 	else if (scenario === "queued-print") await queuedPrintScenario();
 	else if (scenario === "queued-printer-recovery") await queuedPrinterRecoveryScenario();
@@ -965,3 +1071,73 @@ class TestCounterCoreRegression(unittest.TestCase):
 
 	def test_recovered_receipt_uses_the_pending_sale_printer_type(self):
 		self.run_counter_scenario("queued-printer-recovery")
+
+	def test_needs_review_409_keeps_recovery_record_and_frozen_basket(self):
+		self.run_counter_scenario("needs-review-409")
+
+	def test_idempotency_conflict_409_unfreezes_and_rotates_voucher_id(self):
+		self.run_counter_scenario("idempotency-conflict-409")
+
+	def test_unstructured_4xx_and_unknown_409_preserve_pending_state(self):
+		self.run_counter_scenario("unstructured-4xx")
+
+	def test_round_money_matches_pinned_frappe_reference_across_methods(self):
+		node = shutil.which("node")
+		self.assertIsNotNone(node, "Node.js is required to execute the counter core regression harness")
+		gap_defects_path = Path(__file__).resolve().parents[4] / "tools" / "verify" / "packs" / "erpnext" / "gap_defects.py"
+		spec = importlib.util.spec_from_file_location("gap_defects_ref", gap_defects_path)
+		gap_defects = importlib.util.module_from_spec(spec)
+		spec.loader.exec_module(gap_defects)
+
+		values = [
+			76054837.835, -76054837.835,
+			76054837.845, -76054837.845,
+			1.005, -1.005, 2.675, -2.675, 1.00499999999, -1.00499999999,
+			1.0049999999999, 2.6749999999999, 0.005, -0.005, 0.015, -0.015,
+			0.0, 2.5, 3.5, -2.5, -3.5,
+			10000000.005, 10000000.015, 999999999999.995, 45035996273704.96,
+			1e13 + 0.125, 1e13 + 0.375, 2e13 + 0.125, 2e13 + 0.375,
+			1e14 + 0.5, 1e14 + 1.5, 9007199254740991.0,
+		]
+		rng = random.Random(42)
+		for exp in range(0, 14):
+			base = 10 ** exp
+			for _ in range(10):
+				offset = rng.choice([0.005, 0.015, 0.025, 0.035, 0.125, 0.375, 0.5, 0.00499999999, 0.0049999999999])
+				val = base + rng.randint(0, 999) + offset
+				values.extend([val, -val])
+
+		cases = [
+			[value, precision, method]
+			for value in values
+			for precision in (0, 1, 2, 3, 4)
+			for method in gap_defects.ROUNDING_METHODS
+		]
+		source = Path(__file__).resolve().parents[1] / "public" / "js" / "counter_core.js"
+		with tempfile.TemporaryDirectory() as directory:
+			harness = Path(directory) / "counter_core_regression.cjs"
+			harness.write_text(COUNTER_CORE_REGRESSION_JS, encoding="utf-8")
+			result = subprocess.run(
+				[node, str(harness), str(source), "round-money"],
+				input=json.dumps(cases),
+				capture_output=True,
+				text=True,
+				timeout=15,
+				check=False,
+			)
+		if result.returncode:
+			self.fail(f"round-money harness failed: {result.stderr}\n{result.stdout}")
+		stdout_lines = result.stdout.splitlines()
+		got = json.loads(stdout_lines[0].removesuffix("PASS round-money"))
+		for (value, precision, method), actual in zip(cases, got, strict=True):
+			expected = gap_defects.pinned_flt(value, precision, rounding_method=method)
+			if expected == 0.0:
+				self.assertEqual(actual, 0.0, f"{method}({value!r}, {precision})")
+			else:
+				self.assertEqual(
+					(actual, math.copysign(1.0, actual)),
+					(expected, math.copysign(1.0, expected)),
+					f"{method}({value!r}, {precision})",
+				)
+		idx = cases.index([76054837.835, 2, gap_defects.BANKERS_ROUNDING])
+		self.assertEqual(got[idx], 76054837.84)
