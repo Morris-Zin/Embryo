@@ -858,6 +858,23 @@ class TestEnqueueAndWorker(ExportServiceTestCase):
 		self.assertEqual([row[0] for row in written], ["Invoice", "SI-MAIN-2", "SI-MAIN-1", "SI-UNABSORBED-RETURN", "Total"])
 		self.assertEqual(written[-1], ["Total", "95.0"])
 
+	def test_invoice_csv_total_uses_python_float_scientific_notation(self):
+		columns = [
+			{"fieldname": "sales_invoice", "label": "Invoice"},
+			{"fieldname": "selling_amount", "label": "Selling"},
+		]
+		rows = [{"sales_invoice": "SI-1", "selling_amount": 1e16, "indent": 1}]
+		path = os.path.join(self.tempdir, "profit-scientific.csv")
+		with patch.object(invoice_batches, "iter_invoice_detail_batches", return_value=[(columns, rows)]), patch.object(
+			fast_gross_profit, "invoice_total_row",
+			side_effect=lambda filters, selling, buying: {"sales_invoice": "Total", "selling_amount": selling},
+		):
+			export_service.write_profit_csv({"group_by": "Invoice", "currency": "MMK"}, path)
+
+		with open(path, newline="", encoding="utf-8") as csv_file:
+			written = list(csv.reader(csv_file))
+		self.assertEqual(written[-1], ["Total", "1e+16"])
+
 	def test_queued_invoice_direct_projection_preserves_bytes_and_falls_back(self):
 		class Row(dict):
 			__getattr__ = dict.get

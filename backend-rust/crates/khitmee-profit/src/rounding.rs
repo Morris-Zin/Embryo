@@ -531,8 +531,13 @@ pub fn format_python_float(value: f64) -> String {
     if !v.is_finite() {
         return "0.0".to_string();
     }
-    let s = v.to_string();
-    if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+    let s = format!("{v:?}");
+    if let Some((mantissa, exponent)) = s.split_once('e') {
+        let exponent: i32 = exponent.parse().expect("Rust float exponent");
+        let sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{mantissa}e{sign}{:02}", exponent.abs());
+    }
+    if !s.contains('.') {
         format!("{s}.0")
     } else {
         s
